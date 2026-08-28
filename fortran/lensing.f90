@@ -1115,8 +1115,18 @@
 
     subroutine GetFlatSkyCGradsWithSpectrum(State, CPP, lmax, CGrads)
     ! Do flat sky approx calculation of gradient spectra C^(T\grad T) etc.
-    ! See Appendix C of https://arxiv.org/abs/1101.2234
+    ! See Appendix C of https://arxiv.org/abs/1101.2234 for the first six spectra, and
+    ! Appendix B of https://arxiv.org/abs/1906.08760 for the last two.
     ! Accurate to O(C_{gl,2}^2) for the first four spectra, O(C_{gl,2}) for the others
+    !
+    ! Sign convention for the transverse ("perp") spectra: the perpendicular parts of
+    ! (C16) and (C17) are defined with the transverse covector eps_{ji} l^j (eps_{12}=+1).
+    ! Projecting (C13) and (C14) on that direction gives an overall -2pi in both (C20) and
+    ! (C22); the printed (C20) has +2pi, which is a typo (it is inconsistent with (C22),
+    ! which is derived identically). Both perp outputs here follow the corrected
+    ! Appendix C definitions. Before CAMB 2.0.5 both columns had the opposite overall sign.
+    ! Their common sign is orientation-dependent: the opposite handedness flips both
+    ! together, and the curved-sky (e_theta, e_phi) basis is not the flat-sky (e_x, e_y).
     type(CAMBdata), target :: State
     real(dl), intent(in) :: CPP(0:State%CP%Max_l)
     integer, intent(in) :: lmax
@@ -1230,7 +1240,7 @@
                 ! \gradT_{<a}\grad T_{b>}
                 corr(8) = corr(8) + CTT(l)*l**2*(fac1*Bessel(l, 2) + fac2/2*(Bessel(l, 0) + Bessel(l, 4)))
 
-                ! Q + U
+                ! chi_+, from <grad P P^*>; C^EE + C^BB, with unlensed B zero here
                 corr(2) = corr(2) + CEE(l)*fac
                 fac2 = fac2*0.5_dl
 
@@ -1265,14 +1275,15 @@
                 lens_contrib(2, l, thread_ix) = lens_contrib(2, l, thread_ix) + (T2 + T4)/2
                 lens_contrib(3, l, thread_ix) = lens_contrib(3, l, thread_ix) + (T2 - T4)/2
 
-                lens_contrib(4, l, thread_ix) = lens_contrib(4, l, thread_ix) + &
+                ! PP\perp, corrected (C20) (printed sign is a typo, see header)
+                lens_contrib(4, l, thread_ix) = lens_contrib(4, l, thread_ix) - &
                     (corr(4)*(Bessel(l, 3)) + corr(3)*(Bessel(l, 5)))/(l*theta)/2
 
-                ! T\grad E
+                ! T\grad E, (C21)
                 lens_contrib(5, l, thread_ix) = lens_contrib(5, l, thread_ix) + &
                     (corr(5)*Bessel(l, 3) - corr(6)*(Bessel(l, 1)))/(l*theta)/2
-                ! TE\perp
-                lens_contrib(6, l, thread_ix) = lens_contrib(6, l, thread_ix) - &
+                ! TP\perp, (C22); corr(5), corr(6) already carry the minus sign of (C14)
+                lens_contrib(6, l, thread_ix) = lens_contrib(6, l, thread_ix) + &
                     (corr(5)*Bessel(l, 3) + corr(6)*(Bessel(l, 1)))/(l*theta)/2
             end do
 
@@ -1290,9 +1301,9 @@
             CGrads(1, l) = corr(1)*fac + CL%Cl_scalar(l, CT_Temp)
             CGrads(2, l) = corr(2)*fac + CL%Cl_scalar(l, CT_E)
             CGrads(3, l) = corr(3)*fac ! BB
-            CGrads(4, l) = corr(4)*fac ! Perp
+            CGrads(4, l) = corr(4)*fac ! PP_perp, no unlensed part
             CGrads(5, l) = corr(5)*fac + CL%Cl_scalar(l, C_Cross)
-            CGrads(6, l) = corr(6)*fac
+            CGrads(6, l) = corr(6)*fac ! TP_perp, no unlensed part
             CGrads(7, l) = corr(7)*fac + CL%Cl_scalar(l, CT_Temp)
             CGrads(8, l) = corr(8)*fac + CL%Cl_scalar(l, CT_Temp)
         end do

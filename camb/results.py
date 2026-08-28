@@ -1435,7 +1435,18 @@ class CAMBdata(F2003Class):
         :return: numpy array CL[0:lmax+1,0:8], where CL[:,i] are :math:`T\nabla T`, :math:`E\nabla E`,
                  :math:`B\nabla B`, :math:`PP_\perp`, :math:`T\nabla E`, :math:`TP_\perp`, :math:`(\nabla T)^2`,
                  :math:`\nabla T\nabla T` where the first six are as defined in appendix C
-                 of `1101.2234 <https://arxiv.org/abs/1101.2234>`_.
+                 of `1101.2234 <https://arxiv.org/abs/1101.2234>`_, and the last two are the trace and
+                 symmetric trace-free temperature-gradient spectra of appendix B of
+                 `1906.08760 <https://arxiv.org/abs/1906.08760>`_.
+
+                 The two transverse spectra :math:`PP_\perp` and :math:`TP_\perp` follow the appendix C
+                 definitions with the sign of the printed Eq. (C20) corrected (it should be
+                 :math:`-2\pi`, as in Eq. (C22), which is derived identically). Both had the opposite
+                 overall sign before CAMB 2.0.5; the other six columns are unchanged.
+                 Their common overall sign is fixed by the orientation convention (here the
+                 flat-sky :math:`\epsilon_{12}=+1`); the curved-sky :math:`(e_\theta,e_\phi)`
+                 basis is not the flat-sky :math:`(e_x,e_y)`, so check handedness before
+                 comparing with a curved-sky result.
         """
         assert self.Params.DoLensing
         lmax = self._lmax_setting(lmax)

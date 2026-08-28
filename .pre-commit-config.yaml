@@ -27,7 +27,7 @@ repos:
         exclude: ^docs/ScalEqs\.ipynb$
 
   - repo: https://github.com/cmbant/forformat-pre-commit
-    rev: v0.1.4
+    rev: v0.1.5
     hooks:
       - id: forformat
         exclude: ^forutils/
