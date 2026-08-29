@@ -998,6 +998,45 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
 
+    def testGeneralizedLensingKernel(self):
+        """The generic spin kernel must reduce to the standard lensed-correlation calculation at N=0."""
+        lmax = 48
+        ell = np.arange(lmax + 1, dtype=np.float64)
+        envelope = np.exp(-((ell / 35) ** 2))
+        cls = np.zeros((lmax + 1, 4))
+        cls[:, 0] = envelope / (1 + ell / 20)
+        cls[:, 1] = 0.4 * envelope
+        cls[:, 2] = 0.03 * envelope
+        cls[:, 3] = 0.15 * envelope
+        cls[:2] = 0
+        clpp = np.zeros(lmax + 1)
+        clpp[2:] = 2e-5 * np.exp(-ell[2:] / 20)
+
+        xvals, weights = correlations._cached_gauss_legendre(73, cache=False)
+        _, expected = correlations.lensed_correlations(cls, clpp, xvals, weights, lmax=lmax)
+        transform_args = {
+            "clpp": clpp,
+            "xvals": xvals,
+            "weights": weights,
+            "lmax": lmax,
+            "deriv_x": (0, 0),
+            "deriv_y": (0, 0),
+        }
+        tt = correlations.curved_sky_gradient_spectrum(cls[:, 0], 0, 0, **transform_args)
+        pol_plus = correlations.curved_sky_gradient_spectrum(cls[:, 1] + cls[:, 2], 2, 2, **transform_args)
+        pol_minus = correlations.curved_sky_gradient_spectrum(cls[:, 1] - cls[:, 2], 2, -2, **transform_args)
+        te = correlations.curved_sky_gradient_spectrum(cls[:, 3], 2, 0, **transform_args)
+        actual = np.column_stack((tt, (pol_plus + pol_minus) / 2, (pol_plus - pol_minus) / 2, te))
+
+        np.testing.assert_allclose(actual[2:], expected[2:], rtol=1e-10, atol=1e-12)
+
+        gradient_cls = correlations.lensed_gradient_cls(cls, np.zeros_like(clpp), lmax=lmax, cache=False)
+        expected_gradient_cls = np.column_stack(
+            (cls[:, 0], cls[:, 1], cls[:, 2], np.zeros(lmax + 1), cls[:, 3], np.zeros(lmax + 1))
+        )
+        np.testing.assert_allclose(gradient_cls[3:], expected_gradient_cls[3:], rtol=1e-10, atol=1e-12)
+        np.testing.assert_array_equal(gradient_cls[2, 1:], 0)
+
     def testSave(self):
         pars = def_set_params(
             H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=[0.4, 31.5], kmax=0.1, silent=True

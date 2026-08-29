@@ -15,6 +15,7 @@ A. Lewis December 2016
 import os.path as osp
 
 import numpy as np
+from scipy.special import gammaln
 
 try:
     from scipy.special import legendre_p_all
@@ -298,7 +299,7 @@ def lensing_correlations(clpp, xvals, lmax=None):
     if lmax is None:
         lmax = clpp.shape[0] - 1
     ls = np.arange(1, lmax + 1, dtype=np.float64)
-    cldd = clpp[1:] / (ls * (ls + 1))
+    cldd = clpp[1 : lmax + 1] / (ls * (ls + 1))
     cphil3 = (2 * ls + 1) * cldd / 2  # (2*L+1)L(L+1)/4pi C_phi_phi
     sigmasq = np.zeros(xvals.shape)
     Cg2 = np.zeros(xvals.shape)
@@ -860,3 +861,463 @@ def lensed_cl_derivative_unlensed(clpp, lmax=None, theta_max=np.pi / 32, apodize
     for i in range(dcl.shape[0]):
         dcl[i, 2:, :] = (dcl[i, 2:, :].T * lfacs).T
     return dcl
+
+
+# --- Curved-sky generalized lensed-derivative ("gradient") spectra --------------------------------
+#
+# Implements the full-sky remapped-derivative hierarchy of the note "Generalized full-sky lensed
+# derivative spectra, responses and CMB lensing bispectra" (docs/Generalized_full_sky_lensed_
+# derivative_spectra_FINAL_v2.tex), which corrects and completes the curved-sky part of Appendix C of
+# Lewis, Challinor & Hanson, arXiv:1101.2234. The ordinary lensed Cl (elsewhere in this module) are
+# the N=0 rung of that hierarchy; curved_sky_gradient_spectrum implements the general N=p+q rung, and
+# lensed_gradient_cls specializes it to the N=1 ("lensed gradient") rung used by the CMB lensing
+# bispectrum, i.e. the curved-sky analogue of the flat-sky spectra returned by
+# CAMBdata.get_lensed_gradient_cls (Appendix C of arXiv:1101.2234).
+#
+# Both functions work, like the rest of this module, to second order in C_{gl,2} (the same
+# perturbative order used by lensed_correlations), evaluated via the generic spin-pair remapping
+# kernel of that note (its Sec. 12, "Numerical implementation"), rather than hand-derived per-spectrum
+# Bessel-sum formulas: for a target spin pair (u, v), I_0(A)~1+A^2/4, I_{\pm1}(A)~A/2,
+# I_{\pm2}(A)~A^2/8 are used to combine 5 Wigner-d sequences d^l_{u,v}, d^l_{u\pm1,v\mp1},
+# d^l_{u\pm2,v\mp2} (Eq. numerical-G-kernel there). This makes the same small set of building blocks
+# (a generic Wigner-d recursion and a generic symmetrized-derivative-weight recursion) serve any spin
+# pair or derivative order, at the cost of not reusing the existing hand-optimized closed-form TT/EE/
+# BB/TE kernels used elsewhere in this file.
+
+
+def _wigner_d_seed(j, mp, m, cosb2, sinb2):
+    r"""
+    Closed-form value of the Wigner (small) d-matrix element :math:`d^j_{m',m}(\beta)`, used to seed
+    the upward recursion in :func:`_wigner_d_grid` at the two lowest allowed :math:`l` (:math:`l=j`
+    and :math:`l=j+1`, with :math:`j=\max(|m'|,|m|)`). ``cosb2``, ``sinb2`` are
+    :math:`\cos(\beta/2), \sin(\beta/2)` (both non-negative for :math:`\beta\in(0,\pi)`).
+    """
+    smin = max(0, m - mp)
+    smax = min(j + m, j - mp)
+    logpref = 0.5 * (gammaln(j + mp + 1) + gammaln(j - mp + 1) + gammaln(j + m + 1) + gammaln(j - m + 1))
+    total = np.zeros_like(cosb2)
+    for s in range(smin, smax + 1):
+        logterm = logpref - (
+            gammaln(j + m - s + 1) + gammaln(s + 1) + gammaln(mp - m + s + 1) + gammaln(j - mp - s + 1)
+        )
+        term = np.exp(logterm) if (mp - m + s) % 2 == 0 else -np.exp(logterm)
+        cexp = 2 * j + m - mp - 2 * s
+        sexp = mp - m + 2 * s
+        if cexp:
+            term = term * cosb2**cexp
+        if sexp:
+            term = term * sinb2**sexp
+        total = total + term
+    return total
+
+
+def _wigner_d_grid(lmax, xvals, a, b):
+    r"""
+    Wigner (small) d-matrix elements :math:`d^l_{ab}(\beta)` for integer spins a, b and
+    :math:`l=0,\ldots,l_{\rm max}` (zero for :math:`l<\max(|a|,|b|)`), at :math:`\cos\beta` = xvals.
+
+    Uses the standard three-term recursion in l (stable upward recursion; degenerates to the
+    ordinary Legendre-polynomial recursion for a=b=0), seeded at the two lowest allowed l by
+    :func:`_wigner_d_seed`. The sign/phase convention matches the :math:`d_{mn}` functions already
+    used elsewhere in this module: equal to the arrays returned by :func:`legendre_funcs` at
+    (a,b) = (0,0), (1,1), (-1,1), (2,0), (2,2), (2,-2).
+
+    :param lmax: maximum l
+    :param xvals: array of :math:`\cos\beta` values
+    :param a, b: integer Wigner-d spin (magnetic-index) labels
+    :return: array of shape (lmax+1, len(xvals))
+    """
+    xvals = np.asarray(xvals, dtype=np.float64)
+    jmin = max(abs(a), abs(b))
+    out = np.zeros((lmax + 1, xvals.shape[0]))
+    if jmin > lmax:
+        return out
+    cosb2 = np.sqrt(np.clip((1 + xvals) / 2, 0, 1))
+    sinb2 = np.sqrt(np.clip((1 - xvals) / 2, 0, 1))
+    out[jmin] = _wigner_d_seed(jmin, a, b, cosb2, sinb2)
+    if jmin + 1 <= lmax:
+        out[jmin + 1] = _wigner_d_seed(jmin + 1, a, b, cosb2, sinb2)
+    for ell in range(jmin + 2, lmax + 1):
+        num = (2 * ell - 1) * (ell * (ell - 1) * xvals - a * b) * out[ell - 1] - ell * np.sqrt(
+            ((ell - 1) ** 2 - a**2) * ((ell - 1) ** 2 - b**2)
+        ) * out[ell - 2]
+        den = (ell - 1) * np.sqrt((ell**2 - a**2) * (ell**2 - b**2))
+        out[ell] = num / den
+    return out
+
+
+def _stream_kernel_chi(lmax, xvals, u, v, sigma2, Cg2, Sl, need_d0=True, d0_init=None):
+    r"""
+    Streamed evaluation of the lensing remapping correlation function
+
+    .. math::
+        \chi(x)=\sum_{l} \frac{2l+1}{4\pi} e^{-l(l+1)\sigma^2(x)/2}\Big[d^l_{u,v}(x)
+        +\tfrac12 A(l,x)\big(d^l_{u+1,v-1}(x)+d^l_{u-1,v+1}(x)\big)
+        +\tfrac18 A(l,x)^2\big(d^l_{u+2,v-2}(x)+2d^l_{u,v}(x)
+        +d^l_{u-2,v+2}(x)\big)\Big]S_l
+
+    with :math:`A(l,x)=l(l+1)C_{{\rm gl},2}(x)/2` (Eq. numerical-G-kernel of the generalized-derivative-
+    spectra note), for :math:`x` = xvals and l=0..lmax.
+
+    This is mathematically identical to combining 5 full :func:`_wigner_d_grid` arrays as in an
+    earlier version of this function, but the four *shifted* Wigner-d sequences
+    (:math:`u\pm1,v\mp1` and :math:`u\pm2,v\mp2`) are advanced l by l keeping only their last two rows
+    (the three-term recursion only ever needs those), rather than kept as full ``(lmax+1, len(xvals))``
+    arrays. Only the base-pair sequence :math:`d^l_{u,v}` is (optionally) stored in full, since callers
+    need it a second time for the L-space back-transform. This matters at realistic lmax: a single full
+    grid is already about (lmax+1)*len(xvals)*8 bytes (~180 MB at lmax=4000 with this module's default
+    ``sampling_factor``), and callers such as :func:`lensed_gradient_cls` need several different (u, v)
+    spin pairs, so keeping all 5 grids per pair fully materialized scales to many GB at lmax=4000.
+
+    :param need_d0: if True (default) also return the full base-pair grid :math:`d^l_{u,v}(x)`
+        (needed by the caller for the L-space back-transform); if False, only ``chi`` is computed and
+        the base-pair grid is not retained (saves the one remaining full-size array, for callers that
+        only want the correlation function itself)
+    :param d0_init: optional precomputed full base-pair grid :math:`d^l_{u,v}(x)` (e.g. from a
+        previous call at the same lmax, xvals, u, v, via ``wigner_cache`` in
+        :func:`curved_sky_gradient_spectrum`); if given, its own recursion is skipped and the supplied
+        rows are used directly (only the four shifted pairs are then streamed)
+    :return: (d0, chi) where d0 is the ``(lmax+1, len(xvals))`` base-pair grid (equal to ``d0_init`` if
+        that was given; None if ``need_d0`` is False and no ``d0_init`` was given) and chi has shape
+        ``(len(xvals),)``
+    """
+    xvals = np.asarray(xvals, dtype=np.float64)
+    sigma2 = np.asarray(sigma2, dtype=np.float64)
+    Cg2 = np.asarray(Cg2, dtype=np.float64)
+    npts = xvals.shape[0]
+    cosb2 = np.sqrt(np.clip((1 + xvals) / 2, 0, 1))
+    sinb2 = np.sqrt(np.clip((1 - xvals) / 2, 0, 1))
+
+    shifted = {"p": (u + 1, v - 1), "m": (u - 1, v + 1), "pp": (u + 2, v - 2), "mm": (u - 2, v + 2)}
+    jmins = {key: max(abs(a), abs(b)) for key, (a, b) in shifted.items()}
+    prev1: dict = dict.fromkeys(shifted)
+    prev2: dict = dict.fromkeys(shifted)
+
+    compute_d0 = d0_init is None
+    d0 = d0_init if d0_init is not None else (np.zeros((lmax + 1, npts)) if need_d0 else None)
+    d0_jmin = max(abs(u), abs(v))
+    d0_prev1 = d0_prev2 = None
+    chi = np.zeros(npts)
+
+    for ell in range(lmax + 1):
+        lfac = ell * (ell + 1)
+        A_row = 0.5 * lfac * Cg2
+        fac_row = np.exp(-0.5 * lfac * sigma2)
+
+        if compute_d0:
+            if ell < d0_jmin:
+                row0 = np.zeros(npts)
+            elif ell == d0_jmin or ell == d0_jmin + 1:
+                row0 = _wigner_d_seed(ell, u, v, cosb2, sinb2)
+            else:
+                num = (2 * ell - 1) * (ell * (ell - 1) * xvals - u * v) * d0_prev1 - ell * np.sqrt(
+                    ((ell - 1) ** 2 - u**2) * ((ell - 1) ** 2 - v**2)
+                ) * d0_prev2
+                den = (ell - 1) * np.sqrt((ell**2 - u**2) * (ell**2 - v**2))
+                row0 = num / den
+            if ell >= d0_jmin:
+                d0_prev2, d0_prev1 = d0_prev1, row0
+            if need_d0:
+                d0[ell] = row0
+        else:
+            row0 = d0[ell]
+
+        rows = {}
+        for key, (a, b) in shifted.items():
+            jmin = jmins[key]
+            if ell < jmin:
+                row = None
+            elif ell == jmin or ell == jmin + 1:
+                row = _wigner_d_seed(ell, a, b, cosb2, sinb2)
+            else:
+                p1, p2 = prev1[key], prev2[key]
+                num = (2 * ell - 1) * (ell * (ell - 1) * xvals - a * b) * p1 - ell * np.sqrt(
+                    ((ell - 1) ** 2 - a**2) * ((ell - 1) ** 2 - b**2)
+                ) * p2
+                den = (ell - 1) * np.sqrt((ell**2 - a**2) * (ell**2 - b**2))
+                row = num / den
+            if row is not None:
+                prev2[key] = prev1[key]
+                prev1[key] = row
+            rows[key] = row if row is not None else np.zeros(npts)
+
+        kernel_row = (
+            row0 + 0.5 * A_row * (rows["p"] + rows["m"]) + (A_row**2 / 8.0) * (rows["pp"] + 2 * row0 + rows["mm"])
+        )
+        chi += ((2 * ell + 1) / (4 * np.pi) * fac_row * kernel_row) * Sl[ell]
+
+    return d0, chi
+
+
+def _kappa_plus(ls, s):
+    ls = np.asarray(ls, dtype=np.float64)
+    return np.sqrt(np.clip(ls * (ls + 1) - s * (s + 1), 0, None))
+
+
+def _kappa_minus(ls, s):
+    ls = np.asarray(ls, dtype=np.float64)
+    return -np.sqrt(np.clip(ls * (ls + 1) - s * (s - 1), 0, None))
+
+
+def _symmetrized_derivative_weight(lmax, s, order, r):
+    r"""
+    Symmetrized spin-derivative harmonic weight :math:`\lambda_{ls}^{N,r}` for l=0..lmax
+    (Eq. sym-derivative-weight of the generalized-derivative-spectra note), built from the recursion
+    :math:`\lambda^{N+1,r}_{ls}=\frac{N+1+r}{2(N+1)}\kappa^+_{l,s+r-1}\lambda^{N,r-1}_{ls}
+    +\frac{N+1-r}{2(N+1)}\kappa^-_{l,s+r+1}\lambda^{N,r+1}_{ls}`, with :math:`\lambda^{0,0}_{ls}=1`.
+    ``order`` is the derivative order N (>=0); ``r`` the net helicity (-N,...,N in steps of 2).
+    """
+    if order == 0:
+        return np.ones(lmax + 1)
+    table = {(0, 0): np.ones(lmax + 1)}
+    for n in range(order):
+        for rr in range(-(n + 1), n + 2, 2):
+            term1 = np.zeros(lmax + 1)
+            if (n, rr - 1) in table:
+                term1 = (n + 1 + rr) / (2 * (n + 1)) * _kappa_plus(np.arange(lmax + 1), s + rr - 1) * table[n, rr - 1]
+            term2 = np.zeros(lmax + 1)
+            if (n, rr + 1) in table:
+                term2 = (n + 1 - rr) / (2 * (n + 1)) * _kappa_minus(np.arange(lmax + 1), s + rr + 1) * table[n, rr + 1]
+            table[n + 1, rr] = term1 + term2
+    return table[order, r]
+
+
+def curved_sky_gradient_spectrum(
+    cl_xy,
+    s,
+    t,
+    clpp,
+    xvals,
+    weights=None,
+    lmax=None,
+    deriv_x=(1, 1),
+    deriv_y=(0, 0),
+    normalized=True,
+    sigma2=None,
+    Cg2=None,
+    wigner_cache=None,
+):
+    r"""
+    General curved-sky lensed derivative ("gradient hierarchy") spectrum: the :math:`N=p+q` rung of
+    the full-sky remapped-derivative hierarchy of Sec. 11-12 of
+    docs/Generalized_full_sky_lensed_derivative_spectra_FINAL_v2.tex (Eq. general-fullsky-derivative-
+    spectrum / normalized-fullsky-generalized-spectrum there), evaluated to second order in
+    :math:`C_{{\rm gl},2}` (see module-level note above).
+
+    Given the unlensed cross-spectrum :math:`C_l^{XY}(s,t)` of a spin-s field X and spin-t field Y,
+    returns the lensed spectrum of the symmetrized-derivative descendants
+    :math:`\mathscr S_{p,r}X,\ \mathscr S_{q,w}Y`. ``deriv_x=deriv_y=(0,0)`` (N=0) reproduces the
+    ordinary curved-sky lensed spectrum of that spin pair (i.e. the same physics as
+    :func:`lensed_correlations`/:func:`lensed_cls`, restricted to spins s, t); ``deriv_x=(1,\pm1)``,
+    ``deriv_y=(0,0)`` (N=1) gives the Appendix-C lensed gradient descendants used by
+    :func:`lensed_gradient_cls`; N=2 combinations (e.g. ``deriv_x=(2,0)`` or ``deriv_x=deriv_y=(1,\pm1)``)
+    give the curved-sky H0/H2/G0/G2 Hessian and gradient-gradient channels of that note's Sec. 11.6.
+
+    :param cl_xy: unlensed :math:`D_l=l(l+1)C_l^{XY}(s,t)/2\pi` cross spectrum (zero-based array,
+        as elsewhere in this module) of a spin-s field X and spin-t field Y
+    :param s, t: integer spin weights of the source fields X, Y
+    :param clpp: array of :math:`[L(L+1)]^2C_L^{\phi\phi}/2\pi` lensing potential power spectrum
+    :param xvals: array of :math:`\cos\beta` values (e.g. Gauss-Legendre nodes from
+        :func:`gauss_legendre_correlation`)
+    :param weights: integration weights for xvals; if None only the correlation function
+        :math:`\chi(\beta)` is returned (as in :func:`lensed_correlations`)
+    :param lmax: maximum output L (also used for the internal l-sum); default from cl_xy
+    :param deriv_x: (p, r), the symmetrized derivative order and net helicity applied to X
+    :param deriv_y: (q, w), the symmetrized derivative order and net helicity applied to Y
+    :param normalized: if True (default) divide by the output derivative weights, so the unlensed
+        limit is cl_xy itself; if False return the unnormalized :math:`\widetilde C_L` (safer where
+        the derivative weight can vanish, e.g. at the lowest few L; see that note's Sec. 12.2)
+    :param sigma2, Cg2: optional precomputed deflection correlators from :func:`lensing_correlations`
+        (avoids recomputing them on repeated calls for the same clpp, xvals)
+    :param wigner_cache: optional dict used to cache the base-pair Wigner-d grid :math:`d^l_{u,v}(x)`
+        (keyed by (lmax, u, v)) across repeated calls, e.g. for different (s, t, deriv_x, deriv_y) at
+        the same lmax and xvals that happen to share the same final spin pair (u, v) = (s+r, t+w). The
+        four *shifted* grids the kernel also needs are never cached (or even fully materialized): see
+        :func:`_stream_kernel_chi`. Pass a dict here (reused across calls) to enable it; leave as None
+        to recompute every time, which bounds working memory to about one ``(lmax+1, len(xvals))``
+        array regardless of how many distinct spin pairs a caller like :func:`lensed_gradient_cls` ends
+        up needing
+    :return: :math:`\chi(\beta)` array if weights is None; otherwise the lensed spectrum, in the same
+        :math:`D_L=L(L+1)C_L/2\pi` convention as cl_xy if normalized, else the raw
+        :math:`\widetilde C_L` of Eq. general-fullsky-derivative-spectrum (l=0..lmax)
+    """
+    if lmax is None:
+        lmax = cl_xy.shape[0] - 1
+    if lmax >= len(cl_xy) or lmax >= len(clpp):
+        raise ValueError("lmax is larger than the input spectra")
+    xvals = np.asarray(xvals, dtype=np.float64)
+    ls = np.arange(0, lmax + 1, dtype=np.float64)
+    lfacs = ls * (ls + 1)
+    lfacs_safe = lfacs.copy()
+    lfacs_safe[0] = 1
+    Cl = np.asarray(cl_xy[: lmax + 1], dtype=np.float64) * (2 * np.pi / lfacs_safe)
+    Cl[0] = 0
+
+    p, r = deriv_x
+    q, w = deriv_y
+    wx = _symmetrized_derivative_weight(lmax, s, p, r)
+    wy = _symmetrized_derivative_weight(lmax, t, q, w)
+    Sl = wx * wy * Cl
+
+    u = s + r
+    v = t + w
+
+    if sigma2 is None or Cg2 is None:
+        sigma2, Cg2 = lensing_correlations(clpp, xvals, lmax)
+
+    need_d0 = weights is not None
+    d0_init = None
+    cache_key = None
+    if wigner_cache is not None:
+        cache_key = (lmax, u, v)
+        d0_init = wigner_cache.get(cache_key)
+
+    d0, chi = _stream_kernel_chi(lmax, xvals, u, v, sigma2, Cg2, Sl, need_d0=need_d0, d0_init=d0_init)
+    if wigner_cache is not None and d0_init is None and d0 is not None:
+        wigner_cache[cache_key] = d0
+
+    if weights is None:
+        return chi
+
+    CL = 2 * np.pi * d0.dot(np.asarray(weights) * chi)
+    if normalized:
+        denom = wx * wy
+        CL = np.divide(CL, denom, out=np.zeros_like(CL), where=denom != 0)
+        CL = CL * lfacs / (2 * np.pi)
+    return CL
+
+
+def lensed_gradient_cls(cls, clpp, lmax=None, lmax_lensed=None, sampling_factor=1.4, cache=True):
+    r"""
+    Curved-sky lensed gradient spectra: the N=1 rung of the full-sky remapped-derivative hierarchy
+    (:func:`curved_sky_gradient_spectrum`), i.e. the curved-sky counterpart of the flat-sky spectra
+    returned by :meth:`.results.CAMBdata.get_lensed_gradient_cls` (Appendix C of arXiv:1101.2234,
+    as corrected and completed by docs/Generalized_full_sky_lensed_derivative_spectra_FINAL_v2.tex).
+    These are the non-perturbative source gradient--field spectra entering the CMB lensing
+    bispectrum (e.g. arXiv:1101.2234, arXiv:1906.08760), evaluated here on the sphere rather than in
+    the flat-sky approximation, to second order in :math:`C_{{\rm gl},2}` (see module-level note
+    above).
+
+    Checked against :meth:`.results.CAMBdata.get_lensed_gradient_cls` in the high-l flat-sky limit for
+    typical :math:`\Lambda\rm CDM`-plus-lensing spectra. The spectra with an unlensed part agree at
+    sub-percent level once the input bandlimit is converged. The purely lensing-generated B grad B,
+    PP_perp and TP_perp spectra have percent-level geometric differences and are more sensitive to
+    input truncation and zero crossings. The flat-sky TE kernels also retain one fewer order in
+    :math:`C_{{\rm gl},2}`, so not every residual difference is a curvature correction.
+
+    The normalized polarization descendants are not defined at :math:`L=2`, where one of the output
+    derivative weights vanishes. The polarization-related columns are set to zero there. Use
+    :func:`curved_sky_gradient_spectrum` with ``normalized=False`` when constructing a response that
+    needs the corresponding well-defined unnormalized derivative-field spectrum.
+
+    :param cls: 2D array of unlensed cls(L,ix), with L starting at zero and ix=0,1,2,3 in order
+        TT, EE, BB, TE. cls should include :math:`\ell(\ell+1)/2\pi` factors.
+    :param clpp: array of :math:`[L(L+1)]^2C_L^{\phi\phi}/2\pi` lensing potential power spectrum
+        (zero based)
+    :param lmax: optional maximum L to use from the cls arrays
+    :param lmax_lensed: optional maximum L for the returned array (lmax_lensed <= lmax)
+    :param sampling_factor: Gauss-Legendre integration uses degree int(sampling_factor*lmax)+1
+    :param cache: cache the Gauss-Legendre nodes/weights between calls (as in :func:`lensed_cls`)
+    :return: array cls_grad[0:lmax+1, 0:6], with columns T grad T, E grad E, B grad B, PP_perp,
+        T grad E, TP_perp (the same six spectra, in the same order and :math:`D_l` convention, as the
+        first six columns of :meth:`.results.CAMBdata.get_lensed_gradient_cls`)
+    """
+    if lmax is None:
+        lmax = cls.shape[0] - 1
+    cls = np.asarray(cls)
+    clpp = np.asarray(clpp)
+    if cls.ndim != 2 or cls.shape[1] < 4:
+        raise ValueError("cls must be a two-dimensional array with TT, EE, BB, and TE columns")
+    if lmax >= cls.shape[0] or lmax >= clpp.shape[0]:
+        raise ValueError("lmax is larger than the input spectra")
+    if lmax_lensed is not None and lmax_lensed > lmax:
+        raise ValueError("lmax_lensed must not exceed lmax")
+    npoints = int(sampling_factor * lmax) + 1
+    xvals, weights = _cached_gauss_legendre(npoints, cache)
+
+    TT = cls[: lmax + 1, 0]
+    EE = cls[: lmax + 1, 1]
+    BB = cls[: lmax + 1, 2]
+    TE = cls[: lmax + 1, 3]
+    clpp_l = clpp[: lmax + 1]
+
+    sigma2, Cg2 = lensing_correlations(clpp_l, xvals, lmax)
+
+    def descendants(cl_source, s, t):
+        # Eqs. Cminus-desc/Cplus-desc/Cpar/Cperp: descendants of the opposite-spin field -s
+        # (Eq. desc-from-lensed-derivative), so the general primitive is called with spin -s.
+        c_minus = curved_sky_gradient_spectrum(
+            cl_source,
+            -s,
+            t,
+            clpp_l,
+            xvals,
+            weights,
+            lmax,
+            deriv_x=(1, 1),
+            deriv_y=(0, 0),
+            sigma2=sigma2,
+            Cg2=Cg2,
+        )
+        c_plus = curved_sky_gradient_spectrum(
+            cl_source,
+            -s,
+            t,
+            clpp_l,
+            xvals,
+            weights,
+            lmax,
+            deriv_x=(1, -1),
+            deriv_y=(0, 0),
+            sigma2=sigma2,
+            Cg2=Cg2,
+        )
+        return c_minus, c_plus
+
+    def cpar_cperp(cl_source, s, t):
+        c_minus, c_plus = descendants(cl_source, s, t)
+        return 0.5 * (c_minus + c_plus), 0.5 * (c_minus - c_plus)
+
+    cpar_TT, _ = cpar_cperp(TT, 0, 0)
+
+    # Spin-basis P = E+iB cross spectra (Eq. first-response-bispectrum-pipeline step 3), with EB=0:
+    # C_l^{PP}(a,b) = C_l^EE + (a/2)(b/2) C_l^BB for a,b = +-2.
+    def pp_source(a, b):
+        return EE + (a * b / 4.0) * BB
+
+    cpar_PP = {}
+    cperp_PP = {}
+    for sp in (2, -2):
+        for tp in (2, -2):
+            cpar_PP[sp, tp], cperp_PP[sp, tp] = cpar_cperp(pp_source(-sp, tp), sp, tp)
+
+    # Physical T/E/B projections (Eq. camb-fullsky-first-gradient-combinations), with
+    # u_E(+-2) = 1/2, u_B(+-2) = +-1/(2i):
+    EE_grad = 0.25 * (cpar_PP[2, 2] + cpar_PP[2, -2] + cpar_PP[-2, 2] + cpar_PP[-2, -2])
+    BB_grad = 0.25 * (-cpar_PP[2, 2] + cpar_PP[2, -2] + cpar_PP[-2, 2] - cpar_PP[-2, -2])
+    # PP_perp is the transverse part of <grad P, P>, not the transverse projection of
+    # <grad E, E>.  It therefore comes from the equal-spin PP correlations.  The reflected
+    # (-2, -2) channel has the opposite transverse orientation; averaging the two also makes
+    # the convention explicit and suppresses numerical reflection-symmetry noise.
+    PPperp = -0.5 * (cperp_PP[2, 2] - cperp_PP[-2, -2])
+
+    cpar_TP = {}
+    cperp_TP = {}
+    for sp in (2, -2):
+        cpar_TP[sp], cperp_TP[sp] = cpar_cperp(TE, sp, 0)
+
+    TgradE = 0.5 * (cpar_TP[2] + cpar_TP[-2])
+    # Match the epsilon_12=+1 transverse orientation used by CAMB's flat-sky API.
+    TPperp = 0.5 * (-cperp_TP[2] + cperp_TP[-2])
+
+    out = np.zeros((lmax + 1, 6))
+    out[:, 0] = cpar_TT
+    out[:, 1] = EE_grad
+    out[:, 2] = BB_grad
+    out[:, 3] = PPperp
+    out[:, 4] = TgradE
+    out[:, 5] = TPperp
+    out[: min(3, lmax + 1), 1:] = 0
+    if lmax_lensed is not None:
+        return out[: lmax_lensed + 1]
+    return out
