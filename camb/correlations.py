@@ -13,6 +13,8 @@ A. Lewis December 2016
 """
 
 import os.path as osp
+from functools import cache
+from typing import NamedTuple
 
 import numpy as np
 from scipy.special import gammaln
@@ -287,14 +289,20 @@ def corr2cl(corrs, xvals, weights, lmax):
     return cls
 
 
-def lensing_correlations(clpp, xvals, lmax=None):
+def lensing_correlations(clpp, xvals, lmax=None, return_cgl=False):
     r"""
     Get the :math:`\sigma^2(x)` and :math:`C_{{\rm gl},2}(x)` functions from the lensing power spectrum
 
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
     :param xvals: array of :math:`\cos(\theta)` values at which to calculate correlation function.
     :param lmax: optional maximum L to use from the clpp array
-    :return: array of :math:`\sigma^2(x)`, array of :math:`C_{{\rm gl},2}(x)`
+    :param return_cgl: also return :math:`C_{\rm gl}(x)`, the common-mode deflection correlator, which
+        comes for free from :math:`\sigma^2(x) = C_{\rm gl}(0)-C_{\rm gl}(x)`. It is not needed by the
+        kernels in this module, which drop it (they are the :math:`C_{\rm gl}\to 0` specialization of
+        the two-index Lewis-Challinor form), but it is the only extra covariance input a two-index
+        kernel would need.
+    :return: array of :math:`\sigma^2(x)`, array of :math:`C_{{\rm gl},2}(x)`, and if ``return_cgl``
+        also array of :math:`C_{\rm gl}(x)`
     """
     if lmax is None:
         lmax = clpp.shape[0] - 1
@@ -312,6 +320,8 @@ def lensing_correlations(clpp, xvals, lmax=None):
         d_m11 = fac2 * dP[1:] / llp1 - P[1:]
         sigmasq[i] = np.dot(1 - d_11, cphil3)
         Cg2[i] = np.dot(d_m11, cphil3)
+    if return_cgl:
+        return sigmasq, Cg2, np.sum(cphil3) - sigmasq
     return sigmasq, Cg2
 
 
@@ -863,18 +873,345 @@ def lensed_cl_derivative_unlensed(clpp, lmax=None, theta_max=np.pi / 32, apodize
     return dcl
 
 
-# --- Curved-sky generalized lensed-derivative ("gradient") spectra --------------------------------
+# --- Spherical Gaussian common-damping response engine --------------------------------------------
+
+
+class _ResponseBlock(NamedTuple):
+    m: int
+    n: int
+    deriv: int = 0
+
+
+class _ResponseTerm(NamedTuple):
+    coeff: complex
+    c_power: int
+    block1: _ResponseBlock
+    block2: _ResponseBlock
+    wigner_pair: tuple[int, int]
+
+
+def _response_block(ell, S, m, n, deriv=0):
+    """Evaluate a common-damping response block and its first two ``S`` derivatives."""
+    if deriv not in (0, 1, 2):
+        raise ValueError("deriv must be 0, 1, or 2")
+    ell = np.asarray(ell, dtype=np.float64)
+    S = np.asarray(S, dtype=np.float64)
+    lam = ell * (ell + 1)
+    prefactor = np.ones_like(ell)
+    for r in range(min(m, n), max(m, n)):
+        prefactor *= np.sqrt(np.clip(lam - r * (r + 1), 0, None))
+    k = abs(m - n)
+    prefactor *= (-1) ** max(m - n, 0) / 2**k
+    prefactor = np.where(ell >= max(abs(m), abs(n)), prefactor, 0)
+    rate = lam / 4
+    return prefactor * (-rate) ** deriv * np.exp(-rate * S)
+
+
+def _wigner_d_rows(lmax, xvals, pairs):
+    """Yield requested fixed-index Wigner-d rows while retaining only two preceding l rows."""
+    xvals = np.atleast_1d(np.asarray(xvals, dtype=np.float64))
+    pairs = tuple(dict.fromkeys(pairs))
+    cosb2 = np.sqrt(np.clip((1 + xvals) / 2, 0, 1))
+    sinb2 = np.sqrt(np.clip((1 - xvals) / 2, 0, 1))
+    zeros = np.zeros_like(xvals)
+    states = {pair: [None, None] for pair in pairs}
+    for ell in range(lmax + 1):
+        rows = {}
+        for pair in pairs:
+            a, b = pair
+            jmin = max(abs(a), abs(b))
+            if ell < jmin:
+                row = zeros
+            elif ell <= jmin + 1:
+                row = _wigner_d_seed(ell, a, b, cosb2, sinb2)
+            else:
+                prev2, prev1 = states[pair]
+                numerator = (2 * ell - 1) * (ell * (ell - 1) * xvals - a * b) * prev1 - ell * np.sqrt(
+                    ((ell - 1) ** 2 - a**2) * ((ell - 1) ** 2 - b**2)
+                ) * prev2
+                denominator = (ell - 1) * np.sqrt((ell**2 - a**2) * (ell**2 - b**2))
+                row = numerator / denominator
+            if ell >= jmin:
+                states[pair] = [states[pair][1], row]
+            rows[pair] = row
+        yield ell, rows
+
+
+def _wigner_d_low_index(lmax, xvals, pairs):
+    r"""Return requested low-index :math:`d^l_{mn}` arrays, zero below their allowed minimum l."""
+    xvals = np.atleast_1d(np.asarray(xvals, dtype=np.float64))
+    pairs = tuple(dict.fromkeys(pairs))
+    result = {pair: np.zeros((lmax + 1, xvals.size)) for pair in pairs}
+    for ell, rows in _wigner_d_rows(lmax, xvals, pairs):
+        for pair, row in rows.items():
+            result[pair][ell] = row
+    return result
+
+
+@cache
+def _response_terms(s, t, channel):
+    """Reduced global Hermite term templates through second order in ``C_gl,2``."""
+    B = _ResponseBlock
+    if channel == "N0":
+        return (
+            _ResponseTerm(1, 0, B(s, s), B(t, t), (s, t)),
+            _ResponseTerm(-1, 1, B(s - 1, s), B(t + 1, t), (s - 1, t + 1)),
+            _ResponseTerm(-1, 1, B(s + 1, s), B(t - 1, t), (s + 1, t - 1)),
+            _ResponseTerm(0.5, 2, B(s - 2, s), B(t + 2, t), (s - 2, t + 2)),
+            _ResponseTerm(1, 2, B(s, s, 1), B(t, t, 1), (s, t)),
+            _ResponseTerm(0.5, 2, B(s + 2, s), B(t - 2, t), (s + 2, t - 2)),
+        )
+    if channel in ("H0", "H2", "G0", "G2"):
+        if (s, t) != (0, 0):
+            raise ValueError(f"{channel} is currently implemented only for scalar source pairs")
+        scalar_second_response = {
+            "H0": (
+                _ResponseTerm(2, 0, B(0, 0, 1), B(0, 0), (0, 0)),
+                _ResponseTerm(-2, 1, B(-1, 0, 1), B(1, 0), (-1, 1)),
+                _ResponseTerm(-2, 1, B(1, 0, 1), B(-1, 0), (1, -1)),
+                _ResponseTerm(1, 2, B(-2, 0, 1), B(2, 0), (-2, 2)),
+                _ResponseTerm(2, 2, B(0, 0, 2), B(0, 0, 1), (0, 0)),
+                _ResponseTerm(1, 2, B(2, 0, 1), B(-2, 0), (2, -2)),
+            ),
+            "H2": (
+                _ResponseTerm(1, 0, B(-2, 0), B(0, 0), (-2, 0)),
+                _ResponseTerm(1, 0, B(2, 0), B(0, 0), (2, 0)),
+                _ResponseTerm(-1, 1, B(-3, 0), B(1, 0), (-3, 1)),
+                _ResponseTerm(-1, 1, B(-1, 0, 1), B(-1, 0), (-1, -1)),
+                _ResponseTerm(-1, 1, B(1, 0, 1), B(1, 0), (1, 1)),
+                _ResponseTerm(-1, 1, B(3, 0), B(-1, 0), (3, -1)),
+                _ResponseTerm(0.5, 2, B(-4, 0), B(2, 0), (-4, 2)),
+                _ResponseTerm(1, 2, B(-2, 0, 1), B(0, 0, 1), (-2, 0)),
+                _ResponseTerm(0.5, 2, B(0, 0, 2), B(-2, 0), (0, -2)),
+                _ResponseTerm(0.5, 2, B(0, 0, 2), B(2, 0), (0, 2)),
+                _ResponseTerm(1, 2, B(2, 0, 1), B(0, 0, 1), (2, 0)),
+                _ResponseTerm(0.5, 2, B(4, 0), B(-2, 0), (4, -2)),
+            ),
+            "G0": (
+                _ResponseTerm(1, 0, B(-1, 0), B(-1, 0), (-1, -1)),
+                _ResponseTerm(1, 0, B(1, 0), B(1, 0), (1, 1)),
+                _ResponseTerm(-1, 1, B(-2, 0), B(0, 0, 1), (-2, 0)),
+                _ResponseTerm(-1, 1, B(0, 0, 1), B(-2, 0), (0, -2)),
+                _ResponseTerm(-1, 1, B(0, 0, 1), B(2, 0), (0, 2)),
+                _ResponseTerm(-1, 1, B(2, 0), B(0, 0, 1), (2, 0)),
+                _ResponseTerm(0.5, 2, B(-3, 0), B(1, 0, 1), (-3, 1)),
+                _ResponseTerm(1, 2, B(-1, 0, 1), B(-1, 0, 1), (-1, -1)),
+                _ResponseTerm(0.5, 2, B(-1, 0, 1), B(3, 0), (-1, 3)),
+                _ResponseTerm(0.5, 2, B(1, 0, 1), B(-3, 0), (1, -3)),
+                _ResponseTerm(1, 2, B(1, 0, 1), B(1, 0, 1), (1, 1)),
+                _ResponseTerm(0.5, 2, B(3, 0), B(-1, 0, 1), (3, -1)),
+            ),
+            "G2": (
+                _ResponseTerm(1, 0, B(-1, 0), B(1, 0), (-1, 1)),
+                _ResponseTerm(1, 0, B(1, 0), B(-1, 0), (1, -1)),
+                _ResponseTerm(-1, 1, B(-2, 0), B(2, 0), (-2, 2)),
+                _ResponseTerm(-2, 1, B(0, 0, 1), B(0, 0, 1), (0, 0)),
+                _ResponseTerm(-1, 1, B(2, 0), B(-2, 0), (2, -2)),
+                _ResponseTerm(0.5, 2, B(-3, 0), B(3, 0), (-3, 3)),
+                _ResponseTerm(1.5, 2, B(-1, 0, 1), B(1, 0, 1), (-1, 1)),
+                _ResponseTerm(1.5, 2, B(1, 0, 1), B(-1, 0, 1), (1, -1)),
+                _ResponseTerm(0.5, 2, B(3, 0), B(-3, 0), (3, -3)),
+            ),
+        }
+        return scalar_second_response[channel]
+    if channel not in ("R1_parallel", "R1_perp"):
+        raise ValueError(f"unsupported response channel: {channel}")
+    parallel = (
+        _ResponseTerm(1, 0, B(s - 1, s), B(t, t), (s - 1, t)),
+        _ResponseTerm(1, 0, B(s + 1, s), B(t, t), (s + 1, t)),
+        _ResponseTerm(-1, 1, B(s - 2, s), B(t + 1, t), (s - 2, t + 1)),
+        _ResponseTerm(-1, 1, B(s, s, 1), B(t - 1, t), (s, t - 1)),
+        _ResponseTerm(-1, 1, B(s, s, 1), B(t + 1, t), (s, t + 1)),
+        _ResponseTerm(-1, 1, B(s + 2, s), B(t - 1, t), (s + 2, t - 1)),
+        _ResponseTerm(0.5, 2, B(s - 3, s), B(t + 2, t), (s - 3, t + 2)),
+        _ResponseTerm(1, 2, B(s - 1, s, 1), B(t, t, 1), (s - 1, t)),
+        _ResponseTerm(0.5, 2, B(s - 1, s, 1), B(t + 2, t), (s - 1, t + 2)),
+        _ResponseTerm(0.5, 2, B(s + 1, s, 1), B(t - 2, t), (s + 1, t - 2)),
+        _ResponseTerm(1, 2, B(s + 1, s, 1), B(t, t, 1), (s + 1, t)),
+        _ResponseTerm(0.5, 2, B(s + 3, s), B(t - 2, t), (s + 3, t - 2)),
+    )
+    if channel == "R1_parallel":
+        return parallel
+    # These are real +-1 signs, not phases: R1_perp is the real Cartesian transverse component
+    # (Eq. exact-endpoint-vector-response), obtained from the same term magnitudes as R1_parallel.
+    perpendicular_signs = (-1, 1, 1, 1, -1, -1, -1, -1, 1, -1, 1, 1)
+    return tuple(term._replace(coeff=sign * abs(term.coeff)) for term, sign in zip(parallel, perpendicular_signs))
+
+
+def _eval_response_term_tables(lmax, xvals, S, c, source_cl, tables):
+    """Evaluate reduced response term tables together, sharing blocks and Wigner recurrences."""
+    xvals = np.atleast_1d(np.asarray(xvals, dtype=np.float64))
+    S = np.asarray(S, dtype=np.float64)
+    c = np.asarray(c, dtype=np.float64)
+    all_terms = tuple(term for terms in tables.values() for term in terms)
+    pairs = tuple(dict.fromkeys(term.wigner_pair for term in all_terms))
+    blocks = tuple(dict.fromkeys(block for term in all_terms for block in (term.block1, term.block2)))
+    result = {
+        channel: np.zeros(
+            xvals.size,
+            dtype=np.complex128 if any(term.coeff.imag for term in terms) or np.iscomplexobj(source_cl) else np.float64,
+        )
+        for channel, terms in tables.items()
+    }
+    for ell, wigner_rows in _wigner_d_rows(lmax, xvals, pairs):
+        if source_cl[ell] == 0:
+            continue
+        block_cache = {block: _response_block(ell, S, block.m, block.n, block.deriv) for block in blocks}
+        source_weight = (2 * ell + 1) / (4 * np.pi) * source_cl[ell]
+        for channel, terms in tables.items():
+            kernel = np.zeros_like(result[channel])
+            for term in terms:
+                kernel += (
+                    term.coeff
+                    * c**term.c_power
+                    * block_cache[term.block1]
+                    * block_cache[term.block2]
+                    * wigner_rows[term.wigner_pair]
+                )
+            result[channel] += source_weight * kernel
+    return {channel: np.real_if_close(chi) for channel, chi in result.items()}
+
+
+def _eval_response_terms(lmax, xvals, S, c, source_cl, terms):
+    """Evaluate one reduced response term table as a separation-space correlation."""
+    return _eval_response_term_tables(lmax, xvals, S, c, source_cl, {"result": terms})["result"]
+
+
+def _wigner_d_transforms(lmax, xvals, weights, correlations):
+    """Inverse one-dimensional Wigner transforms, sharing recurrences for all requested pairs."""
+    weighted = {pair: np.asarray(weights) * chi for pair, chi in correlations.items()}
+    result = {
+        pair: np.zeros(lmax + 1, dtype=np.result_type(weighted_chi, np.float64))
+        for pair, weighted_chi in weighted.items()
+    }
+    for ell, rows in _wigner_d_rows(lmax, xvals, correlations):
+        for pair in correlations:
+            result[pair][ell] = 2 * np.pi * np.dot(rows[pair], weighted[pair])
+    return {pair: np.real_if_close(cl) for pair, cl in result.items()}
+
+
+def _wigner_d_transform(lmax, xvals, weights, chi, pair):
+    """Inverse one-dimensional Wigner transform without retaining a full d grid."""
+    return _wigner_d_transforms(lmax, xvals, weights, {pair: chi})[pair]
+
+
+def lensed_response_correlations(
+    cl_xy,
+    s,
+    t,
+    clpp,
+    xvals,
+    lmax=None,
+    channels=("N0", "R1_parallel", "R1_perp"),
+    sigma2=None,
+    Cg2=None,
+):
+    r"""Spherical Gaussian remapping and response correlations for one source-spin pair.
+
+    The response uses Gaussian Hermite scores reduced to finite common-damping term tables. It retains
+    ``sigma2`` non-perturbatively and :math:`C_{{\rm gl},2}` through second order, using the same
+    isotropic-variance exponent as the ordinary lensed-correlation calculation. ``R1_parallel`` and
+    ``R1_perp`` are Cartesian first-endpoint response components. The scalar second-response channels
+    ``H0``, ``H2``, ``G0``, and ``G2`` are also available when ``s=t=0``. Use
+    :func:`lensed_spin_response_cls` for normalized first-response helicity spectra.
+    """
+    cl_xy = np.asarray(cl_xy)
+    clpp = np.asarray(clpp)
+    if lmax is None:
+        lmax = cl_xy.shape[0] - 1
+    if lmax >= len(cl_xy) or lmax >= len(clpp):
+        raise ValueError("lmax is larger than the input spectra")
+    xvals = np.asarray(xvals, dtype=np.float64)
+    ell = np.arange(lmax + 1, dtype=np.float64)
+    lfacs = ell * (ell + 1)
+    safe_lfacs = lfacs.copy()
+    safe_lfacs[0] = 1
+    source_cl = cl_xy[: lmax + 1] * (2 * np.pi / safe_lfacs)
+    source_cl = np.array(source_cl, copy=True)
+    source_cl[0] = 0
+    if sigma2 is None or Cg2 is None:
+        sigma2, Cg2 = lensing_correlations(clpp, xvals, lmax)
+    tables = {channel: _response_terms(s, t, channel) for channel in channels}
+    return _eval_response_term_tables(lmax, xvals, sigma2, Cg2, source_cl, tables)
+
+
+def lensed_spin_response_cls(
+    cl_xy,
+    s,
+    t,
+    clpp,
+    xvals,
+    weights,
+    lmax=None,
+    sigma2=None,
+    Cg2=None,
+    include_n0=True,
+):
+    r"""Return truncated spherical ``N0`` and first-response spectra for spins ``s,t``."""
+    if lmax is None:
+        lmax = len(cl_xy) - 1
+    channels = ("N0", "R1_parallel", "R1_perp") if include_n0 else ("R1_parallel", "R1_perp")
+    correlations = lensed_response_correlations(
+        cl_xy,
+        s,
+        t,
+        clpp,
+        xvals,
+        lmax,
+        channels=channels,
+        sigma2=sigma2,
+        Cg2=Cg2,
+    )
+    ell = np.arange(lmax + 1, dtype=np.float64)
+    lfacs = ell * (ell + 1)
+    r_parallel = correlations["R1_parallel"]
+    r_perp = correlations["R1_perp"]
+    response_pairs = {
+        (s + 1, t): -(r_parallel + r_perp),
+        (s - 1, t): -(r_parallel - r_perp),
+    }
+    raw_response_cls = _wigner_d_transforms(lmax, xvals, weights, response_pairs)
+    weight_minus = _kappa_plus(ell, s)
+    weight_plus = _kappa_minus(ell, s)
+    c_minus = np.real_if_close(
+        np.divide(
+            raw_response_cls[s + 1, t],
+            weight_minus,
+            out=np.zeros_like(raw_response_cls[s + 1, t]),
+            where=weight_minus != 0,
+        )
+        * lfacs
+        / (2 * np.pi)
+    )
+    c_plus = np.real_if_close(
+        np.divide(
+            raw_response_cls[s - 1, t],
+            weight_plus,
+            out=np.zeros_like(raw_response_cls[s - 1, t]),
+            where=weight_plus != 0,
+        )
+        * lfacs
+        / (2 * np.pi)
+    )
+    result = {
+        "R1_minus": c_minus,
+        "R1_plus": c_plus,
+        "R1_parallel": np.real_if_close((c_minus + c_plus) / 2),
+        "R1_perp": np.real_if_close((c_minus - c_plus) / 2),
+    }
+    if include_n0:
+        n0_cl = _wigner_d_transform(lmax, xvals, weights, correlations["N0"], (s, t))
+        result["N0"] = np.real_if_close(n0_cl * lfacs / (2 * np.pi))
+    return result
+
+
+# --- Local curved-sky derivative spectra ----------------------------------------------------------
 #
-# Implements the full-sky remapped-derivative hierarchy of the note "Generalized full-sky lensed
-# derivative spectra, responses and CMB lensing bispectra" (docs/Generalized_full_sky_lensed_
-# derivative_spectra_FINAL_v2.tex), which corrects and completes the curved-sky part of Appendix C of
-# Lewis, Challinor & Hanson, arXiv:1101.2234. The ordinary lensed Cl (elsewhere in this module) are
-# the N=0 rung of that hierarchy; curved_sky_gradient_spectrum implements the general N=p+q rung, and
-# lensed_gradient_cls specializes it to the N=1 ("lensed gradient") rung used by the CMB lensing
-# bispectrum, i.e. the curved-sky analogue of the flat-sky spectra returned by
-# CAMBdata.get_lensed_gradient_cls (Appendix C of arXiv:1101.2234).
+# This is the source-derivative/local-geodesic hierarchy from the response note. It remains useful as
+# a transparent high-l reference, but is deliberately kept separate from the globally spherical
+# Gaussian Hermite response above.
 #
-# Both functions work, like the rest of this module, to second order in C_{gl,2} (the same
+# The local functions work, like the rest of this module, to second order in C_{gl,2} (the same
 # perturbative order used by lensed_correlations), evaluated via the generic spin-pair remapping
 # kernel of that note (its Sec. 12, "Numerical implementation"), rather than hand-derived per-spectrum
 # Bessel-sum formulas: for a target spin pair (u, v), I_0(A)~1+A^2/4, I_{\pm1}(A)~A/2,
@@ -883,6 +1220,16 @@ def lensed_cl_derivative_unlensed(clpp, lmax=None, theta_max=np.pi / 32, apodize
 # (a generic Wigner-d recursion and a generic symmetrized-derivative-weight recursion) serve any spin
 # pair or derivative order, at the cost of not reusing the existing hand-optimized closed-form TT/EE/
 # BB/TE kernels used elsewhere in this file.
+#
+# This one-index sum is the C_gl(beta) -> 0 specialization of the generic-spin two-index
+# Lewis-Challinor kernel (Sec. 9.2 of the response note), whose scalar case is LC06 Eq. (9.10):
+# exp(-B) sum_{mu,nu} I_mu(B) I_nu(A) d^l_{u+mu+nu, v+mu-nu}, with B = l(l+1)C_gl/2, A =
+# l(l+1)C_{gl,2}/2. Dropping the B index matches CAMB's existing lensed-spectrum baseline; it is not a
+# convergence requirement, and lensing_correlations(..., return_cgl=True) already supplies C_gl.
+# Note the offset sums run formally over all integers: the finite range comes from Wigner support
+# (|first index| <= l and |second index| <= l), which for non-zero spins is not the same as
+# restricting the offset itself to [-l, l]. The streamed kernel below enforces that per shifted pair
+# via its own jmin = max(|a|, |b|) rather than a shared offset bound.
 
 
 def _wigner_d_seed(j, mp, m, cosb2, sinb2):
@@ -1082,7 +1429,7 @@ def _symmetrized_derivative_weight(lmax, s, order, r):
     return table[order, r]
 
 
-def curved_sky_gradient_spectrum(
+def local_lensed_derivative_spectrum(
     cl_xy,
     s,
     t,
@@ -1098,19 +1445,16 @@ def curved_sky_gradient_spectrum(
     wigner_cache=None,
 ):
     r"""
-    General curved-sky lensed derivative ("gradient hierarchy") spectrum: the :math:`N=p+q` rung of
-    the full-sky remapped-derivative hierarchy of Sec. 11-12 of
-    docs/Generalized_full_sky_lensed_derivative_spectra_FINAL_v2.tex (Eq. general-fullsky-derivative-
-    spectrum / normalized-fullsky-generalized-spectrum there), evaluated to second order in
-    :math:`C_{{\rm gl},2}` (see module-level note above).
+    Local-geodesic curved-sky lensed derivative ("gradient hierarchy") spectrum: the :math:`N=p+q` rung of
+    the source-derivative hierarchy, evaluated to second order in :math:`C_{{\rm gl},2}` (see the
+    module-level note above).
 
     Given the unlensed cross-spectrum :math:`C_l^{XY}(s,t)` of a spin-s field X and spin-t field Y,
     returns the lensed spectrum of the symmetrized-derivative descendants
     :math:`\mathscr S_{p,r}X,\ \mathscr S_{q,w}Y`. ``deriv_x=deriv_y=(0,0)`` (N=0) reproduces the
-    ordinary curved-sky lensed spectrum of that spin pair (i.e. the same physics as
-    :func:`lensed_correlations`/:func:`lensed_cls`, restricted to spins s, t); ``deriv_x=(1,\pm1)``,
-    ``deriv_y=(0,0)`` (N=1) gives the Appendix-C lensed gradient descendants used by
-    :func:`lensed_gradient_cls`; N=2 combinations (e.g. ``deriv_x=(2,0)`` or ``deriv_x=deriv_y=(1,\pm1)``)
+    local Gaussian remapping spectrum of that spin pair; ``deriv_x=(1,\pm1)``,
+    ``deriv_y=(0,0)`` (N=1) gives the Appendix-C local lensed-gradient descendants; N=2 combinations
+    (e.g. ``deriv_x=(2,0)`` or ``deriv_x=deriv_y=(1,\pm1)``)
     give the curved-sky H0/H2/G0/G2 Hessian and gradient-gradient channels of that note's Sec. 11.6.
 
     :param cl_xy: unlensed :math:`D_l=l(l+1)C_l^{XY}(s,t)/2\pi` cross spectrum (zero-based array,
@@ -1187,28 +1531,54 @@ def curved_sky_gradient_spectrum(
     return CL
 
 
-def lensed_gradient_cls(cls, clpp, lmax=None, lmax_lensed=None, sampling_factor=1.4, cache=True):
+def curved_sky_gradient_spectrum(*args, **kwargs):
+    """Compatibility name for :func:`local_lensed_derivative_spectrum`.
+
+    This function implements the local/source-derivative backend, not the globally spherical Gaussian
+    response. New response calculations should use :func:`lensed_response_correlations` or
+    :func:`lensed_spin_response_cls`.
+    """
+    return local_lensed_derivative_spectrum(*args, **kwargs)
+
+
+def lensed_gradient_cls(
+    cls,
+    clpp,
+    lmax=None,
+    lmax_lensed=None,
+    sampling_factor=1.4,
+    cache=True,
+    response_backend="local",
+):
     r"""
-    Curved-sky lensed gradient spectra: the N=1 rung of the full-sky remapped-derivative hierarchy
-    (:func:`curved_sky_gradient_spectrum`), i.e. the curved-sky counterpart of the flat-sky spectra
-    returned by :meth:`.results.CAMBdata.get_lensed_gradient_cls` (Appendix C of arXiv:1101.2234,
-    as corrected and completed by docs/Generalized_full_sky_lensed_derivative_spectra_FINAL_v2.tex).
-    These are the non-perturbative source gradient--field spectra entering the CMB lensing
+    Curved-sky lensed-gradient responses, i.e. the counterpart of the flat-sky spectra returned by
+    :meth:`.results.CAMBdata.get_lensed_gradient_cls` (Appendix C of arXiv:1101.2234). These are the
+    non-perturbative one-endpoint responses entering the CMB lensing
     bispectrum (e.g. arXiv:1101.2234, arXiv:1906.08760), evaluated here on the sphere rather than in
     the flat-sky approximation, to second order in :math:`C_{{\rm gl},2}` (see module-level note
     above).
 
-    Checked against :meth:`.results.CAMBdata.get_lensed_gradient_cls` in the high-l flat-sky limit for
-    typical :math:`\Lambda\rm CDM`-plus-lensing spectra. The spectra with an unlensed part agree at
-    sub-percent level once the input bandlimit is converged. The purely lensing-generated B grad B,
-    PP_perp and TP_perp spectra have percent-level geometric differences and are more sensitive to
-    input truncation and zero crossings. The flat-sky TE kernels also retain one fewer order in
-    :math:`C_{{\rm gl},2}`, so not every residual difference is a curvature correction.
+    ``response_backend="global"`` does not mean the exact finite-rotation remapping kernel: it means the
+    exact Gaussian mean-shift/Hermite response identities evaluated in the same curved-sky
+    correlation-function approximation already used for the ordinary lensed spectra (isotropic variance
+    kept non-perturbatively, inter-point covariance expanded through second order in
+    :math:`C_{{\rm gl},2}`, with one common damping exponent). That shared scheme is what makes scalar
+    N=0 a direct regression target against :func:`lensed_correlations`. Set ``response_backend="local"``
+    for the established source-derivative/local-geodesic evaluator, which remains the default while the
+    spherical response is experimental.
 
-    The normalized polarization descendants are not defined at :math:`L=2`, where one of the output
-    derivative weights vanishes. The polarization-related columns are set to zero there. Use
-    :func:`curved_sky_gradient_spectrum` with ``normalized=False`` when constructing a response that
-    needs the corresponding well-defined unnormalized derivative-field spectrum.
+    Checked against :meth:`.results.CAMBdata.get_lensed_gradient_cls` in the high-l flat-sky limit for
+    typical :math:`\Lambda\rm CDM`-plus-lensing spectra, for both ``response_backend`` choices. The
+    spectra with an unlensed part agree at sub-percent level once the input bandlimit is converged. The
+    purely lensing-generated B grad B, PP_perp and TP_perp spectra have percent-level geometric
+    differences and are more sensitive to input truncation and zero crossings. The flat-sky TE kernels
+    also retain one fewer order in :math:`C_{{\rm gl},2}`, so not every residual difference is a
+    curvature correction. The ``"global"`` and ``"local"`` backends agree with each other to much
+    higher precision than either agrees with the flat-sky limit.
+
+    The normalized polarization responses are not defined at :math:`L=2`, where one of the output
+    derivative weights vanishes. The polarization-related columns are set to zero there. Use the
+    unnormalized response correlations directly when constructing a response that needs that boundary mode.
 
     :param cls: 2D array of unlensed cls(L,ix), with L starting at zero and ix=0,1,2,3 in order
         TT, EE, BB, TE. cls should include :math:`\ell(\ell+1)/2\pi` factors.
@@ -1218,6 +1588,8 @@ def lensed_gradient_cls(cls, clpp, lmax=None, lmax_lensed=None, sampling_factor=
     :param lmax_lensed: optional maximum L for the returned array (lmax_lensed <= lmax)
     :param sampling_factor: Gauss-Legendre integration uses degree int(sampling_factor*lmax)+1
     :param cache: cache the Gauss-Legendre nodes/weights between calls (as in :func:`lensed_cls`)
+    :param response_backend: ``"local"`` (default) for the established source-derivative/local-geodesic
+        evaluator or ``"global"`` for the experimental spherical Gaussian Hermite response
     :return: array cls_grad[0:lmax+1, 0:6], with columns T grad T, E grad E, B grad B, PP_perp,
         T grad E, TP_perp (the same six spectra, in the same order and :math:`D_l` convention, as the
         first six columns of :meth:`.results.CAMBdata.get_lensed_gradient_cls`)
@@ -1232,6 +1604,8 @@ def lensed_gradient_cls(cls, clpp, lmax=None, lmax_lensed=None, sampling_factor=
         raise ValueError("lmax is larger than the input spectra")
     if lmax_lensed is not None and lmax_lensed > lmax:
         raise ValueError("lmax_lensed must not exceed lmax")
+    if response_backend not in ("global", "local"):
+        raise ValueError("response_backend must be 'global' or 'local'")
     npoints = int(sampling_factor * lmax) + 1
     xvals, weights = _cached_gauss_legendre(npoints, cache)
 
@@ -1243,40 +1617,35 @@ def lensed_gradient_cls(cls, clpp, lmax=None, lmax_lensed=None, sampling_factor=
 
     sigma2, Cg2 = lensing_correlations(clpp_l, xvals, lmax)
 
-    def descendants(cl_source, s, t):
-        # Eqs. Cminus-desc/Cplus-desc/Cpar/Cperp: descendants of the opposite-spin field -s
-        # (Eq. desc-from-lensed-derivative), so the general primitive is called with spin -s.
-        c_minus = curved_sky_gradient_spectrum(
-            cl_source,
-            -s,
-            t,
-            clpp_l,
-            xvals,
-            weights,
-            lmax,
-            deriv_x=(1, 1),
-            deriv_y=(0, 0),
-            sigma2=sigma2,
-            Cg2=Cg2,
-        )
-        c_plus = curved_sky_gradient_spectrum(
-            cl_source,
-            -s,
-            t,
-            clpp_l,
-            xvals,
-            weights,
-            lmax,
-            deriv_x=(1, -1),
-            deriv_y=(0, 0),
-            sigma2=sigma2,
-            Cg2=Cg2,
-        )
-        return c_minus, c_plus
-
     def cpar_cperp(cl_source, s, t):
-        c_minus, c_plus = descendants(cl_source, s, t)
-        return 0.5 * (c_minus + c_plus), 0.5 * (c_minus - c_plus)
+        if response_backend == "local":
+            common = {
+                "clpp": clpp_l,
+                "xvals": xvals,
+                "weights": weights,
+                "lmax": lmax,
+                "deriv_y": (0, 0),
+                "sigma2": sigma2,
+                "Cg2": Cg2,
+            }
+            c_minus = local_lensed_derivative_spectrum(cl_source, -s, t, deriv_x=(1, 1), **common)
+            c_plus = local_lensed_derivative_spectrum(cl_source, -s, t, deriv_x=(1, -1), **common)
+            return (c_minus + c_plus) / 2, (c_minus - c_plus) / 2
+        # The master response differentiates the opposite-spin first field. The reduced global engine
+        # returns the same normalized helicity half-sum/difference used by the Appendix-C assembly.
+        response = lensed_spin_response_cls(
+            cl_source,
+            -s,
+            t,
+            clpp_l,
+            xvals,
+            weights,
+            lmax,
+            sigma2=sigma2,
+            Cg2=Cg2,
+            include_n0=False,
+        )
+        return response["R1_parallel"], response["R1_perp"]
 
     cpar_TT, _ = cpar_cperp(TT, 0, 0)
 

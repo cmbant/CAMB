@@ -999,7 +999,7 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(cls[1, 0], 0)
 
     def testGeneralizedLensingKernel(self):
-        """The generic spin kernel must reduce to the standard lensed-correlation calculation at N=0."""
+        """Check the local/common N=0 regressions and global first-response unlensed limit."""
         lmax = 48
         ell = np.arange(lmax + 1, dtype=np.float64)
         envelope = np.exp(-((ell / 35) ** 2))
@@ -1022,20 +1022,267 @@ class CambTest(unittest.TestCase):
             "deriv_x": (0, 0),
             "deriv_y": (0, 0),
         }
-        tt = correlations.curved_sky_gradient_spectrum(cls[:, 0], 0, 0, **transform_args)
-        pol_plus = correlations.curved_sky_gradient_spectrum(cls[:, 1] + cls[:, 2], 2, 2, **transform_args)
-        pol_minus = correlations.curved_sky_gradient_spectrum(cls[:, 1] - cls[:, 2], 2, -2, **transform_args)
-        te = correlations.curved_sky_gradient_spectrum(cls[:, 3], 2, 0, **transform_args)
+        tt = correlations.local_lensed_derivative_spectrum(cls[:, 0], 0, 0, **transform_args)
+        pol_plus = correlations.local_lensed_derivative_spectrum(cls[:, 1] + cls[:, 2], 2, 2, **transform_args)
+        pol_minus = correlations.local_lensed_derivative_spectrum(cls[:, 1] - cls[:, 2], 2, -2, **transform_args)
+        te = correlations.local_lensed_derivative_spectrum(cls[:, 3], 2, 0, **transform_args)
         actual = np.column_stack((tt, (pol_plus + pol_minus) / 2, (pol_plus - pol_minus) / 2, te))
 
         np.testing.assert_allclose(actual[2:], expected[2:], rtol=1e-10, atol=1e-12)
 
-        gradient_cls = correlations.lensed_gradient_cls(cls, np.zeros_like(clpp), lmax=lmax, cache=False)
+        common_tt = correlations.lensed_spin_response_cls(
+            cls[:, 0],
+            0,
+            0,
+            clpp,
+            xvals,
+            weights,
+            lmax=lmax,
+            include_n0=True,
+        )["N0"]
+        # The scalar common-damping table is exactly CAMB's legacy TT kernel. The legacy spin kernels
+        # also high-l approximate several subleading prefactors, so their finite-l TE
+        # and polarization outputs are deliberately covered by the local regression above instead.
+        np.testing.assert_allclose(common_tt[2:], expected[2:, 0], rtol=1e-8, atol=2e-12)
+
         expected_gradient_cls = np.column_stack(
             (cls[:, 0], cls[:, 1], cls[:, 2], np.zeros(lmax + 1), cls[:, 3], np.zeros(lmax + 1))
         )
-        np.testing.assert_allclose(gradient_cls[3:], expected_gradient_cls[3:], rtol=1e-10, atol=1e-12)
-        np.testing.assert_array_equal(gradient_cls[2, 1:], 0)
+        for backend in ("global", "local"):
+            gradient_cls = correlations.lensed_gradient_cls(
+                cls, np.zeros_like(clpp), lmax=lmax, cache=False, response_backend=backend
+            )
+            np.testing.assert_allclose(gradient_cls[3:], expected_gradient_cls[3:], rtol=1e-10, atol=1e-12)
+            np.testing.assert_array_equal(gradient_cls[2, 1:], 0)
+            self.assertTrue(np.all(np.isfinite(gradient_cls)))
+
+        # Keep the established local response as the default until the spherical response has independent
+        # nonzero-lensing polarization and finite-difference coverage.
+        default_grad = correlations.lensed_gradient_cls(cls, clpp, lmax=lmax, cache=False)
+        np.testing.assert_array_equal(
+            default_grad,
+            correlations.lensed_gradient_cls(cls, clpp, lmax=lmax, cache=False, response_backend="local"),
+        )
+
+        # C_gl(x) is free once sigma^2(x) is known, and C_gl(1) = 2R.
+        sigma2, Cg2, Cgl = correlations.lensing_correlations(clpp, xvals, lmax, return_cgl=True)
+        np.testing.assert_array_equal(correlations.lensing_correlations(clpp, xvals, lmax), (sigma2, Cg2))
+        np.testing.assert_allclose(Cgl + sigma2, Cgl[0] + sigma2[0], rtol=1e-13)
+        self.assertAlmostEqual(Cgl[0] + sigma2[0], 2 * correlations.lensing_R(clpp, lmax), places=15)
+
+        # Symmetrized derivative weights: N=1 must be the kappa factors and lambda^{2,0} = -(l(l+1)-s^2).
+        ell_weights = np.arange(lmax + 1, dtype=np.float64)
+        for spin in (-2, -1, 0, 1, 2):
+            np.testing.assert_allclose(
+                correlations._symmetrized_derivative_weight(lmax, spin, 1, 1),
+                correlations._kappa_plus(ell_weights, spin),
+                atol=1e-13,
+            )
+            np.testing.assert_allclose(
+                correlations._symmetrized_derivative_weight(lmax, spin, 1, -1),
+                correlations._kappa_minus(ell_weights, spin),
+                atol=1e-13,
+            )
+            mask = ell_weights >= abs(spin)
+            np.testing.assert_allclose(
+                correlations._symmetrized_derivative_weight(lmax, spin, 2, 0)[mask],
+                -(ell_weights * (ell_weights + 1) - spin**2)[mask],
+                atol=2e-12,
+            )
+
+    def testFullSkyResponseMath(self):
+        """Regression tests for common-damping response algebra and low-index Wigner recurrence."""
+        ell = 11.0
+        lam = ell * (ell + 1)
+        S = 2e-5
+        known_blocks = {
+            (0, 0): 1.0,
+            (2, 0): np.sqrt(lam * (lam - 2)) / 4,
+            (2, 2): 1.0,
+            (2, 1): -np.sqrt(lam - 2) / 2,
+            (3, 2): -np.sqrt(lam - 6) / 2,
+            (4, 2): np.sqrt((lam - 6) * (lam - 12)) / 4,
+        }
+        for (m, n), prefactor in known_blocks.items():
+            common = prefactor * np.exp(-lam * S / 4)
+            self.assertAlmostEqual(correlations._response_block(ell, S, m, n), common, places=13)
+            common_derivative = -lam / 4 * common
+            self.assertAlmostEqual(correlations._response_block(ell, S, m, n, 1), common_derivative, places=12)
+
+        # The compact scalar equations independently reproduce the N=0, N=1, and N=2 term tables.
+        scalar_lmax = 12
+        source_ell = 9
+        scalar_xvals = np.array([np.cos(0.4)])
+        scalar_S = np.array([2e-5])
+        scalar_c = np.array([1.3e-5])
+        scalar_source = np.zeros(scalar_lmax + 1)
+        scalar_source[source_ell] = 1
+        scalar_pairs = (
+            (0, 0),
+            (1, -1),
+            (2, -2),
+            (1, 0),
+            (2, -1),
+            (3, -2),
+            (2, 0),
+            (1, 1),
+            (3, -1),
+            (4, -2),
+            (3, -3),
+        )
+        scalar_wigner = correlations._wigner_d_low_index(scalar_lmax, scalar_xvals, scalar_pairs)
+
+        def scalar_block(k, deriv=0):
+            return correlations._response_block(source_ell, scalar_S, k, 0, deriv)
+
+        B0, B1, B2, B3 = (scalar_block(k) for k in range(4))
+        dB0, dB1 = scalar_block(0, 1), scalar_block(1, 1)
+        compact_n0 = (
+            (B0**2 + scalar_c**2 * dB0**2) * scalar_wigner[0, 0][source_ell]
+            + 2 * scalar_c * B1**2 * scalar_wigner[1, -1][source_ell]
+            + scalar_c**2 * B2**2 * scalar_wigner[2, -2][source_ell]
+        )
+        compact_r1 = (
+            2 * (B0 * B1 + scalar_c * dB0 * B1 + scalar_c**2 * dB0 * dB1) * scalar_wigner[1, 0][source_ell]
+            + scalar_c * B2 * (2 * B1 + scalar_c * dB1) * scalar_wigner[2, -1][source_ell]
+            + scalar_c**2 * B2 * B3 * scalar_wigner[3, -2][source_ell]
+        )
+        response_exp = np.exp(-source_ell * (source_ell + 1) * scalar_S / 2)
+        eta = [(-1) ** k * abs(scalar_block(k) / np.sqrt(response_exp)) for k in range(5)]
+        source_lam = source_ell * (source_ell + 1)
+        compact = {
+            "N0": compact_n0,
+            "R1_parallel": compact_r1,
+            "H0": -source_lam / 2 * compact_n0,
+            "H2": response_exp
+            * (
+                eta[2] * (2 + 3 * scalar_c**2 * source_lam**2 / 16) * scalar_wigner[2, 0][source_ell]
+                + scalar_c * source_lam / 2 * eta[1] ** 2 * scalar_wigner[1, 1][source_ell]
+                + 2 * scalar_c * eta[1] * eta[3] * scalar_wigner[3, -1][source_ell]
+                + scalar_c**2 * eta[2] * eta[4] * scalar_wigner[4, -2][source_ell]
+            ),
+            "G0": response_exp
+            * (
+                2 * eta[1] ** 2 * (1 + scalar_c**2 * source_lam**2 / 16) * scalar_wigner[1, 1][source_ell]
+                + scalar_c * source_lam * eta[2] * scalar_wigner[2, 0][source_ell]
+                + scalar_c**2 * source_lam / 2 * eta[1] * eta[3] * scalar_wigner[3, -1][source_ell]
+            ),
+            "G2": response_exp
+            * (
+                -(eta[1] ** 2) * (2 + 3 * scalar_c**2 * source_lam**2 / 16) * scalar_wigner[1, -1][source_ell]
+                - scalar_c * source_lam**2 / 8 * scalar_wigner[0, 0][source_ell]
+                - 2 * scalar_c * eta[2] ** 2 * scalar_wigner[2, -2][source_ell]
+                - scalar_c**2 * eta[3] ** 2 * scalar_wigner[3, -3][source_ell]
+            ),
+        }
+        scalar_actual = correlations._eval_response_term_tables(
+            scalar_lmax,
+            scalar_xvals,
+            scalar_S,
+            scalar_c,
+            scalar_source,
+            {channel: correlations._response_terms(0, 0, channel) for channel in compact},
+        )
+        scalar_prefactor = (2 * source_ell + 1) / (4 * np.pi)
+        for channel, expected_channel in compact.items():
+            np.testing.assert_allclose(
+                scalar_actual[channel], scalar_prefactor * expected_channel, rtol=2e-14, atol=1e-12
+            )
+        with self.assertRaisesRegex(ValueError, "only for scalar"):
+            correlations._response_terms(2, 2, "H0")
+
+        lmax = 1000
+        xvals = np.array([-0.4, 0.37, 0.99999])
+        pairs = ((0, 0), (1, 1), (-1, 1), (2, 0), (2, 2), (2, -2))
+        actual = correlations._wigner_d_low_index(lmax, xvals, pairs)
+        for ix, x in enumerate(xvals):
+            (P, _), (d11, dm11), (d20, d22, d2m2) = correlations.legendre_funcs(lmax, x, (0, 1, 2))
+            np.testing.assert_allclose(actual[0, 0][:, ix], P, rtol=2e-10, atol=2e-12)
+            np.testing.assert_allclose(actual[1, 1][1:, ix], d11, rtol=2e-10, atol=1e-11)
+            np.testing.assert_allclose(actual[-1, 1][1:, ix], dm11, rtol=2e-10, atol=1e-11)
+            np.testing.assert_allclose(actual[2, 0][2:, ix], d20, rtol=2e-10, atol=1e-11)
+            np.testing.assert_allclose(actual[2, 2][2:, ix], d22, rtol=2e-10, atol=1e-11)
+            # legendre_funcs deliberately switches to a small-angle series for d2m2; its own
+            # truncation controls this comparison near x=1 rather than the recurrence accuracy.
+            np.testing.assert_allclose(actual[2, -2][2:, ix], d2m2, rtol=2e-8, atol=1e-9)
+
+        # Sparse values generated with the handoff's arbitrary-precision finite Wigner sum exercise
+        # the larger response indices independently of legendre_funcs.
+        high_precision_cases = (
+            (1000, 6, 2, 0.7, -0.016832598012581784),
+            (1000, 5, 5, 0.001, 0.764983165967311),
+            (250, 5, -1, 2.0, 0.04044586331212576),
+            (500, 2, -4, 0.1, -0.09060727353371062),
+            (60, 5, 5, 2.0, 0.10627229692955087),
+        )
+        reference_xvals = np.array(tuple(dict.fromkeys(np.cos(case[3]) for case in high_precision_cases)))
+        reference_pairs = tuple(dict.fromkeys((case[1], case[2]) for case in high_precision_cases))
+        reference = correlations._wigner_d_low_index(1000, reference_xvals, reference_pairs)
+        for case_l, m, n, beta, expected_wigner in high_precision_cases:
+            ix = np.flatnonzero(reference_xvals == np.cos(beta))[0]
+            self.assertAlmostEqual(
+                reference[m, n][case_l, ix], expected_wigner, delta=3e-12 + 3e-11 * abs(expected_wigner)
+            )
+
+        # The reduced N=0 spin-2 tables must reproduce the published CL05 xi+/- X-block formulas.
+        lmax = 12
+        source_ell = 9
+        xvals = np.array([np.cos(0.4)])
+        sigma2 = np.array([2e-5])
+        Cg2 = np.array([1.3e-5])
+        source_cl = np.zeros(lmax + 1)
+        source_cl[source_ell] = 1
+        wigner = correlations._wigner_d_low_index(
+            lmax, xvals, ((2, 2), (3, 1), (4, 0), (2, -2), (1, -1), (3, -3), (0, 0), (4, -4))
+        )
+
+        def xb(m, n, deriv=0):
+            return correlations._response_block(source_ell, sigma2, m, n, deriv)
+
+        c = Cg2
+        xi_plus = (
+            xb(2, 2) ** 2 * wigner[2, 2][source_ell]
+            + 2 * c * xb(3, 2) * xb(2, 1) * wigner[3, 1][source_ell]
+            + c**2 * (xb(2, 2, 1) ** 2 * wigner[2, 2][source_ell] + xb(4, 2) * xb(2, 0) * wigner[4, 0][source_ell])
+        )
+        xi_minus = (
+            xb(2, 2) ** 2 * wigner[2, -2][source_ell]
+            + c * (xb(2, 1) ** 2 * wigner[1, -1][source_ell] + xb(3, 2) ** 2 * wigner[3, -3][source_ell])
+            + c**2
+            / 2
+            * (
+                2 * xb(2, 2, 1) ** 2 * wigner[2, -2][source_ell]
+                + xb(2, 0) ** 2 * wigner[0, 0][source_ell]
+                + xb(4, 2) ** 2 * wigner[4, -4][source_ell]
+            )
+        )
+        prefactor = (2 * source_ell + 1) / (4 * np.pi)
+        actual_plus = correlations._eval_response_terms(
+            lmax, xvals, sigma2, Cg2, source_cl, correlations._response_terms(2, 2, "N0")
+        )
+        actual_minus = correlations._eval_response_terms(
+            lmax, xvals, sigma2, Cg2, source_cl, correlations._response_terms(2, -2, "N0")
+        )
+        np.testing.assert_allclose(actual_plus, prefactor * xi_plus, rtol=2e-14, atol=1e-14)
+        np.testing.assert_allclose(actual_minus, prefactor * xi_minus, rtol=2e-14, atol=1e-14)
+
+        # R1_perp is a real Cartesian endpoint response component (not a phase convention), and must
+        # vanish identically for scalar TT by parity (Sec. "Special cases": "parity forces the
+        # transverse response to vanish" for s=t=0).
+        clpp = np.zeros(lmax + 1)
+        clpp[2:] = 1e-9
+        cl_xy = np.zeros(lmax + 1)
+        cl_xy[source_ell] = 1
+        scalar_perp = correlations.lensed_response_correlations(
+            cl_xy, 0, 0, clpp, xvals, lmax, channels=("R1_perp",), sigma2=sigma2, Cg2=Cg2
+        )["R1_perp"]
+        self.assertEqual(scalar_perp.dtype, np.float64)
+        np.testing.assert_array_equal(scalar_perp, 0)
+        te_perp = correlations.lensed_response_correlations(
+            cl_xy, 2, 0, clpp, xvals, lmax, channels=("R1_perp",), sigma2=sigma2, Cg2=Cg2
+        )["R1_perp"]
+        self.assertEqual(te_perp.dtype, np.float64)
+        self.assertNotEqual(te_perp[0], 0)
 
     def testSave(self):
         pars = def_set_params(
