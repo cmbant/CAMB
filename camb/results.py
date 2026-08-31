@@ -1466,6 +1466,40 @@ class CAMBdata(F2003Class):
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
+    def get_curved_lensed_gradient_cls(self, lmax=None, CMB_unit=None, raw_cl=False, clpp=None):
+        r"""Get full-sky lensed source-gradient CMB power spectra.
+
+        This uses a fused Gauss--Legendre/Wigner-d transform in Fortran. The isotropic deflection
+        variance is retained non-perturbatively and :math:`C_{{\rm gl},2}` through second order,
+        matching ``camb.correlations.lensed_gradient_cls`` with its default source and
+        ``quadratic_common`` backends. Unlike :meth:`get_lensed_gradient_cls`, no flat-sky geometry,
+        angular truncation, or multipole interpolation is used.
+
+        :param lmax: maximum output multipole
+        :param CMB_unit: scale dimensionless spectra, e.g. ``"muK"`` for :math:`\mu K^2`
+        :param raw_cl: return :math:`C_l` instead of :math:`l(l+1)C_l/(2\pi)`
+        :param clpp: optional custom :math:`[L(L+1)]^2C_L^{\phi\phi}/(2\pi)` spectrum
+        :return: ``CL[0:lmax+1, 0:6]`` containing :math:`T\nabla T`, :math:`E\nabla E`,
+            :math:`B\nabla B`, :math:`PP_\perp`, :math:`T\nabla E`, and :math:`TP_\perp`
+        """
+        assert self.Params.DoLensing
+        lmax = self._lmax_setting(lmax)
+        result = np.empty((lmax + 1, 6))
+        lmax_arg = c_int(lmax)
+        if clpp is not None:
+            if clpp.shape[0] < self.Params.max_l + 1:
+                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            clpp = np.array(clpp, dtype=np.float64)
+            get_curved_grads = lib_import("lensing", "", "getcurvedskycgradswithspectrum")
+            get_curved_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
+            get_curved_grads(byref(self), clpp, byref(lmax_arg), result)
+        else:
+            get_curved_grads = lib_import("lensing", "", "getcurvedskycgrads")
+            get_curved_grads.argtypes = [POINTER(CAMBdata), int_arg, numpy_1d]
+            get_curved_grads(byref(self), byref(lmax_arg), result)
+        self._scale_cls(result, CMB_unit, raw_cl)
+        return result
+
     def get_lensed_cls_with_spectrum(self, clpp, lmax=None, CMB_unit=None, raw_cl=False, lensing_method=None):
         r"""
         Get lensed CMB power spectra using a correlation-function lensing method, using

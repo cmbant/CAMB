@@ -17,7 +17,8 @@ from functools import cache
 from typing import NamedTuple
 
 import numpy as np
-from scipy.special import gammaln
+from scipy.interpolate import CubicSpline
+from scipy.special import gammaln, ive
 
 try:
     from scipy.special import legendre_p_all
@@ -977,8 +978,11 @@ def _response_terms(s, t, channel):
                 _ResponseTerm(1, 0, B(-2, 0), B(0, 0), (-2, 0)),
                 _ResponseTerm(1, 0, B(2, 0), B(0, 0), (2, 0)),
                 _ResponseTerm(-1, 1, B(-3, 0), B(1, 0), (-3, 1)),
-                _ResponseTerm(-1, 1, B(-1, 0, 1), B(-1, 0), (-1, -1)),
-                _ResponseTerm(-1, 1, B(1, 0, 1), B(1, 0), (1, 1)),
+                # Keep the exact finite-l kappa chain in the c*d_11 coefficient:
+                # 2*eta_1**2*eta_2 = lambda*sqrt(lambda*(lambda-2))/8. Using a differentiated
+                # eta_1 block on both legs would instead give the legacy high-l lambda**2/8.
+                _ResponseTerm(-1, 1, B(-2, 0, 1), B(0, 0), (-1, -1)),
+                _ResponseTerm(-1, 1, B(2, 0, 1), B(0, 0), (1, 1)),
                 _ResponseTerm(-1, 1, B(3, 0), B(-1, 0), (3, -1)),
                 _ResponseTerm(0.5, 2, B(-4, 0), B(2, 0), (-4, 2)),
                 _ResponseTerm(1, 2, B(-2, 0, 1), B(0, 0, 1), (-2, 0)),
@@ -1306,24 +1310,18 @@ def _stream_kernel_chi(lmax, xvals, u, v, sigma2, Cg2, Sl, need_d0=True, d0_init
     with :math:`A(l,x)=l(l+1)C_{{\rm gl},2}(x)/2` (Eq. numerical-G-kernel of the generalized-derivative-
     spectra note), for :math:`x` = xvals and l=0..lmax.
 
-    This is mathematically identical to combining 5 full :func:`_wigner_d_grid` arrays as in an
-    earlier version of this function, but the four *shifted* Wigner-d sequences
+    This is mathematically identical to combining 5 full :func:`_wigner_d_grid` arrays, but the four
+    *shifted* Wigner-d sequences
     (:math:`u\pm1,v\mp1` and :math:`u\pm2,v\mp2`) are advanced l by l keeping only their last two rows
     (the three-term recursion only ever needs those), rather than kept as full ``(lmax+1, len(xvals))``
-    arrays. Only the base-pair sequence :math:`d^l_{u,v}` is (optionally) stored in full, since callers
-    need it a second time for the L-space back-transform. This matters at realistic lmax: a single full
-    grid is already about (lmax+1)*len(xvals)*8 bytes (~180 MB at lmax=4000 with this module's default
-    ``sampling_factor``), and callers such as :func:`lensed_gradient_cls` need several different (u, v)
-    spin pairs, so keeping all 5 grids per pair fully materialized scales to many GB at lmax=4000.
+    arrays. The base-pair sequence can still be returned for validator compatibility, but production
+    callers use a separate streaming inverse pass and request ``need_d0=False``. At lmax=4000 a single
+    full grid is already about 180 MB with the default sampling factor.
 
     :param need_d0: if True (default) also return the full base-pair grid :math:`d^l_{u,v}(x)`
-        (needed by the caller for the L-space back-transform); if False, only ``chi`` is computed and
-        the base-pair grid is not retained (saves the one remaining full-size array, for callers that
-        only want the correlation function itself)
+        for compatibility/debugging; production callers should use False
     :param d0_init: optional precomputed full base-pair grid :math:`d^l_{u,v}(x)` (e.g. from a
-        previous call at the same lmax, xvals, u, v, via ``wigner_cache`` in
-        :func:`curved_sky_gradient_spectrum`); if given, its own recursion is skipped and the supplied
-        rows are used directly (only the four shifted pairs are then streamed)
+        validator/debug call); if given, its own recursion is skipped
     :return: (d0, chi) where d0 is the ``(lmax+1, len(xvals))`` base-pair grid (equal to ``d0_init`` if
         that was given; None if ``need_d0`` is False and no ``d0_init`` was given) and chi has shape
         ``(len(xvals),)``
@@ -1344,7 +1342,7 @@ def _stream_kernel_chi(lmax, xvals, u, v, sigma2, Cg2, Sl, need_d0=True, d0_init
     d0 = d0_init if d0_init is not None else (np.zeros((lmax + 1, npts)) if need_d0 else None)
     d0_jmin = max(abs(u), abs(v))
     d0_prev1 = d0_prev2 = None
-    chi = np.zeros(npts)
+    chi = np.zeros(npts, dtype=np.result_type(Sl, np.float64))
 
     for ell in range(lmax + 1):
         lfac = ell * (ell + 1)
@@ -1396,6 +1394,398 @@ def _stream_kernel_chi(lmax, xvals, u, v, sigma2, Cg2, Sl, need_d0=True, d0_init
     return d0, chi
 
 
+def _bessel_order_cutoff(max_argument, tolerance, max_order, name):
+    """Return an inclusive scaled-modified-Bessel cutoff with an explicit convergence failure."""
+    if tolerance <= 0:
+        raise ValueError("bessel_tolerance must be positive")
+    if max_order < 0:
+        raise ValueError("bessel_max_order must be non-negative")
+    max_argument = float(abs(max_argument))
+    if max_argument == 0:
+        return 0
+    # Above the argument, I_n(x) decreases monotonically with n. Require three small consecutive
+    # coefficients so a coefficient that happens to be small near the turnover cannot stop the sum.
+    first_small = None
+    for order in range(max_order + 3):
+        coefficient = abs(ive(order, max_argument))
+        if order >= max_argument and coefficient < tolerance:
+            if first_small is None:
+                first_small = order
+            if order - first_small == 2:
+                return max(0, first_small - 1)
+        else:
+            first_small = None
+    raise RuntimeError(
+        f"{name} modified-Bessel sum did not converge by order {max_order}; "
+        "increase bessel_max_order or loosen bessel_tolerance"
+    )
+
+
+def _stream_bessel_kernel_chi(
+    lmax,
+    xvals,
+    u,
+    v,
+    sigma2,
+    Cg2,
+    Sl,
+    *,
+    Cgl=None,
+    backend="bessel_1index",
+    bessel_tolerance=1e-12,
+    bessel_max_order=32,
+):
+    r"""Stream a full one- or two-index local Gaussian remapping correlation.
+
+    ``bessel_1index`` evaluates Eq. (generic-lensed-correlation) of the handoff. ``bessel_2index``
+    evaluates its generic-spin Lewis--Challinor extension, including the explicit common-mode
+    correlator ``Cgl``. Scaled modified Bessel functions keep the Gaussian/Bessel product stable.
+    Only recurrence state for the active Wigner pairs is retained.
+    """
+    if backend not in ("bessel_1index", "bessel_2index"):
+        raise ValueError("backend must be 'bessel_1index' or 'bessel_2index'")
+    xvals = np.atleast_1d(np.asarray(xvals, dtype=np.float64))
+    sigma2 = np.asarray(sigma2, dtype=np.float64)
+    Cg2 = np.asarray(Cg2, dtype=np.float64)
+    Sl = np.asarray(Sl)
+    if xvals.shape != sigma2.shape or xvals.shape != Cg2.shape:
+        raise ValueError("xvals, sigma2, and Cg2 must have the same shape")
+    if backend == "bessel_2index":
+        if Cgl is None:
+            raise ValueError("Cgl is required by the bessel_2index backend")
+        Cgl = np.asarray(Cgl, dtype=np.float64)
+        if Cgl.shape != xvals.shape:
+            raise ValueError("Cgl must have the same shape as xvals")
+
+    max_lam = lmax * (lmax + 1)
+    nu_cut = _bessel_order_cutoff(
+        0.5 * max_lam * np.max(np.abs(Cg2)), bessel_tolerance, bessel_max_order, "anisotropic"
+    )
+    if backend == "bessel_1index":
+        offsets = tuple(range(-nu_cut, nu_cut + 1))
+        pairs = tuple((u + nu, v - nu) for nu in offsets)
+    else:
+        mu_cut = _bessel_order_cutoff(
+            0.5 * max_lam * np.max(np.abs(Cgl)), bessel_tolerance, bessel_max_order, "common-mode"
+        )
+        offsets = tuple((mu, nu) for mu in range(-mu_cut, mu_cut + 1) for nu in range(-nu_cut, nu_cut + 1))
+        pairs = tuple((u + mu + nu, v + mu - nu) for mu, nu in offsets)
+
+    chi = np.zeros(xvals.size, dtype=np.result_type(Sl, np.float64))
+    for ell, rows in _wigner_d_rows(lmax, xvals, pairs):
+        if Sl[ell] == 0:
+            continue
+        lam = ell * (ell + 1)
+        A = 0.5 * lam * Cg2
+        kernel = np.zeros(xvals.size, dtype=np.float64)
+        if backend == "bessel_1index":
+            scale = np.exp(-0.5 * lam * sigma2 + np.abs(A))
+            for nu in offsets:
+                pair = (u + nu, v - nu)
+                if ell >= max(abs(pair[0]), abs(pair[1])):
+                    kernel += ive(abs(nu), A) * rows[pair]
+        else:
+            B = 0.5 * lam * Cgl
+            scale = np.exp(-0.5 * lam * sigma2 - B + np.abs(B) + np.abs(A))
+            for mu, nu in offsets:
+                pair = (u + mu + nu, v + mu - nu)
+                if ell >= max(abs(pair[0]), abs(pair[1])):
+                    kernel += ive(abs(mu), B) * ive(abs(nu), A) * rows[pair]
+        chi += (2 * ell + 1) / (4 * np.pi) * Sl[ell] * scale * kernel
+    return chi
+
+
+@cache
+def _standard_normal_hermite_grid(order):
+    """Product Gauss--Hermite nodes and weights for a four-dimensional standard normal."""
+    if order < 2:
+        raise ValueError("exact_cubature_order must be at least 2")
+    nodes, weights = np.polynomial.hermite.hermgauss(order)
+    mesh = np.meshgrid(*(4 * [np.sqrt(2) * nodes]), indexing="ij")
+    weight_mesh = np.meshgrid(*(4 * [weights]), indexing="ij")
+    points = np.column_stack([axis.ravel() for axis in mesh])
+    product_weights = np.prod(weight_mesh, axis=0).ravel() / np.pi**2
+    points.flags.writeable = False
+    product_weights.flags.writeable = False
+    return points, product_weights
+
+
+def _endpoint_rotation_matrices(alpha_parallel, alpha_perp):
+    r"""Return :math:`R_z(\varphi)R_y(r)R_z(-\varphi)` for Cartesian tangent deflections."""
+    alpha_parallel = np.asarray(alpha_parallel, dtype=np.float64)
+    alpha_perp = np.asarray(alpha_perp, dtype=np.float64)
+    radius = np.hypot(alpha_parallel, alpha_perp)
+    direction_parallel = np.divide(alpha_parallel, radius, out=np.ones_like(radius), where=radius != 0)
+    direction_perp = np.divide(alpha_perp, radius, out=np.zeros_like(radius), where=radius != 0)
+    cosine = np.cos(radius)
+    sine = np.sin(radius)
+    cp = direction_parallel
+    sp = direction_perp
+    rotations = np.empty(radius.shape + (3, 3), dtype=np.float64)
+    rotations[..., 0, 0] = cp**2 * cosine + sp**2
+    rotations[..., 0, 1] = cp * sp * (cosine - 1)
+    rotations[..., 0, 2] = cp * sine
+    rotations[..., 1, 0] = rotations[..., 0, 1]
+    rotations[..., 1, 1] = sp**2 * cosine + cp**2
+    rotations[..., 1, 2] = sp * sine
+    rotations[..., 2, 0] = -cp * sine
+    rotations[..., 2, 1] = -sp * sine
+    rotations[..., 2, 2] = cosine
+    return rotations
+
+
+def _integer_unit_power(value, exponent):
+    """Integer powers of unit complex phases, including negative exponents."""
+    return value**exponent if exponent >= 0 else np.conjugate(value) ** (-exponent)
+
+
+def _relative_rotation_spin_phase(rotations, u, v):
+    """Extract the regular Wigner spin phase, with analytic limits at both Euler poles."""
+    xgamma = np.clip(rotations[..., 2, 2], -1, 1)
+    phase = np.empty(xgamma.shape, dtype=np.complex128)
+    numerator1 = rotations[..., 0, 2] - 1j * rotations[..., 1, 2]
+    numerator2 = -rotations[..., 2, 0] - 1j * rotations[..., 2, 1]
+    norm1 = np.abs(numerator1)
+    norm2 = np.abs(numerator2)
+    regular = (norm1 > 1e-12) & (norm2 > 1e-12)
+    p1 = np.ones(xgamma.shape, dtype=np.complex128)
+    p2 = np.ones(xgamma.shape, dtype=np.complex128)
+    # Normalize each complex numerator directly. This is algebraically the same division by
+    # sin(gamma), but avoids magnifying cancellation in 1-G33**2 near an Euler pole.
+    p1[regular] = numerator1[regular] / norm1[regular]
+    p2[regular] = numerator2[regular] / norm2[regular]
+    phase[regular] = _integer_unit_power(p1[regular], u) * _integer_unit_power(p2[regular], v)
+
+    north = ~regular & (xgamma >= 0)
+    phase[north] = 0
+    if u == v:
+        z_phase = rotations[north, 0, 0] - 1j * rotations[north, 1, 0]
+        phase[north] = _integer_unit_power(z_phase, u)
+
+    south = ~regular & (xgamma < 0)
+    phase[south] = 0
+    if u == -v:
+        z_phase = -rotations[south, 0, 0] + 1j * rotations[south, 1, 0]
+        phase[south] = _integer_unit_power(z_phase, u)
+    return xgamma, phase
+
+
+def _source_spin_correlation(lmax, xvals, source_cl, pair):
+    """Forward Wigner transform of an unweighted harmonic source spectrum."""
+    source_cl = np.asarray(source_cl)
+    result = np.zeros(np.size(xvals), dtype=np.result_type(source_cl, np.float64))
+    for ell, rows in _wigner_d_rows(lmax, xvals, (pair,)):
+        result += (2 * ell + 1) / (4 * np.pi) * source_cl[ell] * rows[pair]
+    return result
+
+
+def _exact_rotation_correlation(
+    lmax,
+    xvals,
+    u,
+    v,
+    source_cl,
+    tau2,
+    c_parallel,
+    c_perp,
+    *,
+    cubature_order=5,
+    source_oversampling=4,
+    mean_response_order=0,
+    mean_shift=None,
+):
+    """Exact finite-rotation Gaussian correlation pullback from the v22 response note."""
+    if mean_response_order not in (0, 1, 2):
+        raise ValueError("mean_response_order must be 0, 1, or 2")
+    if mean_shift is None:
+        mean_shift = np.zeros(4)
+    mean_shift = np.asarray(mean_shift, dtype=np.float64)
+    if mean_shift.shape != (4,):
+        raise ValueError("mean_shift must have four endpoint Cartesian components")
+    xvals = np.atleast_1d(np.asarray(xvals, dtype=np.float64))
+    c_parallel = np.asarray(c_parallel, dtype=np.float64)
+    c_perp = np.asarray(c_perp, dtype=np.float64)
+    if c_parallel.shape != xvals.shape or c_perp.shape != xvals.shape:
+        raise ValueError("deflection cross-correlators must have the same shape as xvals")
+    covariance_scale = max(float(tau2), np.max(np.abs(c_parallel)), np.max(np.abs(c_perp)), np.finfo(np.float64).tiny)
+    eigenvalues = np.column_stack((tau2 + c_parallel, tau2 - c_parallel, tau2 + c_perp, tau2 - c_perp))
+    if np.min(eigenvalues) < -5e-11 * covariance_scale:
+        raise ValueError("endpoint deflection covariance is not positive semidefinite")
+    eigenvalues = np.clip(eigenvalues, 0, None)
+
+    # With no background deflection the pullback is exactly the ordinary source correlation; this
+    # also avoids asking an interpolant to reproduce the identity transform.
+    if not np.any(eigenvalues) and mean_response_order == 0 and not np.any(mean_shift):
+        return _source_spin_correlation(lmax, xvals, source_cl, (u, v))
+    if mean_response_order and np.any(eigenvalues <= 0):
+        raise ValueError("exact mean-score responses require a positive-definite endpoint covariance at every node")
+
+    source_points = max(2 * lmax + 1, int(source_oversampling * lmax) + 1, 65)
+    gamma_grid = np.linspace(0, np.pi, source_points)
+    source_x = np.cos(gamma_grid)
+    source_xi = _source_spin_correlation(lmax, source_x, source_cl, (u, v))
+    source_interpolator = CubicSpline(gamma_grid, source_xi)
+
+    normal_points, normal_weights = _standard_normal_hermite_grid(cubature_order)
+    inv_sqrt_two = 1 / np.sqrt(2)
+    result = np.zeros(xvals.size, dtype=np.result_type(source_xi, np.complex128))
+    first_response = None
+    second_response = None
+    if mean_response_order:
+        first_response = np.zeros((xvals.size, 4), dtype=np.result_type(source_xi, np.complex128))
+    if mean_response_order == 2:
+        second_response = np.zeros((xvals.size, 4, 4), dtype=np.result_type(source_xi, np.complex128))
+    endpoint_to_modes = inv_sqrt_two * np.array(
+        ((1, 1, 0, 0), (0, 0, 1, 1), (1, -1, 0, 0), (0, 0, 1, -1)), dtype=np.float64
+    )
+    for index, xbeta in enumerate(xvals):
+        modes = normal_points * np.sqrt(eigenvalues[index])
+        alpha1_parallel = (modes[:, 0] + modes[:, 1]) * inv_sqrt_two + mean_shift[0]
+        alpha1_perp = (modes[:, 2] + modes[:, 3]) * inv_sqrt_two + mean_shift[1]
+        alpha2_parallel = (modes[:, 0] - modes[:, 1]) * inv_sqrt_two + mean_shift[2]
+        alpha2_perp = (modes[:, 2] - modes[:, 3]) * inv_sqrt_two + mean_shift[3]
+        rotation1 = _endpoint_rotation_matrices(alpha1_parallel, alpha1_perp)
+        rotation2 = _endpoint_rotation_matrices(alpha2_parallel, alpha2_perp)
+        beta = np.arccos(np.clip(xbeta, -1, 1))
+        cbeta, sbeta = np.cos(beta), np.sin(beta)
+        baseline = np.array(((cbeta, 0, sbeta), (0, 1, 0), (-sbeta, 0, cbeta)))
+        relative = np.einsum("...ji,jk,...kl->...il", rotation1, baseline, rotation2, optimize=True)
+        xgamma, phase = _relative_rotation_spin_phase(relative, u, v)
+        gamma = np.arccos(xgamma)
+        integrand = phase * source_interpolator(gamma)
+        weighted_integrand = normal_weights * integrand
+        result[index] = np.sum(weighted_integrand)
+        if mean_response_order:
+            whitened_directions = endpoint_to_modes / np.sqrt(eigenvalues[index])
+            score1 = normal_points @ whitened_directions.T
+            first_response[index] = weighted_integrand @ score1
+            if mean_response_order == 2:
+                for first in range(4):
+                    for second in range(first, 4):
+                        score2 = score1[:, first] * score1[:, second] - np.dot(
+                            whitened_directions[first], whitened_directions[second]
+                        )
+                        value = np.dot(weighted_integrand, score2)
+                        second_response[index, first, second] = value
+                        second_response[index, second, first] = value
+    if mean_response_order == 0:
+        return np.real_if_close(result)
+    response = {"N0": np.real_if_close(result), "mean_first": np.real_if_close(first_response)}
+    if mean_response_order == 2:
+        response["mean_second"] = np.real_if_close(second_response)
+    return response
+
+
+def exact_gaussian_spin_response_correlations(
+    cl_xy,
+    s,
+    t,
+    clpp,
+    xvals,
+    lmax=None,
+    *,
+    response_order=2,
+    cubature_order=5,
+    source_oversampling=4,
+    sigma2=None,
+    Cg2=None,
+    Cgl=None,
+):
+    r"""Exact Gaussian finite-rotation correlation and Cartesian mean-score responses.
+
+    The four score indices are ``(endpoint1_parallel, endpoint1_perp, endpoint2_parallel,
+    endpoint2_perp)``. ``mean_first`` contains derivatives with respect to those endpoint means;
+    ``mean_second`` contains their symmetric Hessian. These raw correlation-space tensors are the
+    convention-safe primitive from which helicity, H/G, and external-lens response channels are built.
+    """
+    cl_xy = np.asarray(cl_xy)
+    clpp = np.asarray(clpp)
+    if lmax is None:
+        lmax = len(cl_xy) - 1
+    if lmax >= len(cl_xy) or lmax >= len(clpp):
+        raise ValueError("lmax is larger than the input spectra")
+    xvals = np.asarray(xvals, dtype=np.float64)
+    ell = np.arange(lmax + 1, dtype=np.float64)
+    ell_factor = ell * (ell + 1)
+    ell_factor[0] = 1
+    source_cl = np.array(cl_xy[: lmax + 1] * 2 * np.pi / ell_factor, copy=True)
+    source_cl[0] = 0
+    if sigma2 is None or Cg2 is None or Cgl is None:
+        sigma2, Cg2, Cgl = lensing_correlations(clpp, xvals, lmax, return_cgl=True)
+    cgl0 = np.asarray(Cgl) + np.asarray(sigma2)
+    if not np.allclose(cgl0, cgl0[0], rtol=2e-11, atol=2e-15):
+        raise ValueError("Cgl + sigma2 must be independent of separation")
+    return _exact_rotation_correlation(
+        lmax,
+        xvals,
+        s,
+        t,
+        source_cl,
+        float(np.mean(cgl0)) / 2,
+        (np.asarray(Cgl) - np.asarray(Cg2)) / 2,
+        (np.asarray(Cgl) + np.asarray(Cg2)) / 2,
+        cubature_order=cubature_order,
+        source_oversampling=source_oversampling,
+        mean_response_order=response_order,
+    )
+
+
+def _scalar_exact_mean_response_channels(mean_second):
+    r"""Decompose a scalar endpoint-mean Hessian into the exact :math:`H/G` channels."""
+    mean_second = np.asarray(mean_second)
+    if mean_second.ndim < 2 or mean_second.shape[-2:] != (4, 4):
+        raise ValueError("mean_second must end in the four endpoint Cartesian score indices")
+    h_parallel = mean_second[..., 0, 0]
+    h_perpendicular = mean_second[..., 1, 1]
+    g_parallel = (mean_second[..., 0, 2] + mean_second[..., 2, 0]) / 2
+    g_perpendicular = (mean_second[..., 1, 3] + mean_second[..., 3, 1]) / 2
+    return {
+        "H0_exact": np.real_if_close((h_parallel + h_perpendicular) / 2),
+        "H2_exact": np.real_if_close((h_parallel - h_perpendicular) / 2),
+        "G0_exact": np.real_if_close((g_parallel + g_perpendicular) / 2),
+        "G2_exact": np.real_if_close((g_parallel - g_perpendicular) / 2),
+    }
+
+
+def exact_gaussian_scalar_response_correlations(
+    cl_tt,
+    clpp,
+    xvals,
+    lmax=None,
+    *,
+    cubature_order=5,
+    source_oversampling=4,
+    sigma2=None,
+    Cg2=None,
+    Cgl=None,
+):
+    r"""Return the exact finite-rotation scalar correlation and its four mean-response channels.
+
+    The keys ``H0_exact``, ``H2_exact``, ``G0_exact``, and ``G2_exact`` are the same-leg and split-leg
+    endpoint-mean Hessian coefficients in Eq. ``exact-global-HG-tensor-decomposition`` of the v22
+    response note. They are exact Gaussian mean-response correlations, not the normalized local
+    source-descendant spectra returned by :func:`lensed_scalar_second_derivative_cls` and not the
+    approximate common-damping response tables returned by :func:`lensed_response_correlations`.
+
+    The returned ``N0`` entry and all four response entries are functions of the supplied ``xvals``.
+    """
+    response = exact_gaussian_spin_response_correlations(
+        cl_tt,
+        0,
+        0,
+        clpp,
+        xvals,
+        lmax,
+        response_order=2,
+        cubature_order=cubature_order,
+        source_oversampling=source_oversampling,
+        sigma2=sigma2,
+        Cg2=Cg2,
+        Cgl=Cgl,
+    )
+    return {"N0": response["N0"], **_scalar_exact_mean_response_channels(response["mean_second"])}
+
+
 def _kappa_plus(ls, s):
     ls = np.asarray(ls, dtype=np.float64)
     return np.sqrt(np.clip(ls * (ls + 1) - s * (s + 1), 0, None))
@@ -1442,12 +1832,19 @@ def local_lensed_derivative_spectrum(
     normalized=True,
     sigma2=None,
     Cg2=None,
+    Cgl=None,
     wigner_cache=None,
+    remapping_backend="quadratic_common",
+    bessel_tolerance=1e-12,
+    bessel_max_order=32,
+    exact_cubature_order=5,
+    exact_source_oversampling=4,
 ):
     r"""
-    Local-geodesic curved-sky lensed derivative ("gradient hierarchy") spectrum: the :math:`N=p+q` rung of
-    the source-derivative hierarchy, evaluated to second order in :math:`C_{{\rm gl},2}` (see the
-    module-level note above).
+    Curved-sky lensed source-derivative ("gradient hierarchy") spectrum: the :math:`N=p+q` rung of
+    the source-derivative hierarchy. The default remapping is evaluated to second order in
+    :math:`C_{{\rm gl},2}`; the Bessel and exact-rotation backends provide the handoff's reference
+    alternatives.
 
     Given the unlensed cross-spectrum :math:`C_l^{XY}(s,t)` of a spin-s field X and spin-t field Y,
     returns the lensed spectrum of the symmetrized-derivative descendants
@@ -1471,34 +1868,47 @@ def local_lensed_derivative_spectrum(
     :param normalized: if True (default) divide by the output derivative weights, so the unlensed
         limit is cl_xy itself; if False return the unnormalized :math:`\widetilde C_L` (safer where
         the derivative weight can vanish, e.g. at the lowest few L; see that note's Sec. 12.2)
-    :param sigma2, Cg2: optional precomputed deflection correlators from :func:`lensing_correlations`
-        (avoids recomputing them on repeated calls for the same clpp, xvals)
-    :param wigner_cache: optional dict used to cache the base-pair Wigner-d grid :math:`d^l_{u,v}(x)`
-        (keyed by (lmax, u, v)) across repeated calls, e.g. for different (s, t, deriv_x, deriv_y) at
-        the same lmax and xvals that happen to share the same final spin pair (u, v) = (s+r, t+w). The
-        four *shifted* grids the kernel also needs are never cached (or even fully materialized): see
-        :func:`_stream_kernel_chi`. Pass a dict here (reused across calls) to enable it; leave as None
-        to recompute every time, which bounds working memory to about one ``(lmax+1, len(xvals))``
-        array regardless of how many distinct spin pairs a caller like :func:`lensed_gradient_cls` ends
-        up needing
+    :param sigma2, Cg2, Cgl: optional precomputed deflection correlators from
+        :func:`lensing_correlations`. ``Cgl`` is required only by the two-index and exact-rotation
+        backends and is computed from ``clpp`` when omitted.
+    :param wigner_cache: deprecated compatibility argument. Production transforms now use two
+        streaming Wigner passes and never retain a full ``(lmax+1, n_beta)`` grid.
+    :param remapping_backend: ``"quadratic_common"`` (the CAMB-compatible five-Wigner baseline),
+        ``"bessel_1index"`` (the full anisotropic Bessel sum), ``"bessel_2index"`` (the generic-spin
+        Lewis--Challinor sum including ``Cgl``), or ``"exact_rotation"`` (finite-rotation Gaussian
+        correlation pullback).
+    :param bessel_tolerance: absolute tolerance for scaled modified-Bessel coefficient tails
+    :param bessel_max_order: maximum allowed order in either Bessel index
+    :param exact_cubature_order: one-dimensional Gauss--Hermite order used by ``"exact_rotation"``
+    :param exact_source_oversampling: angular source-correlation samples per source multipole for the
+        exact pullback interpolant
     :return: :math:`\chi(\beta)` array if weights is None; otherwise the lensed spectrum, in the same
         :math:`D_L=L(L+1)C_L/2\pi` convention as cl_xy if normalized, else the raw
         :math:`\widetilde C_L` of Eq. general-fullsky-derivative-spectrum (l=0..lmax)
     """
+    cl_xy = np.asarray(cl_xy)
+    clpp = np.asarray(clpp)
     if lmax is None:
         lmax = cl_xy.shape[0] - 1
     if lmax >= len(cl_xy) or lmax >= len(clpp):
         raise ValueError("lmax is larger than the input spectra")
+    if remapping_backend not in ("quadratic_common", "bessel_1index", "bessel_2index", "exact_rotation"):
+        raise ValueError(
+            "remapping_backend must be 'quadratic_common', 'bessel_1index', 'bessel_2index', or 'exact_rotation'"
+        )
     xvals = np.asarray(xvals, dtype=np.float64)
     ls = np.arange(0, lmax + 1, dtype=np.float64)
     lfacs = ls * (ls + 1)
     lfacs_safe = lfacs.copy()
     lfacs_safe[0] = 1
-    Cl = np.asarray(cl_xy[: lmax + 1], dtype=np.float64) * (2 * np.pi / lfacs_safe)
+    Cl = np.array(cl_xy[: lmax + 1] * (2 * np.pi / lfacs_safe), copy=True)
     Cl[0] = 0
 
     p, r = deriv_x
     q, w = deriv_y
+    for name, order, helicity in (("deriv_x", p, r), ("deriv_y", q, w)):
+        if order < 0 or abs(helicity) > order or (order - helicity) % 2:
+            raise ValueError(f"{name} must contain order >= 0 and helicity -order,-order+2,...,order")
     wx = _symmetrized_derivative_weight(lmax, s, p, r)
     wy = _symmetrized_derivative_weight(lmax, t, q, w)
     Sl = wx * wy * Cl
@@ -1506,24 +1916,53 @@ def local_lensed_derivative_spectrum(
     u = s + r
     v = t + w
 
-    if sigma2 is None or Cg2 is None:
-        sigma2, Cg2 = lensing_correlations(clpp, xvals, lmax)
+    needs_cgl = remapping_backend in ("bessel_2index", "exact_rotation")
+    if sigma2 is None or Cg2 is None or (needs_cgl and Cgl is None):
+        sigma2, Cg2, calculated_cgl = lensing_correlations(clpp, xvals, lmax, return_cgl=True)
+        if Cgl is None:
+            Cgl = calculated_cgl
 
-    need_d0 = weights is not None
-    d0_init = None
-    cache_key = None
-    if wigner_cache is not None:
-        cache_key = (lmax, u, v)
-        d0_init = wigner_cache.get(cache_key)
-
-    d0, chi = _stream_kernel_chi(lmax, xvals, u, v, sigma2, Cg2, Sl, need_d0=need_d0, d0_init=d0_init)
-    if wigner_cache is not None and d0_init is None and d0 is not None:
-        wigner_cache[cache_key] = d0
+    if remapping_backend == "quadratic_common":
+        _, chi = _stream_kernel_chi(lmax, xvals, u, v, sigma2, Cg2, Sl, need_d0=False)
+    elif remapping_backend in ("bessel_1index", "bessel_2index"):
+        chi = _stream_bessel_kernel_chi(
+            lmax,
+            xvals,
+            u,
+            v,
+            sigma2,
+            Cg2,
+            Sl,
+            Cgl=Cgl,
+            backend=remapping_backend,
+            bessel_tolerance=bessel_tolerance,
+            bessel_max_order=bessel_max_order,
+        )
+    else:
+        cgl0 = np.asarray(Cgl) + np.asarray(sigma2)
+        if not np.allclose(cgl0, cgl0[0], rtol=2e-11, atol=2e-15):
+            raise ValueError("Cgl + sigma2 must be independent of separation")
+        tau2 = float(np.mean(cgl0)) / 2
+        c_parallel = (np.asarray(Cgl) - np.asarray(Cg2)) / 2
+        c_perp = (np.asarray(Cgl) + np.asarray(Cg2)) / 2
+        chi = _exact_rotation_correlation(
+            lmax,
+            xvals,
+            u,
+            v,
+            Sl,
+            tau2,
+            c_parallel,
+            c_perp,
+            cubature_order=exact_cubature_order,
+            source_oversampling=exact_source_oversampling,
+        )
 
     if weights is None:
         return chi
 
-    CL = 2 * np.pi * d0.dot(np.asarray(weights) * chi)
+    # Second streaming pass: no full base Wigner grid is retained.
+    CL = _wigner_d_transform(lmax, xvals, weights, chi, (u, v))
     if normalized:
         denom = wx * wy
         CL = np.divide(CL, denom, out=np.zeros_like(CL), where=denom != 0)
@@ -1541,6 +1980,111 @@ def curved_sky_gradient_spectrum(*args, **kwargs):
     return local_lensed_derivative_spectrum(*args, **kwargs)
 
 
+def lensed_scalar_second_derivative_cls(
+    cl_tt,
+    clpp,
+    lmax=None,
+    lmax_lensed=None,
+    sampling_factor=1.4,
+    cache=True,
+    remapping_backend="quadratic_common",
+    **backend_kwargs,
+):
+    r"""Return the four allocation-resolved scalar N=2 spectra ``H0, H2, G0, G2``.
+
+    ``H`` puts both source derivatives on the first leg; ``G`` puts one on each leg. The result uses
+    the normalized :math:`D_L` convention and has shape ``(lmax_lensed + 1, 4)``. Boundary modes with
+    a vanishing derivative normalization are returned as zero; use
+    :func:`local_lensed_derivative_spectrum` with ``normalized=False`` for raw boundary channels.
+    """
+    cl_tt = np.asarray(cl_tt)
+    clpp = np.asarray(clpp)
+    if lmax is None:
+        lmax = len(cl_tt) - 1
+    if lmax >= len(cl_tt) or lmax >= len(clpp):
+        raise ValueError("lmax is larger than the input spectra")
+    if lmax_lensed is not None and lmax_lensed > lmax:
+        raise ValueError("lmax_lensed must not exceed lmax")
+    xvals, weights = _cached_gauss_legendre(int(sampling_factor * lmax) + 1, cache)
+    sigma2, Cg2, Cgl = lensing_correlations(clpp, xvals, lmax, return_cgl=True)
+    common = {
+        "clpp": clpp,
+        "xvals": xvals,
+        "weights": weights,
+        "lmax": lmax,
+        "sigma2": sigma2,
+        "Cg2": Cg2,
+        "Cgl": Cgl,
+        "remapping_backend": remapping_backend,
+        **backend_kwargs,
+    }
+    channels = (
+        local_lensed_derivative_spectrum(cl_tt, 0, 0, deriv_x=(2, 0), deriv_y=(0, 0), **common),
+        local_lensed_derivative_spectrum(cl_tt, 0, 0, deriv_x=(2, 2), deriv_y=(0, 0), **common),
+        local_lensed_derivative_spectrum(cl_tt, 0, 0, deriv_x=(1, 1), deriv_y=(1, 1), **common),
+        local_lensed_derivative_spectrum(cl_tt, 0, 0, deriv_x=(1, 1), deriv_y=(1, -1), **common),
+    )
+    result = np.real_if_close(np.column_stack(channels))
+    if lmax_lensed is not None:
+        return result[: lmax_lensed + 1]
+    return result
+
+
+def fortran_lensed_gradient_cls(
+    cls,
+    clpp,
+    lmax=None,
+    lmax_lensed=None,
+    sampling_factor=1.4,
+):
+    r"""Evaluate the curved-sky source-gradient spectra with the fused Fortran transform.
+
+    This is the compiled counterpart of ``lensed_gradient_cls(..., response_backend="source",
+    remapping_backend="quadratic_common")``. It performs one full-range Gauss--Legendre sweep and
+    shares the deflection covariance and symmetry-reduced Wigner-d recurrences across all six output
+    channels. No flat-sky replacement, angular interpolation, multipole interpolation, or truncated
+    angular range is used.
+
+    Inputs and outputs use the same :math:`D_l` conventions as :func:`lensed_gradient_cls`.
+    """
+    from ctypes import POINTER, byref, c_double, c_int
+
+    from .baseconfig import lib_import, numpy_1d, numpy_2d
+
+    cls = np.ascontiguousarray(cls, dtype=np.float64)
+    clpp = np.ascontiguousarray(clpp, dtype=np.float64)
+    if cls.ndim != 2 or cls.shape[1] < 4:
+        raise ValueError("cls must be a two-dimensional array with TT, EE, BB, and TE columns")
+    if lmax is None:
+        lmax = min(cls.shape[0], clpp.shape[0]) - 1
+    if lmax >= cls.shape[0] or lmax >= clpp.shape[0]:
+        raise ValueError("lmax is larger than the input spectra")
+    if lmax_lensed is None:
+        lmax_lensed = lmax
+    if lmax_lensed > lmax:
+        raise ValueError("lmax_lensed must not exceed lmax")
+    if sampling_factor <= 0:
+        raise ValueError("sampling_factor must be positive")
+
+    cls = np.ascontiguousarray(cls[: lmax + 1, :4])
+    clpp = np.ascontiguousarray(clpp[: lmax + 1])
+    result = np.zeros((lmax_lensed + 1, 6), dtype=np.float64)
+    curved_grads = lib_import("lensing", "", "curvedskycgradsfromcls")
+    curved_grads.argtypes = [numpy_2d, numpy_1d, POINTER(c_int), POINTER(c_int), POINTER(c_double), numpy_2d]
+    lmax_arg = c_int(lmax)
+    lmax_lensed_arg = c_int(lmax_lensed)
+    sampling_arg = c_double(sampling_factor)
+    curved_grads(
+        cls,
+        clpp,
+        byref(lmax_arg),
+        byref(lmax_lensed_arg),
+        byref(sampling_arg),
+        result,
+    )
+    return result
+
+
 def lensed_gradient_cls(
     cls,
     clpp,
@@ -1548,24 +2092,32 @@ def lensed_gradient_cls(
     lmax_lensed=None,
     sampling_factor=1.4,
     cache=True,
-    response_backend="local",
+    response_backend="source",
+    remapping_backend="quadratic_common",
+    bessel_tolerance=1e-12,
+    bessel_max_order=32,
+    exact_cubature_order=5,
+    exact_source_oversampling=4,
+    implementation="python",
 ):
     r"""
     Curved-sky lensed-gradient responses, i.e. the counterpart of the flat-sky spectra returned by
     :meth:`.results.CAMBdata.get_lensed_gradient_cls` (Appendix C of arXiv:1101.2234). These are the
     non-perturbative one-endpoint responses entering the CMB lensing
     bispectrum (e.g. arXiv:1101.2234, arXiv:1906.08760), evaluated here on the sphere rather than in
-    the flat-sky approximation, to second order in :math:`C_{{\rm gl},2}` (see module-level note
-    above).
+    the flat-sky approximation. The default source and common-Hermite backends retain
+    :math:`C_{{\rm gl},2}` through second order; full-Bessel and exact finite-rotation source remapping
+    are selectable references.
 
-    ``response_backend="global"`` does not mean the exact finite-rotation remapping kernel: it means the
-    exact Gaussian mean-shift/Hermite response identities evaluated in the same curved-sky
+    ``response_backend="common_hermite"`` means the Gaussian mean-shift/Hermite response identities
+    evaluated in the same curved-sky
     correlation-function approximation already used for the ordinary lensed spectra (isotropic variance
     kept non-perturbatively, inter-point covariance expanded through second order in
     :math:`C_{{\rm gl},2}`, with one common damping exponent). That shared scheme is what makes scalar
-    N=0 a direct regression target against :func:`lensed_correlations`. Set ``response_backend="local"``
-    for the established source-derivative/local-geodesic evaluator, which remains the default while the
-    spherical response is experimental.
+    N=0 a direct regression target against :func:`lensed_correlations`. Set ``response_backend="source"``
+    for source-derivative spectra, with ``remapping_backend`` selecting their remapping accuracy. This
+    remains the default while the Hermite response is experimental. The old names ``"global"`` and
+    ``"local"`` remain accepted as compatibility aliases.
 
     Checked against :meth:`.results.CAMBdata.get_lensed_gradient_cls` in the high-l flat-sky limit for
     typical :math:`\Lambda\rm CDM`-plus-lensing spectra, for both ``response_backend`` choices. The
@@ -1573,8 +2125,9 @@ def lensed_gradient_cls(
     purely lensing-generated B grad B, PP_perp and TP_perp spectra have percent-level geometric
     differences and are more sensitive to input truncation and zero crossings. The flat-sky TE kernels
     also retain one fewer order in :math:`C_{{\rm gl},2}`, so not every residual difference is a
-    curvature correction. The ``"global"`` and ``"local"`` backends agree with each other to much
-    higher precision than either agrees with the flat-sky limit.
+    curvature correction. The ``"common_hermite"`` and ``"source"`` backends agree with each other
+    to much higher precision than either agrees with the flat-sky limit when the source backend is
+    ``"quadratic_common"``.
 
     The normalized polarization responses are not defined at :math:`L=2`, where one of the output
     derivative weights vanishes. The polarization-related columns are set to zero there. Use the
@@ -1585,11 +2138,22 @@ def lensed_gradient_cls(
     :param clpp: array of :math:`[L(L+1)]^2C_L^{\phi\phi}/2\pi` lensing potential power spectrum
         (zero based)
     :param lmax: optional maximum L to use from the cls arrays
-    :param lmax_lensed: optional maximum L for the returned array (lmax_lensed <= lmax)
+    :param lmax_lensed: optional maximum L for the returned array (lmax_lensed <= lmax). For accurate results near
+        a high output cutoff, provide source spectra beyond that cutoff by setting ``lmax > lmax_lensed``; the
+        derivative-weighted lensing-only channels require especially generous input padding.
     :param sampling_factor: Gauss-Legendre integration uses degree int(sampling_factor*lmax)+1
     :param cache: cache the Gauss-Legendre nodes/weights between calls (as in :func:`lensed_cls`)
-    :param response_backend: ``"local"`` (default) for the established source-derivative/local-geodesic
-        evaluator or ``"global"`` for the experimental spherical Gaussian Hermite response
+    :param response_backend: ``"source"`` (default) for source-derivative spectra or
+        ``"common_hermite"`` for the common-damping Gaussian Hermite response
+    :param remapping_backend: source-remapping backend passed to
+        :func:`local_lensed_derivative_spectrum`; ignored by ``"common_hermite"``
+    :param bessel_tolerance: scaled Bessel tail tolerance for a Bessel remapping backend
+    :param bessel_max_order: maximum Bessel order before a convergence diagnostic is raised
+    :param exact_cubature_order: Gauss--Hermite order for exact finite-rotation source remapping
+    :param exact_source_oversampling: source-correlation angular oversampling for exact remapping
+    :param implementation: ``"python"`` (default) for the reference implementation, or ``"fortran"``
+        for the fused compiled transform. The Fortran path currently supports only
+        ``response_backend="source"`` with ``remapping_backend="quadratic_common"``.
     :return: array cls_grad[0:lmax+1, 0:6], with columns T grad T, E grad E, B grad B, PP_perp,
         T grad E, TP_perp (the same six spectra, in the same order and :math:`D_l` convention, as the
         first six columns of :meth:`.results.CAMBdata.get_lensed_gradient_cls`)
@@ -1604,8 +2168,17 @@ def lensed_gradient_cls(
         raise ValueError("lmax is larger than the input spectra")
     if lmax_lensed is not None and lmax_lensed > lmax:
         raise ValueError("lmax_lensed must not exceed lmax")
-    if response_backend not in ("global", "local"):
-        raise ValueError("response_backend must be 'global' or 'local'")
+    response_backend = {"global": "common_hermite", "local": "source"}.get(response_backend, response_backend)
+    if response_backend not in ("common_hermite", "source"):
+        raise ValueError("response_backend must be 'source' or 'common_hermite'")
+    if implementation not in ("python", "fortran"):
+        raise ValueError("implementation must be 'python' or 'fortran'")
+    if implementation == "fortran":
+        if response_backend != "source" or remapping_backend != "quadratic_common":
+            raise ValueError(
+                "the Fortran implementation requires response_backend='source' and remapping_backend='quadratic_common'"
+            )
+        return fortran_lensed_gradient_cls(cls, clpp, lmax, lmax_lensed, sampling_factor)
     npoints = int(sampling_factor * lmax) + 1
     xvals, weights = _cached_gauss_legendre(npoints, cache)
 
@@ -1615,10 +2188,10 @@ def lensed_gradient_cls(
     TE = cls[: lmax + 1, 3]
     clpp_l = clpp[: lmax + 1]
 
-    sigma2, Cg2 = lensing_correlations(clpp_l, xvals, lmax)
+    sigma2, Cg2, Cgl = lensing_correlations(clpp_l, xvals, lmax, return_cgl=True)
 
     def cpar_cperp(cl_source, s, t):
-        if response_backend == "local":
+        if response_backend == "source":
             common = {
                 "clpp": clpp_l,
                 "xvals": xvals,
@@ -1627,6 +2200,12 @@ def lensed_gradient_cls(
                 "deriv_y": (0, 0),
                 "sigma2": sigma2,
                 "Cg2": Cg2,
+                "Cgl": Cgl,
+                "remapping_backend": remapping_backend,
+                "bessel_tolerance": bessel_tolerance,
+                "bessel_max_order": bessel_max_order,
+                "exact_cubature_order": exact_cubature_order,
+                "exact_source_oversampling": exact_source_oversampling,
             }
             c_minus = local_lensed_derivative_spectrum(cl_source, -s, t, deriv_x=(1, 1), **common)
             c_plus = local_lensed_derivative_spectrum(cl_source, -s, t, deriv_x=(1, -1), **common)

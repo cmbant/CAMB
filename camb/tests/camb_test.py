@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 import numpy as np
+from scipy.special import iv, jv
 
 try:
     import camb
@@ -1064,6 +1065,27 @@ class CambTest(unittest.TestCase):
             correlations.lensed_gradient_cls(cls, clpp, lmax=lmax, cache=False, response_backend="local"),
         )
 
+        # The fused Fortran transform is algebraically the same full-sky source backend. This comparison
+        # exercises non-zero BB, both derivative helicities, and the transverse parity combinations.
+        fortran_grad = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            implementation="fortran",
+        )
+        python_grad = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            cache=False,
+        )
+        np.testing.assert_allclose(fortran_grad[:, :3], python_grad[:, :3], rtol=2e-11, atol=2e-13)
+        np.testing.assert_allclose(fortran_grad[:, 3:], python_grad[:, 3:], rtol=2e-9, atol=2e-13)
+        with self.assertRaisesRegex(ValueError, "requires response_backend"):
+            correlations.lensed_gradient_cls(cls, clpp, implementation="fortran", response_backend="common_hermite")
+
         # C_gl(x) is free once sigma^2(x) is known, and C_gl(1) = 2R.
         sigma2, Cg2, Cgl = correlations.lensing_correlations(clpp, xvals, lmax, return_cgl=True)
         np.testing.assert_array_equal(correlations.lensing_correlations(clpp, xvals, lmax), (sigma2, Cg2))
@@ -1157,7 +1179,7 @@ class CambTest(unittest.TestCase):
             "H2": response_exp
             * (
                 eta[2] * (2 + 3 * scalar_c**2 * source_lam**2 / 16) * scalar_wigner[2, 0][source_ell]
-                + scalar_c * source_lam / 2 * eta[1] ** 2 * scalar_wigner[1, 1][source_ell]
+                + 2 * scalar_c * eta[1] ** 2 * eta[2] * scalar_wigner[1, 1][source_ell]
                 + 2 * scalar_c * eta[1] * eta[3] * scalar_wigner[3, -1][source_ell]
                 + scalar_c**2 * eta[2] * eta[4] * scalar_wigner[4, -2][source_ell]
             ),
@@ -1190,6 +1212,35 @@ class CambTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "only for scalar"):
             correlations._response_terms(2, 2, "H0")
+
+        # The v22 common-mode identities independently fix the relative signs and normalizations of
+        # all four scalar N=2 channels. They remain valid mode by mode after multiplying by an
+        # arbitrary common damping E_l(S), provided the beta derivative does not act on that damping.
+        identity_beta = np.array([0.08, 0.4, 1.2, 2.4])
+        identity_x = np.cos(identity_beta)
+        identity_pairs = ((0, 0), (1, 0), (1, 1), (1, -1), (2, 0))
+        identity_wigner = correlations._wigner_d_low_index(scalar_lmax, identity_x, identity_pairs)
+        for identity_ell in range(2, scalar_lmax + 1):
+            identity_lam = identity_ell * (identity_ell + 1)
+            identity_mu = np.sqrt(identity_lam * (identity_lam - 2))
+            d00 = identity_wigner[0, 0][identity_ell]
+            d10 = identity_wigner[1, 0][identity_ell]
+            d11 = identity_wigner[1, 1][identity_ell]
+            d1m1 = identity_wigner[1, -1][identity_ell]
+            d20 = identity_wigner[2, 0][identity_ell]
+            d00_prime = np.sqrt(identity_lam) * d10
+            np.testing.assert_allclose(
+                identity_lam * (d11 - d00),
+                -np.tan(identity_beta / 2) * d00_prime,
+                rtol=2e-12,
+                atol=3e-13,
+            )
+            np.testing.assert_allclose(
+                identity_mu * d20,
+                identity_lam * (d00 - d11 + d1m1),
+                rtol=2e-12,
+                atol=3e-13,
+            )
 
         lmax = 1000
         xvals = np.array([-0.4, 0.37, 0.99999])
@@ -1283,6 +1334,175 @@ class CambTest(unittest.TestCase):
         )["R1_perp"]
         self.assertEqual(te_perp.dtype, np.float64)
         self.assertNotEqual(te_perp[0], 0)
+
+    def testCurvedSkyRemappingBackends(self):
+        """Check the full Bessel sums, exact rotations/scores, and complex-safe streaming transform."""
+        ell_in = 6
+        lmax = ell_in
+        xvals = np.array([-0.4, 0.2, 0.75])
+        sigma2 = np.array([2e-4, 1e-4, 5e-5])
+        Cg2 = np.array([3e-5, -2e-5, 1e-5])
+        Cgl = np.array([4e-5, 3e-5, 2e-5])
+        source = np.zeros(lmax + 1)
+        source[ell_in] = 1
+        prefactor = (2 * ell_in + 1) / (4 * np.pi)
+        for u, v in ((0, 0), (1, 0), (2, -1)):
+            one_index = correlations._stream_bessel_kernel_chi(
+                lmax, xvals, u, v, sigma2, Cg2, source, backend="bessel_1index"
+            )
+            two_index = correlations._stream_bessel_kernel_chi(
+                lmax, xvals, u, v, sigma2, Cg2, source, Cgl=Cgl, backend="bessel_2index"
+            )
+            expected_one = []
+            expected_two = []
+            for index, x in enumerate(xvals):
+                A = ell_in * (ell_in + 1) * Cg2[index] / 2
+                B = ell_in * (ell_in + 1) * Cgl[index] / 2
+                kernel_one = 0
+                kernel_two = 0
+                for nu in range(-lmax - 4, lmax + 5):
+                    a, b = u + nu, v - nu
+                    if max(abs(a), abs(b)) <= ell_in:
+                        row = correlations._wigner_d_grid(ell_in, np.array([x]), a, b)[ell_in, 0]
+                        kernel_one += iv(nu, A) * row
+                    for mu in range(-lmax - 4, lmax + 5):
+                        a, b = u + mu + nu, v + mu - nu
+                        if max(abs(a), abs(b)) <= ell_in:
+                            row = correlations._wigner_d_grid(ell_in, np.array([x]), a, b)[ell_in, 0]
+                            kernel_two += np.exp(-B) * iv(mu, B) * iv(nu, A) * row
+                damping = prefactor * np.exp(-ell_in * (ell_in + 1) * sigma2[index] / 2)
+                expected_one.append(damping * kernel_one)
+                expected_two.append(damping * kernel_two)
+            np.testing.assert_allclose(one_index, expected_one, rtol=2e-13, atol=2e-14)
+            np.testing.assert_allclose(two_index, expected_two, rtol=2e-13, atol=2e-14)
+
+        # Direct matrix phases, including the analytic Euler-pole limits.
+        def rz(angle):
+            cosine, sine = np.cos(angle), np.sin(angle)
+            return np.array(((cosine, -sine, 0), (sine, cosine, 0), (0, 0, 1)))
+
+        def ry(angle):
+            cosine, sine = np.cos(angle), np.sin(angle)
+            return np.array(((cosine, 0, sine), (0, 1, 0), (-sine, 0, cosine)))
+
+        rng = np.random.default_rng(1234)
+        for gamma in (0, 1e-7, 0.7, np.pi - 1e-7, np.pi):
+            zeta1, zeta2 = rng.uniform(-np.pi, np.pi, 2)
+            rotation = rz(zeta1) @ ry(gamma) @ rz(zeta2)
+            for u, v in ((0, 0), (2, 2), (2, -2), (-1, 1)):
+                if (gamma == 0 and u != v) or (gamma == np.pi and u != -v):
+                    continue
+                _, phase = correlations._relative_rotation_spin_phase(rotation[None], u, v)
+                self.assertAlmostEqual(phase[0], np.exp(-1j * (u * zeta1 + v * zeta2)), places=12)
+
+        # Complex spectra survive both streaming passes. Every backend is the identity at zero lensing.
+        lmax = 16
+        ell = np.arange(lmax + 1)
+        complex_cl = np.zeros(lmax + 1, dtype=np.complex128)
+        complex_cl[3:] = np.exp(-ell[3:] / 9) * (1 + 0.2j)
+        zero_pp = np.zeros(lmax + 1)
+        xvals, weights = np.polynomial.legendre.leggauss(2 * lmax + 1)
+        for backend in ("quadratic_common", "bessel_1index", "bessel_2index", "exact_rotation"):
+            actual = correlations.local_lensed_derivative_spectrum(
+                complex_cl,
+                2,
+                -1,
+                zero_pp,
+                xvals,
+                weights,
+                lmax=lmax,
+                deriv_x=(0, 0),
+                deriv_y=(0, 0),
+                remapping_backend=backend,
+            )
+            np.testing.assert_allclose(actual[3:], complex_cl[3:], rtol=2e-11, atol=2e-12)
+
+        second = correlations.lensed_scalar_second_derivative_cls(
+            complex_cl.real, zero_pp, lmax=lmax, sampling_factor=2, cache=False
+        )
+        expected_second = np.repeat(complex_cl.real[2:, None], 4, axis=1)
+        np.testing.assert_allclose(second[2:], expected_second, rtol=2e-11, atol=2e-12)
+
+        # In this module's standard D=Rz Ry Rz convention the fixed-index flat limit is J_(b-a),
+        # not J_(a-b). This sign matters whenever a-b is odd (notably the N=1 descendants).
+        beta = 0.01
+        d10 = correlations._wigner_d_grid(1000, np.array([np.cos(beta)]), 1, 0)[1000, 0]
+        self.assertAlmostEqual(d10, jv(-1, 1000.5 * beta), delta=2e-6)
+
+        # Exact Gaussian Hermite scores agree with deterministic endpoint-mean finite differences.
+        source = np.zeros(6)
+        source[3] = 1
+        response = correlations._exact_rotation_correlation(
+            5,
+            np.array([0.35]),
+            0,
+            0,
+            source,
+            0.01,
+            np.array([0.003]),
+            np.array([-0.002]),
+            cubature_order=8,
+            source_oversampling=16,
+            mean_response_order=2,
+        )
+        exact_channels = correlations._scalar_exact_mean_response_channels(response["mean_second"])
+        np.testing.assert_allclose(
+            exact_channels["H0_exact"],
+            (response["mean_second"][:, 0, 0] + response["mean_second"][:, 1, 1]) / 2,
+        )
+        np.testing.assert_allclose(
+            exact_channels["H2_exact"],
+            (response["mean_second"][:, 0, 0] - response["mean_second"][:, 1, 1]) / 2,
+        )
+        np.testing.assert_allclose(
+            exact_channels["G0_exact"],
+            (response["mean_second"][:, 0, 2] + response["mean_second"][:, 1, 3]) / 2,
+        )
+        np.testing.assert_allclose(
+            exact_channels["G2_exact"],
+            (response["mean_second"][:, 0, 2] - response["mean_second"][:, 1, 3]) / 2,
+        )
+        source_dl = np.zeros(6)
+        source_dl[3] = 3 * 4 / (2 * np.pi)
+        public_channels = correlations.exact_gaussian_scalar_response_correlations(
+            source_dl,
+            np.zeros(6),
+            np.array([0.35]),
+            lmax=5,
+            cubature_order=8,
+            source_oversampling=16,
+            sigma2=np.array([0.019]),
+            Cg2=np.array([-0.005]),
+            Cgl=np.array([0.001]),
+        )
+        np.testing.assert_allclose(public_channels["N0"], response["N0"])
+        for channel, value in exact_channels.items():
+            np.testing.assert_allclose(public_channels[channel], value)
+        with self.assertRaisesRegex(ValueError, "four endpoint Cartesian"):
+            correlations._scalar_exact_mean_response_channels(np.zeros((2, 3, 3)))
+        step = 3e-4
+        plus = np.array([step, 0, 0, 0])
+        minus = -plus
+
+        def shifted(shift):
+            return correlations._exact_rotation_correlation(
+                5,
+                np.array([0.35]),
+                0,
+                0,
+                source,
+                0.01,
+                np.array([0.003]),
+                np.array([-0.002]),
+                cubature_order=8,
+                source_oversampling=16,
+                mean_shift=shift,
+            )[0]
+
+        first_difference = (shifted(plus) - shifted(minus)) / (2 * step)
+        second_difference = (shifted(plus) - 2 * shifted(np.zeros(4)) + shifted(minus)) / step**2
+        self.assertAlmostEqual(first_difference, response["mean_first"][0, 0], delta=3e-6)
+        self.assertAlmostEqual(second_difference, response["mean_second"][0, 0, 0], delta=2e-4)
 
     def testSave(self):
         pars = def_set_params(

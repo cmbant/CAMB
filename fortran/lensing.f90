@@ -80,7 +80,8 @@
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
         ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
-        GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum
+        GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetCurvedSkyCGrads, &
+        GetCurvedSkyCGradsWithSpectrum, CurvedSkyCGradsFromCls
 
     contains
 
@@ -1100,6 +1101,350 @@
     end associate
 
     end subroutine CorrFuncFlatSky
+
+    pure function SmallFactorial(n) result(value)
+    ! Factorials needed by the low-index Wigner-d seeds below. The largest
+    ! argument in the curved-gradient kernel is currently 12.
+    integer, intent(in) :: n
+    integer :: k
+    real(dl) :: value
+
+    value = 1._dl
+    do k = 2, n
+        value = value*k
+    end do
+
+    end function SmallFactorial
+
+    pure function LowIndexWignerDSeed(j, mp, m, cos_half_beta, sin_half_beta) result(value)
+    ! Closed finite sum for d^j_{mp,m}(beta), used only at j=max(|mp|,|m|)
+    ! and j+1 before the stable upward recurrence in j takes over.
+    integer, intent(in) :: j, mp, m
+    real(dl), intent(in) :: cos_half_beta, sin_half_beta
+    integer :: k, kmin, kmax, cos_power, sin_power
+    real(dl) :: prefactor, term, value
+
+    prefactor = sqrt(SmallFactorial(j + mp)*SmallFactorial(j - mp)* &
+        SmallFactorial(j + m)*SmallFactorial(j - m))
+    kmin = max(0, m - mp)
+    kmax = min(j + m, j - mp)
+    value = 0._dl
+    do k = kmin, kmax
+        term = prefactor/(SmallFactorial(j + m - k)*SmallFactorial(k)* &
+            SmallFactorial(mp - m + k)*SmallFactorial(j - mp - k))
+        if (mod(mp - m + k, 2) /= 0) term = -term
+        cos_power = 2*j + m - mp - 2*k
+        sin_power = mp - m + 2*k
+        if (cos_power > 0) term = term*cos_half_beta**cos_power
+        if (sin_power > 0) term = term*sin_half_beta**sin_power
+        value = value + term
+    end do
+
+    end function LowIndexWignerDSeed
+
+    pure subroutine CanonicalWignerPair(a_in, b_in, a, b, phase)
+    ! d_ab = (-1)^(a-b)d_ba = (-1)^(a-b)d_-a,-b = d_-b,-a. Combining
+    ! transpose and reflection first, then reflecting if necessary, maps all
+    ! gradient-kernel pairs onto a>=|b|>=0 without changing their geometry.
+    integer, intent(in) :: a_in, b_in
+    integer, intent(out) :: a, b
+    real(dl), intent(out) :: phase
+    integer :: old_a
+
+    a = a_in
+    b = b_in
+    phase = 1._dl
+    if (abs(b) > abs(a)) then
+        old_a = a
+        a = -b
+        b = -old_a
+    end if
+    if (a < 0) then
+        if (mod(a - b, 2) /= 0) phase = -1._dl
+        a = -a
+        b = -b
+    end if
+
+    end subroutine CanonicalWignerPair
+
+    subroutine CurvedGradientCore(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, CGrads)
+    ! Fused full-sky source-gradient transform. It evaluates all six Appendix-C
+    ! spectra in one Gauss-Legendre sweep, retaining the exact fixed-index
+    ! Wigner-d geometry and the common-damping O(C_gl,2^2) remapping kernel.
+    ! Reflection and transpose identities reduce 35 nominal input d sequences
+    ! (seven independent helicity channels times five offsets) to 12 recurrences.
+    integer, intent(in) :: lmin, lmax, lmax_out
+    real(dl), intent(in) :: sampling_factor
+    real(dl), intent(in) :: Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax)
+    real(dl), intent(in) :: CBB(lmin:lmax), CTE(lmin:lmax)
+    real(dl), intent(out) :: CGrads(6, 0:lmax_out)
+    integer, parameter :: nchannels = 7, npairs = 12
+    integer, parameter :: pair_a(npairs) = [1, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5]
+    integer, parameter :: pair_b(npairs) = [0, -1, 1, -2, 0, 2, -3, -1, 1, -4, -2, 0]
+    ! Independent channels: T(+); PP(t=2,+/-); PP(t=-2,+/-); TP(+/-).
+    integer, parameter :: channel_u(nchannels) = [1, -1, -3, -1, -3, -1, -3]
+    integer, parameter :: channel_v(nchannels) = [0, 2, 2, -2, -2, 0, 0]
+    integer, parameter :: channel_s(nchannels) = [0, -2, -2, -2, -2, -2, -2]
+    integer, parameter :: channel_r(nchannels) = [1, 1, -1, 1, -1, 1, -1]
+    integer :: i, l, p, channel, offset, a, b, pair_ix, npoints, thread_ix
+    integer :: pair_map(nchannels, -2:2), jmin(npairs)
+    real(dl) :: pair_phase(nchannels, -2:2), output_phase(nchannels)
+    real(dl) :: phase, lambda, derivative_weight, source_pp_minus, source_pp_plus
+    real(dl) :: x, sin2, p_lm2, p_lm1, p_l, dp_l, d11, dm11, sigma2, Cg2
+    real(dl) :: cos_half_beta, sin_half_beta, denominator, anisotropy, anisotropy2, damping, kernel
+    real(dl) :: chi(nchannels), channel_cls(nchannels), weight
+    real(dl), pointer :: xvals(:), weights(:)
+    real(dl), allocatable :: source(:, :), rec_x(:, :), rec_c(:, :), rec_b(:, :)
+    real(dl), allocatable :: lens_contrib(:, :, :)
+    real(dl), allocatable :: previous2(:), previous1(:), current(:), output_d(:, :)
+
+    if (lmax_out > lmax) error stop 'CurvedGradientCore requires lmax_out <= lmax'
+    CGrads = 0._dl
+    npoints = int(sampling_factor*lmax) + 1
+    call GetCachedGaussLegendre(npoints, xvals, weights)
+
+    ! Map every requested d_{u+nu,v-nu} to the 12 canonical recurrences.
+    do channel = 1, nchannels
+        do offset = -2, 2
+            call CanonicalWignerPair(channel_u(channel) + offset, channel_v(channel) - offset, a, b, phase)
+            pair_map(channel, offset) = 0
+            do p = 1, npairs
+                if (pair_a(p) == a .and. pair_b(p) == b) then
+                    pair_map(channel, offset) = p
+                    exit
+                end if
+            end do
+            if (pair_map(channel, offset) == 0) error stop 'Missing canonical curved-gradient Wigner pair'
+            pair_phase(channel, offset) = phase
+        end do
+        output_phase(channel) = pair_phase(channel, 0)
+    end do
+
+    allocate(source(nchannels, lmin:lmax), rec_x(npairs, 0:lmax), rec_c(npairs, 0:lmax), &
+        rec_b(npairs, 0:lmax))
+    source = 0._dl
+    rec_x = 0._dl
+    rec_c = 0._dl
+    rec_b = 0._dl
+    do p = 1, npairs
+        jmin(p) = max(abs(pair_a(p)), abs(pair_b(p)))
+        do l = jmin(p) + 2, lmax
+            denominator = (l - 1._dl)*sqrt(real(l**2 - pair_a(p)**2, dl)* &
+                real(l**2 - pair_b(p)**2, dl))
+            rec_x(p, l) = (2*l - 1._dl)*l*(l - 1._dl)/denominator
+            rec_c(p, l) = -(2*l - 1._dl)*pair_a(p)*pair_b(p)/denominator
+            rec_b(p, l) = -l*sqrt(real((l - 1)**2 - pair_a(p)**2, dl)* &
+                real((l - 1)**2 - pair_b(p)**2, dl))/denominator
+        end do
+    end do
+
+    do l = max(1, lmin), lmax
+        lambda = real(l*(l + 1), dl)
+        derivative_weight = sqrt(lambda)
+        source(1, l) = CTT(l)*derivative_weight
+        source_pp_minus = CEE(l) - CBB(l)
+        source_pp_plus = CEE(l) + CBB(l)
+        derivative_weight = sqrt(max(0._dl, lambda - 2._dl))
+        source(2, l) = source_pp_minus*derivative_weight
+        source(4, l) = source_pp_plus*derivative_weight
+        source(6, l) = CTE(l)*derivative_weight
+        derivative_weight = -sqrt(max(0._dl, lambda - 6._dl))
+        source(3, l) = source_pp_minus*derivative_weight
+        source(5, l) = source_pp_plus*derivative_weight
+        source(7, l) = CTE(l)*derivative_weight
+    end do
+
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_MAX_THREADS()
+    allocate(lens_contrib(nchannels, 0:lmax_out, thread_ix), source=0._dl)
+
+    !$OMP PARALLEL DEFAULT(PRIVATE), &
+    !$OMP SHARED(lmin, lmax, lmax_out, npoints, xvals, weights, Cphil3, source), &
+    !$OMP SHARED(jmin, pair_map, pair_phase, output_phase, rec_x, rec_c, rec_b, lens_contrib)
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_THREAD_NUM() + 1
+    allocate(previous2(npairs), previous1(npairs), current(npairs), output_d(nchannels, 0:lmax_out))
+    !$OMP DO
+    do i = 1, npoints
+        x = xvals(i)
+        weight = weights(i)
+        sin2 = max(1e-30_dl, 1._dl - x**2)
+
+        ! First pass: exact curved-sky deflection covariance from d_l,11 and d_l,-11.
+        sigma2 = 0._dl
+        Cg2 = 0._dl
+        p_lm2 = 1._dl
+        p_lm1 = x
+        if (lmin <= 1) then
+            d11 = (1._dl - x)/2._dl + x
+            dm11 = (1._dl + x)/2._dl - x
+            sigma2 = (1._dl - d11)*Cphil3(1)
+            Cg2 = dm11*Cphil3(1)
+        end if
+        do l = 2, lmax
+            p_l = ((2*l - 1)*x*p_lm1 - (l - 1)*p_lm2)/l
+            dp_l = l*(p_lm1 - x*p_l)/sin2
+            if (l >= lmin) then
+                lambda = real(l*(l + 1), dl)
+                d11 = (1._dl - x)*dp_l/lambda + p_l
+                dm11 = (1._dl + x)*dp_l/lambda - p_l
+                sigma2 = sigma2 + (1._dl - d11)*Cphil3(l)
+                Cg2 = Cg2 + dm11*Cphil3(l)
+            end if
+            p_lm2 = p_lm1
+            p_lm1 = p_l
+        end do
+
+        ! Second pass: all source helicities share the same 12 Wigner recurrences.
+        cos_half_beta = sqrt(max(0._dl, (1._dl + x)/2._dl))
+        sin_half_beta = sqrt(max(0._dl, (1._dl - x)/2._dl))
+        previous2 = 0._dl
+        previous1 = 0._dl
+        output_d = 0._dl
+        chi = 0._dl
+        do l = 0, lmax
+            do p = 1, npairs
+                if (l < jmin(p)) then
+                    current(p) = 0._dl
+                else if (l <= jmin(p) + 1) then
+                    current(p) = LowIndexWignerDSeed(l, pair_a(p), pair_b(p), &
+                        cos_half_beta, sin_half_beta)
+                else
+                    current(p) = (rec_x(p, l)*x + rec_c(p, l))*previous1(p) + rec_b(p, l)*previous2(p)
+                end if
+            end do
+
+            if (l <= lmax_out) then
+                do channel = 1, nchannels
+                    output_d(channel, l) = output_phase(channel)*current(pair_map(channel, 0))
+                end do
+            end if
+            if (l >= lmin) then
+                lambda = real(l*(l + 1), dl)
+                anisotropy = 0.5_dl*lambda*Cg2
+                anisotropy2 = anisotropy**2
+                damping = exp(-0.5_dl*lambda*sigma2)
+                do channel = 1, nchannels
+                    kernel = (1._dl + anisotropy2/4._dl)*pair_phase(channel, 0)* &
+                        current(pair_map(channel, 0))
+                    kernel = kernel + anisotropy/2._dl*( &
+                        pair_phase(channel, -1)*current(pair_map(channel, -1)) + &
+                        pair_phase(channel, 1)*current(pair_map(channel, 1)))
+                    kernel = kernel + anisotropy2/8._dl*( &
+                        pair_phase(channel, -2)*current(pair_map(channel, -2)) + &
+                        pair_phase(channel, 2)*current(pair_map(channel, 2)))
+                    chi(channel) = chi(channel) + source(channel, l)*damping*kernel
+                end do
+            end if
+            do p = 1, npairs
+                if (l >= jmin(p)) then
+                    previous2(p) = previous1(p)
+                    previous1(p) = current(p)
+                end if
+            end do
+        end do
+
+        do l = 1, lmax_out
+            do channel = 1, nchannels
+                lens_contrib(channel, l, thread_ix) = lens_contrib(channel, l, thread_ix) + &
+                    weight*chi(channel)*output_d(channel, l)
+            end do
+        end do
+    end do
+    !$OMP END DO
+    deallocate(previous2, previous1, current, output_d)
+    !$OMP END PARALLEL
+
+    do l = 1, lmax_out
+        channel_cls = 0._dl
+        do thread_ix = 1, size(lens_contrib, 3)
+            channel_cls = channel_cls + lens_contrib(:, l, thread_ix)
+        end do
+        lambda = real(l*(l + 1), dl)
+        channel_cls(1) = channel_cls(1)*lambda/sqrt(lambda)
+        derivative_weight = sqrt(max(0._dl, lambda - 2._dl))
+        if (derivative_weight > 0._dl) then
+            channel_cls([2, 4, 6]) = channel_cls([2, 4, 6])*lambda/derivative_weight
+        else
+            channel_cls([2, 4, 6]) = 0._dl
+        end if
+        derivative_weight = -sqrt(max(0._dl, lambda - 6._dl))
+        if (derivative_weight /= 0._dl) then
+            channel_cls([3, 5, 7]) = channel_cls([3, 5, 7])*lambda/derivative_weight
+        else
+            channel_cls([3, 5, 7]) = 0._dl
+        end if
+
+        CGrads(1, l) = channel_cls(1)
+        CGrads(2, l) = (channel_cls(2) + channel_cls(3) + channel_cls(4) + channel_cls(5))/4._dl
+        CGrads(3, l) = (-channel_cls(2) - channel_cls(3) + channel_cls(4) + channel_cls(5))/4._dl
+        CGrads(4, l) = (channel_cls(3) - channel_cls(2))/2._dl
+        CGrads(5, l) = (channel_cls(6) + channel_cls(7))/2._dl
+        CGrads(6, l) = (channel_cls(7) - channel_cls(6))/2._dl
+    end do
+    CGrads(2:6, 0:min(2, lmax_out)) = 0._dl
+
+    deallocate(source, rec_x, rec_c, rec_b, lens_contrib)
+
+    end subroutine CurvedGradientCore
+
+    subroutine CurvedSkyCGradsFromCls(Cls, CPP, lmax, lmax_out, sampling_factor, CGrads)
+    ! Array API used by camb.correlations. Inputs and outputs use the public
+    ! D_l conventions: l(l+1)C_l/2pi for CMB and [l(l+1)]^2C_l^phiphi/2pi.
+    integer, intent(in) :: lmax, lmax_out
+    real(dl), intent(in) :: Cls(4, 0:lmax), CPP(0:lmax), sampling_factor
+    real(dl), intent(out) :: CGrads(6, 0:lmax_out)
+    integer :: l
+    real(dl) :: base_weight
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CBB(:), CTE(:)
+
+    allocate(Cphil3(1:lmax), CTT(1:lmax), CEE(1:lmax), CBB(1:lmax), CTE(1:lmax))
+    do l = 1, lmax
+        Cphil3(l) = CPP(l)*(l + 0.5_dl)/real(l*(l + 1), dl)
+        base_weight = (2*l + 1._dl)/(2._dl*l*(l + 1._dl))
+        CTT(l) = Cls(1, l)*base_weight
+        CEE(l) = Cls(2, l)*base_weight
+        CBB(l) = Cls(3, l)*base_weight
+        CTE(l) = Cls(4, l)*base_weight
+    end do
+    call CurvedGradientCore(1, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, CGrads)
+    deallocate(Cphil3, CTT, CEE, CBB, CTE)
+
+    end subroutine CurvedSkyCGradsFromCls
+
+    subroutine GetCurvedSkyCGrads(State, lmax, CGrads)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax
+    real(dl), intent(out) :: CGrads(6, 0:lmax)
+    real(dl) :: CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetCurvedSkyCGradsWithSpectrum(State, CPP, lmax, CGrads)
+
+    end subroutine GetCurvedSkyCGrads
+
+    subroutine GetCurvedSkyCGradsWithSpectrum(State, CPP, lmax, CGrads)
+    type(CAMBdata), target :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
+    integer, intent(in) :: lmax
+    real(dl), intent(out) :: CGrads(6, 0:lmax)
+    integer :: lmax_sum
+    real(dl) :: sampling_factor
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CBB(:), CTE(:)
+
+    lmax_sum = LensingExtrapLmax(State)
+    allocate(Cphil3(State%CP%Min_l:lmax_sum), CTT(State%CP%Min_l:lmax_sum))
+    allocate(CEE(State%CP%Min_l:lmax_sum), CBB(State%CP%Min_l:lmax_sum), CTE(State%CP%Min_l:lmax_sum))
+    call PrepareLensedCLSpectra(State, State%CLdata, State%CP%Min_l, lmax_sum, .false., .false., &
+        CPP, Cphil3, CTT, CEE, CTE)
+    if (global_error_flag /= 0) return
+    CBB = 0._dl
+    sampling_factor = 1.4_dl*State%CP%Accuracy%AccuracyBoost*State%CP%Accuracy%LensingBoost
+    call CurvedGradientCore(State%CP%Min_l, lmax_sum, lmax, sampling_factor, &
+        Cphil3, CTT, CEE, CBB, CTE, CGrads)
+    deallocate(Cphil3, CTT, CEE, CBB, CTE)
+
+    end subroutine GetCurvedSkyCGradsWithSpectrum
 
     subroutine GetFlatSkyCGrads(State, lmax, CGrads)
     type(CAMBdata) :: State
