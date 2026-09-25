@@ -8,6 +8,8 @@
     !                  the structure of camb.correlations.lensed_cls
     ! lensing_method = 5: optimized May 2026 default; use method 1 when AccurateBB = F
     !                  and method 4 when AccurateBB=T
+    ! lensing_method = 6: experimental generic fixed-index recurrence implementation
+    !                  of method 4 (useful as an independent regression, but slower)
 
     ! The flat sky result is accurate to about 0.1% in TT, and 0.4% in EE and is
     ! about a factor of two faster than lensing_method=1.
@@ -49,7 +51,8 @@
     !$ use omp_lib, only: omp_get_thread_num, omp_get_max_threads
     implicit none
     integer, parameter :: lensing_method_curv_corr = 1, lensing_method_flat_corr = 2, &
-        lensing_method_harmonic = 3, lensing_method_curv_corr_full = 4, lensing_method_optimized = 5
+        lensing_method_harmonic = 3, lensing_method_curv_corr_full = 4, lensing_method_optimized = 5, &
+        lensing_method_curv_corr_full_fused = 6
 
     integer :: lensing_method = lensing_method_optimized
 
@@ -79,9 +82,16 @@
 
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
+        lensing_method_curv_corr_full_fused, &
         ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
         GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetCurvedSkyCGrads, &
-        GetCurvedSkyCGradsWithSpectrum, CurvedSkyCGradsFromCls
+        GetCurvedSkyCGradsWithSpectrum, GetCurvedSkyCGradsLC1, GetCurvedSkyCGradsWithSpectrumLC1, &
+        GetCurvedSkyCGradsLC2, GetCurvedSkyCGradsWithSpectrumLC2, &
+        CurvedSkyCGradsFromCls, CurvedSkyCGradsFromClsLC1, CurvedSkyCGradsFromClsLC2, &
+        GetCurvedSkyScalarSecond, GetCurvedSkyScalarSecondWithSpectrum, &
+        GetCurvedSkyScalarSecondLC1, GetCurvedSkyScalarSecondWithSpectrumLC1, &
+        GetCurvedSkyScalarSecondLC2, GetCurvedSkyScalarSecondWithSpectrumLC2, &
+        CurvedSkyScalarSecondFromCls, CurvedSkyScalarSecondFromClsLC1, CurvedSkyScalarSecondFromClsLC2
 
     contains
 
@@ -117,8 +127,10 @@
 
     method = effective_lensing_method(State%CP)
 
-    if (method == lensing_method_curv_corr .or. method == lensing_method_curv_corr_full) then
-        call LensClsWithDefaultSpectrum(State, method == lensing_method_curv_corr_full)
+    if (method == lensing_method_curv_corr .or. method == lensing_method_curv_corr_full .or. &
+        method == lensing_method_curv_corr_full_fused) then
+        call LensClsWithDefaultSpectrum(State, method == lensing_method_curv_corr_full .or. &
+            method == lensing_method_curv_corr_full_fused, method == lensing_method_curv_corr_full_fused)
     else if (method == lensing_method_flat_corr) then
         call CorrFuncFlatSky(State)
     else if (method == lensing_method_harmonic) then
@@ -129,13 +141,14 @@
 
     end subroutine lens_Cls
 
-    subroutine LensClsWithDefaultSpectrum(State, full_range)
+    subroutine LensClsWithDefaultSpectrum(State, full_range, fused_full_range)
     class(CAMBdata) :: State
     logical, intent(in) :: full_range
+    logical, intent(in) :: fused_full_range
     real(dl) CPP(0:State%CP%Max_l)
 
     call SetLensingPotentialSpectrum(State, CPP)
-    call CorrFuncFullSkyWithSpectrum(State, State%CLdata, CPP, full_range)
+    call CorrFuncFullSkyWithSpectrum(State, State%CLdata, CPP, full_range, fused_full_range)
 
     end subroutine LensClsWithDefaultSpectrum
 
@@ -150,7 +163,8 @@
     integer :: l, method
 
     method = effective_lensing_method(State%CP)
-    call CorrFuncFullSkyWithSpectrum(State, CLout, CPP, method == lensing_method_curv_corr_full)
+    call CorrFuncFullSkyWithSpectrum(State, CLout, CPP, method == lensing_method_curv_corr_full .or. &
+        method == lensing_method_curv_corr_full_fused, method == lensing_method_curv_corr_full_fused)
     lmax_lensed = CLout%lmax_lensed
 
     do l = State%CP%Min_l, lmax_lensed
@@ -189,14 +203,19 @@
 
     end subroutine SetLensingPotentialSpectrum
 
-    subroutine CorrFuncFullSkyWithSpectrum(State, CLout, CPP, full_range)
+    subroutine CorrFuncFullSkyWithSpectrum(State, CLout, CPP, full_range, fused_full_range)
     class(CAMBdata), target :: State
     type(TCLdata) :: CLout
     real(dl), intent(in) :: CPP(0:State%CP%Max_l)
     logical, intent(in) :: full_range
+    logical, intent(in) :: fused_full_range
 
     if (full_range) then
-        call CorrFuncFullSky(State, State%CLdata, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
+        if (fused_full_range) then
+            call CorrFuncFullSkyFused(State, State%CLdata, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
+        else
+            call CorrFuncFullSky(State, State%CLdata, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
+        end if
     else
         call CorrFuncFullSkyApodized(State, State%CLdata, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
     end if
@@ -678,6 +697,222 @@
 
     end subroutine CorrFuncFullSkyApodized
 
+    subroutine CorrFuncFullSkyFused(State, CL, CLout, CPP, lmin, lmax)
+    ! Fused full Gauss-Legendre curved-sky lensing transform. The four ordinary
+    ! correlation channels require 20 shifted Wigner-d occurrences at quadratic
+    ! C_{gl,2} order, but only 12 symmetry-inequivalent fixed-index recurrences.
+    ! The (1,1) and (1,-1) members of the same pool also give sigma2 and Cg2, so
+    ! every recurrence is advanced only once at each angular point.
+    class(CAMBdata), target :: State
+    type(TCLdata) :: CL, CLout
+    real(dl) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
+    integer, intent(in) :: lmin, lmax
+    integer, parameter :: nchannels = 4, npairs = 12
+    integer, parameter :: pair_a(npairs) = [0, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4]
+    integer, parameter :: pair_b(npairs) = [0, -1, 1, -2, 0, 2, -3, -1, 1, -4, -2, 0]
+    integer, parameter :: channel_u(nchannels) = [0, 2, 2, 2]
+    integer, parameter :: channel_v(nchannels) = [0, 2, -2, 0]
+    integer :: i, l, p, channel, offset, a, b, npoints, imin, thread_ix
+    integer :: pair_map(nchannels, -2:2), jmin(npairs)
+    real(dl) :: pair_phase(nchannels, -2:2), phase, denominator
+    real(dl) :: LensAccuracyBoost, sampling_factor, range_fac, theta_max, xmin, xtaper_start
+    real(dl) :: x, weight, theta, taper, apodize_theta_width, sigma2, Cg2, lambda
+    real(dl) :: anisotropy, anisotropy2, damping, kernel, fac, T2, T4
+    real(dl) :: chi(nchannels), contrib_sum(nchannels)
+    real(dl) :: cos_half_beta, sin_half_beta
+    real(dl), pointer :: xvals(:), weights(:)
+    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:)
+    real(dl), allocatable :: source(:, :), rec_x(:, :), rec_c(:, :), rec_b(:, :)
+    real(dl), allocatable :: previous2(:), previous1(:), current(:), pair_values(:, :)
+    real(dl), allocatable :: lens_contrib(:, :, :)
+    type(TTimer) :: Timer
+
+    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
+    call InitLensedClArrays(State, CLout, lmin)
+    allocate(Cphil3(lmin:lmax), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax))
+    associate(CP => State%CP)
+        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
+        sampling_factor = 1.4_dl*LensAccuracyBoost
+        npoints = int(sampling_factor*lmax) + 1
+        call GetCachedGaussLegendre(npoints, xvals, weights)
+
+        if (.not. CP%Accuracy%AccurateBB) then
+            range_fac = max(1._dl, 32._dl/LensAccuracyBoost)
+            theta_max = const_pi/range_fac
+            xmin = cos(theta_max)
+            imin = 1
+            do while (imin <= npoints .and. xvals(imin) < xmin)
+                imin = imin + 1
+            end do
+            apodize_theta_width = min(theta_max, 48._dl*const_pi/lmax)
+            xtaper_start = cos(theta_max - apodize_theta_width)
+        else
+            imin = 1
+            apodize_theta_width = 0._dl
+            xtaper_start = -1._dl
+        end if
+
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax, .not. CP%Accuracy%AccurateBB, .false., &
+            CPP, Cphil3, CTT, CEE, CTE)
+        if (global_error_flag /= 0) return
+    end associate
+
+    do channel = 1, nchannels
+        do offset = -2, 2
+            call CanonicalWignerPair(channel_u(channel) + offset, channel_v(channel) - offset, a, b, phase)
+            pair_map(channel, offset) = 0
+            do p = 1, npairs
+                if (pair_a(p) == a .and. pair_b(p) == b) then
+                    pair_map(channel, offset) = p
+                    exit
+                end if
+            end do
+            if (pair_map(channel, offset) == 0) error stop 'Missing canonical ordinary-lensing Wigner pair'
+            pair_phase(channel, offset) = phase
+        end do
+    end do
+
+    allocate(source(nchannels, lmin:lmax), rec_x(npairs, 0:lmax), rec_c(npairs, 0:lmax), &
+        rec_b(npairs, 0:lmax))
+    source(1, :) = CTT
+    source(2, :) = CEE
+    source(3, :) = CEE
+    source(4, :) = CTE
+    rec_x = 0._dl
+    rec_c = 0._dl
+    rec_b = 0._dl
+    do p = 1, npairs
+        jmin(p) = max(abs(pair_a(p)), abs(pair_b(p)))
+        do l = jmin(p) + 2, lmax
+            denominator = (l - 1._dl)*sqrt(real(l**2 - pair_a(p)**2, dl)* &
+                real(l**2 - pair_b(p)**2, dl))
+            rec_x(p, l) = (2*l - 1._dl)*l*(l - 1._dl)/denominator
+            rec_c(p, l) = -(2*l - 1._dl)*pair_a(p)*pair_b(p)/denominator
+            rec_b(p, l) = -l*sqrt(real((l - 1)**2 - pair_a(p)**2, dl)* &
+                real((l - 1)**2 - pair_b(p)**2, dl))/denominator
+        end do
+    end do
+
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_MAX_THREADS()
+    allocate(lens_contrib(nchannels, CLout%lmax_lensed, thread_ix), source=0._dl)
+    if (DebugMsgs) call Timer%Start()
+
+    !$OMP PARALLEL DEFAULT(PRIVATE), &
+    !$OMP SHARED(lmin, lmax, imin, npoints, xvals, weights, Cphil3, source, CLout), &
+    !$OMP SHARED(jmin, pair_map, pair_phase, rec_x, rec_c, rec_b, lens_contrib), &
+    !$OMP SHARED(apodize_theta_width, xtaper_start, theta_max)
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_THREAD_NUM() + 1
+    allocate(previous2(npairs), previous1(npairs), current(npairs), pair_values(npairs, 0:lmax))
+    !$OMP DO
+    do i = imin, npoints
+        x = xvals(i)
+        weight = weights(i)
+        theta = acos(x)
+        if (apodize_theta_width > 0._dl .and. x < xtaper_start) then
+            taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
+            weight = weight*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
+        end if
+        cos_half_beta = sqrt(max(0._dl, (1._dl + x)/2._dl))
+        sin_half_beta = sqrt(max(0._dl, (1._dl - x)/2._dl))
+
+        previous2 = 0._dl
+        previous1 = 0._dl
+        pair_values = 0._dl
+        sigma2 = 0._dl
+        Cg2 = 0._dl
+        do l = 0, lmax
+            do p = 1, npairs
+                if (l < jmin(p)) then
+                    current(p) = 0._dl
+                else if (l <= jmin(p) + 1) then
+                    current(p) = LowIndexWignerDSeed(l, pair_a(p), pair_b(p), &
+                        cos_half_beta, sin_half_beta)
+                else
+                    current(p) = (rec_x(p, l)*x + rec_c(p, l))*previous1(p) + rec_b(p, l)*previous2(p)
+                end if
+                pair_values(p, l) = current(p)
+            end do
+            if (l >= max(1, lmin)) then
+                sigma2 = sigma2 + (1._dl - current(3))*Cphil3(l)
+                Cg2 = Cg2 + current(2)*Cphil3(l)
+            end if
+            do p = 1, npairs
+                if (l >= jmin(p)) then
+                    previous2(p) = previous1(p)
+                    previous1(p) = current(p)
+                end if
+            end do
+        end do
+
+        chi = 0._dl
+        do l = max(1, lmin), lmax
+            lambda = real(l*(l + 1), dl)
+            anisotropy = 0.5_dl*lambda*Cg2
+            anisotropy2 = anisotropy**2
+            damping = exp(-0.5_dl*lambda*sigma2)
+            do channel = 1, nchannels
+                kernel = (1._dl + anisotropy2/4._dl)*pair_phase(channel, 0)* &
+                    pair_values(pair_map(channel, 0), l)
+                kernel = kernel + anisotropy/2._dl*( &
+                    pair_phase(channel, -1)*pair_values(pair_map(channel, -1), l) + &
+                    pair_phase(channel, 1)*pair_values(pair_map(channel, 1), l))
+                kernel = kernel + anisotropy2/8._dl*( &
+                    pair_phase(channel, -2)*pair_values(pair_map(channel, -2), l) + &
+                    pair_phase(channel, 2)*pair_values(pair_map(channel, 2), l))
+                chi(channel) = chi(channel) + source(channel, l)*(damping*kernel - &
+                    pair_phase(channel, 0)*pair_values(pair_map(channel, 0), l))
+            end do
+        end do
+
+        if (lmin <= 1 .and. CLout%lmax_lensed >= 1) then
+            lens_contrib(CT_Temp, 1, thread_ix) = lens_contrib(CT_Temp, 1, thread_ix) + &
+                weight*chi(1)*pair_values(pair_map(1, 0), 1)
+        end if
+        do l = max(2, lmin), CLout%lmax_lensed
+            lens_contrib(CT_Temp, l, thread_ix) = lens_contrib(CT_Temp, l, thread_ix) + &
+                weight*chi(1)*pair_values(pair_map(1, 0), l)
+            T2 = 0.5_dl*weight*chi(2)*pair_values(pair_map(2, 0), l)
+            T4 = 0.5_dl*weight*chi(3)*pair_values(pair_map(3, 0), l)
+            lens_contrib(CT_E, l, thread_ix) = lens_contrib(CT_E, l, thread_ix) + T2 + T4
+            lens_contrib(CT_B, l, thread_ix) = lens_contrib(CT_B, l, thread_ix) + T2 - T4
+            lens_contrib(CT_Cross, l, thread_ix) = lens_contrib(CT_Cross, l, thread_ix) + &
+                weight*chi(4)*pair_values(pair_map(4, 0), l)
+        end do
+    end do
+    !$OMP END DO
+    deallocate(previous2, previous1, current, pair_values)
+    !$OMP END PARALLEL
+
+    if (lmin <= 1 .and. CLout%lmax_lensed >= 1) then
+        contrib_sum = 0._dl
+        do thread_ix = 1, size(lens_contrib, 3)
+            contrib_sum = contrib_sum + lens_contrib(:, 1, thread_ix)
+        end do
+        CLout%Cl_lensed(1, CT_Temp) = contrib_sum(CT_Temp)*2._dl*const_twopi/OutputDenominator + &
+            CL%Cl_scalar(1, C_Temp)
+        CLout%Cl_lensed(1, CT_E) = CL%Cl_scalar(1, C_E)
+        CLout%Cl_lensed(1, CT_B) = 0._dl
+        CLout%Cl_lensed(1, CT_Cross) = CL%Cl_scalar(1, C_Cross)
+    end if
+    do l = max(2, lmin), CLout%lmax_lensed
+        contrib_sum = 0._dl
+        do thread_ix = 1, size(lens_contrib, 3)
+            contrib_sum = contrib_sum + lens_contrib(:, l, thread_ix)
+        end do
+        fac = real(l*(l + 1), dl)*const_twopi/OutputDenominator
+        CLout%Cl_lensed(l, CT_Temp) = contrib_sum(CT_Temp)*fac + CL%Cl_scalar(l, C_Temp)
+        CLout%Cl_lensed(l, CT_E) = contrib_sum(CT_E)*fac + CL%Cl_scalar(l, C_E)
+        CLout%Cl_lensed(l, CT_B) = contrib_sum(CT_B)*fac
+        CLout%Cl_lensed(l, CT_Cross) = contrib_sum(CT_Cross)*fac + CL%Cl_scalar(l, C_Cross)
+    end do
+
+    if (DebugMsgs) call Timer%WriteTime('Time for fused full corr lensing')
+    deallocate(Cphil3, CTT, CTE, CEE, source, rec_x, rec_c, rec_b, lens_contrib)
+
+    end subroutine CorrFuncFullSkyFused
+
     subroutine CorrFuncFullSky(State, CL, CLout, CPP, lmin, lmax)
     ! Full Gauss-Legendre implementation matching camb.correlations.lensed_cls,
     ! with the same high-L template extension used by the standard Fortran code.
@@ -1103,8 +1338,8 @@
     end subroutine CorrFuncFlatSky
 
     pure function SmallFactorial(n) result(value)
-    ! Factorials needed by the low-index Wigner-d seeds below. The largest
-    ! argument in the curved-gradient kernel is currently 12.
+    ! Factorials needed by the fixed-index Wigner-d seeds below. All-order LC1
+    ! enlarges the index range according to its selected Bessel cutoff.
     integer, intent(in) :: n
     integer :: k
     real(dl) :: value
@@ -1166,6 +1401,99 @@
     end if
 
     end subroutine CanonicalWignerPair
+
+    pure subroutine CurvedDeflectionCovarianceAtX(lmin, lmax, x, Cphil3, sigma2, Cg2)
+    integer, intent(in) :: lmin, lmax
+    real(dl), intent(in) :: x, Cphil3(lmin:lmax)
+    real(dl), intent(out) :: sigma2, Cg2
+    integer :: l
+    real(dl) :: sin2, p_lm2, p_lm1, p_l, dp_l, d11, dm11, lambda
+
+    sin2 = max(1e-30_dl, 1._dl - x**2)
+    sigma2 = 0._dl
+    Cg2 = 0._dl
+    p_lm2 = 1._dl
+    p_lm1 = x
+    if (lmin <= 1) then
+        d11 = (1._dl - x)/2._dl + x
+        dm11 = (1._dl + x)/2._dl - x
+        sigma2 = (1._dl - d11)*Cphil3(1)
+        Cg2 = dm11*Cphil3(1)
+    end if
+    do l = 2, lmax
+        p_l = ((2*l - 1)*x*p_lm1 - (l - 1)*p_lm2)/l
+        dp_l = l*(p_lm1 - x*p_l)/sin2
+        if (l >= lmin) then
+            lambda = real(l*(l + 1), dl)
+            d11 = (1._dl - x)*dp_l/lambda + p_l
+            dm11 = (1._dl + x)*dp_l/lambda - p_l
+            sigma2 = sigma2 + (1._dl - d11)*Cphil3(l)
+            Cg2 = Cg2 + dm11*Cphil3(l)
+        end if
+        p_lm2 = p_lm1
+        p_lm1 = p_l
+    end do
+
+    end subroutine CurvedDeflectionCovarianceAtX
+
+    pure subroutine ScaledModifiedBesselValues(x, nmax, values)
+    ! Exponentially scaled integer-order I_n(x), evaluated by its rapidly
+    ! convergent power series. The LC1 anisotropy arguments are order unity in
+    ! the tested CMB applications, so this avoids an external special-function
+    ! dependency and is stable for the tail orders.
+    real(dl), intent(in) :: x
+    integer, intent(in) :: nmax
+    real(dl), intent(out) :: values(0:nmax)
+    integer :: n, k
+    real(dl) :: base, term, total, x2_over_4, scale
+
+    x2_over_4 = x*x/4._dl
+    scale = exp(-abs(x))
+    base = 1._dl
+    do n = 0, nmax
+        if (n > 0) base = base*(x/2._dl)/n
+        term = base
+        total = term
+        do k = 1, 200
+            term = term*x2_over_4/(real(k, dl)*real(n + k, dl))
+            total = total + term
+            if (abs(term) <= epsilon(1._dl)*max(1._dl, abs(total))) exit
+        end do
+        values(n) = scale*total
+    end do
+
+    end subroutine ScaledModifiedBesselValues
+
+    function ModifiedBesselCutoff(max_argument, tolerance, max_order) result(nmax)
+    real(dl), intent(in) :: max_argument, tolerance
+    integer, intent(in) :: max_order
+    integer :: nmax, n, first_small
+    real(dl), allocatable :: values(:)
+
+    if (tolerance <= 0._dl) error stop 'LC1 Bessel tolerance must be positive'
+    if (max_order < 0) error stop 'LC1 Bessel maximum order must be non-negative'
+    if (max_argument == 0._dl) then
+        nmax = 0
+        return
+    end if
+    allocate(values(0:max_order + 2))
+    call ScaledModifiedBesselValues(max_argument, max_order + 2, values)
+    first_small = -1
+    do n = 0, max_order + 2
+        if (real(n, dl) >= max_argument .and. abs(values(n)) < tolerance) then
+            if (first_small < 0) first_small = n
+            if (n - first_small == 2) then
+                nmax = max(0, first_small - 1)
+                deallocate(values)
+                return
+            end if
+        else
+            first_small = -1
+        end if
+    end do
+    error stop 'LC1 modified-Bessel sum did not converge by the requested maximum order'
+
+    end function ModifiedBesselCutoff
 
     subroutine CurvedGradientCore(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, CGrads)
     ! Fused full-sky source-gradient transform. It evaluates all six Appendix-C
@@ -1388,6 +1716,523 @@
 
     end subroutine CurvedGradientCore
 
+    subroutine CurvedGradientBesselCore(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, &
+        bessel_tolerance, bessel_max_order, common_mode_shift, CGrads)
+    ! All-order LC1/LC2 version of CurvedGradientCore. It selects global
+    ! active offset ranges from scaled I_n coefficients, canonicalizes the
+    ! resulting Wigner pairs, and streams the enlarged recurrence pool. LC2
+    ! retains the independent common-mode index mu; LC1 fixes mu=0 after its
+    ! analytic sum has been absorbed into the sigma2 damping.
+    integer, intent(in) :: lmin, lmax, lmax_out, bessel_max_order
+    real(dl), intent(in) :: sampling_factor, bessel_tolerance
+    logical, intent(in) :: common_mode_shift
+    real(dl), intent(in) :: Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax)
+    real(dl), intent(in) :: CBB(lmin:lmax), CTE(lmin:lmax)
+    real(dl), intent(out) :: CGrads(6, 0:lmax_out)
+    integer, parameter :: nchannels = 7
+    integer, parameter :: channel_u(nchannels) = [1, -1, -3, -1, -3, -1, -3]
+    integer, parameter :: channel_v(nchannels) = [0, 2, 2, -2, -2, 0, 0]
+    integer :: i, l, p, channel, term, mu, nu, a, b, pair_ix, npoints, thread_ix
+    integer :: mu_max, nu_max, nterms, zero_term, maxpairs, npairs
+    integer, allocatable :: term_mu(:), term_nu(:), pair_a(:), pair_b(:), pair_map(:, :), jmin(:)
+    real(dl), allocatable :: pair_phase(:, :), output_phase(:)
+    real(dl) :: phase, lambda, derivative_weight, source_pp_minus, source_pp_plus
+    real(dl) :: x, sigma2, Cg2, cos_half_beta, sin_half_beta, denominator
+    real(dl) :: anisotropy, common_argument, damping, kernel, cgl0, max_argument
+    real(dl) :: chi(nchannels), channel_cls(nchannels), weight
+    real(dl), pointer :: xvals(:), weights(:)
+    real(dl), allocatable :: source(:, :), rec_x(:, :), rec_c(:, :), rec_b(:, :)
+    real(dl), allocatable :: lens_contrib(:, :, :), sigma2_values(:), Cg2_values(:)
+    real(dl), allocatable :: previous2(:), previous1(:), current(:), output_d(:, :)
+    real(dl), allocatable :: bessel_values(:), common_bessel_values(:), term_weights(:)
+
+    if (lmax_out > lmax) error stop 'CurvedGradientLC1Core requires lmax_out <= lmax'
+    CGrads = 0._dl
+    npoints = int(sampling_factor*lmax) + 1
+    call GetCachedGaussLegendre(npoints, xvals, weights)
+
+    ! The active Wigner pool must be known before the main angular sweep. A
+    ! cheap two-sequence pass supplies the actual maximum anisotropy argument;
+    ! retaining these O(N_beta) covariance arrays is within the streaming
+    ! memory contract and avoids a conservative C_gl(0)-based cutoff.
+    allocate(sigma2_values(npoints), Cg2_values(npoints))
+    !$OMP PARALLEL DO DEFAULT(PRIVATE), SHARED(lmin, lmax, npoints, xvals, Cphil3, sigma2_values, Cg2_values)
+    do i = 1, npoints
+        call CurvedDeflectionCovarianceAtX(lmin, lmax, xvals(i), Cphil3, sigma2_values(i), Cg2_values(i))
+    end do
+    !$OMP END PARALLEL DO
+    cgl0 = sum(Cphil3)
+    max_argument = 0.5_dl*real(lmax, dl)*real(lmax + 1, dl)*maxval(abs(Cg2_values))
+    nu_max = ModifiedBesselCutoff(max_argument, bessel_tolerance, bessel_max_order)
+    if (common_mode_shift) then
+        max_argument = 0.5_dl*real(lmax, dl)*real(lmax + 1, dl)* &
+            maxval(abs(cgl0 - sigma2_values))
+        mu_max = ModifiedBesselCutoff(max_argument, bessel_tolerance, bessel_max_order)
+    else
+        mu_max = 0
+    end if
+
+    nterms = (2*mu_max + 1)*(2*nu_max + 1)
+    allocate(term_mu(nterms), term_nu(nterms))
+    term = 0
+    zero_term = 0
+    do mu = -mu_max, mu_max
+        do nu = -nu_max, nu_max
+            term = term + 1
+            term_mu(term) = mu
+            term_nu(term) = nu
+            if (mu == 0 .and. nu == 0) zero_term = term
+        end do
+    end do
+
+    maxpairs = nchannels*nterms
+    allocate(pair_a(maxpairs), pair_b(maxpairs), pair_map(nchannels, nterms), &
+        pair_phase(nchannels, nterms), output_phase(nchannels))
+    npairs = 0
+    do channel = 1, nchannels
+        do term = 1, nterms
+            call CanonicalWignerPair(channel_u(channel) + term_mu(term) + term_nu(term), &
+                channel_v(channel) + term_mu(term) - term_nu(term), a, b, phase)
+            pair_ix = 0
+            do p = 1, npairs
+                if (pair_a(p) == a .and. pair_b(p) == b) then
+                    pair_ix = p
+                    exit
+                end if
+            end do
+            if (pair_ix == 0) then
+                npairs = npairs + 1
+                pair_a(npairs) = a
+                pair_b(npairs) = b
+                pair_ix = npairs
+            end if
+            pair_map(channel, term) = pair_ix
+            pair_phase(channel, term) = phase
+        end do
+        output_phase(channel) = pair_phase(channel, zero_term)
+    end do
+
+    allocate(jmin(npairs), source(nchannels, lmin:lmax), rec_x(npairs, 0:lmax), &
+        rec_c(npairs, 0:lmax), rec_b(npairs, 0:lmax))
+    source = 0._dl
+    rec_x = 0._dl
+    rec_c = 0._dl
+    rec_b = 0._dl
+    do p = 1, npairs
+        jmin(p) = max(abs(pair_a(p)), abs(pair_b(p)))
+        do l = jmin(p) + 2, lmax
+            denominator = (l - 1._dl)*sqrt(real(l**2 - pair_a(p)**2, dl)* &
+                real(l**2 - pair_b(p)**2, dl))
+            rec_x(p, l) = (2*l - 1._dl)*l*(l - 1._dl)/denominator
+            rec_c(p, l) = -(2*l - 1._dl)*pair_a(p)*pair_b(p)/denominator
+            rec_b(p, l) = -l*sqrt(real((l - 1)**2 - pair_a(p)**2, dl)* &
+                real((l - 1)**2 - pair_b(p)**2, dl))/denominator
+        end do
+    end do
+
+    do l = max(1, lmin), lmax
+        lambda = real(l*(l + 1), dl)
+        derivative_weight = sqrt(lambda)
+        source(1, l) = CTT(l)*derivative_weight
+        source_pp_minus = CEE(l) - CBB(l)
+        source_pp_plus = CEE(l) + CBB(l)
+        derivative_weight = sqrt(max(0._dl, lambda - 2._dl))
+        source(2, l) = source_pp_minus*derivative_weight
+        source(4, l) = source_pp_plus*derivative_weight
+        source(6, l) = CTE(l)*derivative_weight
+        derivative_weight = -sqrt(max(0._dl, lambda - 6._dl))
+        source(3, l) = source_pp_minus*derivative_weight
+        source(5, l) = source_pp_plus*derivative_weight
+        source(7, l) = CTE(l)*derivative_weight
+    end do
+
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_MAX_THREADS()
+    allocate(lens_contrib(nchannels, 0:lmax_out, thread_ix), source=0._dl)
+
+    !$OMP PARALLEL DEFAULT(PRIVATE), &
+    !$OMP SHARED(lmin, lmax, lmax_out, npoints, xvals, weights, source, sigma2_values, Cg2_values), &
+    !$OMP SHARED(mu_max, nu_max, nterms, zero_term, npairs, jmin, term_mu, term_nu), &
+    !$OMP SHARED(pair_map, pair_phase, output_phase, pair_a, pair_b, common_mode_shift, cgl0), &
+    !$OMP SHARED(rec_x, rec_c, rec_b, lens_contrib)
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_THREAD_NUM() + 1
+    allocate(previous2(npairs), previous1(npairs), current(npairs), output_d(nchannels, 0:lmax_out), &
+        bessel_values(0:nu_max), common_bessel_values(0:mu_max), term_weights(nterms))
+    !$OMP DO
+    do i = 1, npoints
+        x = xvals(i)
+        weight = weights(i)
+        sigma2 = sigma2_values(i)
+        Cg2 = Cg2_values(i)
+        cos_half_beta = sqrt(max(0._dl, (1._dl + x)/2._dl))
+        sin_half_beta = sqrt(max(0._dl, (1._dl - x)/2._dl))
+        previous2 = 0._dl
+        previous1 = 0._dl
+        output_d = 0._dl
+        chi = 0._dl
+        do l = 0, lmax
+            do p = 1, npairs
+                if (l < jmin(p)) then
+                    current(p) = 0._dl
+                else if (l <= jmin(p) + 1) then
+                    current(p) = LowIndexWignerDSeed(l, pair_a(p), pair_b(p), &
+                        cos_half_beta, sin_half_beta)
+                else
+                    current(p) = (rec_x(p, l)*x + rec_c(p, l))*previous1(p) + rec_b(p, l)*previous2(p)
+                end if
+            end do
+
+            if (l <= lmax_out) then
+                do channel = 1, nchannels
+                    output_d(channel, l) = output_phase(channel)*current(pair_map(channel, zero_term))
+                end do
+            end if
+            if (l >= lmin) then
+                lambda = real(l*(l + 1), dl)
+                anisotropy = 0.5_dl*lambda*Cg2
+                call ScaledModifiedBesselValues(anisotropy, nu_max, bessel_values)
+                if (common_mode_shift) then
+                    common_argument = 0.5_dl*lambda*(cgl0 - sigma2)
+                    call ScaledModifiedBesselValues(common_argument, mu_max, common_bessel_values)
+                    damping = exp(-0.5_dl*lambda*cgl0 + abs(common_argument) + abs(anisotropy))
+                else
+                    common_bessel_values = 1._dl
+                    damping = exp(-0.5_dl*lambda*sigma2 + abs(anisotropy))
+                end if
+                do term = 1, nterms
+                    term_weights(term) = common_bessel_values(abs(term_mu(term)))* &
+                        bessel_values(abs(term_nu(term)))
+                end do
+                do channel = 1, nchannels
+                    kernel = 0._dl
+                    do term = 1, nterms
+                        kernel = kernel + term_weights(term)*pair_phase(channel, term)* &
+                            current(pair_map(channel, term))
+                    end do
+                    chi(channel) = chi(channel) + source(channel, l)*damping*kernel
+                end do
+            end if
+            do p = 1, npairs
+                if (l >= jmin(p)) then
+                    previous2(p) = previous1(p)
+                    previous1(p) = current(p)
+                end if
+            end do
+        end do
+
+        do l = 1, lmax_out
+            do channel = 1, nchannels
+                lens_contrib(channel, l, thread_ix) = lens_contrib(channel, l, thread_ix) + &
+                    weight*chi(channel)*output_d(channel, l)
+            end do
+        end do
+    end do
+    !$OMP END DO
+    deallocate(previous2, previous1, current, output_d, bessel_values, common_bessel_values, term_weights)
+    !$OMP END PARALLEL
+
+    do l = 1, lmax_out
+        channel_cls = 0._dl
+        do thread_ix = 1, size(lens_contrib, 3)
+            channel_cls = channel_cls + lens_contrib(:, l, thread_ix)
+        end do
+        lambda = real(l*(l + 1), dl)
+        channel_cls(1) = channel_cls(1)*lambda/sqrt(lambda)
+        derivative_weight = sqrt(max(0._dl, lambda - 2._dl))
+        if (derivative_weight > 0._dl) then
+            channel_cls([2, 4, 6]) = channel_cls([2, 4, 6])*lambda/derivative_weight
+        else
+            channel_cls([2, 4, 6]) = 0._dl
+        end if
+        derivative_weight = -sqrt(max(0._dl, lambda - 6._dl))
+        if (derivative_weight /= 0._dl) then
+            channel_cls([3, 5, 7]) = channel_cls([3, 5, 7])*lambda/derivative_weight
+        else
+            channel_cls([3, 5, 7]) = 0._dl
+        end if
+
+        CGrads(1, l) = channel_cls(1)
+        CGrads(2, l) = (channel_cls(2) + channel_cls(3) + channel_cls(4) + channel_cls(5))/4._dl
+        CGrads(3, l) = (-channel_cls(2) - channel_cls(3) + channel_cls(4) + channel_cls(5))/4._dl
+        CGrads(4, l) = (channel_cls(3) - channel_cls(2))/2._dl
+        CGrads(5, l) = (channel_cls(6) + channel_cls(7))/2._dl
+        CGrads(6, l) = (channel_cls(7) - channel_cls(6))/2._dl
+    end do
+    CGrads(2:6, 0:min(2, lmax_out)) = 0._dl
+
+    deallocate(term_mu, term_nu, pair_a, pair_b, pair_map, pair_phase, output_phase, jmin, source, &
+        rec_x, rec_c, rec_b, lens_contrib, sigma2_values, Cg2_values)
+
+    end subroutine CurvedGradientBesselCore
+
+    subroutine CurvedGradientLC1Core(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, &
+        bessel_tolerance, bessel_max_order, CGrads)
+    integer, intent(in) :: lmin, lmax, lmax_out, bessel_max_order
+    real(dl), intent(in) :: sampling_factor, bessel_tolerance
+    real(dl), intent(in) :: Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax)
+    real(dl), intent(in) :: CBB(lmin:lmax), CTE(lmin:lmax)
+    real(dl), intent(out) :: CGrads(6, 0:lmax_out)
+
+    call CurvedGradientBesselCore(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, &
+        bessel_tolerance, bessel_max_order, .false., CGrads)
+
+    end subroutine CurvedGradientLC1Core
+
+    subroutine CurvedGradientLC2Core(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, &
+        bessel_tolerance, bessel_max_order, CGrads)
+    integer, intent(in) :: lmin, lmax, lmax_out, bessel_max_order
+    real(dl), intent(in) :: sampling_factor, bessel_tolerance
+    real(dl), intent(in) :: Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax)
+    real(dl), intent(in) :: CBB(lmin:lmax), CTE(lmin:lmax)
+    real(dl), intent(out) :: CGrads(6, 0:lmax_out)
+
+    call CurvedGradientBesselCore(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, &
+        bessel_tolerance, bessel_max_order, .true., CGrads)
+
+    end subroutine CurvedGradientLC2Core
+
+    subroutine CurvedScalarSecondCore(lmin, lmax, lmax_out, sampling_factor, Cphil3, CTT, &
+        bessel_tolerance, bessel_max_order, kernel_order, CSecond)
+    ! Fused scalar N=2 source-descendant transform. The four channels are the
+    ! allocation-resolved H0, H2, G0 and G2 spectra. kernel_order=0 evaluates
+    ! the common-damping quadratic kernel, 1 evaluates all-order LC1, and 2
+    ! evaluates the literal finite-support two-index LC2 approximation.
+    integer, intent(in) :: lmin, lmax, lmax_out, bessel_max_order, kernel_order
+    real(dl), intent(in) :: sampling_factor, bessel_tolerance
+    real(dl), intent(in) :: Cphil3(lmin:lmax), CTT(lmin:lmax)
+    real(dl), intent(out) :: CSecond(4, 0:lmax_out)
+    integer, parameter :: nchannels = 4
+    integer, parameter :: channel_u(nchannels) = [0, 2, 1, 1]
+    integer, parameter :: channel_v(nchannels) = [0, 0, 1, -1]
+    integer :: i, l, p, channel, term, mu, nu, a, b, pair_ix, npoints, thread_ix
+    integer :: mu_max, nu_max, nterms, zero_term, maxpairs, npairs
+    integer, allocatable :: term_mu(:), term_nu(:), pair_a(:), pair_b(:), pair_map(:, :), jmin(:)
+    real(dl), allocatable :: pair_phase(:, :), output_phase(:)
+    real(dl) :: phase, lambda, mu_weight, x, sigma2, Cg2, cos_half_beta, sin_half_beta, denominator
+    real(dl) :: anisotropy, anisotropy2, common_argument, damping, kernel, cgl0, max_argument, weight
+    real(dl) :: chi(nchannels), channel_cls(nchannels)
+    real(dl), pointer :: xvals(:), weights(:)
+    real(dl), allocatable :: source(:, :), rec_x(:, :), rec_c(:, :), rec_b(:, :)
+    real(dl), allocatable :: lens_contrib(:, :, :), sigma2_values(:), Cg2_values(:)
+    real(dl), allocatable :: previous2(:), previous1(:), current(:), output_d(:, :)
+    real(dl), allocatable :: bessel_values(:), common_bessel_values(:), term_weights(:)
+
+    if (lmax_out > lmax) error stop 'CurvedScalarSecondCore requires lmax_out <= lmax'
+    if (kernel_order < 0 .or. kernel_order > 2) error stop 'Invalid scalar N=2 remapping kernel'
+    CSecond = 0._dl
+    npoints = int(sampling_factor*lmax) + 1
+    call GetCachedGaussLegendre(npoints, xvals, weights)
+
+    allocate(sigma2_values(npoints), Cg2_values(npoints))
+    !$OMP PARALLEL DO DEFAULT(PRIVATE), SHARED(lmin, lmax, npoints, xvals, Cphil3, sigma2_values, Cg2_values)
+    do i = 1, npoints
+        call CurvedDeflectionCovarianceAtX(lmin, lmax, xvals(i), Cphil3, sigma2_values(i), Cg2_values(i))
+    end do
+    !$OMP END PARALLEL DO
+    cgl0 = sum(Cphil3)
+
+    if (kernel_order == 0) then
+        mu_max = 0
+        nu_max = 2
+    else
+        max_argument = 0.5_dl*real(lmax, dl)*real(lmax + 1, dl)*maxval(abs(Cg2_values))
+        nu_max = ModifiedBesselCutoff(max_argument, bessel_tolerance, bessel_max_order)
+        if (kernel_order == 2) then
+            max_argument = 0.5_dl*real(lmax, dl)*real(lmax + 1, dl)* &
+                maxval(abs(cgl0 - sigma2_values))
+            mu_max = ModifiedBesselCutoff(max_argument, bessel_tolerance, bessel_max_order)
+        else
+            mu_max = 0
+        end if
+    end if
+
+    nterms = (2*mu_max + 1)*(2*nu_max + 1)
+    allocate(term_mu(nterms), term_nu(nterms))
+    term = 0
+    zero_term = 0
+    do mu = -mu_max, mu_max
+        do nu = -nu_max, nu_max
+            term = term + 1
+            term_mu(term) = mu
+            term_nu(term) = nu
+            if (mu == 0 .and. nu == 0) zero_term = term
+        end do
+    end do
+
+    maxpairs = nchannels*nterms
+    allocate(pair_a(maxpairs), pair_b(maxpairs), pair_map(nchannels, nterms), &
+        pair_phase(nchannels, nterms), output_phase(nchannels))
+    npairs = 0
+    do channel = 1, nchannels
+        do term = 1, nterms
+            call CanonicalWignerPair(channel_u(channel) + term_mu(term) + term_nu(term), &
+                channel_v(channel) + term_mu(term) - term_nu(term), a, b, phase)
+            pair_ix = 0
+            do p = 1, npairs
+                if (pair_a(p) == a .and. pair_b(p) == b) then
+                    pair_ix = p
+                    exit
+                end if
+            end do
+            if (pair_ix == 0) then
+                npairs = npairs + 1
+                pair_a(npairs) = a
+                pair_b(npairs) = b
+                pair_ix = npairs
+            end if
+            pair_map(channel, term) = pair_ix
+            pair_phase(channel, term) = phase
+        end do
+        output_phase(channel) = pair_phase(channel, zero_term)
+    end do
+
+    allocate(jmin(npairs), source(nchannels, lmin:lmax), rec_x(npairs, 0:lmax), &
+        rec_c(npairs, 0:lmax), rec_b(npairs, 0:lmax))
+    source = 0._dl
+    rec_x = 0._dl
+    rec_c = 0._dl
+    rec_b = 0._dl
+    do p = 1, npairs
+        jmin(p) = max(abs(pair_a(p)), abs(pair_b(p)))
+        do l = jmin(p) + 2, lmax
+            denominator = (l - 1._dl)*sqrt(real(l**2 - pair_a(p)**2, dl)* &
+                real(l**2 - pair_b(p)**2, dl))
+            rec_x(p, l) = (2*l - 1._dl)*l*(l - 1._dl)/denominator
+            rec_c(p, l) = -(2*l - 1._dl)*pair_a(p)*pair_b(p)/denominator
+            rec_b(p, l) = -l*sqrt(real((l - 1)**2 - pair_a(p)**2, dl)* &
+                real((l - 1)**2 - pair_b(p)**2, dl))/denominator
+        end do
+    end do
+
+    do l = max(1, lmin), lmax
+        lambda = real(l*(l + 1), dl)
+        mu_weight = sqrt(max(0._dl, lambda*(lambda - 2._dl)))
+        source(1, l) = -CTT(l)*lambda
+        source(2, l) = CTT(l)*mu_weight
+        source(3, l) = CTT(l)*lambda
+        source(4, l) = -CTT(l)*lambda
+    end do
+
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_MAX_THREADS()
+    allocate(lens_contrib(nchannels, 0:lmax_out, thread_ix), source=0._dl)
+
+    !$OMP PARALLEL DEFAULT(PRIVATE), &
+    !$OMP SHARED(lmin, lmax, lmax_out, npoints, xvals, weights, source, sigma2_values, Cg2_values), &
+    !$OMP SHARED(kernel_order, mu_max, nu_max, nterms, zero_term, npairs, jmin, term_mu, term_nu), &
+    !$OMP SHARED(pair_map, pair_phase, output_phase, pair_a, pair_b, cgl0), &
+    !$OMP SHARED(rec_x, rec_c, rec_b, lens_contrib)
+    thread_ix = 1
+    !$ thread_ix = OMP_GET_THREAD_NUM() + 1
+    allocate(previous2(npairs), previous1(npairs), current(npairs), output_d(nchannels, 0:lmax_out), &
+        bessel_values(0:nu_max), common_bessel_values(0:mu_max), term_weights(nterms))
+    !$OMP DO
+    do i = 1, npoints
+        x = xvals(i)
+        weight = weights(i)
+        sigma2 = sigma2_values(i)
+        Cg2 = Cg2_values(i)
+        cos_half_beta = sqrt(max(0._dl, (1._dl + x)/2._dl))
+        sin_half_beta = sqrt(max(0._dl, (1._dl - x)/2._dl))
+        previous2 = 0._dl
+        previous1 = 0._dl
+        output_d = 0._dl
+        chi = 0._dl
+        do l = 0, lmax
+            do p = 1, npairs
+                if (l < jmin(p)) then
+                    current(p) = 0._dl
+                else if (l <= jmin(p) + 1) then
+                    current(p) = LowIndexWignerDSeed(l, pair_a(p), pair_b(p), &
+                        cos_half_beta, sin_half_beta)
+                else
+                    current(p) = (rec_x(p, l)*x + rec_c(p, l))*previous1(p) + rec_b(p, l)*previous2(p)
+                end if
+            end do
+
+            if (l <= lmax_out) then
+                do channel = 1, nchannels
+                    output_d(channel, l) = output_phase(channel)*current(pair_map(channel, zero_term))
+                end do
+            end if
+            if (l >= lmin) then
+                lambda = real(l*(l + 1), dl)
+                anisotropy = 0.5_dl*lambda*Cg2
+                if (kernel_order == 0) then
+                    anisotropy2 = anisotropy**2
+                    do term = 1, nterms
+                        select case (abs(term_nu(term)))
+                        case (0)
+                            term_weights(term) = 1._dl + anisotropy2/4._dl
+                        case (1)
+                            term_weights(term) = anisotropy/2._dl
+                        case default
+                            term_weights(term) = anisotropy2/8._dl
+                        end select
+                    end do
+                    damping = exp(-0.5_dl*lambda*sigma2)
+                else
+                    call ScaledModifiedBesselValues(anisotropy, nu_max, bessel_values)
+                    if (kernel_order == 2) then
+                        common_argument = 0.5_dl*lambda*(cgl0 - sigma2)
+                        call ScaledModifiedBesselValues(common_argument, mu_max, common_bessel_values)
+                        damping = exp(-0.5_dl*lambda*cgl0 + abs(common_argument) + abs(anisotropy))
+                    else
+                        common_bessel_values = 1._dl
+                        damping = exp(-0.5_dl*lambda*sigma2 + abs(anisotropy))
+                    end if
+                    do term = 1, nterms
+                        term_weights(term) = common_bessel_values(abs(term_mu(term)))* &
+                            bessel_values(abs(term_nu(term)))
+                    end do
+                end if
+                do channel = 1, nchannels
+                    kernel = 0._dl
+                    do term = 1, nterms
+                        kernel = kernel + term_weights(term)*pair_phase(channel, term)* &
+                            current(pair_map(channel, term))
+                    end do
+                    chi(channel) = chi(channel) + source(channel, l)*damping*kernel
+                end do
+            end if
+            do p = 1, npairs
+                if (l >= jmin(p)) then
+                    previous2(p) = previous1(p)
+                    previous1(p) = current(p)
+                end if
+            end do
+        end do
+
+        do l = 1, lmax_out
+            do channel = 1, nchannels
+                lens_contrib(channel, l, thread_ix) = lens_contrib(channel, l, thread_ix) + &
+                    weight*chi(channel)*output_d(channel, l)
+            end do
+        end do
+    end do
+    !$OMP END DO
+    deallocate(previous2, previous1, current, output_d, bessel_values, common_bessel_values, term_weights)
+    !$OMP END PARALLEL
+
+    do l = 1, lmax_out
+        channel_cls = 0._dl
+        do thread_ix = 1, size(lens_contrib, 3)
+            channel_cls = channel_cls + lens_contrib(:, l, thread_ix)
+        end do
+        lambda = real(l*(l + 1), dl)
+        mu_weight = sqrt(max(0._dl, lambda*(lambda - 2._dl)))
+        CSecond(1, l) = -channel_cls(1)
+        if (mu_weight > 0._dl) CSecond(2, l) = channel_cls(2)*lambda/mu_weight
+        CSecond(3, l) = channel_cls(3)
+        CSecond(4, l) = -channel_cls(4)
+    end do
+
+    deallocate(term_mu, term_nu, pair_a, pair_b, pair_map, pair_phase, output_phase, jmin, source, &
+        rec_x, rec_c, rec_b, lens_contrib, sigma2_values, Cg2_values)
+
+    end subroutine CurvedScalarSecondCore
+
     subroutine CurvedSkyCGradsFromCls(Cls, CPP, lmax, lmax_out, sampling_factor, CGrads)
     ! Array API used by camb.correlations. Inputs and outputs use the public
     ! D_l conventions: l(l+1)C_l/2pi for CMB and [l(l+1)]^2C_l^phiphi/2pi.
@@ -1411,6 +2256,106 @@
     deallocate(Cphil3, CTT, CEE, CBB, CTE)
 
     end subroutine CurvedSkyCGradsFromCls
+
+    subroutine CurvedSkyCGradsFromClsLC1(Cls, CPP, lmax, lmax_out, sampling_factor, &
+        bessel_tolerance, bessel_max_order, CGrads)
+    ! Array API for the all-order one-index LC1 fused transform.
+    integer, intent(in) :: lmax, lmax_out, bessel_max_order
+    real(dl), intent(in) :: Cls(4, 0:lmax), CPP(0:lmax), sampling_factor, bessel_tolerance
+    real(dl), intent(out) :: CGrads(6, 0:lmax_out)
+    integer :: l
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CBB(:), CTE(:)
+
+    if (lmax < 1) error stop 'CurvedSkyCGradsFromClsLC1 requires lmax >= 1'
+    allocate(Cphil3(1:lmax), CTT(1:lmax), CEE(1:lmax), CBB(1:lmax), CTE(1:lmax))
+    do l = 1, lmax
+        Cphil3(l) = (2*l + 1._dl)*CPP(l)/(2._dl*l*(l + 1._dl))
+        CTT(l) = (2*l + 1._dl)*Cls(1, l)/(2._dl*l*(l + 1._dl))
+        CEE(l) = (2*l + 1._dl)*Cls(2, l)/(2._dl*l*(l + 1._dl))
+        CBB(l) = (2*l + 1._dl)*Cls(3, l)/(2._dl*l*(l + 1._dl))
+        CTE(l) = (2*l + 1._dl)*Cls(4, l)/(2._dl*l*(l + 1._dl))
+    end do
+    call CurvedGradientLC1Core(1, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, &
+        bessel_tolerance, bessel_max_order, CGrads)
+    deallocate(Cphil3, CTT, CEE, CBB, CTE)
+
+    end subroutine CurvedSkyCGradsFromClsLC1
+
+    subroutine CurvedSkyCGradsFromClsLC2(Cls, CPP, lmax, lmax_out, sampling_factor, &
+        bessel_tolerance, bessel_max_order, CGrads)
+    ! Array API for the all-order two-index LC2 fused transform.
+    integer, intent(in) :: lmax, lmax_out, bessel_max_order
+    real(dl), intent(in) :: Cls(4, 0:lmax), CPP(0:lmax), sampling_factor, bessel_tolerance
+    real(dl), intent(out) :: CGrads(6, 0:lmax_out)
+    integer :: l
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CBB(:), CTE(:)
+
+    if (lmax < 1) error stop 'CurvedSkyCGradsFromClsLC2 requires lmax >= 1'
+    allocate(Cphil3(1:lmax), CTT(1:lmax), CEE(1:lmax), CBB(1:lmax), CTE(1:lmax))
+    do l = 1, lmax
+        Cphil3(l) = (2*l + 1._dl)*CPP(l)/(2._dl*l*(l + 1._dl))
+        CTT(l) = (2*l + 1._dl)*Cls(1, l)/(2._dl*l*(l + 1._dl))
+        CEE(l) = (2*l + 1._dl)*Cls(2, l)/(2._dl*l*(l + 1._dl))
+        CBB(l) = (2*l + 1._dl)*Cls(3, l)/(2._dl*l*(l + 1._dl))
+        CTE(l) = (2*l + 1._dl)*Cls(4, l)/(2._dl*l*(l + 1._dl))
+    end do
+    call CurvedGradientLC2Core(1, lmax, lmax_out, sampling_factor, Cphil3, CTT, CEE, CBB, CTE, &
+        bessel_tolerance, bessel_max_order, CGrads)
+    deallocate(Cphil3, CTT, CEE, CBB, CTE)
+
+    end subroutine CurvedSkyCGradsFromClsLC2
+
+    subroutine CurvedSkyScalarSecondFromClsKernel(ClTT, CPP, lmax, lmax_out, sampling_factor, &
+        bessel_tolerance, bessel_max_order, kernel_order, CSecond)
+    integer, intent(in) :: lmax, lmax_out, bessel_max_order, kernel_order
+    real(dl), intent(in) :: ClTT(0:lmax), CPP(0:lmax), sampling_factor, bessel_tolerance
+    real(dl), intent(out) :: CSecond(4, 0:lmax_out)
+    integer :: l
+    real(dl), allocatable :: Cphil3(:), CTT(:)
+
+    if (lmax < 1) error stop 'CurvedSkyScalarSecondFromCls requires lmax >= 1'
+    allocate(Cphil3(1:lmax), CTT(1:lmax))
+    do l = 1, lmax
+        Cphil3(l) = (2*l + 1._dl)*CPP(l)/(2._dl*l*(l + 1._dl))
+        CTT(l) = (2*l + 1._dl)*ClTT(l)/(2._dl*l*(l + 1._dl))
+    end do
+    call CurvedScalarSecondCore(1, lmax, lmax_out, sampling_factor, Cphil3, CTT, &
+        bessel_tolerance, bessel_max_order, kernel_order, CSecond)
+    deallocate(Cphil3, CTT)
+
+    end subroutine CurvedSkyScalarSecondFromClsKernel
+
+    subroutine CurvedSkyScalarSecondFromCls(ClTT, CPP, lmax, lmax_out, sampling_factor, CSecond)
+    integer, intent(in) :: lmax, lmax_out
+    real(dl), intent(in) :: ClTT(0:lmax), CPP(0:lmax), sampling_factor
+    real(dl), intent(out) :: CSecond(4, 0:lmax_out)
+
+    call CurvedSkyScalarSecondFromClsKernel(ClTT, CPP, lmax, lmax_out, sampling_factor, &
+        1e-12_dl, 32, 0, CSecond)
+
+    end subroutine CurvedSkyScalarSecondFromCls
+
+    subroutine CurvedSkyScalarSecondFromClsLC1(ClTT, CPP, lmax, lmax_out, sampling_factor, &
+        bessel_tolerance, bessel_max_order, CSecond)
+    integer, intent(in) :: lmax, lmax_out, bessel_max_order
+    real(dl), intent(in) :: ClTT(0:lmax), CPP(0:lmax), sampling_factor, bessel_tolerance
+    real(dl), intent(out) :: CSecond(4, 0:lmax_out)
+
+    call CurvedSkyScalarSecondFromClsKernel(ClTT, CPP, lmax, lmax_out, sampling_factor, &
+        bessel_tolerance, bessel_max_order, 1, CSecond)
+
+    end subroutine CurvedSkyScalarSecondFromClsLC1
+
+    subroutine CurvedSkyScalarSecondFromClsLC2(ClTT, CPP, lmax, lmax_out, sampling_factor, &
+        bessel_tolerance, bessel_max_order, CSecond)
+    integer, intent(in) :: lmax, lmax_out, bessel_max_order
+    real(dl), intent(in) :: ClTT(0:lmax), CPP(0:lmax), sampling_factor, bessel_tolerance
+    real(dl), intent(out) :: CSecond(4, 0:lmax_out)
+
+    call CurvedSkyScalarSecondFromClsKernel(ClTT, CPP, lmax, lmax_out, sampling_factor, &
+        bessel_tolerance, bessel_max_order, 2, CSecond)
+
+    end subroutine CurvedSkyScalarSecondFromClsLC2
 
     subroutine GetCurvedSkyCGrads(State, lmax, CGrads)
     type(CAMBdata) :: State
@@ -1445,6 +2390,166 @@
     deallocate(Cphil3, CTT, CEE, CBB, CTE)
 
     end subroutine GetCurvedSkyCGradsWithSpectrum
+
+    subroutine GetCurvedSkyCGradsLC1(State, lmax, bessel_tolerance, bessel_max_order, CGrads)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(in) :: bessel_tolerance
+    real(dl), intent(out) :: CGrads(6, 0:lmax)
+    real(dl) :: CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetCurvedSkyCGradsWithSpectrumLC1(State, CPP, lmax, bessel_tolerance, bessel_max_order, CGrads)
+
+    end subroutine GetCurvedSkyCGradsLC1
+
+    subroutine GetCurvedSkyCGradsWithSpectrumLC1(State, CPP, lmax, bessel_tolerance, bessel_max_order, CGrads)
+    type(CAMBdata), target :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l), bessel_tolerance
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(out) :: CGrads(6, 0:lmax)
+    integer :: lmax_sum
+    real(dl) :: sampling_factor
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CBB(:), CTE(:)
+
+    lmax_sum = LensingExtrapLmax(State)
+    allocate(Cphil3(State%CP%Min_l:lmax_sum), CTT(State%CP%Min_l:lmax_sum))
+    allocate(CEE(State%CP%Min_l:lmax_sum), CBB(State%CP%Min_l:lmax_sum), CTE(State%CP%Min_l:lmax_sum))
+    call PrepareLensedCLSpectra(State, State%CLdata, State%CP%Min_l, lmax_sum, .false., .false., &
+        CPP, Cphil3, CTT, CEE, CTE)
+    if (global_error_flag /= 0) return
+    CBB = 0._dl
+    sampling_factor = 1.4_dl*State%CP%Accuracy%AccuracyBoost*State%CP%Accuracy%LensingBoost
+    call CurvedGradientLC1Core(State%CP%Min_l, lmax_sum, lmax, sampling_factor, &
+        Cphil3, CTT, CEE, CBB, CTE, bessel_tolerance, bessel_max_order, CGrads)
+    deallocate(Cphil3, CTT, CEE, CBB, CTE)
+
+    end subroutine GetCurvedSkyCGradsWithSpectrumLC1
+
+    subroutine GetCurvedSkyCGradsLC2(State, lmax, bessel_tolerance, bessel_max_order, CGrads)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(in) :: bessel_tolerance
+    real(dl), intent(out) :: CGrads(6, 0:lmax)
+    real(dl) :: CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetCurvedSkyCGradsWithSpectrumLC2(State, CPP, lmax, bessel_tolerance, bessel_max_order, CGrads)
+
+    end subroutine GetCurvedSkyCGradsLC2
+
+    subroutine GetCurvedSkyCGradsWithSpectrumLC2(State, CPP, lmax, bessel_tolerance, bessel_max_order, CGrads)
+    type(CAMBdata), target :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l), bessel_tolerance
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(out) :: CGrads(6, 0:lmax)
+    integer :: lmax_sum
+    real(dl) :: sampling_factor
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CBB(:), CTE(:)
+
+    lmax_sum = LensingExtrapLmax(State)
+    allocate(Cphil3(State%CP%Min_l:lmax_sum), CTT(State%CP%Min_l:lmax_sum))
+    allocate(CEE(State%CP%Min_l:lmax_sum), CBB(State%CP%Min_l:lmax_sum), CTE(State%CP%Min_l:lmax_sum))
+    call PrepareLensedCLSpectra(State, State%CLdata, State%CP%Min_l, lmax_sum, .false., .false., &
+        CPP, Cphil3, CTT, CEE, CTE)
+    if (global_error_flag /= 0) return
+    CBB = 0._dl
+    sampling_factor = 1.4_dl*State%CP%Accuracy%AccuracyBoost*State%CP%Accuracy%LensingBoost
+    call CurvedGradientLC2Core(State%CP%Min_l, lmax_sum, lmax, sampling_factor, &
+        Cphil3, CTT, CEE, CBB, CTE, bessel_tolerance, bessel_max_order, CGrads)
+    deallocate(Cphil3, CTT, CEE, CBB, CTE)
+
+    end subroutine GetCurvedSkyCGradsWithSpectrumLC2
+
+    subroutine GetCurvedSkyScalarSecondWithSpectrumKernel(State, CPP, lmax, bessel_tolerance, &
+        bessel_max_order, kernel_order, CSecond)
+    type(CAMBdata), target :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l), bessel_tolerance
+    integer, intent(in) :: lmax, bessel_max_order, kernel_order
+    real(dl), intent(out) :: CSecond(4, 0:lmax)
+    integer :: lmax_sum
+    real(dl) :: sampling_factor
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CTE(:)
+
+    lmax_sum = LensingExtrapLmax(State)
+    allocate(Cphil3(State%CP%Min_l:lmax_sum), CTT(State%CP%Min_l:lmax_sum))
+    allocate(CEE(State%CP%Min_l:lmax_sum), CTE(State%CP%Min_l:lmax_sum))
+    call PrepareLensedCLSpectra(State, State%CLdata, State%CP%Min_l, lmax_sum, .false., .false., &
+        CPP, Cphil3, CTT, CEE, CTE)
+    if (global_error_flag /= 0) return
+    sampling_factor = 1.4_dl*State%CP%Accuracy%AccuracyBoost*State%CP%Accuracy%LensingBoost
+    call CurvedScalarSecondCore(State%CP%Min_l, lmax_sum, lmax, sampling_factor, Cphil3, CTT, &
+        bessel_tolerance, bessel_max_order, kernel_order, CSecond)
+    deallocate(Cphil3, CTT, CEE, CTE)
+
+    end subroutine GetCurvedSkyScalarSecondWithSpectrumKernel
+
+    subroutine GetCurvedSkyScalarSecond(State, lmax, CSecond)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax
+    real(dl), intent(out) :: CSecond(4, 0:lmax)
+    real(dl) :: CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetCurvedSkyScalarSecondWithSpectrum(State, CPP, lmax, CSecond)
+
+    end subroutine GetCurvedSkyScalarSecond
+
+    subroutine GetCurvedSkyScalarSecondWithSpectrum(State, CPP, lmax, CSecond)
+    type(CAMBdata) :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
+    integer, intent(in) :: lmax
+    real(dl), intent(out) :: CSecond(4, 0:lmax)
+
+    call GetCurvedSkyScalarSecondWithSpectrumKernel(State, CPP, lmax, 1e-12_dl, 32, 0, CSecond)
+
+    end subroutine GetCurvedSkyScalarSecondWithSpectrum
+
+    subroutine GetCurvedSkyScalarSecondLC1(State, lmax, bessel_tolerance, bessel_max_order, CSecond)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(in) :: bessel_tolerance
+    real(dl), intent(out) :: CSecond(4, 0:lmax)
+    real(dl) :: CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetCurvedSkyScalarSecondWithSpectrumLC1(State, CPP, lmax, bessel_tolerance, bessel_max_order, CSecond)
+
+    end subroutine GetCurvedSkyScalarSecondLC1
+
+    subroutine GetCurvedSkyScalarSecondWithSpectrumLC1(State, CPP, lmax, bessel_tolerance, bessel_max_order, CSecond)
+    type(CAMBdata) :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l), bessel_tolerance
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(out) :: CSecond(4, 0:lmax)
+
+    call GetCurvedSkyScalarSecondWithSpectrumKernel(State, CPP, lmax, bessel_tolerance, &
+        bessel_max_order, 1, CSecond)
+
+    end subroutine GetCurvedSkyScalarSecondWithSpectrumLC1
+
+    subroutine GetCurvedSkyScalarSecondLC2(State, lmax, bessel_tolerance, bessel_max_order, CSecond)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(in) :: bessel_tolerance
+    real(dl), intent(out) :: CSecond(4, 0:lmax)
+    real(dl) :: CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetCurvedSkyScalarSecondWithSpectrumLC2(State, CPP, lmax, bessel_tolerance, bessel_max_order, CSecond)
+
+    end subroutine GetCurvedSkyScalarSecondLC2
+
+    subroutine GetCurvedSkyScalarSecondWithSpectrumLC2(State, CPP, lmax, bessel_tolerance, bessel_max_order, CSecond)
+    type(CAMBdata) :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l), bessel_tolerance
+    integer, intent(in) :: lmax, bessel_max_order
+    real(dl), intent(out) :: CSecond(4, 0:lmax)
+
+    call GetCurvedSkyScalarSecondWithSpectrumKernel(State, CPP, lmax, bessel_tolerance, &
+        bessel_max_order, 2, CSecond)
+
+    end subroutine GetCurvedSkyScalarSecondWithSpectrumLC2
 
     subroutine GetFlatSkyCGrads(State, lmax, CGrads)
     type(CAMBdata) :: State

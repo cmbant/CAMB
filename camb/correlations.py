@@ -14,10 +14,12 @@ A. Lewis December 2016
 
 import os.path as osp
 from functools import cache
+from itertools import product
+from math import comb, factorial
 from typing import NamedTuple
 
 import numpy as np
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import make_interp_spline
 from scipy.special import gammaln, ive
 
 try:
@@ -298,10 +300,9 @@ def lensing_correlations(clpp, xvals, lmax=None, return_cgl=False):
     :param xvals: array of :math:`\cos(\theta)` values at which to calculate correlation function.
     :param lmax: optional maximum L to use from the clpp array
     :param return_cgl: also return :math:`C_{\rm gl}(x)`, the common-mode deflection correlator, which
-        comes for free from :math:`\sigma^2(x) = C_{\rm gl}(0)-C_{\rm gl}(x)`. It is not needed by the
-        kernels in this module, which drop it (they are the :math:`C_{\rm gl}\to 0` specialization of
-        the two-index Lewis-Challinor form), but it is the only extra covariance input a two-index
-        kernel would need.
+        comes for free from :math:`\sigma^2(x) = C_{\rm gl}(0)-C_{\rm gl}(x)`. The
+        kernels in this module use it in different ways: LC1 retains it through ``sigma2``, while
+        LC2 and exact-rotation backends also use the explicit common-mode correlator.
     :return: array of :math:`\sigma^2(x)`, array of :math:`C_{{\rm gl},2}(x)`, and if ``return_cgl``
         also array of :math:`C_{\rm gl}(x)`
     """
@@ -891,6 +892,89 @@ class _ResponseTerm(NamedTuple):
     wigner_pair: tuple[int, int]
 
 
+def _advance_scalar_cd_path(block, helicity_step):
+    """Advance one signed scalar derivative path in the common-damping block basis."""
+    if helicity_step not in (-1, 1):
+        raise ValueError("helicity_step must be -1 or 1")
+    moving_towards_zero = block.m != 0 and (helicity_step > 0) != (block.m > 0)
+    return _ResponseBlock(block.m + helicity_step, 0, block.deriv + moving_towards_zero)
+
+
+@cache
+def _generate_scalar_cd_response_terms(channel):
+    r"""Generate the scalar CD tables from signed derivative paths and Wick contractions.
+
+    Every retained factor of ``c`` inserts either ``(-,+)`` or ``(+,-)`` on the two source legs.
+    The ``1/p!`` expansion coefficient supplies the Wick multiplicity at covariance order ``p``.
+    Tagged response paths are then appended and collected by common-damping block and Wigner pair.
+    This construction is independent of the compact per-channel coefficient equations in the paper.
+    """
+    response_paths = {
+        "N0": (((), (), 1),),
+        "R1_parallel": (((-1,), (), 1), ((1,), (), 1)),
+        "R1_perp": (((-1,), (), -1), ((1,), (), 1)),
+        "H0": (((-1, 1), (), 1), ((1, -1), (), 1)),
+        "H2": (((-1, -1), (), 1), ((1, 1), (), 1)),
+        "G0": (((-1,), (-1,), 1), ((1,), (1,), 1)),
+        "G2": (((-1,), (1,), 1), ((1,), (-1,), 1)),
+    }
+    if channel not in response_paths:
+        raise ValueError(f"unsupported scalar CD response channel: {channel}")
+
+    coefficients = {}
+    origin = _ResponseBlock(0, 0)
+    for c_power in range(3):
+        covariance_coefficient = (-1) ** c_power / factorial(c_power)
+        for covariance_path in product((-1, 1), repeat=c_power):
+            for response_path1, response_path2, response_coefficient in response_paths[channel]:
+                block1 = origin
+                block2 = origin
+                for helicity_step in covariance_path + response_path1:
+                    block1 = _advance_scalar_cd_path(block1, helicity_step)
+                for helicity_step in tuple(-step for step in covariance_path) + response_path2:
+                    block2 = _advance_scalar_cd_path(block2, helicity_step)
+
+                wigner_pair = (
+                    sum(covariance_path) + sum(response_path1),
+                    -sum(covariance_path) + sum(response_path2),
+                )
+
+                # When one anisotropic contraction closes against the opposite-helicity member of
+                # the scalar STF Hessian, retain its symmetrized rank-two kappa chain eta_2 rather
+                # than reducing it to the legacy high-l eta_1**2 path. This gives the finite-l
+                # coefficient 2*c*eta_1**2*eta_2 multiplying d_11.
+                if (
+                    channel == "H2"
+                    and c_power == 1
+                    and response_path1[0] == response_path1[1]
+                    and covariance_path[0] == -response_path1[0]
+                ):
+                    response_helicity = response_path1[0]
+                    block1 = _ResponseBlock(2 * response_helicity, 0, 1)
+                    block2 = origin
+
+                key = (c_power, block1, block2, wigner_pair)
+                coefficients[key] = coefficients.get(key, 0) + covariance_coefficient * response_coefficient
+
+    terms = (
+        _ResponseTerm(coefficient, c_power, block1, block2, wigner_pair)
+        for (c_power, block1, block2, wigner_pair), coefficient in coefficients.items()
+        if coefficient
+    )
+    return tuple(
+        sorted(
+            terms,
+            key=lambda term: (
+                term.c_power,
+                term.wigner_pair,
+                term.block1,
+                term.block2,
+                term.coeff,
+            ),
+        )
+    )
+
+
 def _response_block(ell, S, m, n, deriv=0):
     """Evaluate a common-damping response block and its first two ``S`` derivatives."""
     if deriv not in (0, 1, 2):
@@ -953,6 +1037,9 @@ def _wigner_d_low_index(lmax, xvals, pairs):
 def _response_terms(s, t, channel):
     """Reduced global Hermite term templates through second order in ``C_gl,2``."""
     B = _ResponseBlock
+    scalar_channels = ("N0", "R1_parallel", "R1_perp", "H0", "H2", "G0", "G2")
+    if (s, t) == (0, 0) and channel in scalar_channels:
+        return _generate_scalar_cd_response_terms(channel)
     if channel == "N0":
         return (
             _ResponseTerm(1, 0, B(s, s), B(t, t), (s, t)),
@@ -963,61 +1050,7 @@ def _response_terms(s, t, channel):
             _ResponseTerm(0.5, 2, B(s + 2, s), B(t - 2, t), (s + 2, t - 2)),
         )
     if channel in ("H0", "H2", "G0", "G2"):
-        if (s, t) != (0, 0):
-            raise ValueError(f"{channel} is currently implemented only for scalar source pairs")
-        scalar_second_response = {
-            "H0": (
-                _ResponseTerm(2, 0, B(0, 0, 1), B(0, 0), (0, 0)),
-                _ResponseTerm(-2, 1, B(-1, 0, 1), B(1, 0), (-1, 1)),
-                _ResponseTerm(-2, 1, B(1, 0, 1), B(-1, 0), (1, -1)),
-                _ResponseTerm(1, 2, B(-2, 0, 1), B(2, 0), (-2, 2)),
-                _ResponseTerm(2, 2, B(0, 0, 2), B(0, 0, 1), (0, 0)),
-                _ResponseTerm(1, 2, B(2, 0, 1), B(-2, 0), (2, -2)),
-            ),
-            "H2": (
-                _ResponseTerm(1, 0, B(-2, 0), B(0, 0), (-2, 0)),
-                _ResponseTerm(1, 0, B(2, 0), B(0, 0), (2, 0)),
-                _ResponseTerm(-1, 1, B(-3, 0), B(1, 0), (-3, 1)),
-                # Keep the exact finite-l kappa chain in the c*d_11 coefficient:
-                # 2*eta_1**2*eta_2 = lambda*sqrt(lambda*(lambda-2))/8. Using a differentiated
-                # eta_1 block on both legs would instead give the legacy high-l lambda**2/8.
-                _ResponseTerm(-1, 1, B(-2, 0, 1), B(0, 0), (-1, -1)),
-                _ResponseTerm(-1, 1, B(2, 0, 1), B(0, 0), (1, 1)),
-                _ResponseTerm(-1, 1, B(3, 0), B(-1, 0), (3, -1)),
-                _ResponseTerm(0.5, 2, B(-4, 0), B(2, 0), (-4, 2)),
-                _ResponseTerm(1, 2, B(-2, 0, 1), B(0, 0, 1), (-2, 0)),
-                _ResponseTerm(0.5, 2, B(0, 0, 2), B(-2, 0), (0, -2)),
-                _ResponseTerm(0.5, 2, B(0, 0, 2), B(2, 0), (0, 2)),
-                _ResponseTerm(1, 2, B(2, 0, 1), B(0, 0, 1), (2, 0)),
-                _ResponseTerm(0.5, 2, B(4, 0), B(-2, 0), (4, -2)),
-            ),
-            "G0": (
-                _ResponseTerm(1, 0, B(-1, 0), B(-1, 0), (-1, -1)),
-                _ResponseTerm(1, 0, B(1, 0), B(1, 0), (1, 1)),
-                _ResponseTerm(-1, 1, B(-2, 0), B(0, 0, 1), (-2, 0)),
-                _ResponseTerm(-1, 1, B(0, 0, 1), B(-2, 0), (0, -2)),
-                _ResponseTerm(-1, 1, B(0, 0, 1), B(2, 0), (0, 2)),
-                _ResponseTerm(-1, 1, B(2, 0), B(0, 0, 1), (2, 0)),
-                _ResponseTerm(0.5, 2, B(-3, 0), B(1, 0, 1), (-3, 1)),
-                _ResponseTerm(1, 2, B(-1, 0, 1), B(-1, 0, 1), (-1, -1)),
-                _ResponseTerm(0.5, 2, B(-1, 0, 1), B(3, 0), (-1, 3)),
-                _ResponseTerm(0.5, 2, B(1, 0, 1), B(-3, 0), (1, -3)),
-                _ResponseTerm(1, 2, B(1, 0, 1), B(1, 0, 1), (1, 1)),
-                _ResponseTerm(0.5, 2, B(3, 0), B(-1, 0, 1), (3, -1)),
-            ),
-            "G2": (
-                _ResponseTerm(1, 0, B(-1, 0), B(1, 0), (-1, 1)),
-                _ResponseTerm(1, 0, B(1, 0), B(-1, 0), (1, -1)),
-                _ResponseTerm(-1, 1, B(-2, 0), B(2, 0), (-2, 2)),
-                _ResponseTerm(-2, 1, B(0, 0, 1), B(0, 0, 1), (0, 0)),
-                _ResponseTerm(-1, 1, B(2, 0), B(-2, 0), (2, -2)),
-                _ResponseTerm(0.5, 2, B(-3, 0), B(3, 0), (-3, 3)),
-                _ResponseTerm(1.5, 2, B(-1, 0, 1), B(1, 0, 1), (-1, 1)),
-                _ResponseTerm(1.5, 2, B(1, 0, 1), B(-1, 0, 1), (1, -1)),
-                _ResponseTerm(0.5, 2, B(3, 0), B(-3, 0), (3, -3)),
-            ),
-        }
-        return scalar_second_response[channel]
+        raise ValueError(f"{channel} is currently implemented only for scalar source pairs")
     if channel not in ("R1_parallel", "R1_perp"):
         raise ValueError(f"unsupported response channel: {channel}")
     parallel = (
@@ -1097,6 +1130,32 @@ def _wigner_d_transforms(lmax, xvals, weights, correlations):
 def _wigner_d_transform(lmax, xvals, weights, chi, pair):
     """Inverse one-dimensional Wigner transform without retaining a full d grid."""
     return _wigner_d_transforms(lmax, xvals, weights, {pair: chi})[pair]
+
+
+def _wigner_d_transform_right_hand_sides(lmax, xvals, weights, correlations, pair):
+    """Inverse-transform many correlation right-hand sides while sharing one Wigner recurrence."""
+    correlations = np.asarray(correlations)
+    if correlations.ndim != 2 or correlations.shape[0] != np.size(xvals):
+        raise ValueError("correlations must have shape (n_beta, n_right_hand_side)")
+    weighted = np.asarray(weights)[:, None] * correlations
+    result = np.zeros((lmax + 1, correlations.shape[1]), dtype=np.result_type(correlations, np.float64))
+    for ell, rows in _wigner_d_rows(lmax, xvals, (pair,)):
+        result[ell] = 2 * np.pi * rows[pair] @ weighted
+    return np.real_if_close(result)
+
+
+def _wigner_d_transform_paired_right_hand_sides(lmax, xvals, weights, correlations, pairs):
+    """Inverse-transform right-hand sides with possibly different, repeated Wigner pairs."""
+    correlations = np.asarray(correlations)
+    pairs = tuple(pairs)
+    if correlations.ndim != 2 or correlations.shape != (np.size(xvals), len(pairs)):
+        raise ValueError("correlations must have shape (n_beta, n_right_hand_side)")
+    weighted = np.asarray(weights)[:, None] * correlations
+    result = np.zeros((lmax + 1, len(pairs)), dtype=np.result_type(correlations, np.float64))
+    for ell, rows in _wigner_d_rows(lmax, xvals, pairs):
+        for right_hand_side, pair in enumerate(pairs):
+            result[ell, right_hand_side] = 2 * np.pi * np.dot(rows[pair], weighted[:, right_hand_side])
+    return np.real_if_close(result)
 
 
 def lensed_response_correlations(
@@ -1225,11 +1284,12 @@ def lensed_spin_response_cls(
 # pair or derivative order, at the cost of not reusing the existing hand-optimized closed-form TT/EE/
 # BB/TE kernels used elsewhere in this file.
 #
-# This one-index sum is the C_gl(beta) -> 0 specialization of the generic-spin two-index
-# Lewis-Challinor kernel (Sec. 9.2 of the response note), whose scalar case is LC06 Eq. (9.10):
+# This one-index sum is obtained from the generic-spin two-index Lewis--Challinor kernel (Sec. 9.2
+# of the response note), whose scalar case is LC06 Eq. (9.10), by removing the common-mode Wigner
+# index shift and analytically summing its Bessel index:
 # exp(-B) sum_{mu,nu} I_mu(B) I_nu(A) d^l_{u+mu+nu, v+mu-nu}, with B = l(l+1)C_gl/2, A =
-# l(l+1)C_{gl,2}/2. Dropping the B index matches CAMB's existing lensed-spectrum baseline; it is not a
-# convergence requirement, and lensing_correlations(..., return_cgl=True) already supplies C_gl.
+# l(l+1)C_{gl,2}/2. The resummed common mode remains in exp[-l(l+1)sigma2/2]; LC1 therefore does not
+# set C_gl(beta) to zero. lensing_correlations(..., return_cgl=True) supplies explicit C_gl for LC2.
 # Note the offset sums run formally over all integers: the finite range comes from Wigner support
 # (|first index| <= l and |second index| <= l), which for non-zero spins is not the same as
 # restricting the offset itself to [-l, l]. The streamed kernel below enforces that per shifted pair
@@ -1510,6 +1570,64 @@ def _standard_normal_hermite_grid(order):
     return points, product_weights
 
 
+@cache
+def _positive_compositions(total, dimensions):
+    """Return ordered compositions of ``total`` into ``dimensions`` positive integers."""
+    if dimensions == 1:
+        return ((total,),) if total >= 1 else ()
+    return tuple(
+        (first,) + remainder
+        for first in range(1, total - dimensions + 2)
+        for remainder in _positive_compositions(total - first, dimensions - 1)
+    )
+
+
+@cache
+def _standard_normal_smolyak_grid(level, dimensions=4):
+    r"""Smolyak sparse grid built from odd-order Gauss--Hermite rules for standard normals.
+
+    One-dimensional level ``i`` uses the ``2*i-1`` point Gauss--Hermite rule. The rules are not
+    nested, but equal tensor nodes are merged exactly. This is a transparent sparse reference that
+    avoids embedding a hard-coded Genz--Keister table and remains directly checkable against the
+    tensor-product rule.
+    """
+    if level < 1:
+        raise ValueError("exact_sparse_level must be at least 1")
+    if dimensions < 1:
+        raise ValueError("dimensions must be at least 1")
+
+    rules = {}
+    for one_dimensional_level in range(1, level + 1):
+        order = 2 * one_dimensional_level - 1
+        nodes, weights = np.polynomial.hermite.hermgauss(order)
+        nodes = np.sqrt(2) * nodes
+        nodes[np.abs(nodes) < 8 * np.finfo(np.float64).eps] = 0
+        rules[one_dimensional_level] = nodes, weights / np.sqrt(np.pi)
+
+    q = level + dimensions - 1
+    accumulated = {}
+    for index_sum in range(max(dimensions, q - dimensions + 1), q + 1):
+        combination_coefficient = (-1) ** (q - index_sum) * comb(dimensions - 1, q - index_sum)
+        for multi_index in _positive_compositions(index_sum, dimensions):
+            selected_rules = tuple(rules[index] for index in multi_index)
+            index_ranges = tuple(range(rule[0].size) for rule in selected_rules)
+            for node_indices in product(*index_ranges):
+                point = tuple(float(selected_rules[axis][0][node]) for axis, node in enumerate(node_indices))
+                weight = combination_coefficient * np.prod(
+                    tuple(selected_rules[axis][1][node] for axis, node in enumerate(node_indices))
+                )
+                accumulated[point] = accumulated.get(point, 0) + weight
+
+    cancellation_scale = max(abs(weight) for weight in accumulated.values())
+    threshold = 64 * np.finfo(np.float64).eps * cancellation_scale
+    retained = tuple((point, weight) for point, weight in accumulated.items() if abs(weight) > threshold)
+    points = np.asarray(tuple(point for point, _ in retained), dtype=np.float64)
+    weights = np.asarray(tuple(weight for _, weight in retained), dtype=np.float64)
+    points.flags.writeable = False
+    weights.flags.writeable = False
+    return points, weights
+
+
 def _endpoint_rotation_matrices(alpha_parallel, alpha_perp):
     r"""Return :math:`R_z(\varphi)R_y(r)R_z(-\varphi)` for Cartesian tangent deflections."""
     alpha_parallel = np.asarray(alpha_parallel, dtype=np.float64)
@@ -1579,6 +1697,163 @@ def _source_spin_correlation(lmax, xvals, source_cl, pair):
     return result
 
 
+def _source_spin_interpolator(lmax, source_cl, pair, source_oversampling):
+    """Build the high-order local interpolant used by the exact rotation pullback."""
+    source_points = max(2 * lmax + 1, int(source_oversampling * lmax) + 1, 65)
+    gamma_grid = np.linspace(0, np.pi, source_points)
+    source_xi = _source_spin_correlation(lmax, np.cos(gamma_grid), source_cl, pair)
+    # Wigner correlations are smooth trigonometric polynomials in gamma. A local quintic B-spline
+    # sharply reduces interpolation leakage into small lensing-generated channels compared with a
+    # cubic spline, without the O(N_source*N_query) cost of global band-limited interpolation.
+    return source_xi, make_interp_spline(gamma_grid, source_xi, k=5)
+
+
+def _source_spin_interpolators(lmax, source_cls, pairs, source_oversampling):
+    """Build several source interpolants with one shared Wigner recurrence sweep."""
+    source_cls = np.asarray(source_cls)
+    pairs = tuple(pairs)
+    if source_cls.ndim != 2 or source_cls.shape != (len(pairs), lmax + 1):
+        raise ValueError("source_cls must have shape (n_correlation, lmax+1)")
+    source_points = max(2 * lmax + 1, int(source_oversampling * lmax) + 1, 65)
+    gamma_grid = np.linspace(0, np.pi, source_points)
+    source_xi = np.zeros((len(pairs), source_points), dtype=np.result_type(source_cls, np.float64))
+    for ell, rows in _wigner_d_rows(lmax, np.cos(gamma_grid), pairs):
+        prefactor = (2 * ell + 1) / (4 * np.pi)
+        for correlation_index, pair in enumerate(pairs):
+            source_xi[correlation_index] += prefactor * source_cls[correlation_index, ell] * rows[pair]
+    return source_xi, tuple(make_interp_spline(gamma_grid, values, k=5) for values in source_xi)
+
+
+def _exact_rotation_correlations(
+    lmax,
+    xvals,
+    pairs,
+    source_cls,
+    tau2,
+    c_parallel,
+    c_perp,
+    *,
+    cubature_order=5,
+    cubature_backend="product",
+    sparse_level=4,
+    source_oversampling=16,
+):
+    """Batch exact finite-rotation correlations with shared geometry and Wigner sweeps."""
+    pairs = tuple(pairs)
+    source_cls = np.asarray(source_cls)
+    if source_cls.ndim != 2 or source_cls.shape != (len(pairs), lmax + 1):
+        raise ValueError("source_cls must have shape (n_correlation, lmax+1)")
+    xvals = np.atleast_1d(np.asarray(xvals, dtype=np.float64))
+    c_parallel = np.asarray(c_parallel, dtype=np.float64)
+    c_perp = np.asarray(c_perp, dtype=np.float64)
+    if c_parallel.shape != xvals.shape or c_perp.shape != xvals.shape:
+        raise ValueError("deflection cross-correlators must have the same shape as xvals")
+
+    covariance_scale = max(float(tau2), np.max(np.abs(c_parallel)), np.max(np.abs(c_perp)), np.finfo(float).tiny)
+    eigenvalues = np.column_stack((tau2 + c_parallel, tau2 - c_parallel, tau2 + c_perp, tau2 - c_perp))
+    if np.min(eigenvalues) < -5e-11 * covariance_scale:
+        raise ValueError("endpoint deflection covariance is not positive semidefinite")
+    eigenvalues = np.clip(eigenvalues, 0, None)
+    if not np.any(eigenvalues):
+        return np.column_stack(
+            tuple(_source_spin_correlation(lmax, xvals, source_cl, pair) for source_cl, pair in zip(source_cls, pairs))
+        )
+
+    source_xi, source_interpolators = _source_spin_interpolators(lmax, source_cls, pairs, source_oversampling)
+    if cubature_backend == "product":
+        normal_points, normal_weights = _standard_normal_hermite_grid(cubature_order)
+    elif cubature_backend == "smolyak":
+        normal_points, normal_weights = _standard_normal_smolyak_grid(sparse_level)
+    else:
+        raise ValueError("cubature_backend must be 'product' or 'smolyak'")
+
+    inv_sqrt_two = 1 / np.sqrt(2)
+    result = np.zeros((xvals.size, len(pairs)), dtype=np.result_type(source_xi, np.complex128))
+    unique_pairs = tuple(dict.fromkeys(pairs))
+    for index, xbeta in enumerate(xvals):
+        modes = normal_points * np.sqrt(eigenvalues[index])
+        alpha1_parallel = (modes[:, 0] + modes[:, 1]) * inv_sqrt_two
+        alpha1_perp = (modes[:, 2] + modes[:, 3]) * inv_sqrt_two
+        alpha2_parallel = (modes[:, 0] - modes[:, 1]) * inv_sqrt_two
+        alpha2_perp = (modes[:, 2] - modes[:, 3]) * inv_sqrt_two
+        rotation1 = _endpoint_rotation_matrices(alpha1_parallel, alpha1_perp)
+        rotation2 = _endpoint_rotation_matrices(alpha2_parallel, alpha2_perp)
+        beta = np.arccos(np.clip(xbeta, -1, 1))
+        cbeta, sbeta = np.cos(beta), np.sin(beta)
+        baseline = np.array(((cbeta, 0, sbeta), (0, 1, 0), (-sbeta, 0, cbeta)))
+        relative = np.einsum("...ji,jk,...kl->...il", rotation1, baseline, rotation2, optimize=True)
+        xgamma = np.clip(relative[..., 2, 2], -1, 1)
+        gamma = np.arccos(xgamma)
+        phases = {pair: _relative_rotation_spin_phase(relative, *pair)[1] for pair in unique_pairs}
+        for correlation_index, pair in enumerate(pairs):
+            result[index, correlation_index] = np.dot(
+                normal_weights, phases[pair] * source_interpolators[correlation_index](gamma)
+            )
+    return np.real_if_close(result)
+
+
+def _prepare_mode_covariance_directions(mode_covariance_directions, xvals):
+    r"""Normalize common/difference covariance directions to ``(n_direction, n_beta, 4)``."""
+    directions = np.asarray(mode_covariance_directions, dtype=np.float64)
+    if directions.shape == (4,):
+        directions = np.broadcast_to(directions, (1, xvals.size, 4))
+    elif directions.shape == (xvals.size, 4):
+        directions = directions[None, ...]
+    elif directions.ndim != 3 or directions.shape[1:] != (xvals.size, 4):
+        raise ValueError("mode_covariance_directions must have shape (4,), (n_beta, 4), or (n_direction, n_beta, 4)")
+    return directions
+
+
+def _lensing_mode_covariance_directions(clpp_directions, xvals, lmax):
+    r"""Map lensing-spectrum directions to diagonal common/difference mode variances."""
+    directions = np.asarray(clpp_directions, dtype=np.float64)
+    if directions.ndim == 1:
+        directions = directions[None, :]
+    elif directions.ndim != 2:
+        raise ValueError("clpp_directions must be one- or two-dimensional")
+    if directions.shape[1] <= lmax:
+        raise ValueError("clpp_directions do not contain all multipoles through lmax")
+
+    mode_directions = np.empty((directions.shape[0], xvals.size, 4), dtype=np.float64)
+    for direction_index, clpp_direction in enumerate(directions):
+        delta_sigma2, delta_cg2, delta_cgl = lensing_correlations(clpp_direction, xvals, lmax, return_cgl=True)
+        delta_cgl0 = delta_sigma2 + delta_cgl
+        if not np.allclose(delta_cgl0, delta_cgl0[0], rtol=2e-11, atol=2e-15):
+            raise ValueError("directional Cgl + sigma2 must be independent of separation")
+        delta_tau2 = float(np.mean(delta_cgl0)) / 2
+        delta_parallel = (delta_cgl - delta_cg2) / 2
+        delta_perpendicular = (delta_cgl + delta_cg2) / 2
+        mode_directions[direction_index] = np.column_stack(
+            (
+                delta_tau2 + delta_parallel,
+                delta_tau2 - delta_parallel,
+                delta_tau2 + delta_perpendicular,
+                delta_tau2 - delta_perpendicular,
+            )
+        )
+    return mode_directions
+
+
+def _lensing_mode_covariance_vjp(mode_covariance_cotangent, xvals, lmax):
+    r"""Transpose the common/difference covariance map back to CAMB's lensing spectrum."""
+    mode_covariance_cotangent = np.asarray(mode_covariance_cotangent)
+    if mode_covariance_cotangent.shape != (xvals.size, 4):
+        raise ValueError("mode_covariance_cotangent must have shape (n_beta, 4)")
+    ell = np.arange(1, lmax + 1, dtype=np.float64)
+    lensing_scale = (2 * ell + 1) / (2 * ell * (ell + 1))
+    result = np.zeros(lmax + 1, dtype=np.result_type(mode_covariance_cotangent, np.float64))
+    for index, xbeta in enumerate(xvals):
+        legendre, derivative = legendrep(lmax, xbeta)
+        d11 = (1 - xbeta) * derivative[1:] / (ell * (ell + 1)) + legendre[1:]
+        dm11 = (1 + xbeta) * derivative[1:] / (ell * (ell + 1)) - legendre[1:]
+        mode_cotangent = mode_covariance_cotangent[index]
+        isotropic = np.sum(mode_cotangent)
+        parallel = mode_cotangent[0] - mode_cotangent[1] + mode_cotangent[2] - mode_cotangent[3]
+        perpendicular = -mode_cotangent[0] + mode_cotangent[1] + mode_cotangent[2] - mode_cotangent[3]
+        result[1:] += 0.5 * lensing_scale * (isotropic + parallel * d11 + perpendicular * dm11)
+    return np.real_if_close(result)
+
+
 def _exact_rotation_correlation(
     lmax,
     xvals,
@@ -1590,11 +1865,21 @@ def _exact_rotation_correlation(
     c_perp,
     *,
     cubature_order=5,
-    source_oversampling=4,
+    cubature_backend="product",
+    sparse_level=4,
+    source_oversampling=16,
     mean_response_order=0,
     mean_shift=None,
+    mode_covariance_directions=None,
+    return_mode_covariance_gradient=False,
 ):
-    """Exact finite-rotation Gaussian correlation pullback from the v22 response note."""
+    r"""Exact finite-rotation Gaussian correlation pullback from the v30 response note.
+
+    ``mode_covariance_directions`` contains absolute variance changes in the diagonal basis
+    ``(common_parallel, difference_parallel, common_perpendicular, difference_perpendicular)``.
+    Each requested direction is evaluated with the whitened Price weight, reusing the ordinary
+    finite-rotation samples without forming a dense covariance Jacobian.
+    """
     if mean_response_order not in (0, 1, 2):
         raise ValueError("mean_response_order must be 0, 1, or 2")
     if mean_shift is None:
@@ -1607,6 +1892,10 @@ def _exact_rotation_correlation(
     c_perp = np.asarray(c_perp, dtype=np.float64)
     if c_parallel.shape != xvals.shape or c_perp.shape != xvals.shape:
         raise ValueError("deflection cross-correlators must have the same shape as xvals")
+    covariance_directions = None
+    if mode_covariance_directions is not None:
+        covariance_directions = _prepare_mode_covariance_directions(mode_covariance_directions, xvals)
+    needs_covariance_response = covariance_directions is not None or return_mode_covariance_gradient
     covariance_scale = max(float(tau2), np.max(np.abs(c_parallel)), np.max(np.abs(c_perp)), np.finfo(np.float64).tiny)
     eigenvalues = np.column_stack((tau2 + c_parallel, tau2 - c_parallel, tau2 + c_perp, tau2 - c_perp))
     if np.min(eigenvalues) < -5e-11 * covariance_scale:
@@ -1615,18 +1904,36 @@ def _exact_rotation_correlation(
 
     # With no background deflection the pullback is exactly the ordinary source correlation; this
     # also avoids asking an interpolant to reproduce the identity transform.
-    if not np.any(eigenvalues) and mean_response_order == 0 and not np.any(mean_shift):
+    if (
+        not np.any(eigenvalues)
+        and mean_response_order == 0
+        and not np.any(mean_shift)
+        and not needs_covariance_response
+    ):
         return _source_spin_correlation(lmax, xvals, source_cl, (u, v))
     if mean_response_order and np.any(eigenvalues <= 0):
         raise ValueError("exact mean-score responses require a positive-definite endpoint covariance at every node")
+    if covariance_directions is not None:
+        support_tolerance = 64 * np.finfo(np.float64).eps * covariance_scale
+        null_support = eigenvalues <= support_tolerance
+        direction_scale = max(float(np.max(np.abs(covariance_directions))), np.finfo(np.float64).tiny)
+        if np.any(
+            np.abs(covariance_directions) * null_support[None, ...] > 64 * np.finfo(np.float64).eps * direction_scale
+        ):
+            raise ValueError("mode covariance directions must vanish on zero-variance Gaussian modes")
+    elif return_mode_covariance_gradient:
+        support_tolerance = 64 * np.finfo(np.float64).eps * covariance_scale
+        if np.any(eigenvalues <= support_tolerance):
+            raise ValueError("a complete mode covariance gradient requires positive-definite Gaussian support")
 
-    source_points = max(2 * lmax + 1, int(source_oversampling * lmax) + 1, 65)
-    gamma_grid = np.linspace(0, np.pi, source_points)
-    source_x = np.cos(gamma_grid)
-    source_xi = _source_spin_correlation(lmax, source_x, source_cl, (u, v))
-    source_interpolator = CubicSpline(gamma_grid, source_xi)
+    source_xi, source_interpolator = _source_spin_interpolator(lmax, source_cl, (u, v), source_oversampling)
 
-    normal_points, normal_weights = _standard_normal_hermite_grid(cubature_order)
+    if cubature_backend == "product":
+        normal_points, normal_weights = _standard_normal_hermite_grid(cubature_order)
+    elif cubature_backend == "smolyak":
+        normal_points, normal_weights = _standard_normal_smolyak_grid(sparse_level)
+    else:
+        raise ValueError("cubature_backend must be 'product' or 'smolyak'")
     inv_sqrt_two = 1 / np.sqrt(2)
     result = np.zeros(xvals.size, dtype=np.result_type(source_xi, np.complex128))
     first_response = None
@@ -1635,6 +1942,14 @@ def _exact_rotation_correlation(
         first_response = np.zeros((xvals.size, 4), dtype=np.result_type(source_xi, np.complex128))
     if mean_response_order == 2:
         second_response = np.zeros((xvals.size, 4, 4), dtype=np.result_type(source_xi, np.complex128))
+    covariance_jvp = None
+    mode_covariance_gradient = None
+    if needs_covariance_response:
+        mode_covariance_gradient = np.zeros((xvals.size, 4), dtype=np.result_type(source_xi, np.complex128))
+    if covariance_directions is not None:
+        covariance_jvp = np.zeros(
+            (xvals.size, covariance_directions.shape[0]), dtype=np.result_type(source_xi, np.complex128)
+        )
     endpoint_to_modes = inv_sqrt_two * np.array(
         ((1, 1, 0, 0), (0, 0, 1, 1), (1, -1, 0, 0), (0, 0, 1, -1)), dtype=np.float64
     )
@@ -1655,6 +1970,17 @@ def _exact_rotation_correlation(
         integrand = phase * source_interpolator(gamma)
         weighted_integrand = normal_weights * integrand
         result[index] = np.sum(weighted_integrand)
+        if needs_covariance_response:
+            inverse_eigenvalues = np.divide(
+                1,
+                eigenvalues[index],
+                out=np.zeros_like(eigenvalues[index]),
+                where=eigenvalues[index] > support_tolerance,
+            )
+            price_scores = 0.5 * (normal_points**2 - 1) * inverse_eigenvalues
+            mode_covariance_gradient[index] = weighted_integrand @ price_scores
+            if covariance_directions is not None:
+                covariance_jvp[index] = covariance_directions[:, index, :] @ mode_covariance_gradient[index]
         if mean_response_order:
             whitened_directions = endpoint_to_modes / np.sqrt(eigenvalues[index])
             score1 = normal_points @ whitened_directions.T
@@ -1668,11 +1994,17 @@ def _exact_rotation_correlation(
                         value = np.dot(weighted_integrand, score2)
                         second_response[index, first, second] = value
                         second_response[index, second, first] = value
-    if mean_response_order == 0:
+    if mean_response_order == 0 and not needs_covariance_response:
         return np.real_if_close(result)
-    response = {"N0": np.real_if_close(result), "mean_first": np.real_if_close(first_response)}
+    response = {"N0": np.real_if_close(result)}
+    if mean_response_order:
+        response["mean_first"] = np.real_if_close(first_response)
     if mean_response_order == 2:
         response["mean_second"] = np.real_if_close(second_response)
+    if covariance_directions is not None:
+        response["covariance_jvp"] = np.real_if_close(covariance_jvp)
+    if return_mode_covariance_gradient:
+        response["mode_covariance_gradient"] = np.real_if_close(mode_covariance_gradient)
     return response
 
 
@@ -1686,10 +2018,15 @@ def exact_gaussian_spin_response_correlations(
     *,
     response_order=2,
     cubature_order=5,
-    source_oversampling=4,
+    cubature_backend="product",
+    sparse_level=4,
+    source_oversampling=16,
     sigma2=None,
     Cg2=None,
     Cgl=None,
+    mode_covariance_directions=None,
+    clpp_directions=None,
+    return_mode_covariance_gradient=False,
 ):
     r"""Exact Gaussian finite-rotation correlation and Cartesian mean-score responses.
 
@@ -1697,6 +2034,22 @@ def exact_gaussian_spin_response_correlations(
     endpoint2_perp)``. ``mean_first`` contains derivatives with respect to those endpoint means;
     ``mean_second`` contains their symmetric Hessian. These raw correlation-space tensors are the
     convention-safe primitive from which helicity, H/G, and external-lens response channels are built.
+
+    ``cubature_backend="product"`` uses a four-dimensional tensor-product Gauss--Hermite rule of
+    one-dimensional order ``cubature_order``. ``cubature_backend="smolyak"`` instead uses the sparse
+    common/difference grid selected by ``sparse_level``.
+
+    Set either ``mode_covariance_directions`` or ``clpp_directions`` to evaluate matrix-free Price
+    Jacobian--vector products on the same samples. The former contains absolute changes in the four
+    diagonal mode variances, with shape ``(4,)``, ``(n_beta, 4)``, or
+    ``(n_direction, n_beta, 4)``. The latter contains one or more directions in the input
+    :math:`D_L^{\phi\phi}` convention, with shape ``(lmax+1,)`` or ``(n_direction, lmax+1)``. The
+    returned ``covariance_jvp`` has shape ``(n_beta, n_direction)``.
+
+    ``return_mode_covariance_gradient=True`` additionally returns the four local derivatives
+    :math:`\partial\chi(\beta)/\partial\lambda_a(\beta)`. This requires positive-definite support
+    and is primarily the reverse-mode primitive used by
+    :func:`exact_gaussian_spin_covariance_vjp_cls`.
     """
     cl_xy = np.asarray(cl_xy)
     clpp = np.asarray(clpp)
@@ -1712,6 +2065,10 @@ def exact_gaussian_spin_response_correlations(
     source_cl[0] = 0
     if sigma2 is None or Cg2 is None or Cgl is None:
         sigma2, Cg2, Cgl = lensing_correlations(clpp, xvals, lmax, return_cgl=True)
+    if mode_covariance_directions is not None and clpp_directions is not None:
+        raise ValueError("specify only one of mode_covariance_directions and clpp_directions")
+    if clpp_directions is not None:
+        mode_covariance_directions = _lensing_mode_covariance_directions(clpp_directions, xvals, lmax)
     cgl0 = np.asarray(Cgl) + np.asarray(sigma2)
     if not np.allclose(cgl0, cgl0[0], rtol=2e-11, atol=2e-15):
         raise ValueError("Cgl + sigma2 must be independent of separation")
@@ -1725,8 +2082,12 @@ def exact_gaussian_spin_response_correlations(
         (np.asarray(Cgl) - np.asarray(Cg2)) / 2,
         (np.asarray(Cgl) + np.asarray(Cg2)) / 2,
         cubature_order=cubature_order,
+        cubature_backend=cubature_backend,
+        sparse_level=sparse_level,
         source_oversampling=source_oversampling,
         mean_response_order=response_order,
+        mode_covariance_directions=mode_covariance_directions,
+        return_mode_covariance_gradient=return_mode_covariance_gradient,
     )
 
 
@@ -1754,20 +2115,27 @@ def exact_gaussian_scalar_response_correlations(
     lmax=None,
     *,
     cubature_order=5,
-    source_oversampling=4,
+    cubature_backend="product",
+    sparse_level=4,
+    source_oversampling=16,
     sigma2=None,
     Cg2=None,
     Cgl=None,
+    mode_covariance_directions=None,
+    clpp_directions=None,
+    return_mode_covariance_gradient=False,
 ):
     r"""Return the exact finite-rotation scalar correlation and its four mean-response channels.
 
     The keys ``H0_exact``, ``H2_exact``, ``G0_exact``, and ``G2_exact`` are the same-leg and split-leg
-    endpoint-mean Hessian coefficients in Eq. ``exact-global-HG-tensor-decomposition`` of the v22
+    endpoint-mean Hessian coefficients in Eq. ``exact-global-HG-tensor-decomposition`` of the v30
     response note. They are exact Gaussian mean-response correlations, not the normalized local
     source-descendant spectra returned by :func:`lensed_scalar_second_derivative_cls` and not the
     approximate common-damping response tables returned by :func:`lensed_response_correlations`.
 
     The returned ``N0`` entry and all four response entries are functions of the supplied ``xvals``.
+    If ``mode_covariance_directions`` or ``clpp_directions`` is supplied, the result also includes
+    the exact ``covariance_jvp`` described by :func:`exact_gaussian_spin_response_correlations`.
     """
     response = exact_gaussian_spin_response_correlations(
         cl_tt,
@@ -1778,12 +2146,139 @@ def exact_gaussian_scalar_response_correlations(
         lmax,
         response_order=2,
         cubature_order=cubature_order,
+        cubature_backend=cubature_backend,
+        sparse_level=sparse_level,
         source_oversampling=source_oversampling,
         sigma2=sigma2,
         Cg2=Cg2,
         Cgl=Cgl,
+        mode_covariance_directions=mode_covariance_directions,
+        clpp_directions=clpp_directions,
+        return_mode_covariance_gradient=return_mode_covariance_gradient,
     )
-    return {"N0": response["N0"], **_scalar_exact_mean_response_channels(response["mean_second"])}
+    result = {"N0": response["N0"], **_scalar_exact_mean_response_channels(response["mean_second"])}
+    if "covariance_jvp" in response:
+        result["covariance_jvp"] = response["covariance_jvp"]
+    if "mode_covariance_gradient" in response:
+        result["mode_covariance_gradient"] = response["mode_covariance_gradient"]
+    return result
+
+
+def exact_gaussian_spin_covariance_jvp_cls(
+    cl_xy,
+    s,
+    t,
+    clpp,
+    xvals,
+    weights,
+    lmax=None,
+    *,
+    mode_covariance_directions=None,
+    clpp_directions=None,
+    cubature_order=5,
+    cubature_backend="product",
+    sparse_level=4,
+    source_oversampling=16,
+    sigma2=None,
+    Cg2=None,
+    Cgl=None,
+):
+    r"""Return exact finite-rotation spectrum JVPs for deflection-covariance directions.
+
+    Inputs and outputs use CAMB's :math:`D_l=l(l+1)C_l/(2\pi)` convention. The covariance
+    directions have the conventions documented by :func:`exact_gaussian_spin_response_correlations`.
+    The result has shape ``(lmax+1, n_direction)``. All directions share the source interpolant,
+    finite-rotation samples, and outer Wigner recurrence.
+    """
+    if mode_covariance_directions is None and clpp_directions is None:
+        raise ValueError("a mode_covariance_directions or clpp_directions input is required")
+    response = exact_gaussian_spin_response_correlations(
+        cl_xy,
+        s,
+        t,
+        clpp,
+        xvals,
+        lmax,
+        response_order=0,
+        cubature_order=cubature_order,
+        cubature_backend=cubature_backend,
+        sparse_level=sparse_level,
+        source_oversampling=source_oversampling,
+        sigma2=sigma2,
+        Cg2=Cg2,
+        Cgl=Cgl,
+        mode_covariance_directions=mode_covariance_directions,
+        clpp_directions=clpp_directions,
+    )
+    if lmax is None:
+        lmax = len(cl_xy) - 1
+    raw_jvp = _wigner_d_transform_right_hand_sides(
+        lmax, np.asarray(xvals), np.asarray(weights), response["covariance_jvp"], (s, t)
+    )
+    ell = np.arange(lmax + 1, dtype=np.float64)
+    return np.real_if_close(raw_jvp * (ell * (ell + 1) / (2 * np.pi))[:, None])
+
+
+def exact_gaussian_spin_covariance_vjp_cls(
+    cl_xy,
+    s,
+    t,
+    clpp,
+    xvals,
+    weights,
+    output_cotangent,
+    lmax=None,
+    *,
+    cubature_order=5,
+    cubature_backend="product",
+    sparse_level=4,
+    source_oversampling=16,
+    sigma2=None,
+    Cg2=None,
+    Cgl=None,
+):
+    r"""Apply the transpose exact covariance Jacobian to one lensed-spectrum cotangent.
+
+    This is the reverse counterpart of :func:`exact_gaussian_spin_covariance_jvp_cls`. It returns
+    ``J.T @ output_cotangent`` in the input :math:`D_L^{\phi\phi}` convention without constructing
+    the dense matrix ``J``. The forward and reverse spectrum arrays use CAMB's
+    :math:`D_l=l(l+1)C_l/(2\pi)` convention.
+    """
+    cl_xy = np.asarray(cl_xy)
+    if lmax is None:
+        lmax = len(cl_xy) - 1
+    output_cotangent = np.asarray(output_cotangent)
+    if output_cotangent.shape != (lmax + 1,):
+        raise ValueError("output_cotangent must have shape (lmax+1,)")
+    xvals = np.asarray(xvals, dtype=np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    if weights.shape != xvals.shape:
+        raise ValueError("weights must have the same shape as xvals")
+
+    response = exact_gaussian_spin_response_correlations(
+        cl_xy,
+        s,
+        t,
+        clpp,
+        xvals,
+        lmax,
+        response_order=0,
+        cubature_order=cubature_order,
+        cubature_backend=cubature_backend,
+        sparse_level=sparse_level,
+        source_oversampling=source_oversampling,
+        sigma2=sigma2,
+        Cg2=Cg2,
+        Cgl=Cgl,
+        return_mode_covariance_gradient=True,
+    )
+    ell_factor = np.arange(lmax + 1, dtype=np.float64)
+    ell_factor *= ell_factor + 1
+    correlation_cotangent = np.zeros(xvals.size, dtype=np.result_type(output_cotangent, np.float64))
+    for ell, rows in _wigner_d_rows(lmax, xvals, ((s, t),)):
+        correlation_cotangent += weights * rows[s, t] * ell_factor[ell] * output_cotangent[ell]
+    mode_cotangent = correlation_cotangent[:, None] * response["mode_covariance_gradient"]
+    return _lensing_mode_covariance_vjp(mode_cotangent, xvals, lmax)
 
 
 def _kappa_plus(ls, s):
@@ -1838,7 +2333,9 @@ def local_lensed_derivative_spectrum(
     bessel_tolerance=1e-12,
     bessel_max_order=32,
     exact_cubature_order=5,
-    exact_source_oversampling=4,
+    exact_cubature_backend="product",
+    exact_sparse_level=4,
+    exact_source_oversampling=16,
 ):
     r"""
     Curved-sky lensed source-derivative ("gradient hierarchy") spectrum: the :math:`N=p+q` rung of
@@ -1879,7 +2376,9 @@ def local_lensed_derivative_spectrum(
         correlation pullback).
     :param bessel_tolerance: absolute tolerance for scaled modified-Bessel coefficient tails
     :param bessel_max_order: maximum allowed order in either Bessel index
-    :param exact_cubature_order: one-dimensional Gauss--Hermite order used by ``"exact_rotation"``
+    :param exact_cubature_order: one-dimensional Gauss--Hermite order used by the product exact cubature
+    :param exact_cubature_backend: ``"product"`` or sparse common/difference ``"smolyak"``
+    :param exact_sparse_level: Smolyak level used by the sparse exact cubature
     :param exact_source_oversampling: angular source-correlation samples per source multipole for the
         exact pullback interpolant
     :return: :math:`\chi(\beta)` array if weights is None; otherwise the lensed spectrum, in the same
@@ -1955,6 +2454,8 @@ def local_lensed_derivative_spectrum(
             c_parallel,
             c_perp,
             cubature_order=exact_cubature_order,
+            cubature_backend=exact_cubature_backend,
+            sparse_level=exact_sparse_level,
             source_oversampling=exact_source_oversampling,
         )
 
@@ -1980,6 +2481,87 @@ def curved_sky_gradient_spectrum(*args, **kwargs):
     return local_lensed_derivative_spectrum(*args, **kwargs)
 
 
+def fortran_lensed_scalar_second_derivative_cls(
+    cl_tt,
+    clpp,
+    lmax=None,
+    lmax_lensed=None,
+    sampling_factor=1.4,
+    remapping_backend="quadratic_common",
+    bessel_tolerance=1e-12,
+    bessel_max_order=32,
+):
+    r"""Evaluate the four scalar :math:`N=2` source spectra with the fused Fortran transform."""
+    from ctypes import POINTER, byref, c_double, c_int
+
+    from .baseconfig import lib_import, numpy_1d, numpy_2d
+
+    cl_tt = np.ascontiguousarray(cl_tt, dtype=np.float64)
+    clpp = np.ascontiguousarray(clpp, dtype=np.float64)
+    if cl_tt.ndim != 1 or clpp.ndim != 1:
+        raise ValueError("cl_tt and clpp must be one-dimensional arrays")
+    if lmax is None:
+        lmax = min(cl_tt.shape[0], clpp.shape[0]) - 1
+    if lmax >= cl_tt.shape[0] or lmax >= clpp.shape[0]:
+        raise ValueError("lmax is larger than the input spectra")
+    if lmax_lensed is None:
+        lmax_lensed = lmax
+    if lmax_lensed > lmax:
+        raise ValueError("lmax_lensed must not exceed lmax")
+    if sampling_factor <= 0:
+        raise ValueError("sampling_factor must be positive")
+    if remapping_backend not in ("quadratic_common", "bessel_1index", "bessel_2index"):
+        raise ValueError("the Fortran implementation supports 'quadratic_common', 'bessel_1index', or 'bessel_2index'")
+    if bessel_tolerance <= 0:
+        raise ValueError("bessel_tolerance must be positive")
+    if bessel_max_order < 0:
+        raise ValueError("bessel_max_order must be non-negative")
+
+    cl_tt = np.ascontiguousarray(cl_tt[: lmax + 1])
+    clpp = np.ascontiguousarray(clpp[: lmax + 1])
+    result = np.zeros((lmax_lensed + 1, 4), dtype=np.float64)
+    lmax_arg = c_int(lmax)
+    lmax_lensed_arg = c_int(lmax_lensed)
+    sampling_arg = c_double(sampling_factor)
+    if remapping_backend == "quadratic_common":
+        scalar_second = lib_import("lensing", "", "curvedskyscalarsecondfromcls")
+        scalar_second.argtypes = [numpy_1d, numpy_1d, POINTER(c_int), POINTER(c_int), POINTER(c_double), numpy_2d]
+        scalar_second(
+            cl_tt,
+            clpp,
+            byref(lmax_arg),
+            byref(lmax_lensed_arg),
+            byref(sampling_arg),
+            result,
+        )
+    else:
+        suffix = "lc1" if remapping_backend == "bessel_1index" else "lc2"
+        scalar_second = lib_import("lensing", "", f"curvedskyscalarsecondfromcls{suffix}")
+        scalar_second.argtypes = [
+            numpy_1d,
+            numpy_1d,
+            POINTER(c_int),
+            POINTER(c_int),
+            POINTER(c_double),
+            POINTER(c_double),
+            POINTER(c_int),
+            numpy_2d,
+        ]
+        tolerance_arg = c_double(bessel_tolerance)
+        max_order_arg = c_int(bessel_max_order)
+        scalar_second(
+            cl_tt,
+            clpp,
+            byref(lmax_arg),
+            byref(lmax_lensed_arg),
+            byref(sampling_arg),
+            byref(tolerance_arg),
+            byref(max_order_arg),
+            result,
+        )
+    return result
+
+
 def lensed_scalar_second_derivative_cls(
     cl_tt,
     clpp,
@@ -1988,15 +2570,30 @@ def lensed_scalar_second_derivative_cls(
     sampling_factor=1.4,
     cache=True,
     remapping_backend="quadratic_common",
+    implementation="python",
     **backend_kwargs,
 ):
     r"""Return the four allocation-resolved scalar N=2 spectra ``H0, H2, G0, G2``.
 
     ``H`` puts both source derivatives on the first leg; ``G`` puts one on each leg. The result uses
-    the normalized :math:`D_L` convention and has shape ``(lmax_lensed + 1, 4)``. Boundary modes with
+    the normalized :math:`D_L` convention and has shape ``(lmax_lensed + 1, 4)``. Set
+    ``implementation="fortran"`` for the fused production implementation of the quadratic, LC1,
+    or LC2 remapping backend. Boundary modes with
     a vanishing derivative normalization are returned as zero; use
     :func:`local_lensed_derivative_spectrum` with ``normalized=False`` for raw boundary channels.
     """
+    if implementation == "fortran":
+        return fortran_lensed_scalar_second_derivative_cls(
+            cl_tt,
+            clpp,
+            lmax=lmax,
+            lmax_lensed=lmax_lensed,
+            sampling_factor=sampling_factor,
+            remapping_backend=remapping_backend,
+            **backend_kwargs,
+        )
+    if implementation != "python":
+        raise ValueError("implementation must be 'python' or 'fortran'")
     cl_tt = np.asarray(cl_tt)
     clpp = np.asarray(clpp)
     if lmax is None:
@@ -2036,14 +2633,22 @@ def fortran_lensed_gradient_cls(
     lmax=None,
     lmax_lensed=None,
     sampling_factor=1.4,
+    remapping_backend="quadratic_common",
+    bessel_tolerance=1e-12,
+    bessel_max_order=32,
 ):
     r"""Evaluate the curved-sky source-gradient spectra with the fused Fortran transform.
 
-    This is the compiled counterpart of ``lensed_gradient_cls(..., response_backend="source",
-    remapping_backend="quadratic_common")``. It performs one full-range Gauss--Legendre sweep and
-    shares the deflection covariance and symmetry-reduced Wigner-d recurrences across all six output
-    channels. No flat-sky replacement, angular interpolation, multipole interpolation, or truncated
-    angular range is used.
+    This is the compiled counterpart of ``lensed_gradient_cls(..., response_backend="source")`` for
+    the ``"quadratic_common"``, all-order ``"bessel_1index"`` (LC1), and all-order
+    ``"bessel_2index"`` (LC2) remapping backends. It performs a
+    full-range Gauss--Legendre transform and shares the deflection covariance and symmetry-reduced
+    Wigner-d recurrences across all six output channels. No flat-sky replacement, angular
+    interpolation, multipole interpolation, or truncated angular range is used.
+
+    ``"bessel_2index"`` implements the finite-support LC2 sum as printed in the v30 note. It is an
+    approximation reference, not the exact finite-rotation backend, and retains the note's small
+    coincidence-normalization residual at low-ell spin-support boundaries.
 
     Inputs and outputs use the same :math:`D_l` conventions as :func:`lensed_gradient_cls`.
     """
@@ -2065,23 +2670,164 @@ def fortran_lensed_gradient_cls(
         raise ValueError("lmax_lensed must not exceed lmax")
     if sampling_factor <= 0:
         raise ValueError("sampling_factor must be positive")
+    if remapping_backend not in ("quadratic_common", "bessel_1index", "bessel_2index"):
+        raise ValueError("the Fortran implementation supports 'quadratic_common', 'bessel_1index', or 'bessel_2index'")
+    if bessel_tolerance <= 0:
+        raise ValueError("bessel_tolerance must be positive")
+    if bessel_max_order < 0:
+        raise ValueError("bessel_max_order must be non-negative")
 
     cls = np.ascontiguousarray(cls[: lmax + 1, :4])
     clpp = np.ascontiguousarray(clpp[: lmax + 1])
     result = np.zeros((lmax_lensed + 1, 6), dtype=np.float64)
-    curved_grads = lib_import("lensing", "", "curvedskycgradsfromcls")
-    curved_grads.argtypes = [numpy_2d, numpy_1d, POINTER(c_int), POINTER(c_int), POINTER(c_double), numpy_2d]
     lmax_arg = c_int(lmax)
     lmax_lensed_arg = c_int(lmax_lensed)
     sampling_arg = c_double(sampling_factor)
-    curved_grads(
-        cls,
-        clpp,
-        byref(lmax_arg),
-        byref(lmax_lensed_arg),
-        byref(sampling_arg),
-        result,
+    if remapping_backend == "quadratic_common":
+        curved_grads = lib_import("lensing", "", "curvedskycgradsfromcls")
+        curved_grads.argtypes = [numpy_2d, numpy_1d, POINTER(c_int), POINTER(c_int), POINTER(c_double), numpy_2d]
+        curved_grads(
+            cls,
+            clpp,
+            byref(lmax_arg),
+            byref(lmax_lensed_arg),
+            byref(sampling_arg),
+            result,
+        )
+    else:
+        suffix = "lc1" if remapping_backend == "bessel_1index" else "lc2"
+        curved_grads = lib_import("lensing", "", f"curvedskycgradsfromcls{suffix}")
+        curved_grads.argtypes = [
+            numpy_2d,
+            numpy_1d,
+            POINTER(c_int),
+            POINTER(c_int),
+            POINTER(c_double),
+            POINTER(c_double),
+            POINTER(c_int),
+            numpy_2d,
+        ]
+        tolerance_arg = c_double(bessel_tolerance)
+        max_order_arg = c_int(bessel_max_order)
+        curved_grads(
+            cls,
+            clpp,
+            byref(lmax_arg),
+            byref(lmax_lensed_arg),
+            byref(sampling_arg),
+            byref(tolerance_arg),
+            byref(max_order_arg),
+            result,
+        )
+    return result
+
+
+def _exact_lensed_gradient_cls(
+    cls,
+    xvals,
+    weights,
+    lmax,
+    lmax_lensed,
+    sigma2,
+    Cg2,
+    Cgl,
+    cubature_order,
+    cubature_backend,
+    sparse_level,
+    source_oversampling,
+):
+    """Evaluate all exact N=1 helicity channels while sharing their angular geometry."""
+    ell = np.arange(lmax + 1, dtype=np.float64)
+    ell_factor = ell * (ell + 1)
+    ell_factor_safe = ell_factor.copy()
+    ell_factor_safe[0] = 1
+    requests = []
+
+    def add_request(name, cl_source, s, t, helicity):
+        source_cl = np.array(cl_source[: lmax + 1] * (2 * np.pi / ell_factor_safe), copy=True)
+        source_cl[0] = 0
+        source_spin = -s
+        derivative_weight = _symmetrized_derivative_weight(lmax, source_spin, 1, helicity)
+        pair = (source_spin + helicity, t)
+        requests.append((name, helicity, pair, derivative_weight, derivative_weight * source_cl))
+
+    TT = cls[: lmax + 1, 0]
+    EE = cls[: lmax + 1, 1]
+    BB = cls[: lmax + 1, 2]
+    TE = cls[: lmax + 1, 3]
+    # For real parity-even spectra, simultaneously reflecting both source spins and the
+    # derivative helicity gives the same normalized spectrum. Evaluate one representative from
+    # each reflection pair and reconstruct its partner exactly. Besides halving the work, this
+    # prevents last-bit reflection noise from leaking into the small B/transverse combinations.
+    add_request("TT", TT, 0, 0, 1)
+    for t in (2, -2):
+        source = EE - t / 2 * BB
+        for helicity in (1, -1):
+            add_request(f"PP_2_{t}", source, 2, t, helicity)
+    for helicity in (1, -1):
+        add_request("TP_2", TE, 2, 0, helicity)
+
+    cgl0 = np.asarray(Cgl) + np.asarray(sigma2)
+    if not np.allclose(cgl0, cgl0[0], rtol=2e-11, atol=2e-15):
+        raise ValueError("Cgl + sigma2 must be independent of separation")
+    chi = _exact_rotation_correlations(
+        lmax,
+        xvals,
+        tuple(request[2] for request in requests),
+        np.asarray(tuple(request[4] for request in requests)),
+        float(np.mean(cgl0)) / 2,
+        (np.asarray(Cgl) - np.asarray(Cg2)) / 2,
+        (np.asarray(Cgl) + np.asarray(Cg2)) / 2,
+        cubature_order=cubature_order,
+        cubature_backend=cubature_backend,
+        sparse_level=sparse_level,
+        source_oversampling=source_oversampling,
     )
+    raw_spectra = _wigner_d_transform_paired_right_hand_sides(
+        lmax, xvals, weights, chi, tuple(request[2] for request in requests)
+    )
+    spectra = {}
+    for request_index, (name, helicity, _, derivative_weight, _) in enumerate(requests):
+        normalized = np.divide(
+            raw_spectra[:, request_index],
+            derivative_weight,
+            out=np.zeros_like(raw_spectra[:, request_index]),
+            where=derivative_weight != 0,
+        )
+        spectra[name, helicity] = normalized * ell_factor / (2 * np.pi)
+    spectra["TT", -1] = spectra["TT", 1]
+    for t in (2, -2):
+        for helicity in (1, -1):
+            spectra[f"PP_-2_{-t}", -helicity] = spectra[f"PP_2_{t}", helicity]
+    for helicity in (1, -1):
+        spectra["TP_-2", -helicity] = spectra["TP_2", helicity]
+
+    def parallel_perpendicular(name):
+        return (spectra[name, 1] + spectra[name, -1]) / 2, (spectra[name, 1] - spectra[name, -1]) / 2
+
+    cpar_TT, _ = parallel_perpendicular("TT")
+    cpar_PP = {}
+    cperp_PP = {}
+    for s in (2, -2):
+        for t in (2, -2):
+            cpar_PP[s, t], cperp_PP[s, t] = parallel_perpendicular(f"PP_{s}_{t}")
+    cpar_TP = {}
+    cperp_TP = {}
+    for s in (2, -2):
+        cpar_TP[s], cperp_TP[s] = parallel_perpendicular(f"TP_{s}")
+
+    columns = (
+        cpar_TT,
+        0.25 * (cpar_PP[2, 2] + cpar_PP[2, -2] + cpar_PP[-2, 2] + cpar_PP[-2, -2]),
+        0.25 * (-cpar_PP[2, 2] + cpar_PP[2, -2] + cpar_PP[-2, 2] - cpar_PP[-2, -2]),
+        -0.5 * (cperp_PP[2, 2] - cperp_PP[-2, -2]),
+        0.5 * (cpar_TP[2] + cpar_TP[-2]),
+        0.5 * (-cperp_TP[2] + cperp_TP[-2]),
+    )
+    result = np.real_if_close(np.column_stack(columns))
+    result[: min(3, lmax + 1), 1:] = 0
+    if lmax_lensed is not None:
+        return result[: lmax_lensed + 1]
     return result
 
 
@@ -2097,7 +2843,9 @@ def lensed_gradient_cls(
     bessel_tolerance=1e-12,
     bessel_max_order=32,
     exact_cubature_order=5,
-    exact_source_oversampling=4,
+    exact_cubature_backend="product",
+    exact_sparse_level=4,
+    exact_source_oversampling=16,
     implementation="python",
 ):
     r"""
@@ -2149,11 +2897,13 @@ def lensed_gradient_cls(
         :func:`local_lensed_derivative_spectrum`; ignored by ``"common_hermite"``
     :param bessel_tolerance: scaled Bessel tail tolerance for a Bessel remapping backend
     :param bessel_max_order: maximum Bessel order before a convergence diagnostic is raised
-    :param exact_cubature_order: Gauss--Hermite order for exact finite-rotation source remapping
+    :param exact_cubature_order: one-dimensional order for product Gauss--Hermite exact remapping
+    :param exact_cubature_backend: ``"product"`` or sparse common/difference ``"smolyak"``
+    :param exact_sparse_level: Smolyak level for sparse exact remapping
     :param exact_source_oversampling: source-correlation angular oversampling for exact remapping
     :param implementation: ``"python"`` (default) for the reference implementation, or ``"fortran"``
-        for the fused compiled transform. The Fortran path currently supports only
-        ``response_backend="source"`` with ``remapping_backend="quadratic_common"``.
+        for the fused compiled transform. The Fortran path supports ``response_backend="source"``
+        with ``remapping_backend="quadratic_common"``, ``"bessel_1index"``, or ``"bessel_2index"``.
     :return: array cls_grad[0:lmax+1, 0:6], with columns T grad T, E grad E, B grad B, PP_perp,
         T grad E, TP_perp (the same six spectra, in the same order and :math:`D_l` convention, as the
         first six columns of :meth:`.results.CAMBdata.get_lensed_gradient_cls`)
@@ -2174,11 +2924,25 @@ def lensed_gradient_cls(
     if implementation not in ("python", "fortran"):
         raise ValueError("implementation must be 'python' or 'fortran'")
     if implementation == "fortran":
-        if response_backend != "source" or remapping_backend != "quadratic_common":
+        if response_backend != "source" or remapping_backend not in (
+            "quadratic_common",
+            "bessel_1index",
+            "bessel_2index",
+        ):
             raise ValueError(
-                "the Fortran implementation requires response_backend='source' and remapping_backend='quadratic_common'"
+                "the Fortran implementation requires response_backend='source' and remapping_backend "
+                "'quadratic_common', 'bessel_1index', or 'bessel_2index'"
             )
-        return fortran_lensed_gradient_cls(cls, clpp, lmax, lmax_lensed, sampling_factor)
+        return fortran_lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax,
+            lmax_lensed,
+            sampling_factor,
+            remapping_backend,
+            bessel_tolerance,
+            bessel_max_order,
+        )
     npoints = int(sampling_factor * lmax) + 1
     xvals, weights = _cached_gauss_legendre(npoints, cache)
 
@@ -2189,6 +2953,22 @@ def lensed_gradient_cls(
     clpp_l = clpp[: lmax + 1]
 
     sigma2, Cg2, Cgl = lensing_correlations(clpp_l, xvals, lmax, return_cgl=True)
+
+    if response_backend == "source" and remapping_backend == "exact_rotation":
+        return _exact_lensed_gradient_cls(
+            cls,
+            xvals,
+            weights,
+            lmax,
+            lmax_lensed,
+            sigma2,
+            Cg2,
+            Cgl,
+            exact_cubature_order,
+            exact_cubature_backend,
+            exact_sparse_level,
+            exact_source_oversampling,
+        )
 
     def cpar_cperp(cl_source, s, t):
         if response_backend == "source":
@@ -2205,6 +2985,8 @@ def lensed_gradient_cls(
                 "bessel_tolerance": bessel_tolerance,
                 "bessel_max_order": bessel_max_order,
                 "exact_cubature_order": exact_cubature_order,
+                "exact_cubature_backend": exact_cubature_backend,
+                "exact_sparse_level": exact_sparse_level,
                 "exact_source_oversampling": exact_source_oversampling,
             }
             c_minus = local_lensed_derivative_spectrum(cl_source, -s, t, deriv_x=(1, 1), **common)
