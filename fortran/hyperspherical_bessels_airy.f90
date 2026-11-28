@@ -175,29 +175,21 @@
 
 
     module HypersphericalBesselAiry
-    ! One-point second-order Airy/Olver approximation for hyperspherical Bessel functions.
+    ! One-point second-order Airy/Olver approximation for open hyperspherical Bessel functions.
     ! It solves the reduced equation u'' = lambda^2 q(chi) u + r(chi) u with
     ! u = S_K(chi) phi_l^nu(chi), normalized to the exact origin amplitude.
     ! The local second-order correction is calibrated to about 1e-4 peak-relative
     ! accuracy in its gate against phi_recurs.
-    ! Assume L > 0 and other variables already checked for physical limits
     use constants, only: const_pi
-    use HypersphericalBesselUtils, only: dp, CACHE_EPS, curved_radius, qintegral_exact
+    use HypersphericalBesselUtils, only: dp, qintegral_exact
     use MathUtils, only: airy_fast
     implicit none
     private
 
-    ! Analytic second-order one-point Airy/Olver coefficients, with a short
-    ! local series to avoid cancellation at the turning point.
-    ! Keep the existing calibrated gates and peak-negligible tail cutoff.
-    integer, parameter :: AIRY_SECOND_L_MIN = 10
     real(dp), parameter :: AIRY_SECOND_TAIL_ZERO_X = 25.77_dp
-    real(dp), parameter :: AIRY_SECOND_OPEN_NU_MIN = 7.0_dp
-    real(dp), parameter :: AIRY_SECOND_CLOSED_GATE = 15.0_dp
     real(dp), parameter :: AIRY_SECOND_LOCAL_Y = 0.05_dp
 
-    public :: airy_u_normalized
-    public :: airy_ok
+    public :: open_airy_u
 
     contains
 
@@ -210,19 +202,18 @@
 
     end function airy_b0_prime_turn
 
-    pure subroutine airy_zeta_ratio(K, beta, s, zeta, ratio, ct)
+    pure subroutine airy_zeta_ratio(beta, s, zeta, ratio, ct)
     ! Action and Liouville amplitude ratio, without constructing chi_t.
     ! Near the turn use the analytic series in y, also used by the B0
     ! expansion.  Form zeta/q without dividing two small quantities.
-    integer, intent(in) :: K
     real(dp), intent(in) :: beta, s
     real(dp), intent(out) :: zeta, ratio, ct
     real(dp) :: s2, b2, kappa, c2, delta, y, w, p, r, h2, h3, h4, h5, f, zscale
 
     s2 = s*s
     b2 = beta*beta
-    kappa = real(K, dp)/b2
-    c2 = max(0.0_dp, 1.0_dp - real(K, dp)*s2)
+    kappa = -1.0_dp/b2
+    c2 = 1.0_dp + s2
     delta = 1.0_dp - b2*s2
     ct = 0.0_dp
     if (abs(delta)*max(1.0_dp, abs(kappa)) <= AIRY_SECOND_LOCAL_Y*c2) then
@@ -242,72 +233,47 @@
         zeta = y*zscale
         ratio = zscale*s2/c2
     else
-        zeta = sign((1.5_dp*max(0.0_dp, qintegral_exact(s, beta, K)))**(2.0_dp/3.0_dp), delta)
+        zeta = sign((1.5_dp*max(0.0_dp, qintegral_exact(s, beta, -1)))**(2.0_dp/3.0_dp), delta)
         ratio = abs(zeta*s2/delta)
     end if
 
     end subroutine airy_zeta_ratio
 
-    function airy_u_normalized(l, K, nu, achi, ok, log_norm_in, sin_k_in) result(u)
-    ! Fast second-order Airy/Olver one-point approximation to the reduced
-    ! u = S_K phi.  B0 and A1 are obtained directly from the analytic action.
-    !
-    ! achi must already have been folded into the fundamental domain by
-    ! normalize_chi; the caller applies the resulting parity sign itself.
-    ! ok is false where the calibrated gate does not accept the point.
-    integer, intent(in) :: l, K
-    real(dp), intent(in) :: nu, achi
-    logical, intent(out), optional :: ok
-    real(dp), intent(in), optional :: log_norm_in, sin_k_in
-    real(dp) :: u
-
-    real(dp) :: lambda, beta, zeta, ratio, sin_k, ct, lc, lc2
+    pure real(dp) function open_airy_u(l, nu, sinh_chi) result(u)
+    ! Reduced u = sinh(chi)*phi, for l >= 100, nu >= 7 and chi > 0.
+    integer, intent(in) :: l
+    real(dp), intent(in) :: nu, sinh_chi
+    real(dp) :: lambda, beta, zeta, ratio, ct, lc, lc2
     real(dp) :: xairy, ai, aip, b0, a1, bp0, series, norm, inv_l2
-
-    u = 0.0_dp
-    if (present(ok)) ok = .false.
-
-    if (.not. airy_ok(l, K, nu, achi)) return
 
     lambda = real(l, dp) + 0.5_dp
     beta = nu/lambda
-    if (present(sin_k_in)) then
-        sin_k = sin_k_in
-    else
-        sin_k = curved_radius(K, achi)
-    end if
-    if (present(ok)) ok = .true.
-    if (abs(sin_k) <= CACHE_EPS) return
-
-    call airy_zeta_ratio(K, beta, sin_k, zeta, ratio, ct)
+    call airy_zeta_ratio(beta, sinh_chi, zeta, ratio, ct)
     lc = lambda**(1.0_dp/3.0_dp)
     lc2 = lc*lc
     xairy = lc2*zeta
+    u = 0.0_dp
     if (xairy > AIRY_SECOND_TAIL_ZERO_X) return
 
-    call second_coeffs_onepoint_fast(K, beta, sin_k, zeta, ct, b0, a1, bp0)
+    call second_coeffs_onepoint_fast(beta, sinh_chi, zeta, ct, b0, a1, bp0)
     call airy_fast(xairy, ai, aip)
 
     inv_l2 = 1.0_dp/(lambda*lambda)
     series = ai*(1.0_dp + a1*inv_l2) + b0*aip*(lc2*inv_l2)
-
-    if (present(log_norm_in)) then
-        norm = exp(log_norm_in)
-    else
-        norm = airy_second_norm(K, nu, lambda, lc, bp0)
-    end if
+    ! The open origin normalization reduces to this after cancellation of
+    ! gamma and action terms. The omitted corrections are below the error target.
+    norm = sqrt(const_pi/nu)/lc*(1.0_dp - 0.5_dp*bp0*inv_l2)
     u = norm*sqrt(sqrt(ratio))*series
 
-    end function airy_u_normalized
+    end function open_airy_u
 
-    pure subroutine second_coeffs_onepoint_fast(K, beta, s, zeta, ct, b0, a1, bp0)
+    pure subroutine second_coeffs_onepoint_fast(beta, s, zeta, ct, b0, a1, bp0)
     ! B0+2*zeta*B0'=psi and 2*A1'=psi*B0-B0'' give
     ! A1 = (zeta*B0**2-B0'+B0'(0))/2.  The B0 integral has an
     ! elementary primitive for q=1/S_K**2-beta**2 and r=-1/(4*S_K**2).
     ! Use the real formula on both sides of the turn.  A quadratic
     ! expansion in y is sufficient for the peak-relative accuracy target
     ! near the turn, where the separate closed-form terms cancel.
-    integer, intent(in) :: K
     real(dp), intent(in) :: beta, s, zeta, ct
     real(dp), intent(out) :: b0, a1, bp0
 
@@ -315,10 +281,10 @@
     real(dp) :: dydz, bp, sig, t, zinv
 
     b2 = beta*beta
-    kappa = real(K, dp)/b2
+    kappa = -1.0_dp/b2
     k2 = kappa*kappa
     s2 = s*s
-    c2 = max(0.0_dp, 1.0_dp - real(K, dp)*s2)
+    c2 = 1.0_dp + s2
     delta = 1.0_dp - b2*s2
     bp0 = airy_b0_prime_turn(kappa)
 
@@ -353,70 +319,5 @@
     a1 = 0.5_dp*(zeta*b0*b0 - bp + bp0)
 
     end subroutine second_coeffs_onepoint_fast
-
-    pure elemental logical function airy_ok(l, K, nu, achi) result(ok)
-    ! Public predicate: would airy_u_normalized return a usable value here?
-    ! It is the sole entry guard of airy_u_normalized, so callers can test
-    ! acceptance without evaluating.
-    integer, intent(in) :: l, K
-    real(dp), intent(in) :: nu, achi
-
-    ok = .false.
-    if (.not. airy_second_base_ok(l, K, nu)) return
-    if (achi <= CACHE_EPS) return
-
-    ok = .true.
-
-    end function airy_ok
-
-    pure elemental logical function airy_second_base_ok(l, K, nu) result(ok)
-    ! Calibrated chi-independent validity gate: l above AIRY_SECOND_L_MIN, and
-    ! for K=-1 nu not too small, for K=1 the turning point safely inside the
-    ! sphere (lambda*(beta^2-1) large enough that the Airy region is resolved).
-    integer, intent(in) :: l, K
-    real(dp), intent(in) :: nu
-
-    real(dp) :: lambda, beta
-
-    ok = .false.
-    if (l < AIRY_SECOND_L_MIN) return
-    if (nu <= 0.0_dp) return
-
-    lambda = real(l, dp) + 0.5_dp
-    beta = nu/lambda
-
-    select case (K)
-    case (0)
-        ok = .true.
-    case (-1)
-        ok = nu >= AIRY_SECOND_OPEN_NU_MIN
-    case (1)
-        if (beta <= 1.0_dp) return
-        ok = lambda*(beta*beta - 1.0_dp) >= AIRY_SECOND_CLOSED_GATE
-    case default
-        ok = .false.
-    end select
-
-    end function airy_second_base_ok
-
-    pure real(dp) function airy_second_norm(K, nu, lambda, lc, bp0) result(norm)
-    ! Combine the origin gamma ratios, regularized action and Stirling
-    ! corrections analytically.  For K=1 keep the cubic shifted-Stirling
-    ! remainder (nu-lambda can be small); for K=-1 its effect is below
-    ! 1e-6 even at the base gate l>=10, nu>=7.
-    ! The log correction is small enough to linearize at the same tolerance.
-    integer, intent(in) :: K
-    real(dp), intent(in) :: nu, lambda, lc, bp0
-    real(dp) :: corr, plus_inv, minus_inv
-
-    corr = -0.5_dp*bp0/(lambda*lambda)
-    if (K == 1) then
-        plus_inv = 1.0_dp/(nu + lambda)
-        minus_inv = 1.0_dp/(nu - lambda)
-        corr = corr + (7.0_dp/5760.0_dp)*(plus_inv**3 - minus_inv**3)
-    end if
-    norm = sqrt(const_pi/nu)/lc*(1.0_dp + corr)
-
-    end function airy_second_norm
 
     end module HypersphericalBesselAiry

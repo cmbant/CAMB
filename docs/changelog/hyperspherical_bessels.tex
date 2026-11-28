@@ -818,54 +818,22 @@ small endpoint corner
 \begin{equation}
   \frac{\chi}{2\nu}\le3.0\times10^{-3}.
 \end{equation}
-\item In closed models, accept the full action-map Olver value only where the
-finite-spectrum endpoint metric is below threshold:
-\begin{equation}
-  \frac{\chi}{2(\nu-l)}\le7.0\times10^{-3}.
-\end{equation}
-Otherwise use the fallback sequence described below.  This closed-space metric
-is still applied at large \(\nu/l\): low-\(l\) and endpoint cases showed that
-an unconditional \(\nu/l\ge3\) pointwise shortcut is too broad.
+\item In closed models, test the maximum of the old radial error metric on
+the folded domain, \(\pi/[4(\nu-l)]\). If it exceeds \(7.0\times10^{-3}\),
+use the short closed-endpoint recurrence across the whole mode, including at
+small \(\chi\). This prevents a radial map switch between adjacent Numerov
+seeds. The integer mode separation is then at most 112.
 \end{enumerate}
-Here ``fallback'' does not necessarily mean immediate recurrence.  At high
-\(l\), closed modes with \(l\ge30\) and \(n=\nu-l-1\le24\) use the
-direct normalized Gegenbauer formula described below, before either leading
-map is attempted.  Otherwise, in the fallback region, the code tries the
-second-order Airy one-point approximation
-derived in Appendix~\ref{app:second-order-airy}: \(l\ge100\) in open models
-and \(l\ge150\) in closed models, subject to the Airy-specific gates in that
-appendix.  If this Airy branch is outside its calibrated range, open models
-then have a narrow small-\(\nu\) Macdonald-function fallback
-(Appendix~\ref{app:smallnu-open}) before the exact recurrence
-\code{phi_recurs}.  This branch is rarely reached in ordinary runs, because the
-Airy fallback covers most high-\(l\) open points where it would otherwise apply.
+In the open fallback region, try the analytic second-order Airy approximation
+for \(l\ge100\) and \(\nu\ge7\) (Appendix~\ref{app:second-order-airy}), then
+the small-\(\nu\) Macdonald approximation (Appendix~\ref{app:smallnu-open}),
+then \code{phi_recurs}. The small-\(\nu\) approximation includes \(\nu=0\)
+and requires \(l\ge100\) to meet the peak-relative error budget.
 
-For closed models this fallback sequence is not a large uncontrolled slow
-region.  The argument has already been folded into \(0\le\chi\le\pi/2\), so
-failing the closed leading-Olver gate implies
-\[
-  \nu-l < \frac{\chi}{2(7.0\times10^{-3})}\le 112.3 .
-\]
-Inside this region, the closed Airy fallback has the additional gate
-\[
-  \lambda(\beta^2-1)=
-  \frac{\nu^2-\lambda^2}{\lambda}
-  =
-  \frac{(l+d)^2-(l+1/2)^2}{l+1/2}
-  \ge15,\qquad d=\nu-l .
-\]
-For large \(l\) this is approximately \(2d-1\ge15\), so the Airy branch covers
-roughly \(d\gtrsim8\).  High-\(l\) closed points that miss both the leading
-Olver and Airy gates are therefore very close to the finite spectral endpoint,
-with small Gegenbauer degree \(n=d-1\).  The direct polynomial branch covers
-this region without the \(O(l)\) Miller normalization.  For \(l<150\),
-direct recurrence is cheap because the requested order itself is modest.
-These thresholds are calibrated on peak-normalized Bessel error on a validation
-grid that includes dense low-\(\chi\) points, turning-point stencils, closed
-endpoints, \(l\le10000\), and open-space tails about eighty oscillations past the
-turning region.  The strict envelope is kept close to \(10^{-4}\); a small number
-of small-\(\chi\) fast-path points can sit between \(10^{-4}\) and
-\(2\times10^{-4}\), which is accepted to retain the faster local map.
+The validation grid includes low-\(\chi\) points, dense turning-point stencils,
+closed endpoints, \(l\le10000\), and open tails about eighty oscillations past
+the turn. The target is about \(10^{-4}\) of the peak. A small number of
+leading-map points can reach \(2\times10^{-4}\).
 
 \subsection{Source-integration gates}
 
@@ -875,6 +843,10 @@ stepping, while neighbouring values are advanced with the differential equation.
 As above, \(B_{\rm acc}\) denotes the accuracy-boost factor used for non-flat
 source integration, bounded below by one.  The Numerov step size and re-bootstrap
 interval are scaled by \(B_{\rm acc}\).
+For the selected closed endpoint modes, scalar and tensor Numerov ranges
+refresh both seeds at the start of each range. A propagated first seed
+combined with a newly evaluated second seed can turn a small value discrepancy
+into a slope error divided by the seed spacing.
 
 Before Numerov, near-flat scalar source ranges can be filled directly from flat
 Bessel tables.  These shortcuts are also tied to a peak-position sampling ratio,
@@ -1102,31 +1074,28 @@ When \(G\) is safely non-zero, the arbitrary Miller amplitude is rescaled to \(\
 \begin{equation}
   C_k^\lambda(x)=\frac{2(k+\lambda-1)xC_{k-1}^\lambda(x)-(k+2\lambda-2)C_{k-2}^\lambda(x)}{k},
 \end{equation}
-with the derivative recurrence obtained by differentiating this relation.  This provides a stable top boundary condition for the Miller recurrence in a finite closed spectrum.  In \code{phi_recurs} this supplies only the Miller start in
-\eqref{eq:gegenbauer-direct-start}; the independent recurrence reference is
-unchanged.  For closed modes of small degree, however, \code{closed_endpoint_u}
-returns the normalized Gegenbauer solution directly for \(l\ge30\), \(n\le24\).
-Writing \(a=l+1\), its normalization is
-\begin{equation}
- N_{l\nu}^2 =
- \frac{2^{2l}\Gamma(l+1)^2 n!}{\nu\,\Gamma(n+2l+2)}
- = \frac{\sqrt{\pi}}{2(a+n)}\frac{\Gamma(a)}{\Gamma(a+1/2)}
-   \frac{n!}{(2a)_n}.
-\end{equation}
-The last ratio is accumulated along with the polynomial recurrence, and the
-gamma ratio is evaluated as
+with the derivative found by differentiating this relation. This supplies
+only the starting pair for \code{phi_recurs}.
+
+The short closed-endpoint path in \code{u_olver} uses the normalization
+directly at the sectoral order \(j=\nu-1\), where the Gegenbauer polynomial
+has degree zero. With
 \[
- \frac{\Gamma(a)}{\Gamma(a+1/2)}
- = a^{-1/2}\left(1+\frac{1}{8a}+\frac{1}{128a^2}
- +\order(a^{-3})\right).
+ N^2=\frac{\sqrt{\pi}}{2\nu}\frac{\Gamma(\nu)}{\Gamma(\nu+1/2)},
+ \qquad
+ u_j=N\sin^{j+1}\!\chi\,p_j,
 \]
-At \(l\ge30\) the omitted normalization term is below \(10^{-6}\) of the peak, well below the Bessel
-accuracy target.  The reduced solution is \(u=N_{l\nu}\sin^{l+1}\chi\,C_n^a(x)\);
-the work scales with the small degree \(n\), not the angular order \(l\).
-The branch retains the exact folding parity.  A uniform parabolic-cylinder
-expansion for coalescing turning points (Dunster, arXiv:2504.19405) could be
-useful at larger \(n\) and small \(n/l\), but is unnecessary for these small
-integer degrees and is not implemented.
+the descending multipole recurrence starts from \(p_{\nu-1}=1\) and
+\(b_\nu=0\) and uses
+\[
+ p_{j-1}=\frac{(2j+1)\cos\chi\,p_j-b_{j+1}\sin^2\!\chi\,p_{j+1}}{b_j},
+ \qquad b_j=\sqrt{(\nu-j)(\nu+j)}.
+\]
+Factoring the radius power this way avoids underflow in the sectoral seed.
+The normalization uses log-gamma at low \(\nu\) and the expansion
+\(\Gamma(\nu)/\Gamma(\nu+1/2)
+ =\nu^{-1/2}[1+1/(8\nu)+1/(128\nu^2)+\order(\nu^{-3})]\) otherwise.
+The recurrence takes \(\nu-l-1\) steps, at most 111 under the mode gate.
 
 \section{How CAMB actually uses the approximations in source integration}
 
@@ -1268,9 +1237,10 @@ Near-flat, very small curvature effect & constant-map shifted-\(\nu\) table look
 Near-flat, local small-\(\chi\) range & table lookup at \(\nu\chi F\), weight \(F/\sqrt D\) & retains next curvature terms in Olver map. \\
 General non-flat range & start with \code{u_olver}, propagate by Numerov & avoids expensive repeated Olver calls. \\
 Non-flat range needing \(\ge10\) Numerov substeps per source step & direct \code{phi_olver} at each source-grid point (\code{FillDirectOlverPhiVals}) & one \code{phi_olver} call \(\approx\) 13 substeps; removes accumulated Numerov phase drift. \\
-High-\(l\) pointwise fallback & second-order Airy one-point approximation & cheaper than recurrence in its calibrated gates; derived in Appendix~\ref{app:second-order-airy}. \\
+Closed modes near the spectral endpoint & normalized descending recurrence & gives consistent seeds across the folded interval. \\
+High-\(l\) open pointwise fallback & second-order Airy one-point approximation & cheaper than recurrence in its calibrated gates; derived in Appendix~\ref{app:second-order-airy}. \\
 Open post-Airy, very small \(\nu\) & action-matched scaled \(K_{i\nu}\) & rare fallback for \(K=-1\), described in Appendix~\ref{app:smallnu-open}. \\
-Low-order or post-fallback remainder & \code{phi_recurs} & exact recurrence is safer; high-\(l\) closed modes left after Airy have very small \(n=\nu-l-1\). \\
+Low-order or post-fallback remainder & \code{phi_recurs} & exact recurrence covers the remaining modes. \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1330,8 +1300,9 @@ first residual correction to the transformed equation.  Thus the hierarchy is
   \hbox{high-}l\hbox{ fallback: curved Bessel}\to
   \hbox{second-order Airy at }\zeta(\chi),
 \]
-followed by exact recurrence only outside both calibrated approximation
-regions.  This is also why the shifted-\(\nu\) limit is tied to the main
+with the short closed-endpoint recurrence in selected closed modes. Open
+modes outside the Airy gate can use the small-frequency approximation or exact
+recurrence.  This is also why the shifted-\(\nu\) limit is tied to the main
 Olver-to-flat map rather than to the Airy fallback: in the local near-flat
 regime, the spherical-Bessel coordinate map becomes almost a constant
 rescaling of the flat argument.
@@ -1690,8 +1661,7 @@ The optimized one-point code follows equation
 \eqref{eq:app-second-order-u} directly, but avoids any expensive global
 construction of \(B_0\) and \(A_1\).
 
-First it folds closed-space \(\chi\) into the fundamental interval, keeping the
-exact parity sign \(\sigma\).  It then forms
+The implemented fallback is for open modes. It forms
 \(\lambda=l+1/2\), \(\beta=\nu/\lambda\), the action coordinate
 \(\zeta\) and the Airy argument \(X=\lambda^{2/3}\zeta\).
 The sign of \(1-\beta^2\SK^2\) identifies the side of the turn without
@@ -1762,15 +1732,10 @@ peak-relative error budget, rather than unnecessary special-function precision.
 The final value is then obtained by evaluating \(\Ai(X)\) and \(\Ai'(X)\),
 forming the bracket in \eqref{eq:app-second-order-u}, multiplying by the
 normalization \(\mathcal N\) and the Liouville amplitude, and
-dividing by \(\SK(\chi)\) if the unreduced \(\phi_l^\nu\) is requested.  The
-acceptance gates are deliberately simple.  The branch is considered only for
-\(l\ge10\), positive \(\nu\), and nonzero \(\chi\).  Flat models then pass this
-base gate.  Open models require \(\nu\ge7\), excluding the low-frequency regime
-where the asymptotic normalization and Airy expansion are no longer the
-best cheap approximation.  Closed models require \(\beta>1\) and
-\(\lambda(\beta^2-1)\ge15\), keeping the calculation away from the
-near-degenerate endpoint where the closed turning points approach the equator
-and the direct Gegenbauer branch or recurrence is more reliable.  There is no symmetric high-\(\abs{X}\)
+dividing by \(\SK(\chi)\) if the unreduced \(\phi_l^\nu\) is requested.
+The open fallback requires \(l\ge100\), \(\nu\ge7\), and nonzero \(\chi\).
+These gates exclude the low-frequency regime where the Airy expansion loses
+accuracy.  There is no symmetric high-\(\abs{X}\)
 acceptance cut.  Instead, when \(X>25.77\) the code returns zero, since this is
 the exponentially small positive Airy tail and is negligible on the
 peak-normalized accuracy scale.  Outside the remaining gates the caller can use
@@ -2075,7 +2040,7 @@ The small-\(\nu\) branch is open-space only.  Define
 \end{equation}
 The intended peak-normalized validity region is
 \begin{equation}
-  l>20,\qquad
+  l\ge100,\qquad
   \nu\le
   \begin{cases}
     \nu_0(l), & l<3000,\\[3pt]

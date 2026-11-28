@@ -26,7 +26,7 @@
 !   * the old real-axis integral only for nu < 20.
 !
 ! O(1e-4) validity:
-!   l > 20 and nu <= max(1.2e-4 l^1.5, min(12*(l/1000)^3, 0.032*l)).
+!   l >= 100 and nu <= max(1.2e-4 l^1.5, min(12*(l/1000)^3, 0.032*l)).
 ! For l >= 3000, a leading Liouville amplitude correction broadens the
 ! validated high-l gate to max(old_gate, 0.04*l, min(8*(l/1000)^2, 0.16*l)).
 ! Assume inputs all pre-validated
@@ -54,7 +54,7 @@
     real(dp), parameter :: nu_airy_min = 20.0_dp
     real(dp), parameter :: series_q_max = 25.0_dp
     real(dp), parameter :: series_term2_tol = 4.0e-32_dp
-    integer, parameter :: smallnu_l_min = 20
+    integer, parameter :: smallnu_l_min = 100
     integer, parameter :: smallnu_amp_l_min = 3000
 
     public :: open_smallnu_loglambda
@@ -149,7 +149,9 @@
     integer, intent(in) :: l
     real(dp), intent(in) :: nu
 
-    ok = l > smallnu_l_min .and. nu > 0.0_dp .and. nu <= open_smallnu_gate(l)
+    ! The existing K0 limit also covers nu=0. At low l, its peak error
+    ! exceeds the tolerance, so use the recurrence there.
+    ok = l >= smallnu_l_min .and. nu >= 0.0_dp .and. nu <= open_smallnu_gate(l)
 
     end function open_smallnu_ok
 
@@ -970,7 +972,7 @@
 
     if (l <= 0) then
         hmg = -euler_gamma
-    else if (l < 10000) then
+    else if (l < 100) then
         hmg = -euler_gamma
         do j = 1, l
             hmg = hmg + 1.0_dp/real(j, dp)
