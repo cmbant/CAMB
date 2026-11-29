@@ -1213,17 +1213,26 @@ two-term linear update with precomputed coefficients
 Here \(s_n=\SK(\chi_n)\) gives \(Q_n\) and \(c_n=\CK(\chi_n)\)
 advances the metric factor. During scalar integration, the two Numerov seeds
 are periodically refreshed with \code{u_olver}. The interval is 200 substeps,
-or 25 for effective multipoles below 25 and for modes with \(\nu<1000\)
-and \(\nu/l>2\), before scaling by the non-flat accuracy boost.
+or 50 for effective multipoles below 25 and for modes with \(\nu<1000\)
+and \(\nu/l>2\) (25 for effective multipoles below 25 when an accuracy
+target is set), before scaling by the non-flat accuracy boost. Re-seeding
+these low-\(l\) modes only every 200 substeps changed open-model \(EE\) by
+\(2\times10^{-3}\), so the shorter interval is needed there.
 Both integrators can terminate a range in a decaying tail using the
 amplitude and the sign of a two-point derivative estimate.
 
 \subsection{Direct Olver evaluation for high-substep ranges}
 
 The Numerov step \(\eta=\Delta\chi_{\rm sub}\) is capped at
-\(\Delta\chi_{\max}\simeq0.3/\nu\) (the precise coefficient depends on
-\(\ell\) and is scaled by \(B_{\rm acc}\)), independent of the source-grid
-spacing \(\Delta\chi_{\rm source}\).  In genuinely non-flat models
+\(\Delta\chi_{\max}=0.525/(\nu B_{\rm acc})\), independent of the
+source-grid spacing \(\Delta\chi_{\rm source}\). The Numerov phase error per
+substep scales as \((\nu\Delta\chi)^6\). Earlier versions used
+\(0.3/\nu\) to \(0.525/\nu\) depending on \(l\), with a further factor
+\(1/1.25\) below \(l\sim700\)--\(1200\); with both seeds of every range
+evaluated directly, the single larger step changes curved CMB spectra by
+less than \(3\times10^{-5}\) and the lensing potential by less than
+\(5\times10^{-4}\) (\(L\ge5\)), while needing 20--40\% less Bessel and
+Numerov work.  In genuinely non-flat models
 \(\Delta\chi_{\rm source}\) can be several times \(\Delta\chi_{\max}\), so a
 single source-grid step then requires
 \begin{equation}
