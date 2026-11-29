@@ -798,10 +798,20 @@ The dispatcher checks the following conditions in order.
 \item For \(K=0\), return the flat \code{BJL} value at \(\nu\chi\).
 For curved modes with \(l\le2\), use \code{phi_recurs}. For larger curved
 multipoles, return zero at folded \(\chi\le10^{-12}\).
-\item For closed modes with \(\nu-l<\pi/[4(7\times10^{-3})]\), use the
-normalized recurrence in Sec.~\ref{sec:closed-endpoint}. This condition tests
-the maximum of the radial metric over the folded domain and selects the
-same evaluator at every radius in the mode.
+\item For closed modes with \(\nu-l<d_{\max}(l)\), use the
+normalized recurrence in Sec.~\ref{sec:closed-endpoint}, where
+\begin{equation}
+  d_{\max}(l)=\begin{cases}
+  \pi/[4(7\times10^{-3})]\simeq112.2, & l\le500,\\
+  \min\left[190,\ 112.2+36\ln(l/500)\right], & l>500.
+  \end{cases}
+\end{equation}
+The first value is the maximum of the old radial metric over the folded
+domain. Above \(l=500\) the leading map's error at \(\chi=\pi/2\) is about
+\(E(l)/(\nu-l)\), with \(E\) rising from \(0.011\) at \(l=500\) to \(0.02\)
+for \(l\gtrsim5000\), so the band is widened to keep that error below
+\(10^{-4}\) of the peak. The condition selects the same evaluator at every
+radius in the mode.
 \item For the remaining modes, use the small-\(\chi\) map if
 \begin{equation}
   \left[\frac{\nu}{l}>2.5\quad\hbox{or}\quad
@@ -809,16 +819,27 @@ same evaluator at every radius in the mode.
   \frac{l^2\chi^7}{\nu}<5\times10^{-2}.
 \end{equation}
 The gate uses \(l\) as a cheap proxy for the curvature scale
-\(\sqrt{l(l+1)}\) in the map itself.
+\(\sqrt{l(l+1)}\) in the map itself. The gate often falls near the turning
+point, where the map's error can reach \(1.3\times10^{-4}\) of the peak
+against \(\sim10^{-6}\) for the full map just beyond it. A threshold of
+\(10^{-2}\) would reduce the largest jump to \(3\times10^{-5}\), but moves
+about 10\% of closed-model evaluations to the full map, which costs twice as
+much; since both Numerov seeds are evaluated together (Sec.~\ref{sec:numerov}),
+the spectra are insensitive to the jump, so the cheaper threshold is kept.
 \item Otherwise use the full leading Olver map \code{compute_olver_z_amp},
 except in open modes that satisfy both
 \begin{equation}
-  \chi>2\nu(3\times10^{-3}),\qquad
+  \left[\chi>2\nu(3\times10^{-3})\ \hbox{or}\ l<100\right],\qquad
   \frac{\nu}{l}<\alpha_{\rm open}(l),\qquad
   \alpha_{\rm open}(l)=\max\!\left[0.095,\,
     0.12\left(\frac{500}{l}\right)^{p(l)}\right],
 \end{equation}
 where \(p(l)=0.70\) for \(l<500\) and \(p(l)=0.14\) otherwise.
+The radial condition keeps peak-relative errors below \(10^{-4}\), but at
+low \(l\) and small \(\chi\) the leading map can be wrong by order unity
+relative to the tiny local value, which CAMB uses as a Numerov seed for
+outward integration. For \(l<100\) the fallback there is the \(O(l)\)
+recurrence, so it is used at all radii.
 \end{enumerate}
 
 In the open fallback, use \code{open_airy_u} for \(l\ge100\) and \(\nu\ge7\)
@@ -1072,7 +1093,10 @@ coefficient to \eqref{eq:normalization} gives
 \]
 This known normalization lets \code{closed_endpoint_u} stop as soon as it
 reaches the requested \(l\). Its cost is set by the separation from the
-endpoint, \(n=\nu-l-1\), which is at most 111 under the mode gate.
+endpoint, \(n=\nu-l-1\), which is at most 189 under the mode gate.
+Without rescaling, \(|p|\le10^{150}\) and the normalization is below
+\(\sqrt{(2n)^n/n!}<10^{70}\), so if \(\sin^{l+1}\chi\) underflows the
+result is below \(10^{-88}\) and is returned as zero.
 
 Writing \(u_j=N\sin^{j+1}\!\chi\,p_j\) in the downward recurrence
 \eqref{eq:down-recurrence} gives the starting value \(p_{\nu-1}=1\) and
@@ -1122,6 +1146,7 @@ on the source grid. The tensor integrator \code{DoRangeIntTensor} uses
 Numerov.
 
 \section{Nearby values by Numerov integration}
+\label{sec:numerov}
 
 Numerov integration is used because the reduced equation has the special form
 \begin{equation}
@@ -1145,15 +1170,21 @@ update used in the code is
 This is a fourth-order local correction to the ordinary three-point second-derivative formula.  Because \eqref{eq:numerov-update} is a three-point (two-step) recurrence, it needs \emph{two} consecutive accurate values to start; once these are known from \code{u_olver}, the neighbouring values satisfy the same smooth ODE.
 
 Each Numerov range starts with a pair at \(\chi_0\) and \(\chi_0+\eta\).
-The second value comes from \code{u_olver}. In closed endpoint modes, both
-the scalar and tensor integrators evaluate the first value with
-\code{u_olver} as well. A mismatch between the two seed errors,
+Both values come from \code{u_olver}, in the scalar and tensor integrators
+and for all modes. A mismatch between the two seed errors,
 \(\delta y_1-\delta y_0\), changes the starting slope by
 \((\delta y_1-\delta y_0)/\eta\). The division by a short step can turn a
 small mismatch in amplitude into appreciable phase error in the
-oscillations. Evaluating the pair by the same method keeps their errors
-consistent in these modes. In other modes the integrators reuse the
-previous range's final value when available. Subsequent substeps use \eqref{eq:numerov-update}.
+oscillations. Reusing the previous range's final propagated value as the
+first seed pairs a value carrying Numerov drift with a freshly mapped one;
+with exact Bessel values this alone changed closed tensor \(EE\) and \(BB\)
+spectra by \(4\)--\(6\times10^{-4}\) of the peak. Evaluating the pair by the
+same method keeps their errors consistent, which also makes the result
+insensitive to switches between evaluators: with the propagated first seed,
+the small-\(\chi\) gate jump above produced closed tensor \(EE\) and \(BB\)
+errors up to \(4\times10^{-3}\) at isolated multipoles, against
+\(2\times10^{-6}\) with both seeds evaluated. The extra evaluation adds
+under 1\% to the number of Bessel calls. Subsequent substeps use \eqref{eq:numerov-update}.
 At each source grid point the stored value is
 \begin{equation}
   \phi_l^\nu(\chi_n)=\frac{y_n}{\SK(\chi_n)}.

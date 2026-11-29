@@ -55,7 +55,7 @@
     use results
     use Interpolation, only: cubic_spline_second_derivs
     use GaugeInterface
-    use HypersphericalBesselOlver, only: u_olver, phi_olver, use_closed_endpoint_mode
+    use HypersphericalBesselOlver, only: u_olver, phi_olver
     use SpherBessels
     use MassiveNu
     use InitialPower
@@ -2791,10 +2791,10 @@
             ch = cosh(chi)
         end if
 
-        ! The second seed is evaluated afresh. For these closed modes,
-        ! also refresh the first seed rather than mixing propagated and mapped
-        ! values across source-range boundaries.
-        if (y1 == 0._dl .or. use_closed_endpoint_mode(l, K, nu)) y1 = u_olver(l, K, nu, chi)
+        ! Evaluate both Numerov seeds directly (the second one below). Reusing the
+        ! propagated y1 would pair a value carrying Numerov drift with a freshly mapped
+        ! one, and the resulting slope error grows when integrating into the evanescent region.
+        y1 = u_olver(l, K, nu, chi)
 
         phi = y1/sh
         phi_vals(1) = phi
@@ -3067,8 +3067,8 @@
 
     dchimax = dchimax/IntAccuracyBoost
 
-    ! As in the scalar integrator, refresh both seeds for the closed endpoint modes.
-    if (y1 == 0._dl .or. use_closed_endpoint_mode(l, K, nu)) y1 = u_olver(l, K, nu, chi)
+    ! As in the scalar integrator, evaluate both seeds directly.
+    y1 = u_olver(l, K, nu, chi)
     phi = y1/sh
     out = 0
     phi_vals(1) = phi

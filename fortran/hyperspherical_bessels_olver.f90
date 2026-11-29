@@ -22,6 +22,13 @@
     real(dl), parameter :: OLVER_OPEN_ALPHA_HIGH_EXP = 0.14_dl
     real(dl), parameter :: OLVER_GATE_OPEN_EPS = 3.0e-3_dl
     real(dl), parameter :: OLVER_GATE_CLOSED_EPS = 7.0e-3_dl
+    ! Leading Olver's error at chi=pi/2 is about E(l)/(nu-l), with E rising from
+    ! 0.011 at l=500 to 0.02 for l >= 5000. Widen the endpoint band above l=500 to
+    ! keep it below 1e-4 of peak.
+    real(dl), parameter :: CLOSED_ENDPOINT_D_MIN = const_pi/(4*OLVER_GATE_CLOSED_EPS)
+    real(dl), parameter :: CLOSED_ENDPOINT_D_MAX = 190._dl
+    real(dl), parameter :: CLOSED_ENDPOINT_L_JOIN = 500._dl
+    real(dl), parameter :: CLOSED_ENDPOINT_D_SLOPE = 36._dl
     real(dl), parameter :: SMALLCHI_GATE_ALPHA = 2.5_dl
     integer, parameter :: SMALLCHI_GATE_LOW_ALPHA_L_MIN = 50
     real(dl), parameter :: SMALLCHI_GATE_METRIC = 5.0e-2_dl
@@ -36,10 +43,19 @@
     ! The maximum of the old closed radial metric on the folded domain is
     ! pi/[4(nu-l)]. Select the evaluator for the whole mode, including small chi:
     ! a radial switch can amplify errors in adjacent Numerov seed values.
+    ! The recurrence takes at most nint(CLOSED_ENDPOINT_D_MAX)-1 steps.
     integer, intent(in) :: l, K
     real(dl), intent(in) :: nu
+    real(dl) :: d
 
-    use_endpoint = K == 1 .and. nu - real(l, dl) < const_pi/(4*OLVER_GATE_CLOSED_EPS)
+    use_endpoint = .false.
+    if (K /= 1) return
+    d = nu - real(l, dl)
+    if (d < CLOSED_ENDPOINT_D_MIN) then
+        use_endpoint = .true.
+    else if (d < CLOSED_ENDPOINT_D_MAX .and. l > CLOSED_ENDPOINT_L_JOIN) then
+        use_endpoint = d < CLOSED_ENDPOINT_D_MIN + CLOSED_ENDPOINT_D_SLOPE*log(real(l, dl)/CLOSED_ENDPOINT_L_JOIN)
+    end if
 
     end function use_closed_endpoint_mode
 
@@ -127,11 +143,14 @@
             return
         end if
     else
-        ! The remaining open-space pointwise gate is unchanged.
         ! Below the calibrated alpha cutoff, restrict leading Olver to
-        ! chi/(2 nu) <= OLVER_GATE_OPEN_EPS.
+        ! chi/(2 nu) <= OLVER_GATE_OPEN_EPS. That is fine relative to the peak, but
+        ! at low l and small chi the map can be wrong by O(1) relative to the tiny
+        ! local value, which CAMB uses to seed outward Numerov integration. The
+        ! low-l fallback there is the O(l) recurrence, so use it at all chi.
         if (K == -1) then
-            if (achi > 2*nu*OLVER_GATE_OPEN_EPS .and. alpha_gate < open_alpha_cut(l)) then
+            if ((achi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < AIRY_FALLBACK_OPEN_L_MIN) &
+                .and. alpha_gate < open_alpha_cut(l)) then
                 u = open_fallback_u(l, nu, achi, sin_k)
                 return
             end if
@@ -211,8 +230,15 @@
     end do
     norm = norm/sqrt(p_norm_sq)
     radius = sin_k**(l + 1)
-    if (radius >= tiny(radius) .and. log_scale == 0._dl) then
-        u = radius*(norm*p)
+    if (log_scale == 0._dl) then
+        ! Without rescaling, |p| <= 1e150 and the normalization is below
+        ! sqrt((2n)**n/n!) < 1e70 for n < 190, so an underflowed radius
+        ! leaves |u| < 1e-88, negligible next to the peak.
+        if (radius >= tiny(radius)) then
+            u = radius*(norm*p)
+        else
+            u = 0._dl
+        end if
     else if (p /= 0._dl) then
         u = sign(exp((l + 1)*log(sin_k) + log(norm*abs(p)) + log_scale), p)
     else

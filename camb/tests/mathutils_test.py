@@ -125,6 +125,15 @@ class MathutilsTest(unittest.TestCase):
                 nu = float(ell + degree + 1)
                 turn = hyperspherical_turning_point(ell, 1, nu)
                 self.assert_hyperspherical_peak_relative(ell, 1, nu, np.array([turn, np.pi / 2, np.pi - turn]))
+        # Above l=500 the band widens (to nu-l < 176.7 at l=3000), where leading Olver's
+        # endpoint error would otherwise exceed 1e-4.
+        ell = 3000
+        for degree in (111, 112, 175, 176):
+            with self.subTest(ell=ell, degree=degree):
+                nu = float(ell + degree + 1)
+                turn = hyperspherical_turning_point(ell, 1, nu)
+                chi = np.linspace(turn, np.pi / 2, 64)
+                self.assert_hyperspherical_peak_relative(ell, 1, nu, chi, max_peak_error=1e-4)
 
     def test_olver_open_low_frequency(self):
         # Independent Mehler--Dirichlet integral values at appreciable amplitudes.
