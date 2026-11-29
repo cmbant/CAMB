@@ -787,7 +787,11 @@ which remain meaningful near zeros.
 reduced function \(u=\SK(\chi)\phi\). In closed geometry \code{normalize_chi}
 reduces \(\chi\) modulo \(2\pi\) and folds it into \([0,\pi/2]\), applying
 \((-1)^l\) for reflection through \(\pi\) and \((-1)^{\nu-l-1}\) for
-reflection through \(\pi/2\). These signs apply to every evaluator.
+reflection through \(\pi/2\). The latter follows from the parity of the
+Gegenbauer polynomial in \eqref{eq:gegenbauer-form}, since reflection through
+the equator changes the sign of \(\cos\chi\) and preserves \(\sin\chi\).
+The dispatcher applies the exact parity before returning the folded
+evaluator's result.
 
 The dispatcher checks the following conditions in order.
 \begin{enumerate}[leftmargin=*]
@@ -804,7 +808,8 @@ same evaluator at every radius in the mode.
   \left(l\ge50\ \hbox{and}\ \frac{\nu}{l}>1\right)\right],\qquad
   \frac{l^2\chi^7}{\nu}<5\times10^{-2}.
 \end{equation}
-The map itself uses the curvature scale \(\sqrt{l(l+1)}\).
+The gate uses \(l\) as a cheap proxy for the curvature scale
+\(\sqrt{l(l+1)}\) in the map itself.
 \item Otherwise use the full leading Olver map \code{compute_olver_z_amp},
 except in open modes that satisfy both
 \begin{equation}
@@ -821,8 +826,11 @@ In the open fallback, use \code{open_airy_u} for \(l\ge100\) and \(\nu\ge7\)
 \code{open_smallnu_u} (Appendix~\ref{app:smallnu-open}), and use
 \code{phi_recurs} if both decline the point.
 
-The standalone validation program \code{phi_olver_gate_validation} compares
-against recurrence. Its 54.6-million-point grid covers \(l\le10000\),
+The standalone validation program \code{phi_olver_gate_validation} measures
+absolute differences from recurrence in units of the first-peak amplitude
+of the reference mode. This scale stays finite at nodes and keeps a small
+absolute error in the tail in proportion to the part of the mode that
+contributes most to the projection. Its 54.6-million-point grid covers \(l\le10000\),
 low \(\chi\), turning points, closed endpoints, and open oscillatory tails.
 For a target of about \(10^{-4}\) of peak, the largest sampled error was
 \(1.34\times10^{-4}\) in the leading map.
@@ -1055,39 +1063,59 @@ only the starting pair for \code{phi_recurs}.
 \subsection{Normalized recurrence at the closed spectral endpoint}
 \label{sec:closed-endpoint}
 
-\code{closed_endpoint_u} uses the normalization
-directly at the sectoral order \(j=\nu-1\), where the Gegenbauer polynomial
-has degree zero. With
+At fixed \(\nu\), the largest allowed angular order is \(j=\nu-1\).
+The polynomial in \eqref{eq:gegenbauer-form} then has degree zero, so the
+reduced mode is just \(N\sin^\nu\!\chi\). Matching its small-\(\chi\)
+coefficient to \eqref{eq:normalization} gives
 \[
- N^2=\frac{\sqrt{\pi}}{2\nu}\frac{\Gamma(\nu)}{\Gamma(\nu+1/2)},
- \qquad
- u_j=N\sin^{j+1}\!\chi\,p_j,
+ N^2=\frac{\sqrt{\pi}}{2\nu}\frac{\Gamma(\nu)}{\Gamma(\nu+1/2)}.
 \]
-the descending multipole recurrence starts from \(p_{\nu-1}=1\) and
-\(b_\nu=0\) and uses
+This known normalization lets \code{closed_endpoint_u} stop as soon as it
+reaches the requested \(l\). Its cost is set by the separation from the
+endpoint, \(n=\nu-l-1\), which is at most 111 under the mode gate.
+
+Writing \(u_j=N\sin^{j+1}\!\chi\,p_j\) in the downward recurrence
+\eqref{eq:down-recurrence} gives the starting value \(p_{\nu-1}=1\) and
+the update
 \[
  p_{j-1}=\frac{(2j+1)\cos\chi\,p_j-b_{j+1}\sin^2\!\chi\,p_{j+1}}{b_j},
  \qquad b_j=\sqrt{(\nu-j)(\nu+j)}.
 \]
-Factoring the radius power this way avoids underflow in the sectoral seed.
+The term from the next order vanishes at the starting step because
+\(b_\nu=0\). Keeping \(\sin^{j+1}\!\chi\) outside the recurrence avoids
+starting from a numerically zero value near a pole, where the sectoral mode
+can underflow even when the requested lower-order mode is representable.
 The normalization uses log-gamma for \(\nu<16\) and the expansion
 \(\Gamma(\nu)/\Gamma(\nu+1/2)
  =\nu^{-1/2}[1+1/(8\nu)+1/(128\nu^2)+\order(\nu^{-3})]\) otherwise.
-The recurrence takes \(n=\nu-l-1\) steps, at most 111 under the mode gate.
 For \(n>0\), the code absorbs the factors \(b_j/\sqrt{2\nu n}\) into
 the polynomial recurrence and accumulates their squared product. The steps
 then use squared coefficients and take the square root of that product only
 at the end. Large intermediate values are rescaled, with their scale and the
 radius power combined in logarithms when needed.
 
-\section{How CAMB actually uses the approximations in source integration}
+\section{Bessel functions in the line-of-sight integral}
 
-The line-of-sight source integral needs the Bessel function at many neighbouring time points.  The computational pressure is the same one discussed in the non-flat \textsc{CLASS} implementation: hyperspherical Bessel functions are too expensive to store globally and too common in the transfer integral to evaluate with a slow special-function path \cite{lesgourgues-tram2013}.  CAMB's main path therefore uses a hierarchy rather than calling \code{u_olver} independently at every source time.
+Schematically, the scalar transfer function projects a source
+\(S(q,\tau)\) onto the radial mode:
+\[
+  \Delta_l(q)\sim\int\dd\tau\,S(q,\tau)\,
+    \phi_l^\nu\!\left(K,\frac{\tau_0-\tau}{R_K}\right)
+    \qquad (K\ne0).
+\]
+Each mode needs values at many neighbouring source times. A table lookup or
+a step of the radial equation is usually cheaper than evaluating the
+pointwise approximation independently at every sample.
 
 For flat models, \code{DoFlatIntegration} uses precomputed flat Bessel tables.  It converts each time point to a flat argument \(x=q(\tau_0-\tau)\), finds the bracketing table point, and evaluates a cubic spline in Horner form.  This is the baseline fast method.
 
-For curved models, \code{IntegrateSourcesBessels} starts near the turning
-point and splits the integral into ranges. The scalar integrator
+For curved models, \code{IntegrateSourcesBessels} uses the turning condition
+\eqref{eq:turning-condition} to locate the onset of oscillations. It
+evaluates \(u\) at a nearby source sample and starts both integration
+directions there. In the direction of smaller \(\chi\) the physical
+solution decays towards the origin. In the other direction it enters the
+oscillatory region. Time ranges set the source spacing for the substeps.
+The scalar integrator
 \code{DoRangeInt} tries the flat-table fillers in
 Sec.~\ref{sec:source-range-gates} before using Numerov or direct evaluation
 on the source grid. The tensor integrator \code{DoRangeIntTensor} uses
@@ -1119,10 +1147,13 @@ This is a fourth-order local correction to the ordinary three-point second-deriv
 Each Numerov range starts with a pair at \(\chi_0\) and \(\chi_0+\eta\).
 The second value comes from \code{u_olver}. In closed endpoint modes, both
 the scalar and tensor integrators evaluate the first value with
-\code{u_olver} as well. This keeps the two seeds on the same solution and
-avoids amplifying a mismatch with a propagated value by \(1/\eta\).
-In other modes the integrators reuse the previous range's final value when
-available. Subsequent substeps use \eqref{eq:numerov-update}.
+\code{u_olver} as well. A mismatch between the two seed errors,
+\(\delta y_1-\delta y_0\), changes the starting slope by
+\((\delta y_1-\delta y_0)/\eta\). The division by a short step can turn a
+small mismatch in amplitude into appreciable phase error in the
+oscillations. Evaluating the pair by the same method keeps their errors
+consistent in these modes. In other modes the integrators reuse the
+previous range's final value when available. Subsequent substeps use \eqref{eq:numerov-update}.
 At each source grid point the stored value is
 \begin{equation}
   \phi_l^\nu(\chi_n)=\frac{y_n}{\SK(\chi_n)}.
@@ -1170,8 +1201,9 @@ single source-grid step then requires
 \end{equation}
 Numerov substeps. When \(n_{\rm sub}\ge10\), the scalar integrator calls
 \code{FillDirectOlverPhiVals} to evaluate \code{phi_olver} at the source
-points. This bypasses the intervening substeps and their accumulated phase
-error.
+points. With many substeps, a single point evaluation can cost less than
+propagating the equation across the interval and also avoids the accumulated
+phase error from that propagation.
 
 The source integral is then accumulated by a trapezoidal rule: the first and last stored Bessel values in the range get half weight, and the final sum is multiplied by \(\Delta\chi/\sqrt{\abs{\mathcal K}}\), equivalently the conformal-time step.
 
@@ -1578,9 +1610,27 @@ as described in Sec.~\ref{sec:pointwise-bessels}.
 \section{Open-space outgoing-wave and small-frequency fallbacks}
 \label{app:smallnu-open}
 
+At small radial frequency in an open model, the turning condition
+\eqref{eq:turning-condition} puts the turn at large \(\chi\). In this
+region the centrifugal barrier falls roughly as \(e^{-2\chi}\), so waves
+far enough out approach free sines and cosines. The outgoing-wave series
+expands around that limit. Where the series is too costly near the barrier,
+the Macdonald comparison retains the effect of an exponential barrier.
+
 \subsection{Short outgoing-wave series}
 
-Put \(z=e^{-2\chi}\) and \(\delta=\sum_{j=1}^l\arctan(\nu/j)\). The reduced
+For the outgoing component of \eqref{eq:reduced-equation}, set
+\(z=e^{-2\chi}\) and write the solution as
+\(e^{i\nu\chi}(1-z)^{-l}P(z)\). Substitution gives Gauss's hypergeometric
+equation, with \(P(0)=1\) fixing the outgoing amplitude. The parameter
+\(-l\) makes the series terminate.
+
+The regular standing wave is selected by the origin normalization.
+Starting from \(u_0=\sin(\nu\chi)/\nu\), the multipole raising relation
+\(b_j u_j=j\coth\chi\,u_{j-1}-u_{j-1}'\) multiplies the far-tail outgoing
+amplitude by \((j-i\nu)/b_j\), where \(b_j=\sqrt{j^2+\nu^2}\).
+The modulus stays unity and the phase shifts by \(-\arctan(\nu/j)\).
+Writing \(\delta=\sum_{j=1}^l\arctan(\nu/j)\), the resulting reduced
 solution is
 \[
  u=\frac{(1-z)^{-l}}{\nu}\Im\bigl[e^{i(\nu\chi-\delta)}P(z)\bigr],

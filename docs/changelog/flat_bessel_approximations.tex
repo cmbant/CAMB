@@ -337,11 +337,25 @@ with higher nested terms carrying additional powers of $\code{COTB}^3$ and $1/\n
 
 \subsection{Above the peak: oscillatory Debye form}
 
-Above the turning point \(a>\nu\), let
-\(u=\sqrt{a^2-\nu^2}\) and \(\beta=\arccos(\nu/a)\).
-\code{BJL\_POSTPEAK\_DEBYE} evaluates the oscillatory Debye corrections
-using \(h=1/u\) and \(w=(\nu h)^2\). The phase correction \(\Delta\theta\)
-and the logarithmic amplitude correction \(E_{>}\) are
+Above the turning point, the reduced wave \(a,j_\ell(a)\) oscillates.
+In the large-order approximation its local wavenumber is
+\(p(a)=\sqrt{1-\nu^2/a^2}\). Let \(u=\sqrt{a^2-\nu^2}\) and
+\(\beta=\arccos(\nu/a)\). The action from the turning point is
+\[
+  \int_\nu^a p(t)\,\dd t=u-\nu\beta .
+\]
+Matching to the regular solution through the turn supplies the
+\(-\pi/4\) phase in the cosine. The WKB amplitude of the reduced wave is
+proportional to \(p^{-1/2}\). Dividing by \(a\) gives the spherical Bessel
+prefactor \(1/\sqrt{u\,a}\) with its usual normalization.
+
+The oscillatory Debye expansion corrects this phase at odd inverse-order
+powers and the logarithmic amplitude at even powers. The Fortran helper
+\code{BJL\_POSTPEAK\_DEBYE} collects the terms in
+\(h=1/u\) and \(w=(\nu h)^2\). At fixed \(a/\nu>1\), \(w\) stays fixed
+and the powers of \(h\) give the inverse-order expansion. Close to the
+turn, \(u\) becomes small and the uniform Airy formula takes over.
+The retained corrections are
 \begin{align}
  \Delta\theta &=-\frac{h(3+5w)}{24}
  +\frac{h^3[375+w(4779+w(9945+5525w))]}{5760},\\
@@ -349,7 +363,8 @@ and the logarithmic amplitude correction \(E_{>}\) are
  \frac{1+5w}{16}
  -\frac{h^2[13+w(271+w(791+565w))]}{128}\right].
 \end{align}
-The helper evaluates
+Since \(E_{>}\) is small in this branch, the helper keeps the quadratic
+Taylor approximation to \(\exp(-E_{>})\):
 \[
  j_\ell(a)\simeq
  \frac{1-E_{>}+E_{>}^2/2}{\sqrt{u\,a}}
@@ -358,10 +373,12 @@ The helper evaluates
 For \(c_b=\nu/a\) with \(c_b^2<0.4975\), it obtains
 \(\beta=\pi/2-\arcsin(c_b)\) using a polynomial for
 \(\arcsin(c_b)/c_b\). Otherwise it evaluates \(\arccos(c_b)\) directly.
-For \(\ell\ge26\) and \(a\ge3\nu\), a shorter Taylor series gives the
-angle, the first term of \(\Delta\theta\) supplies the phase correction,
-and \(E_{>}\) is set to zero. The far-tail truncation contributes below
-\(5\times10^{-6}\) of the peak at the gate.
+For \(\ell\ge26\) and \(a\ge3\nu\), \(c_b\le1/3\) and \(w\le1/8\).
+A shorter Taylor series suffices for the angle. The leading \(O(h)\)
+phase correction dominates the \(O(h^2)\) amplitude and \(O(h^3)\)
+phase terms, so the tail uses just that first phase term. The truncation
+error is about \(5\times10^{-6}\) of peak or smaller at the gate and
+decreases farther into the tail.
 
 \section{The turning point: why Airy functions appear}
 
