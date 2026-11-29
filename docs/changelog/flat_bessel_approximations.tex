@@ -337,77 +337,31 @@ with higher nested terms carrying additional powers of $\code{COTB}^3$ and $1/\n
 
 \subsection{Above the peak: oscillatory Debye form}
 
-For $z>1$ write
-\begin{equation}
-  \theta=\arccos\frac{1}{z},\qquad
-  \tan\theta=\sqrt{z^2-1}.
-\end{equation}
-The corresponding large-order approximation is oscillatory,
-\begin{equation}
-  J_\nu(\nu z) \approx
-  \sqrt{\frac{2}{\pi\nu\tan\theta}}
-  \cos\left[\nu(\tan\theta-\theta)-\frac{\pi}{4}+\hbox{phase corrections}\right]
-  \times(\hbox{amplitude corrections}).
-\end{equation}
-In code variables,
-\begin{equation}
-  u=\sqrt{a^2-\nu^2},\qquad
-  \beta=\arccos\frac{\nu}{a}=\theta,
-\end{equation}
-\begin{equation}
-  \code{COTB}=\frac{\nu}{u}=\frac{1}{\sqrt{z^2-1}},
-  \qquad
-  \code{COSB}=\frac{\nu}{a}=\frac{1}{z},
-  \qquad
-  \code{SECB}=\frac{a}{\nu}=z .
-\end{equation}
-The leading spherical-Bessel form is
-\begin{equation}
-  j_\ell(a) \approx
-  \frac{\sqrt{\code{COTB}\,\code{COSB}}}{\nu}
-  \cos\left[u-\nu\beta-\frac{\pi}{4}\right].
-\end{equation}
-With the same definitions $r=z^2$ and $c=\code{COTB}$, now using
-$c=(z^2-1)^{-1/2}$, define
-\begin{align}
-  D_1 &= \frac{(2+3r)c^3}{24},&
-  D_2 &= \frac{(4+r)r c^6}{16},\\
-  D_3 &= \frac{\left[16-\left(1512+(3654+375r)r\right)r\right]c^9}{5760},&
-  D_4 &= \frac{\left[32+\left(288+(232+13r)r\right)r\right]r c^{12}}{128}.
-  \label{eq:above-debye-polys}
-\end{align}
-The post-peak helper evaluates
-\begin{align}
-  j_\ell(a) &\approx \frac{1}{\nu}\sqrt{\frac{c}{z}}\,
-    \exp(-E_{>})\cos\Phi,\\
-  \Phi &= u-\nu\beta-\frac{\pi}{4}
-    -\frac{D_1}{\nu}-\frac{D_3}{\nu^3},\\
-  E_{>} &= \frac{D_2}{\nu^2}-\frac{D_4}{\nu^4}.
-  \label{eq:above-debye-code}
-\end{align}
-Here $\Phi$ is the code's \code{TRIGARG} and $E_{>}$ is the code's
-\code{EXPTERM}.  In the oscillatory continuation, odd correction orders
-contribute to the phase and even correction orders contribute to the
-logarithmic amplitude.  This branch is accurate quickly above the peak, but
-like the below-peak form it is not used in the immediate turning-point layer
-where the Debye powers become ill-conditioned.
-
-The implementation of \code{BJL\_POSTPEAK\_DEBYE} is algebraically arranged for speed.  The leading prefactor is evaluated as $1/\sqrt{u\,a}$, with $u=\sqrt{a^2-\nu^2}$; the small logarithmic amplitude correction is applied as the second-order expansion $1-E_{>}+E_{>}^2/2$; and, when $a$ is far enough above the peak, $\arccos(\nu/a)$ is replaced by a polynomial approximation to $\arcsin(\nu/a)/(\nu/a)$.  For $\ell\ge26$ and $a\ge3\nu$ the routine uses a still shorter far-tail form retaining the dominant phase correction, which the source comments bound below about $5\times10^{-6}$ peak-normalized at the gate and better farther out.
-
-The correction algebra is evaluated in terms of
-$h=1/\sqrt{a^2-\nu^2}$ and $w=(\nu h)^2$, avoiding the inverse
-powers of the squared secant.  The phase and logarithmic amplitude corrections
-in the full branch become
+Above the turning point \(a>\nu\), let
+\(u=\sqrt{a^2-\nu^2}\) and \(\beta=\arccos(\nu/a)\).
+\code{BJL\_POSTPEAK\_DEBYE} evaluates the oscillatory Debye corrections
+using \(h=1/u\) and \(w=(\nu h)^2\). The phase correction \(\Delta\theta\)
+and the logarithmic amplitude correction \(E_{>}\) are
 \begin{align}
  \Delta\theta &=-\frac{h(3+5w)}{24}
  +\frac{h^3[375+w(4779+w(9945+5525w))]}{5760},\\
- E_>&=h^2(1+w)\left[
+ E_{>}&=h^2(1+w)\left[
  \frac{1+5w}{16}
  -\frac{h^2[13+w(271+w(791+565w))]}{128}\right].
 \end{align}
-These are algebraic rearrangements of the previous full Debye terms;
-the far-tail branch uses only the first term of $\Delta\theta$ and sets
-$E_>=0$.
+The helper evaluates
+\[
+ j_\ell(a)\simeq
+ \frac{1-E_{>}+E_{>}^2/2}{\sqrt{u\,a}}
+ \cos\!\left(u-\nu\beta-\frac{\pi}{4}+\Delta\theta\right).
+\]
+For \(c_b=\nu/a\) with \(c_b^2<0.4975\), it obtains
+\(\beta=\pi/2-\arcsin(c_b)\) using a polynomial for
+\(\arcsin(c_b)/c_b\). Otherwise it evaluates \(\arccos(c_b)\) directly.
+For \(\ell\ge26\) and \(a\ge3\nu\), a shorter Taylor series gives the
+angle, the first term of \(\Delta\theta\) supplies the phase correction,
+and \(E_{>}\) is set to zero. The far-tail truncation contributes below
+\(5\times10^{-6}\) of the peak at the gate.
 
 \section{The turning point: why Airy functions appear}
 

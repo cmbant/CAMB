@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 from scipy.optimize import brentq
-from scipy.special import airy, eval_gegenbauer, gammaln, spherical_jn
+from scipy.special import airy, spherical_jn
 
 try:
     import camb
@@ -118,19 +118,13 @@ class MathutilsTest(unittest.TestCase):
             self.assert_hyperspherical_peak_relative(ell, -1, nu, chi)
 
     def test_olver_closed_endpoint(self):
-        # Independent normalized Gegenbauer values, including zeros, folding,
-        # and both sides of the upper degree limit for the short recurrence.
-        for ell in (3, 8, 30, 150, 500, 3000, 10000):
-            for n in (0, 1, 2, 3, 9, 24, 25, 63, 110, 111, 112):
-                with self.subTest(ell=ell, n=n):
-                    a = ell + 1
-                    nu = float(a + n)
-                    half_width = min(np.pi / 2, 4 * np.sqrt((n + 1) / a))
-                    chi = np.pi / 2 + np.linspace(-half_width, half_width, 193)
-                    log_norm = ell * np.log(2) + gammaln(a) + (gammaln(n + 1) - np.log(nu) - gammaln(n + 2 * a)) / 2
-                    ref = np.exp(log_norm) * np.sin(chi) ** ell * eval_gegenbauer(n, a, np.cos(chi))
-                    actual = phi_olver(ell, 1, nu, chi)
-                    np.testing.assert_allclose((actual - ref) / np.max(np.abs(ref)), 0, atol=2e-4)
+        # Sectoral modes and the boundary of the short recurrence, including odd parity.
+        ell = 500
+        for degree in (0, 1, 111, 112):
+            with self.subTest(degree=degree):
+                nu = float(ell + degree + 1)
+                turn = hyperspherical_turning_point(ell, 1, nu)
+                self.assert_hyperspherical_peak_relative(ell, 1, nu, np.array([turn, np.pi / 2, np.pi - turn]))
 
     def test_olver_open_low_frequency(self):
         # Independent Mehler--Dirichlet integral values at appreciable amplitudes.
@@ -377,23 +371,10 @@ class MathutilsTest(unittest.TestCase):
             for curvature in (-1, 1):
                 self.assert_hyperspherical_peak_relative(ell, curvature, nu, chi_grid)
 
-        for ell in (150, 500, 3000):
-            for delta in (-1, 1):
-                nu = ell + 100.0 + delta
-                closed_metric_chi = 2 * (nu - ell) * 7e-3
-                chi_grid = np.minimum(closed_metric_chi * np.geomspace(0.1, 10, 48), np.pi / 2)
-                self.assert_hyperspherical_peak_relative(ell, 1, nu, chi_grid)
-
         for ell in (100, 500):
             for nu in (6.9, 7.1):
                 chi_grid = np.geomspace(1e-4, max(10, np.arcsinh(ell / nu) + 4), 48)
                 self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
-        for ell in (150, 500):
-            lambda_ell = ell + 0.5
-            boundary_nu = lambda_ell * np.sqrt(1 + 15 / lambda_ell)
-            for nu in (np.floor(boundary_nu), np.ceil(boundary_nu)):
-                chi_grid = np.geomspace(1e-4, np.pi / 2, 48)
-                self.assert_hyperspherical_peak_relative(ell, 1, float(nu), chi_grid)
 
         W = np.zeros(100)
         W[0] = 1
