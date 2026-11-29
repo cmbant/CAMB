@@ -826,8 +826,8 @@ seeds. The integer mode separation is then at most 112.
 \end{enumerate}
 In the open fallback region, try the analytic second-order Airy approximation
 for \(l\ge100\) and \(\nu\ge7\) (Appendix~\ref{app:second-order-airy}), then
-the small-\(\nu\) Macdonald approximation (Appendix~\ref{app:smallnu-open}),
-then \code{phi_recurs}. The small-\(\nu\) approximation includes \(\nu=0\)
+the short outgoing-wave series or the small-\(\nu\) Macdonald approximation
+(Appendix~\ref{app:smallnu-open}), then \code{phi_recurs}. The small-\(\nu\) approximation includes \(\nu=0\)
 and requires \(l\ge100\) to meet the peak-relative error budget.
 
 The validation grid includes low-\(\chi\) points, dense turning-point stencils,
@@ -1095,7 +1095,10 @@ Factoring the radius power this way avoids underflow in the sectoral seed.
 The normalization uses log-gamma at low \(\nu\) and the expansion
 \(\Gamma(\nu)/\Gamma(\nu+1/2)
  =\nu^{-1/2}[1+1/(8\nu)+1/(128\nu^2)+\order(\nu^{-3})]\) otherwise.
-The recurrence takes \(\nu-l-1\) steps, at most 111 under the mode gate.
+The recurrence takes \(n=\nu-l-1\) steps, at most 111 under the mode gate.
+The implementation absorbs the product of \(b_j/\sqrt{2\nu n}\) into
+the recurrence, so individual steps use \(b_j^2\) and the normalization
+requires only one square root of the accumulated product.
 
 \section{How CAMB actually uses the approximations in source integration}
 
@@ -1758,6 +1761,24 @@ radial equation then spends a long range in a slowly varying exponential
 barrier.  This appendix describes the special small-\(\nu\) approximation used
 for that regime.
 
+\subsection{Short outgoing-wave series}
+
+Put \(z=e^{-2\chi}\) and \(\delta=\sum_{j=1}^l\arctan(\nu/j)\). The reduced
+solution is
+\[
+ u=\frac{(1-z)^{-l}}{\nu}\Im\bigl[e^{i(\nu\chi-\delta)}P(z)\bigr],
+ \qquad P(z)={}_2F_1(-l,-l-i\nu;1-i\nu;z).
+\]
+With \(T_0=1\), its terms obey
+\[
+ \frac{T_{j+1}}{T_j}=
+ z\frac{(l-j)(l-j+i\nu)}{(j+1)(j+1-i\nu)}.
+\]
+Use the series for \(z\le1/8\) and \(|T_1|\le2\), so successive term ratios
+are bounded by \(2/(j+1)\). Evaluate the imaginary part divided by \(\nu\)
+to include the zero-frequency limit. The phase uses the same log-gamma
+evaluation as the Macdonald approximation below.
+
 \subsection{Macdonald comparison solution}
 
 For open models the reduced equation is
@@ -2056,15 +2077,13 @@ are preferable.  In the current pointwise hierarchy the Airy fallback is tried
 first, so this small-\(\nu\) branch is mainly a rare post-Airy safety net,
 especially at high \(l\).
 
-The implementation first computes \(\log\Lambda_{l\nu}\).  For
-\(b<10^{-8}\) it uses \(H_l-\gamma\).  For \(l\ge8\) and
-\(b/(l+1)<0.30\), it evaluates the tail series
-\eqref{eq:app-smallnu-loglambda-series} with Euler--Maclaurin estimates for
-the zeta tails, keeping terms through \(m=4\), and adding the \(m=5,6\) terms
-when \(b/(l+1)\ge0.20\); otherwise it evaluates
-\(\arg\Gamma(1+ib)+\sum_{j=1}^{l}\arctan(b/j)\) directly with a real
-Lanczos phase calculation on the same continuous branch
-\(\arg\Gamma(1)=0\).  The action-matched argument uses
+The implementation first computes \(\log\Lambda_{l\nu}\) from the imaginary
+part of \(\log\Gamma(l+1+i\nu)\) divided by \(\nu\).
+For \(l\ge8\) it uses Stirling's expansion, dividing the imaginary part
+analytically. For smaller \(l\) it adds \(\sum_{j=1}^{l}\arctan(\nu/j)\)
+to the real Lanczos evaluation of \(\arg\Gamma(1+i\nu)\).
+Both expressions have the limit \(H_l-\gamma\) at zero frequency.
+The action-matched argument uses
 \(y=a_l/\sinh\chi\), or \(y\simeq2a_l e^{-\chi}\) for very large \(\chi\), and
 uses stable endpoint forms of \eqref{eq:app-smallnu-Sosc}--\eqref{eq:app-smallnu-Sforb}.
 The inverse comparison actions \eqref{eq:app-smallnu-xstar-osc} and

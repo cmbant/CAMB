@@ -9,7 +9,7 @@
     use SpherBessels, only: phi_recurs
     use HypersphericalBesselUtils, only: normalize_chi, turning_point, curved_radius, qintegral_exact, CACHE_EPS
     use HypersphericalBesselAiry, only: open_airy_u
-    use HypersphericalBesselSmallNu, only: open_smallnu_u
+    use HypersphericalBesselSmallNu, only: open_smallnu_u, open_tail_u
     implicit none
     private
 
@@ -156,6 +156,9 @@
         return
     end if
 
+    u = open_tail_u(l, nu, chi, ok)
+    if (ok) return
+
     u = open_smallnu_u(l, nu, chi, ok)
     if (.not. ok) u = sinh_chi*phi_recurs(l, -1, nu, chi)
 
@@ -167,12 +170,13 @@
     ! value cannot underflow even when the requested result is representable.
     integer, intent(in) :: l, inu
     real(dl), intent(in) :: chi, sin_k
-    real(dl) :: nu, x, s2, inv_nu, gamma_ratio, norm, p_hi, p, next, b, b_hi, log_scale, radius
+    real(dl) :: nu, x, s2, inv_nu, gamma_ratio, norm, p_hi, p, next, b_sq, b_hi_sq, p_norm_sq
+    real(dl) :: log_scale, radius, inv_b_scale_sq
     real(dl), parameter :: rescale = 1.e150_dl
-    integer :: j
+    integer :: j, n
 
     nu = real(inu, dl)
-    x = cos(chi)
+    n = inu - l - 1
     s2 = sin_k*sin_k
     inv_nu = 1._dl/nu
     ! The sectoral normalization contains Gamma(nu)/Gamma(nu+1/2).
@@ -182,22 +186,30 @@
         gamma_ratio = sqrt(inv_nu)*(1 + inv_nu*(1._dl/8 + inv_nu/128))
     end if
     norm = sqrt(sqrt(const_pi)*gamma_ratio/(2*nu))
+    ! Absorb the product of the recurrence denominators into p, so
+    ! the steps use squared b coefficients. Scaling b by sqrt(2*nu*n)
+    ! keeps their squared product between n!/(2*n)**n and 1.
+    inv_b_scale_sq = 0.5_dl*inv_nu/max(1, n)
+    x = cos(chi)*sqrt(inv_b_scale_sq)
     p_hi = 0._dl
     p = 1._dl
-    b_hi = 0._dl
+    b_hi_sq = 0._dl
+    p_norm_sq = 1._dl
     log_scale = 0._dl
     do j = inu - 1, l + 1, -1
-        b = sqrt((inu - j)*(nu + j))
-        next = ((2._dl*j + 1)*x*p - b_hi*s2*p_hi)/b
+        b_sq = (inu - j)*(nu + j)*inv_b_scale_sq
+        next = (2._dl*j + 1)*x*p - b_hi_sq*s2*p_hi
         p_hi = p
         p = next
-        b_hi = b
+        b_hi_sq = b_sq
+        p_norm_sq = p_norm_sq*b_sq
         if (abs(p) > rescale) then
             p = p/rescale
             p_hi = p_hi/rescale
             log_scale = log_scale + log(rescale)
         end if
     end do
+    norm = norm/sqrt(p_norm_sq)
     radius = sin_k**(l + 1)
     if (radius >= tiny(radius) .and. log_scale == 0._dl) then
         u = radius*(norm*p)

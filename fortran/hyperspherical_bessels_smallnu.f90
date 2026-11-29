@@ -61,7 +61,7 @@
     public :: open_smallnu_action_u
     public :: open_smallnu_action_u_from_loglambda
     public :: open_smallnu_ok
-    public :: open_smallnu_u
+    public :: open_smallnu_u, open_tail_u
 
     contains
 
@@ -104,6 +104,55 @@
     end if
 
     end function open_smallnu_action_u_from_loglambda
+
+    function open_tail_u(l, nu, chi, ok) result(u)
+    ! Outgoing-wave series in z=exp(-2*chi). Store imaginary parts
+    ! divided by nu to include the continuous zero-frequency limit.
+    integer, intent(in) :: l
+    real(dp), intent(in) :: nu, chi
+    logical, intent(out) :: ok
+    real(dp) :: u, ell, z, nu2, d, theta, sin_phase, a, b, fac, ar, ai, tr, ti, sr, si, next
+    integer :: j
+
+    ok = .false.
+    u = 0.0_dp
+    ell = real(l, dp)
+    z = exp(-2*chi)
+    nu2 = nu*nu
+    ! Bound the first term ratio and the external factor (1-z)**(-l).
+    if (z > 0.125_dp .or. (z*ell)**2*(ell*ell + nu2) > 4*(1 + nu2)) return
+
+    d = chi - open_smallnu_loglambda(l, nu)
+    if (nu < nu_zero) then
+        d = d - euler_gamma
+        theta = nu*d
+        sin_phase = d
+    else
+        theta = nu*d + arg_gamma_1_plus_i(nu)
+        sin_phase = sin(theta)/nu
+    end if
+    tr = 1.0_dp
+    ti = 0.0_dp
+    sr = tr
+    si = ti
+    do j = 1, min(l, 20)
+        a = ell - j + 1
+        b = real(j, dp)
+        fac = z*(a/b)/(b*b + nu2)
+        ar = fac*(a*b - nu2)
+        ai = fac*(ell + 1)
+        next = tr*ar - nu2*ti*ai
+        ti = tr*ai + ti*ar
+        tr = next
+        sr = sr + tr
+        si = si + ti
+        ! The modulus of the next term ratio is at most 2/(j+1).
+        if (j >= 2 .and. abs(tr) + abs(ti) < 1.0e-9_dp) exit
+    end do
+    u = (sin_phase*sr + cos(theta)*si)*(1 - z)**(-l)
+    ok = .true.
+
+    end function open_tail_u
 
     function open_smallnu_u(l, nu, chi, ok) result(u)
     ! Validated small-nu reduced radial approximation for the regular open
@@ -373,54 +422,36 @@
     end function comparison_u_from_loglambda
 
     function open_smallnu_loglambda(l, nu) result(loglambda)
-    ! Branch-continuous evaluation of
-    !     log Lambda = Im log Gamma(l+1+i nu)/nu.
-    !
-    ! For nu/(l+1) small, use the convergent tail expansion
-    !     H_l - gamma + sum_{m>=1} (-1)^(m+1) nu^(2m)/(2m+1)
-    !                    * sum_{n=l+1}^infty n^{-(2m+1)}.
-    ! Otherwise compute Im log Gamma(1+i nu) plus sum atan(nu/j).
+    ! Im log Gamma(l+1+i*nu)/nu on the branch continuous from nu=0.
     integer, intent(in) :: l
     real(dp), intent(in) :: nu
-    real(dp) :: loglambda
-    real(dp) :: b, a, b2, corr, powb
+    real(dp) :: loglambda, b, a, abs_z_sq, inv_z_sq
     integer :: j
 
     b = abs(nu)
-    if (b < nu_zero) then
-        loglambda = harmonic_minus_euler(l)
-        return
-    end if
-
-    a = real(l + 1, dp)
-
-    ! This is the regime for which the approximation is intended.  It is
-    ! faster and avoids branch issues for very large l.
-    if (l >= 8 .and. b/a < 0.30_dp) then
-        b2 = b*b
-        powb = b2
-        corr = powb/3.0_dp*zeta_tail_em(3, a)
-        powb = powb*b2
-        corr = corr - powb/5.0_dp*zeta_tail_em(5, a)
-        powb = powb*b2
-        corr = corr + powb/7.0_dp*zeta_tail_em(7, a)
-        powb = powb*b2
-        corr = corr - powb/9.0_dp*zeta_tail_em(9, a)
-        if (b/a >= 0.20_dp) then
-            powb = powb*b2
-            corr = corr + powb/11.0_dp*zeta_tail_em(11, a)
-            powb = powb*b2
-            corr = corr - powb/13.0_dp*zeta_tail_em(13, a)
+    if (l >= 8) then
+        ! Stirling expansion at z=l+i*b, with Im divided by b analytically.
+        a = real(l, dp)
+        abs_z_sq = a*a + b*b
+        inv_z_sq = 1/abs_z_sq
+        if (b < nu_zero) then
+            loglambda = log(a) + 0.5_dp/a - inv_z_sq*(1.0_dp/12 - inv_z_sq/120)
+        else
+            loglambda = 0.5_dp*log(abs_z_sq) + (a + 0.5_dp)*atan(b/a)/b - 1 - inv_z_sq/12 &
+                + (3*a*a - b*b)*inv_z_sq**3/360
         end if
-        loglambda = harmonic_minus_euler(l) + corr
-        return
+    else if (b < nu_zero) then
+        loglambda = -euler_gamma
+        do j = 1, l
+            loglambda = loglambda + 1.0_dp/j
+        end do
+    else
+        loglambda = arg_gamma_1_plus_i(b)
+        do j = 1, l
+            loglambda = loglambda + atan(b/j)
+        end do
+        loglambda = loglambda/b
     end if
-
-    loglambda = arg_gamma_1_plus_i(b)
-    do j = 1, l
-        loglambda = loglambda + atan(b/real(j, dp))
-    end do
-    loglambda = loglambda/b
 
     end function open_smallnu_loglambda
 
@@ -962,48 +993,6 @@
     arg = 0.5_dp*theta_t + b*logabs_t - b + atan2(x_im, x_re)
 
     end function arg_gamma_1_plus_i
-
-    function harmonic_minus_euler(l) result(hmg)
-    ! H_l - gamma, with a direct sum for small l and an asymptotic expansion
-    ! for large l.  For l=0 this is -gamma.
-    integer, intent(in) :: l
-    real(dp) :: hmg, n, invn, invn2
-    integer :: j
-
-    if (l <= 0) then
-        hmg = -euler_gamma
-    else if (l < 100) then
-        hmg = -euler_gamma
-        do j = 1, l
-            hmg = hmg + 1.0_dp/real(j, dp)
-        end do
-    else
-        n = real(l, dp)
-        invn = 1.0_dp/n
-        invn2 = invn*invn
-        ! H_l = log l + gamma + 1/(2l) - 1/(12l^2)
-        !       + 1/(120l^4) - 1/(252l^6) + ...
-        hmg = log(n) + 0.5_dp*invn - invn2/12.0_dp &
-            + invn2*invn2/120.0_dp - invn2*invn2*invn2/252.0_dp
-    end if
-
-    end function harmonic_minus_euler
-
-    function zeta_tail_em(p, a) result(s)
-    ! Euler-Maclaurin estimate of sum_{n=a}^infty n^{-p}, p>1.
-    ! Good for a >= roughly 8; only used in that regime above.
-    integer, intent(in) :: p
-    real(dp), intent(in) :: a
-    real(dp) :: s, pp
-
-    pp = real(p, dp)
-    s = a**(1.0_dp - pp)/(pp - 1.0_dp) &
-        + 0.5_dp*a**(-pp) &
-        + (pp/12.0_dp)*a**(-pp - 1.0_dp) &
-        - (pp*(pp + 1.0_dp)*(pp + 2.0_dp)/720.0_dp)*a**(-pp - 3.0_dp) &
-        + (pp*(pp + 1.0_dp)*(pp + 2.0_dp)*(pp + 3.0_dp)*(pp + 4.0_dp)/30240.0_dp)*a**(-pp - 5.0_dp)
-
-    end function zeta_tail_em
 
     function log_sinh(x) result(y)
     real(dp), intent(in) :: x
