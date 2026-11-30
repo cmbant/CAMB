@@ -824,8 +824,11 @@ point, where the map's error can reach \(1.3\times10^{-4}\) of the peak
 against \(\sim10^{-6}\) for the full map just beyond it. A threshold of
 \(10^{-2}\) would reduce the largest jump to \(3\times10^{-5}\), but moves
 about 10\% of closed-model evaluations to the full map, which costs twice as
-much; since both Numerov seeds are evaluated together (Sec.~\ref{sec:numerov}),
-the spectra are insensitive to the jump, so the cheaper threshold is kept.
+much. With both Numerov seeds evaluated directly (Sec.~\ref{sec:numerov}),
+the tested spectra are much less sensitive to the jump, so the cheaper
+threshold is kept. The jump itself remains, and a seed pair that straddles
+the gate can still have a larger slope error than its individual value
+errors suggest.
 \item Otherwise use the full leading Olver map \code{compute_olver_z_amp},
 except in open modes that satisfy both
 \begin{equation}
@@ -1167,7 +1170,27 @@ update used in the code is
   {1-\frac{\eta^2Q_{n+1}}{12}}.
   \label{eq:numerov-update}
 \end{equation}
-This is a fourth-order local correction to the ordinary three-point second-derivative formula.  Because \eqref{eq:numerov-update} is a three-point (two-step) recurrence, it needs \emph{two} consecutive accurate values to start; once these are known from \code{u_olver}, the neighbouring values satisfy the same smooth ODE.
+The undivided recurrence has a residual of order \(\eta^6\) when evaluated
+on the exact smooth solution, giving a fourth-order method over a fixed
+interval (assuming stable propagation and sufficiently accurate seeds).
+Because \eqref{eq:numerov-update} is a three-point (two-step) recurrence, it
+needs \emph{two} consecutive accurate values to start.
+
+To see the phase dispersion separately from seed errors, consider the
+constant-frequency oscillatory equation \(Q=-k^2\), with \(k>0\), and write
+\(x=k|\eta|\). Substitution of \(y_n=\exp(in\theta)\) into
+\eqref{eq:numerov-update} gives
+\begin{align}
+  \cos\theta &= \frac{1-5x^2/12}{1+x^2/12},\\
+  \theta &= x+\frac{x^5}{480}+O(x^7),\\
+  \frac{\theta-x}{x} &= \frac{x^4}{480}+O(x^6).
+\end{align}
+The phase advance per substep therefore has an error of order \(x^5\),
+and the relative numerical frequency error is of order \(x^4\); the
+sixth-order residual is not the phase error. For varying \(Q\), the
+constant-frequency result is a useful local estimate away from the turning
+point, with \(k=\sqrt{-Q}\) in the oscillatory region, rather than a global
+error bound.
 
 Each Numerov range starts with a pair at \(\chi_0\) and \(\chi_0+\eta\).
 Both values come from \code{u_olver}, in the scalar and tensor integrators
@@ -1178,13 +1201,19 @@ small mismatch in amplitude into appreciable phase error in the
 oscillations. Reusing the previous range's final propagated value as the
 first seed pairs a value carrying Numerov drift with a freshly mapped one;
 with exact Bessel values this alone changed closed tensor \(EE\) and \(BB\)
-spectra by \(4\)--\(6\times10^{-4}\) of the peak. Evaluating the pair by the
-same method keeps their errors consistent, which also makes the result
-insensitive to switches between evaluators: with the propagated first seed,
-the small-\(\chi\) gate jump above produced closed tensor \(EE\) and \(BB\)
-errors up to \(4\times10^{-3}\) at isolated multipoles, against
-\(2\times10^{-6}\) with both seeds evaluated. The extra evaluation adds
-under 1\% to the number of Bessel calls. Subsequent substeps use \eqref{eq:numerov-update}.
+spectra by \(4\)--\(6\times10^{-4}\) of the peak. Evaluating both seeds
+directly removes this mismatch between propagated and mapped values. Within
+a smooth approximation branch, nearby seed errors are usually correlated,
+but each call to \code{u_olver} selects its own branch. If the pair straddles
+a discontinuous switch, a jump in the approximation error can still enter
+the slope divided by \(\eta\). The closed endpoint recurrence avoids such
+radial switches within its selected modes, but other gates remain.
+In the tested models, with the propagated first seed, the small-\(\chi\)
+gate jump above produced closed tensor \(EE\) and \(BB\) errors up to
+\(4\times10^{-3}\) at isolated multipoles, against \(2\times10^{-6}\) with
+both seeds evaluated. This is an empirical improvement, not a guarantee of
+seed consistency across every gate. The extra evaluation adds under 1\%
+to the number of Bessel calls. Subsequent substeps use \eqref{eq:numerov-update}.
 At each source grid point the stored value is
 \begin{equation}
   \phi_l^\nu(\chi_n)=\frac{y_n}{\SK(\chi_n)}.
@@ -1221,18 +1250,34 @@ these low-\(l\) modes only every 200 substeps changed open-model \(EE\) by
 Both integrators can terminate a range in a decaying tail using the
 amplitude and the sign of a two-point derivative estimate.
 
-\subsection{Direct Olver evaluation for high-substep ranges}
+\subsection{Step size and direct Olver evaluation for high-substep ranges}
 
-The Numerov step \(\eta=\Delta\chi_{\rm sub}\) is capped at
+In the scalar integrator the Numerov step
+\(\eta=\Delta\chi_{\rm sub}\) is capped at
 \(\Delta\chi_{\max}=0.525/(\nu B_{\rm acc})\), independent of the
-source-grid spacing \(\Delta\chi_{\rm source}\). The Numerov phase error per
-substep scales as \((\nu\Delta\chi)^6\). Earlier versions used
-\(0.3/\nu\) to \(0.525/\nu\) depending on \(l\), with a further factor
-\(1/1.25\) below \(l\sim700\)--\(1200\); with both seeds of every range
-evaluated directly, the single larger step changes curved CMB spectra by
-less than \(3\times10^{-5}\) and the lensing potential by less than
-\(5\times10^{-4}\) (\(L\ge5\)), while needing 20--40\% less Bessel and
-Numerov work.  In genuinely non-flat models
+source-grid spacing \(\Delta\chi_{\rm source}\).
+In the constant-frequency estimate with \(k=\nu\) and \(B_{\rm acc}=1\),
+this gives a phase error of about \(8.4\times10^{-5}\) radians per substep,
+or about \(1.7\times10^{-2}\) radians over 200 such steps without
+re-seeding. The actual local oscillatory wavenumber is at most \(\nu\),
+and many ranges are shorter or are re-seeded more frequently. These
+estimates are not errors in the source integrals or spectra.
+Earlier scalar versions used coefficients from 0.3 to 0.525 in the
+step cap depending on \(l\), with a further factor \(1/1.25\) below
+\(l\sim700\)--\(1200\). In the tested curved models, with both seeds of
+every range evaluated directly, the single larger step changes the CMB
+spectra by less than \(3\times10^{-5}\) and the lensing potential by less
+than \(5\times10^{-4}\) (\(L\ge5\)) relative to the former step policy,
+while needing 20--40\% less Bessel and Numerov work. These are empirical
+comparisons with the previous step policy, not convergence bounds;
+the seed fix does not remove Numerov's intrinsic phase dispersion.
+
+The tensor integrator retains its separate nominal step caps
+\(0.6/(\nu B_{\rm acc})\), \(0.25/(\nu B_{\rm acc})\), and
+\(0.35/(\nu B_{\rm acc})\) for effective multipoles below 120, from 120
+to below 1400, and at least 1400, respectively.
+
+In genuinely non-flat scalar models
 \(\Delta\chi_{\rm source}\) can be several times \(\Delta\chi_{\max}\), so a
 single source-grid step then requires
 \begin{equation}
@@ -1243,7 +1288,9 @@ Numerov substeps. When \(n_{\rm sub}\ge10\), the scalar integrator calls
 \code{FillDirectOlverPhiVals} to evaluate \code{phi_olver} at the source
 points. With many substeps, a single point evaluation can cost less than
 propagating the equation across the interval and also avoids the accumulated
-phase error from that propagation.
+phase error from that propagation. Increasing the step cap also reduces
+\(n_{\rm sub}\), so some ranges that formerly used direct evaluation instead
+use Numerov; the performance and accuracy changes reflect both effects.
 
 The source integral is then accumulated by a trapezoidal rule: the first and last stored Bessel values in the range get half weight, and the final sum is multiplied by \(\Delta\chi/\sqrt{\abs{\mathcal K}}\), equivalently the conformal-time step.
 
