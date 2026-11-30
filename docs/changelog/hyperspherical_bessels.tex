@@ -1788,8 +1788,9 @@ with the limit \(K_0(x)\) as \(\nu\to0\). As \(x\to0\),
 \end{equation}
 With \(\Lambda=\Lambda_{l\nu}\) from \eqref{eq:app-smallnu-loglambda}
 (\(\Lambda_{l\nu}\simeq l+\tfrac12\) at small \(\nu\)), this is exactly the
-unit-amplitude outgoing-wave limit \(\sin(\nu\chi-\delta)/\nu\), so no
-separate normalization constant is needed.
+outgoing-wave limit \(\sin(\nu\chi-\delta)/\nu\), whose amplitude is \(1/\nu\)
+(so \(\nu u\) has unit amplitude), and no separate normalization constant is
+needed.
 
 The leading form \(\mathcal K_\nu(2\Lambda_{l\nu}e^{-\chi})\) has a
 peak-normalized error of roughly \(0.2(\nu/l)^2\), plus a floor of about
@@ -1799,12 +1800,25 @@ by modifying the argument,
 \begin{equation}
   x(\chi)=2\Lambda_{l\nu}\,e^{-\chi}\left(1-e^{-2\chi}\right)^{-p}.
 \end{equation}
-For \(u(\chi)=\mathcal K_\nu(x(\chi))\) the barrier term becomes
+For \(u(\chi)=W(x(\chi))\), with \(W=\mathcal K_\nu\) solving the modified
+Bessel equation, the transformed equation is exactly
+\begin{equation}
+  u''=x'^2\left(1-\frac{\nu^2}{x^2}\right)W
+  +\left(x''-\frac{x'^2}{x}\right)W_x .
+  \label{eq:app-smallnu-transformed}
+\end{equation}
+The barrier part of the first term is
 \(x'^2=x^2[1+2pe^{-2\chi}+O(e^{-4\chi})]^2\simeq
 4\Lambda^2e^{-2\chi}[1+6pe^{-2\chi}]\), so \(p=1/3\) matches the
-\(1+2e^{-2\chi}\) of \eqref{eq:app-smallnu-barrier}. The remaining
-\(O(\nu^2e^{-2\chi})\) terms, and the term from \(x''\), are what limit the
-range in \(\nu/l\). The implemented approximation is therefore
+\(1+2e^{-2\chi}\) of \eqref{eq:app-smallnu-barrier}. This does not cancel
+every first-order correction in \eqref{eq:app-smallnu-transformed}. The
+derivative term \((x''-x'^2/x)W_x=x(\log x)''W_x\simeq4pe^{-2\chi}xW_x\) is
+also \(O(e^{-2\chi})\). The frequency term picks up
+\(-\nu^2(x'/x)^2\simeq-\nu^2(1+4pe^{-2\chi})\) in place of \(-\nu^2\). And
+\(\Lambda_{l\nu}^2\) differs from \(l(l+1)\) by \(O(1)\) (for example
+\((l+\frac12)^2=l(l+1)+\frac14\) at small \(\nu\)). These remainders account for
+the residual error and limit the range in \(\nu/l\). The implemented
+approximation is therefore
 \begin{equation}
   u_l^\nu(-1,\chi)\simeq
   \mathcal K_\nu\!\left(2\Lambda_{l\nu}\,e^{-\chi}\left(1-e^{-2\chi}\right)^{-1/3}\right),
@@ -1848,11 +1862,16 @@ negligible at the \(10^{-4}\) target. A point costs about 60\,ns, against
 The open fallback tries \code{open_airy_u} for \(l\ge100\) and \(\nu\ge7\),
 then \code{open_tail_u}, then \eqref{eq:app-smallnu-simple} for
 \begin{equation}
-  l\ge100,\qquad \nu\le0.02\,l,
+  l\ge100,\qquad \nu\le0.02\,l,\qquad \nu<7,
   \label{eq:app-smallnu-gate}
 \end{equation}
-and otherwise \code{phi_recurs}. With the Airy branch above \(\nu=7\), the
-small-\(\nu\) form therefore covers all \(\nu<7\) once \(l\ge350\).
+and otherwise \code{phi_recurs}. The function checks the absolute bound
+\(\nu<7\) itself, although the dispatcher already sends \(\nu\ge7\) to Airy:
+at larger \(\nu\) the \(e^{\pi\nu}\) rounding amplification makes the
+quadrature unreliable (for example, a spurious \(u\sim10^{32}\) at
+\(l=10^4\), \(\nu=200\)), and \(\sinh(\pi\nu)\) overflows above
+\(\nu\approx225\). The small-\(\nu\) form therefore covers all \(\nu<7\) once
+\(l\ge350\).
 
 CAMB itself does not reach this branch. In open models,
 \code{DoSourceIntegration} limits \(l\le17\) when \(\nu\sinh\chi_0<15\), and

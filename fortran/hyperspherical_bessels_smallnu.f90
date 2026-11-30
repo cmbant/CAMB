@@ -3,14 +3,14 @@
 ! For sinh(chi) >> 1 the reduced equation u'' = [l(l+1)/sinh(chi)**2 - nu**2] u
 ! has the potential 4 Lambda**2 exp(-2 chi), and x = 2 Lambda exp(-chi) turns it
 ! into the modified Bessel equation of imaginary order. Normalizing to the
-! unit-amplitude large-chi oscillation,
+! large-chi oscillation sin(nu chi - delta)/nu (amplitude 1/nu),
 !
 !   u_l^nu(chi) ~= sqrt(sinh(pi nu)/(pi nu)) K_{i nu}(x),
 !   x = 2 Lambda exp(-chi) (1 - exp(-2 chi))**(-1/3),
 !   log Lambda = Im log Gamma(l+1+i nu)/nu.
 !
 ! The factor (1 - exp(-2 chi))**(-1/3) cancels the first exp(-2 chi) correction
-! to the potential. For nu <= 0.02 l and l >= 100 the error is below 5e-5 of the
+! to the potential. For nu <= 0.02 l, nu < 7 and l >= 100 the error is below 5e-5 of the
 ! peak of phi, decreasing as 1/l**2; where the form is poor, at small chi, u is
 ! exponentially small. K_{i nu} is evaluated from
 ! int_0^inf exp(-x cosh t) cos(nu t) dt by the trapezoid rule, which converges
@@ -31,6 +31,10 @@
     real(dp), parameter :: nu_zero = 1.0e-8_dp
     integer, parameter :: smallnu_l_min = 100
     real(dp), parameter :: smallnu_alpha_max = 0.02_dp
+    ! Validated range; at larger nu the e**(pi nu/2) normalization times the tiny
+    ! K_{i nu} makes the quadrature cancellation-limited (and sinh overflows).
+    ! The Airy fallback covers nu >= 7.
+    real(dp), parameter :: smallnu_nu_max = 7.0_dp
     ! Truncate the K integral where exp(-x (cosh t - 1)) < exp(-ki_tail).
     real(dp), parameter :: ki_tail = 40.0_dp
     ! exp(-x) underflows; u is then negligible relative to the peak.
@@ -96,7 +100,7 @@
     logical, intent(out) :: ok
     real(dp) :: u, x, a, norm
 
-    ok = l >= smallnu_l_min .and. nu >= 0.0_dp .and. nu <= smallnu_alpha_max*l
+    ok = l >= smallnu_l_min .and. nu >= 0.0_dp .and. nu < smallnu_nu_max .and. nu <= smallnu_alpha_max*l
     u = 0.0_dp
     if (.not. ok) return
     x = 2*exp(open_smallnu_loglambda(l, nu) - chi - log(1 - exp(-2*chi))/3)
