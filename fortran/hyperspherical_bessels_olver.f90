@@ -148,9 +148,11 @@
         ! at low l and small chi the map can be wrong by O(1) relative to the tiny
         ! local value, which CAMB uses to seed outward Numerov integration. The
         ! low-l fallback there is the O(l) recurrence, so use it at all chi.
+        ! The map also fails as nu -> 0, so modes below the Airy threshold use the
+        ! fallback (mostly the small-nu K_{i nu} form) at all chi.
         if (K == -1) then
-            if ((achi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < AIRY_FALLBACK_OPEN_L_MIN) &
-                .and. alpha_gate < open_alpha_cut(l)) then
+            if ((achi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < AIRY_FALLBACK_OPEN_L_MIN .or. &
+                nu < AIRY_FALLBACK_OPEN_NU_MIN) .and. alpha_gate < open_alpha_cut(l)) then
                 u = open_fallback_u(l, nu, achi, sin_k)
                 return
             end if

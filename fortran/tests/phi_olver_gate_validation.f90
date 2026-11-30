@@ -419,7 +419,7 @@
 
     if (k == -1) then
         if (alpha_gate < open_alpha_cut(l)) then
-            uses_olver_fallback = chi > 2*nu*OLVER_GATE_OPEN_EPS
+            uses_olver_fallback = chi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < 100 .or. nu < 7._dl
         end if
     end if
 

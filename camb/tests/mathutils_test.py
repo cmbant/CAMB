@@ -87,11 +87,8 @@ def open_alpha_cut(ell):
 
 
 def open_smallnu_gate(ell):
-    ell_float = float(ell)
-    old_gate = max(1.2e-4 * ell_float**1.5, min(12 * (ell_float / 1000) ** 3, 0.032 * ell_float))
-    if ell >= 3000:
-        return max(old_gate, 0.04 * ell_float, min(8 * (ell_float / 1000) ** 2, 0.16 * ell_float))
-    return old_gate
+    # K_{i nu} branch, used for ell >= 100 below the open Airy fallback at nu = 7.
+    return 0.02 * float(ell)
 
 
 class MathutilsTest(unittest.TestCase):
@@ -367,11 +364,14 @@ class MathutilsTest(unittest.TestCase):
             chi_grid = open_metric_chi * np.geomspace(0.1, 10, 48)
             self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
 
-        for ell in (100, 500, 3000):
+        for ell in (100, 300):
             for scale in (0.99, 1.01):
                 nu = scale * open_smallnu_gate(ell)
                 chi_grid = np.geomspace(1e-6, max(12, np.arcsinh(ell / nu) + 4), 48)
                 self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
+        for ell, nu in ((100, 0.05), (100, 0.5), (3000, 0.5), (3000, 6.9)):
+            chi_grid = np.geomspace(1e-6, max(12, np.arcsinh(ell / nu) + 4), 48)
+            self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
 
         for ell in (80, 500, 3000):
             nu = 3.0 * ell
