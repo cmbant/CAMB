@@ -1830,9 +1830,11 @@ Since \(x\to2\Lambda_{l\nu}e^{-\chi}\) as \(\chi\to\infty\), the tail phase and
 amplitude are unchanged. At small \(\chi\) the form is poor, but there \(x\) is
 large and \(u\) is exponentially small compared with the peak. Against
 recurrence, the peak-normalized error for \(l\ge100\) and \(\nu\le0.02\,l\) is
-below \(4.5\times10^{-5}\) (largest near \(\nu/l=0.02\) at \(l=100\)), falling as
-\(1/l^2\); for example \(1.6\times10^{-5}\) at \(l=100\) as \(\nu\to0\), and
-\(2\times10^{-7}\) at \(l=1000\), \(\nu=1.5\). For comparison, \(p=0\) gives
+below \(4.5\times10^{-5}\) (largest near \(\nu/l=0.02\) at \(l=100\)). At fixed
+\(\nu\) it falls as \(1/l^2\): as \(\nu\to0\) it is \(1.6\times10^{-5}\),
+\(1.8\times10^{-6}\) and \(1.7\times10^{-7}\) at \(l=100\), 300 and 1000. At
+fixed \(\nu/l\) it decreases only slowly with \(l\): at \(\nu/l=0.02\) it is
+\(4.1\times10^{-5}\) at \(l=100\) and \(2.7\times10^{-5}\) at \(l=300\). For comparison, \(p=0\) gives
 \(7\)--\(14\times10^{-5}\) at \(l=100\).
 
 \subsection{Evaluating \texorpdfstring{\(K_{i\nu}\)}{Kinu}}
@@ -1848,8 +1850,12 @@ absolute discretization error with step \(h\) is therefore roughly
 \(e^{\pi\nu/2-\pi^2/h}\), up to an algebraic prefactor, for \(K_{i\nu}\), and
 roughly \(e^{\pi\nu-\pi^2/h}\) for the normalized \(\mathcal K_\nu\), whose
 oscillation amplitude is \(1/\nu\). Since \(K_{i\nu}\) has zeros, the useful
-criterion is this absolute error in \(\mathcal K_\nu\), or equivalently the
-peak-normalized error in \(\phi\), not a pointwise relative error. The integral
+criterion is an absolute error, not a pointwise relative error. An absolute
+error in \(u\) is not strictly equivalent to a peak-normalized error in
+\(\phi\), because \(\phi=u/\sinh\chi\) weights it by a radius-dependent
+factor. Here, though, the quadrature errors are many orders of magnitude
+below the \(10^{-4}\) target, so the distinction does not matter. The
+accuracy figures quoted above are peak-normalized errors in \(\phi\). The integral
 is truncated at \(t_{\max}=\operatorname{arccosh}(1+40/x)\), where the
 integrand has fallen by \(e^{-40}\) relative to its value at \(t=0\), and uses
 \(n=\max\{16,\lceil t_{\max}(\pi\nu+25)/\pi^2\rceil\}\) intervals.
@@ -1879,8 +1885,9 @@ then \code{open_tail_u}, then \eqref{eq:app-smallnu-simple} for
 \end{equation}
 and otherwise \code{phi_recurs}. The function checks the absolute bound
 \(\nu<7\) itself, although the dispatcher already sends \(\nu\ge7\) to Airy:
-at larger \(\nu\) the \(e^{\pi\nu}\) rounding amplification makes the
-quadrature unreliable (for example, a spurious \(u\sim10^{32}\) at
+at larger \(\nu\) the \(e^{\pi\nu/2}\) amplification of rounding error by the
+normalization (and the \(e^{\pi\nu}\) factor in the discretization error) makes
+the quadrature unreliable (for example, a spurious \(u\sim10^{32}\) at
 \(l=10^4\), \(\nu=200\)), and \(\sinh(\pi\nu)\) overflows above
 \(\nu\approx225\). The small-\(\nu\) form therefore covers all \(\nu<7\) once
 \(l\ge350\).

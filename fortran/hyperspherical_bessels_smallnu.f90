@@ -11,7 +11,7 @@
 !
 ! The factor (1 - exp(-2 chi))**(-1/3) cancels the first exp(-2 chi) correction
 ! to the potential. For nu <= 0.02 l, nu < 7 and l >= 100 the error is below 5e-5 of the
-! peak of phi, decreasing as 1/l**2; where the form is poor, at small chi, u is
+! peak of phi, decreasing as 1/l**2 at fixed nu; where the form is poor, at small chi, u is
 ! exponentially small. K_{i nu} is evaluated from
 ! int_0^inf exp(-x cosh t) cos(nu t) dt by the trapezoid rule, which converges
 ! geometrically for this analytic integrand.
