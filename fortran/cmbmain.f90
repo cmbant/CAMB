@@ -2727,7 +2727,7 @@
     nu2 = nu*nu
     ap1 = real(l, dl)*real(l + 1, dl)
 
-    ! Numerov phase error per substep scales as (nu*dchi)**6. With both seeds of each
+    ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
     ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
     ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
     ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
