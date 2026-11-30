@@ -1842,20 +1842,32 @@ below \(4.5\times10^{-5}\) (largest near \(\nu/l=0.02\) at \(l=100\)), falling a
   K_{i\nu}(x)=\int_0^\infty e^{-x\cosh t}\cos(\nu t)\,\dd t
   \label{eq:app-smallnu-K-integral}
 \end{equation}
-with the trapezoid rule. The integrand is analytic and decays in the strip
-\(\abs{\Im t}<\pi/2\), so the error with step \(h\) is about
-\(e^{\pi\nu/2-\pi^2/h}\) relative to \(K_{i\nu}\), or
-\(e^{\pi\nu-\pi^2/h}\) relative to the normalized \(u\). The integral is
-truncated at \(t_{\max}=\operatorname{arccosh}(1+40/x)\), where the integrand
-has fallen by \(e^{-40}\), and uses
-\(n=\max\{16,\lceil t_{\max}(\pi\nu+25)/\pi^2\rceil\}\) intervals. This is 16 to
-about 55 in the gated region. The values \(\cosh(kh)\) and \(\cos(k\nu h)\)
-follow from the Chebyshev recurrence \(c_{k+1}=2c_1c_k-c_{k-1}\), so each node
-costs one exponential. Points with \(x>700\) return zero. For \(\nu<7\) the
-cancellation between the \(e^{\pi\nu/2}\) normalization and \(K_{i\nu}\) costs at
-most a factor \(e^{\pi\nu}\approx4\times10^{9}\) in relative rounding, which is
-negligible at the \(10^{-4}\) target. A point costs about 60\,ns, against
-1--10\,\(\mu\)s for recurrence at \(l=150\)--3000.
+with the trapezoid rule. The integrand is analytic in the strip
+\(\abs{\Im t}<\pi/2\), where \(\abs{\cos(\nu t)}\le e^{\nu\pi/2}\). The
+absolute discretization error with step \(h\) is therefore roughly
+\(e^{\pi\nu/2-\pi^2/h}\), up to an algebraic prefactor, for \(K_{i\nu}\), and
+roughly \(e^{\pi\nu-\pi^2/h}\) for the normalized \(\mathcal K_\nu\), whose
+oscillation amplitude is \(1/\nu\). Since \(K_{i\nu}\) has zeros, the useful
+criterion is this absolute error in \(\mathcal K_\nu\), or equivalently the
+peak-normalized error in \(\phi\), not a pointwise relative error. The integral
+is truncated at \(t_{\max}=\operatorname{arccosh}(1+40/x)\), where the
+integrand has fallen by \(e^{-40}\) relative to its value at \(t=0\), and uses
+\(n=\max\{16,\lceil t_{\max}(\pi\nu+25)/\pi^2\rceil\}\) intervals.
+
+In routed use the floor of 16 always applies. \code{open_tail_u} is accepted
+roughly when \(zl^2\lesssim2\sqrt{1+\nu^2}\), with \(z=e^{-2\chi}\), so wherever
+this branch is reached \(x\gtrsim2\sqrt{2\sqrt{1+\nu^2}}\ge2.8\). The adaptive
+formula then needs at most about 12 intervals (at \(\nu\to7\)). It is kept as a
+safeguard for direct calls at smaller \(x\).
+
+The values \(\cosh(kh)\) and \(\cos(k\nu h)\) follow from the Chebyshev
+recurrence \(c_{k+1}=2c_1c_k-c_{k-1}\), so each node costs one exponential.
+Points with \(x>700\) return zero. Rounding is amplified by the
+\(e^{\pi\nu/2}\) normalization against terms of size up to \(e^{-x}\), giving an
+absolute error in \(\mathcal K_\nu\) of order \(10^{-16}e^{\pi\nu/2}\), at most
+about \(10^{-11}\) for \(\nu<7\). That is negligible against a peak of order
+\(1/\nu\). A point costs about 60\,ns, against 1--10\,\(\mu\)s for recurrence at
+\(l=150\)--3000.
 
 \subsection{Gates and use in CAMB}
 

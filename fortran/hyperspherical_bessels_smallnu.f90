@@ -117,8 +117,9 @@
 
     function ki_nu_integral(nu, x) result(val)
     ! K_{i nu}(x) = int_0^inf exp(-x cosh t) cos(nu t) dt by the trapezoid rule.
-    ! The integrand is analytic in |Im t| < pi/2, so the error is about
-    ! exp(pi nu - pi**2/h) relative to the normalized u; the step keeps this tiny.
+    ! The integrand is analytic in |Im t| < pi/2, so the absolute error in the
+    ! normalized u is roughly exp(pi nu - pi**2/h); the step keeps this tiny.
+    ! When routed after open_tail_u, x >~ 2.8 and the floor of 16 applies.
     real(dp), intent(in) :: nu, x
     real(dp) :: val, t_max, h, ch1, cs1, ch, ch_prev, cs, cs_prev, next
     integer :: n, k
