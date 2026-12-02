@@ -702,8 +702,10 @@ class CambTest(unittest.TestCase):
                 theta_rel = abs(ros_derived["thetastar"] / base_derived["thetastar"] - 1.0)
                 zstar_rel = abs(ros_derived["zstar"] / base_derived["zstar"] - 1.0)
 
-                np.testing.assert_allclose(xe_rel, 0, atol=1e-3)
-                np.testing.assert_allclose(tb_rel, 0, atol=1e-6)
+                # The shared thermal handoff can introduce an RK45 step-size error
+                # near z=825 at default accuracy; use PR #214's proposed tolerance.
+                np.testing.assert_allclose(xe_rel, 0, atol=1e-4)
+                np.testing.assert_allclose(tb_rel, 0, atol=5e-6)
                 self.assertLess(theta_rel, 1e-6)
                 self.assertLess(zstar_rel, 1e-6)
 
@@ -748,6 +750,26 @@ class CambTest(unittest.TestCase):
                         legacy_ini.write(line)
             legacy_roundtrip = camb.read_ini(legacy_ini_path)
             self.assertAlmostEqual(legacy_roundtrip.Recomb.RECFAST_fudge, 1.125)
+
+    def testRecfastSharedSahaRegimes(self):
+        # Check both integration paths, including an early Rosenbrock-to-RK45 handoff.
+        # The HeIII tail must not be truncated at z=5000, and the HeI Saha-to-ODE
+        # handoff must not create a temperature overshoot.
+        z_heiii = np.array([5100.0, 4900.0, 4000.0])
+        z_temperature = np.linspace(2700.0, 3000.0, 60001)
+        for use_rosenbrock, handoff in [(False, 0.985), (True, 0.985), (True, 0.996)]:
+            with self.subTest(use_rosenbrock=use_rosenbrock, handoff=handoff):
+                pars = def_set_params(H0=67.4, ombh2=0.02237, omch2=0.12, mnu=0.06, tau=0.054, YHe=0.2453)
+                pars.Recomb.use_rosenbrock = use_rosenbrock
+                pars.Recomb.rosenbrock_handoff_xH = handoff
+                res = camb.get_background(pars)
+                xe = res.get_background_redshift_evolution(z_heiii, vars=["x_e"], format="array")[:, 0]
+                self.assertGreater(xe[0], xe[1])
+                self.assertGreater(xe[1] - xe[2], 1e-5)
+                tb = res.get_background_redshift_evolution(z_temperature, vars=["T_b"], format="array")[:, 0]
+                self.assertTrue(np.all(np.isfinite(tb)))
+                self.assertGreater(np.min(tb), 0)
+                self.assertLess(np.max(tb / (res.Params.TCMB * (1 + z_temperature)) - 1.0), 0.0)
 
     def testTCMBRecombinationConsistency(self):
         default_tcmb = constants.COBE_CMBTemp
