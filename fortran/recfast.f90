@@ -604,7 +604,7 @@
     procedure(TClassRungeKuttaDP45) :: RungeKuttaDP45
     logical :: storage_ok, rosenbrock_handed_off, rosenbrock_ok
     logical :: row_uses_ode, node_tight, hydrogen_released
-    real(dl) :: aTm_alg, Hz_node, delta_lag
+    real(dl) :: aTm_alg, Hz_node, delta_lag, R_He
     real(dl) :: x_He_eq_prev, z_row_start
 
     if (.not. allocated(this%Calc)) allocate(this%Calc)
@@ -683,18 +683,25 @@
                     call get_init(Calc, z, x_H0, x_He0, x0)
                 else
                     x_H0 = 1._dl
-                    x_He0 = SahaIonizationFraction(4._dl*SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1_He1), &
-                        1._dl, Calc%fHe)
+                    R_He = 4._dl*SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1_He1)
+                    x_He0 = SahaIonizationFraction(R_He, 1._dl, Calc%fHe)
                     x0 = 1._dl + Calc%fHe*x_He0
                     x_He_eq_prev = x_He0
                     if (Calc%fHe > 0._dl .and. x_He0 < RECFAST_He_lag_xHe_max) then
-                        call HeliumLag(this, Calc, z, x_H0, x_He0, delta_lag)
+                        call HeliumLag(this, Calc, z, R_He, x_H0, x_He0, delta_lag)
                         x_He0 = x_He0 + delta_lag
                         x0 = x0 + Calc%fHe*delta_lag
                     end if
                 end if
                 y(1:2) = [x_H0, x_He0]
             else
+                ! In a nonstandard background the last Saha node can already
+                ! be outside tight coupling. Start with the full thermal ODE.
+                if (Calc%algebraic_Tm_active .and. .not. node_tight) then
+                    Calc%algebraic_Tm_active = .false.
+                    ind = 1
+                    rk_settings%first_derivative_valid = .false.
+                end if
                 y_row_start = y
                 z_row_start = zstart
                 if (y(1) <= this%rosenbrock_handoff_xH) rosenbrock_handed_off = .true.
@@ -818,7 +825,7 @@
 
     ainv = 1._dl + z
     Trad = Calc%Tnow*ainv
-    z_scale = Trad/COBE_CMBTemp - 1._dl
+    z_scale = Calc%Tnow/COBE_CMBTemp*ainv - 1
 
     if (z_scale > 8000._dl) then
         x_H0 = 1._dl
@@ -1152,19 +1159,18 @@
 
     end function SahaSlope
 
-    subroutine HeliumLag(this, Calc, z, x_H, x_He, delta)
+    subroutine HeliumLag(this, Calc, z, R, x_H, x_He, delta)
     ! Linearize the full rate about the radiation-temperature Saha root:
     ! delta = (x_eq' - F(z,x_eq))/J. The residual matters because the rates
     ! use the (slightly lower) matter temperature. Bound the correction
     ! to stay within the validity of the near-equilibrium approximation.
     class(TRecfast), target :: this
     type(RecombinationData), intent(in) :: Calc
-    real(dl), intent(in) :: z, x_H, x_He
+    real(dl), intent(in) :: z, R, x_H, x_He
     real(dl), intent(out) :: delta
-    real(dl) :: ainv, R, dxeq_dz, ylag(3), flag(3), jac(3, 3)
+    real(dl) :: ainv, dxeq_dz, ylag(3), flag(3), jac(3, 3)
 
     ainv = 1._dl + z
-    R = 4._dl*SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1_He1)
     dxeq_dz = SahaSlope(Calc, ainv, R, CB1_He1, x_He, 1._dl, Calc%fHe, 0._dl)
     ylag = [x_H, x_He, Calc%Tnow]
     call EvaluateRecfastODE(this, 3, z, ylag, flag, .true., jac)
@@ -1205,7 +1211,7 @@
     real(dl), intent(in) :: Tnow, fHe, ainv, x, Hz
     real(dl), intent(out) :: aTmat
     logical, intent(out) :: tightly_coupled
-    real(dl), optional, intent(out) :: eps_x
+    real(dl), intent(out), optional :: eps_x
     real(dl) :: Trad, coupling, ion_sum, den
 
     Trad = Tnow*ainv
