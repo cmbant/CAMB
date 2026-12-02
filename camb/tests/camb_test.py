@@ -702,8 +702,8 @@ class CambTest(unittest.TestCase):
                 theta_rel = abs(ros_derived["thetastar"] / base_derived["thetastar"] - 1.0)
                 zstar_rel = abs(ros_derived["zstar"] / base_derived["zstar"] - 1.0)
 
-                # The shared thermal handoff can introduce an RK45 step-size error
-                # near z=825 at default accuracy; use PR #214's proposed tolerance.
+                # Use PR #214's proposed tolerances; these still need validation
+                # for the shared thermal and ionization regimes.
                 np.testing.assert_allclose(xe_rel, 0, atol=1e-4)
                 np.testing.assert_allclose(tb_rel, 0, atol=5e-6)
                 self.assertLess(theta_rel, 1e-6)
@@ -712,12 +712,14 @@ class CambTest(unittest.TestCase):
         nz = 2048
         delta_z = 1.0e4 / nz
         nodes = 1.0e4 - np.arange(1, nz + 1, dtype=np.float64) * delta_z
-        base_nodes = camb.get_background(make_pars(nz)).get_background_redshift_evolution(
-            nodes, vars=["x_e"], format="array"
-        )[:, 0]
-        snap_index = np.flatnonzero(base_nodes < 0.976)[0]
-        upper_x = base_nodes[snap_index - 1]
-        lower_x = base_nodes[snap_index]
+        # Locate the crossing using the same Rosenbrock trajectory, not the
+        # approximate RK45 history. Helium is neutral here to the accuracy
+        # needed to select thresholds well inside one interval.
+        late_handoff = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=0.95))
+        ros_nodes = late_handoff.get_background_redshift_evolution(nodes, vars=["x_e"], format="array")[:, 0]
+        snap_index = np.flatnonzero(ros_nodes < 0.976)[0]
+        upper_x = ros_nodes[snap_index - 1]
+        lower_x = ros_nodes[snap_index]
         handoff_a = lower_x + 0.25 * (upper_x - lower_x)
         handoff_b = lower_x + 0.75 * (upper_x - lower_x)
         ros_a = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=handoff_a))
@@ -757,7 +759,7 @@ class CambTest(unittest.TestCase):
         # handoff must not create a temperature overshoot.
         z_heiii = np.array([5100.0, 4900.0, 4000.0])
         z_temperature = np.linspace(2700.0, 3000.0, 60001)
-        for use_rosenbrock, handoff in [(False, 0.985), (True, 0.985), (True, 0.996)]:
+        for use_rosenbrock, handoff in [(False, 0.976), (True, 0.976), (True, 0.996)]:
             with self.subTest(use_rosenbrock=use_rosenbrock, handoff=handoff):
                 pars = def_set_params(H0=67.4, ombh2=0.02237, omch2=0.12, mnu=0.06, tau=0.054, YHe=0.2453)
                 pars.Recomb.use_rosenbrock = use_rosenbrock
