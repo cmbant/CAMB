@@ -968,7 +968,7 @@
     real(dl) :: daTmat_dz, dTspin_dz
     real(dl) :: C10, z_scale, x_H_eq, R_saha, b_saha
     real(dl) :: He_rate_factor, He_rate_u, He_rate_u2
-    real(dl) :: A_H, B_H, C_H, A_He, A_trip_term, BHe, CHe
+    real(dl) :: A_H, B_H, C_H, x_H_neutral, A_He, A_trip_term, BHe, CHe
     real(dl) :: denH, EHe, EPSt, ETrip, LHe, MHe, RupE, RupHeE, RupTripE
     logical :: he_active, he_corrections, tight_coupling, algebraic_Tm
     type(RecombinationData), pointer :: Recomb
@@ -1120,8 +1120,10 @@
     RupE = Rup*exp(-CL*inv_Tmat)
     A_H = x*x_H*n*Rdown - RupE*(1.d0 - x_H)
     if (full_hydrogen) then
-        B_H = 1.d0 + K*Lambda*n*(1.d0 - x_H)
-        C_H = 1.d0/Recomb%fu + K*Lambda*n*(1.d0 - x_H)/Recomb%fu + K*Rup*n*(1.d0 - x_H)
+        ! Bound the neutral fraction so a stiff overshoot (x_H > 1) cannot zero C_H.
+        x_H_neutral = max(1.d0 - x_H, 0._dl)
+        B_H = 1.d0 + K*Lambda*n*x_H_neutral
+        C_H = 1.d0/Recomb%fu + K*Lambda*n*x_H_neutral/Recomb%fu + K*Rup*n*x_H_neutral
         f(1) = A_H*B_H/(denH*C_H)
     end if
 

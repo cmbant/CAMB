@@ -693,6 +693,9 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(base_hist[:, 1], fine_hist[:, 1], rtol=1e-5)
         for name in ["thetastar", "zstar"]:
             self.assertAlmostEqual(base.get_derived_params()[name] / fine.get_derived_params()[name], 1, delta=1e-7)
+        # Very coarse grid: the hydrogen release row starts where the full rate is stiff; must not run away
+        coarse = camb.get_background(make_pars(nz=32))
+        self.assertAlmostEqual(coarse.get_derived_params()["zstar"] / fine.get_derived_params()["zstar"], 1, delta=0.01)
 
         # Obsolete Rosenbrock settings (CAMB 2.0.0-2.0.6) warn and are ignored
         legacy = make_pars()
