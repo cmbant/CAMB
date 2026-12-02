@@ -105,6 +105,13 @@ tuning, validation, and implementation details.
   against high-accuracy internal references and scales with CAMB accuracy boosts.
   It is intended to improve the speed/accuracy tradeoff of the recombination
   background calculation.
+- RECFAST uses the same algebraic tight-coupling matter temperature with either
+  solver, based on the actual background H(z), and switches to the full thermal
+  equation at an output node. The HeIII Saha tail is no longer truncated at
+  z = 5000; near-equilibrium helium and RK45 hydrogen use bounded first-order
+  lag corrections, and the perturbation handoff is recorded at accepted nodes.
+  Default recombination histories are no longer bitwise identical to earlier
+  releases.
 - The default RECFAST approximation is now the `recfast_cosmorec` fit, including
   the helium-rate correction calibrated against direct CosmoRec histories.
   Planck-era RECFAST parameters remain available as `recfast_planck` and are
