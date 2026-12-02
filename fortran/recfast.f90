@@ -198,12 +198,13 @@
     ! CH              Jan 2010 (added fitting function to modify K to match x_e(z) for new H physics)
     ! AL              June 2012 updated fudge parameters to match HyRec and CosmoRec (AML)
     ! AL              Sept 2012 changes now in public recfast, version number changed to match Recfast 1.5.2.
-    ! AL              Apr 2026 updated to use variable nZ and evolve/interpolate a*T_m with Rosenbrock while stiff,
+    ! AL              Apr 2026 updated to use variable nZ and interpolate a*T_m,
     ! AL                      and added optional HeI recombination rate correction fit. New CosmoRec fudges.
+    ! AL              Dec 2026 algebraic tight-coupling T_m from the actual H(z), bounded first-order lag
+    ! AL                      corrections to the H and He Saha solutions, explicit RK45 integration only.
 
 
     module Recombination
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     use constants
     use classes
     use DarkAge21cm
@@ -235,26 +236,10 @@
     real(dl), parameter :: RECFAST_fudge_default2 = 1.105d0 + 0.02d0
     integer, parameter :: RECFAST_nz_default = 2046
     real(dl), parameter :: RECFAST_x_He_freeze_threshold = 1.e-8_dl
-    logical, parameter :: RECFAST_use_rosenbrock_default = .true.
-    real(dl), parameter :: RECFAST_rosenbrock_handoff_xH_default = 0.976_dl
 
-    real(dl), parameter :: ROS2_gamma = 1._dl + 1._dl/sqrt(2._dl)
-    real(dl), parameter :: ROS2_a21 = 1._dl/ROS2_gamma
-    real(dl), parameter :: ROS2_c21 = -2._dl/ROS2_gamma
-    real(dl), parameter :: ROS2_m1 = 3._dl/(2._dl*ROS2_gamma)
-    real(dl), parameter :: ROS2_m2 = 1._dl/(2._dl*ROS2_gamma)
-    real(dl), parameter :: ROS2_safety = 0.9_dl
-    real(dl), parameter :: ROS2_min_scale = 0.2_dl
-    real(dl), parameter :: ROS2_max_scale = 2.5_dl
-    ! Keep the ionization fractions on a smaller absolute scale than temperature
-    ! so full-range Rosenbrock does not tolerate O(1) relative tail errors.
-    real(dl), parameter :: RECFAST_rosenbrock_ion_scale_floor = 1.e-3_dl
-    ! Tuned for the fast handoff path; full-range Rosenbrock should use a tighter tol.
-    real(dl), parameter :: RECFAST_rosenbrock_tol_default = 3.e-4_dl
-    integer, parameter :: RECFAST_rosenbrock_max_steps = 4096
-
-    ! Use the same thermal approximation with either integrator. H*t_C controls
-    ! the expansion in tight coupling; the handoff is latched at an output node.
+    ! Near-equilibrium regimes are solved analytically, so the explicit RK45 never
+    ! integrates a stiff equation: T_m is algebraic while H*t_C is small (switch
+    ! latched at an output node), and H/He follow Saha plus a first-order lag.
     real(dl), parameter :: RECFAST_Tm_handover_frac = 3.7e-4_dl
     real(dl), parameter :: RECFAST_Saha_He_end_xHe = 0.99_dl
     real(dl), parameter :: RECFAST_He_lag_xHe_max = 0.999_dl
@@ -275,7 +260,7 @@
         real(dl), private :: Tnow, fu
         integer, private :: n_eq = 3
         logical :: doTspin = .false.
-        ! Regime flags, fixed throughout each integrator call.
+        ! Regime flags, fixed throughout each RK45 call.
         logical :: algebraic_Tm_active = .true.
         logical :: hydrogen_saha_active = .false.
 
@@ -300,11 +285,6 @@
         real(dl) :: wGauss1 = 0.1638966410d0 ! Width of 1st Gaussian
         real(dl) :: wGauss2 = 0.2785834127d0 ! Width of 2nd Gaussian
         integer  :: Nz = RECFAST_nz_default
-        ! Rosenbrock evolves the stiff hydrogen equation directly; RK45 follows
-        ! the hydrogen Saha manifold until the full rate can be integrated.
-        logical  :: use_rosenbrock = RECFAST_use_rosenbrock_default
-        real(dl) :: rosenbrock_handoff_xH = RECFAST_rosenbrock_handoff_xH_default
-        real(dl) :: rosenbrock_tol = RECFAST_rosenbrock_tol_default
         type(RecombinationData), allocatable :: Calc
     contains
     procedure :: ReadParams => TRecfast_ReadParams
@@ -409,9 +389,8 @@
     call Ini%Read('wGauss1', this%wGauss1)
     call Ini%Read('wGauss2', this%wGauss2)
     this%Nz = Ini%Read_Int("RECFAST_nz", this%Nz)
-    this%use_rosenbrock = Ini%Read_Logical("RECFAST_use_rosenbrock", this%use_rosenbrock)
-    this%rosenbrock_handoff_xH = Ini%Read_Double("RECFAST_rosenbrock_handoff_xH", this%rosenbrock_handoff_xH)
-    this%rosenbrock_tol = Ini%Read_Double("RECFAST_rosenbrock_tol", this%rosenbrock_tol)
+    ! RECFAST_use_rosenbrock, RECFAST_rosenbrock_handoff_xH and RECFAST_rosenbrock_tol
+    ! (CAMB 2.0.0-2.0.6) are obsolete and ignored.
 
     end subroutine TRecfast_ReadParams
 
@@ -422,14 +401,6 @@
     if (this%Nz < 2) then
         OK = .false.
         write(*, *) "RECFAST_nz must be at least 2"
-    end if
-    if (this%rosenbrock_handoff_xH < 0._dl .or. this%rosenbrock_handoff_xH >= 1._dl) then
-        OK = .false.
-        write(*, *) "RECFAST_rosenbrock_handoff_xH must be in [0, 1)"
-    end if
-    if (this%rosenbrock_tol <= 0._dl) then
-        OK = .false.
-        write(*, *) "RECFAST_rosenbrock_tol must be > 0"
     end if
 
     end subroutine TRecfast_Validate
@@ -594,7 +565,7 @@
     type(RecombinationData), pointer :: Calc
     logical, intent(in), optional :: WantTSpin
     real(dl) :: z, x, x0, x_H, x_H0, x_He0, Yp
-    real(dl) :: zstart, zend, z_scale, rosenbrock_tol, rk45_tol_use, background_step_boost
+    real(dl) :: zstart, zend, z_scale, rk45_tol_use, background_step_boost
     type(RungeKuttaDP45Settings) :: rk_settings
     real(dl), dimension(:, :), allocatable :: w
     real(dl) :: y(4), y_row_start(4)
@@ -602,7 +573,7 @@
     integer :: ind, nw, internal_nz
     real(dl), parameter :: rk45_tol = 3d-6 ! Input tolerance for RungeKuttaDP45
     procedure(TClassRungeKuttaDP45) :: RungeKuttaDP45
-    logical :: storage_ok, rosenbrock_handed_off, rosenbrock_ok
+    logical :: storage_ok
     logical :: row_uses_ode, node_tight, hydrogen_released
     real(dl) :: aTm_alg, Hz_node, delta_lag, R_He
     real(dl) :: x_He_eq_prev, z_row_start
@@ -641,7 +612,6 @@
 
         ! Fudge factor to approximate for low z out of equilibrium effect
         Calc%fu = this%RECFAST_fudge
-        rosenbrock_tol = this%rosenbrock_tol/State%CP%Accuracy%IntTolBoost
         rk45_tol_use = rk45_tol/State%CP%Accuracy%IntTolBoost
 
         call get_init(Calc, z, x_H0, x_He0, x0)
@@ -658,7 +628,6 @@
         ! Set up work-space stuff for RungeKuttaDP45
         ind = 1
         nw = Calc%n_eq
-        rosenbrock_handed_off = .not. this%use_rosenbrock
         rk_settings%reuse_first_derivative = .true.
         x_He_eq_prev = x_He0
 
@@ -704,47 +673,31 @@
                 end if
                 y_row_start = y
                 z_row_start = zstart
-                if (y(1) <= this%rosenbrock_handoff_xH) rosenbrock_handed_off = .true.
-                if (.not. rosenbrock_handed_off) then
-                    call RecfastRosenbrockAdvance(this, zstart, y(1:nw), zend, rosenbrock_tol, rosenbrock_ok)
-                    if (.not. rosenbrock_ok) then
-                        call GlobalError("Recfast: Rosenbrock integration failed", error_recombination)
-                        return
-                    end if
-                    if (y(1) <= this%rosenbrock_handoff_xH) then
-                        ! Preserve the existing higher-redshift grid-node handoff.
-                        y = y_row_start
-                        rosenbrock_handed_off = .true.
-                    end if
-                end if
-
-                if (rosenbrock_handed_off) then
-                    if (y(1) <= RECFAST_Saha_H_end_xH) hydrogen_released = .true.
-                    if (.not. hydrogen_released) then
-                        ! RK45 cannot follow the stiff full hydrogen rate here.
-                        ! Evolve helium and the hydrogen Saha slope through the row.
-                        Calc%hydrogen_saha_active = .true.
-                        rk_settings%first_derivative_valid = .false.
-                        call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
-                        Calc%hydrogen_saha_active = .false.
-                        call HydrogenSahaWithLag(this, Calc, z, y, x_H0)
-                        rk_settings%first_derivative_valid = .false.
-                        if (x_H0 > RECFAST_Saha_H_end_xH) then
-                            y(1) = x_H0
-                            y(4) = y(3)
-                        else
-                            ! Release hydrogen once, using the full rate over this
-                            ! crossing interval. Restore the state and RK workspace.
-                            hydrogen_released = .true.
-                            y = y_row_start
-                            zstart = z_row_start
-                            ind = 1
-                            rk_settings%first_derivative_valid = .false.
-                            call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
-                        end if
+                if (y(1) <= RECFAST_Saha_H_end_xH) hydrogen_released = .true.
+                if (.not. hydrogen_released) then
+                    ! The full hydrogen rate is stiff here. Evolve helium and the
+                    ! hydrogen Saha slope through the row, then add the lag.
+                    Calc%hydrogen_saha_active = .true.
+                    rk_settings%first_derivative_valid = .false.
+                    call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
+                    Calc%hydrogen_saha_active = .false.
+                    call HydrogenSahaWithLag(this, Calc, z, y, x_H0)
+                    rk_settings%first_derivative_valid = .false.
+                    if (x_H0 > RECFAST_Saha_H_end_xH) then
+                        y(1) = x_H0
+                        y(4) = y(3)
                     else
+                        ! Release hydrogen once, using the full rate over this
+                        ! crossing interval. Restore the state and RK workspace.
+                        hydrogen_released = .true.
+                        y = y_row_start
+                        zstart = z_row_start
+                        ind = 1
+                        rk_settings%first_derivative_valid = .false.
                         call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
                     end if
+                else
+                    call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
                 end if
                 x0 = y(1) + Calc%fHe*y(2)
             end if
@@ -856,274 +809,17 @@
 
     end subroutine get_init
 
-    subroutine EscapeProbabilityAndDerivative(tau, p_escape, dp_dtau)
+    pure real(dl) function EscapeProbability(tau)
+    ! Sobolev escape probability (1 - exp(-tau))/tau, with a series at small tau
     real(dl), intent(in) :: tau
-    real(dl), intent(out) :: p_escape, dp_dtau
-    real(dl) :: tau2
 
     if (abs(tau) < 1.e-6_dl) then
-        tau2 = tau*tau
-        p_escape = 1._dl - tau/2._dl + tau2/6._dl
-        dp_dtau = -0.5_dl + tau/3._dl - tau2/8._dl
+        EscapeProbability = 1._dl - tau/2._dl + tau*tau/6._dl
     else
-        p_escape = (1._dl - exp(-tau))/tau
-        dp_dtau = (exp(-tau)*(tau + 1._dl) - 1._dl)/(tau*tau)
+        EscapeProbability = (1._dl - exp(-tau))/tau
     end if
 
-    end subroutine EscapeProbabilityAndDerivative
-
-    subroutine FactorSmallLinearSystem(a, ipiv, ok)
-    ! In-place LU factorization with partial pivoting; multipliers stored below the diagonal
-    real(dl), intent(inout) :: a(:, :)
-    integer, intent(out) :: ipiv(:)
-    logical, intent(out) :: ok
-    real(dl) :: factor, maxabs, temp, pivot_scale
-    integer :: i, j, k, n, pivot
-
-    n = size(ipiv)
-    ok = .false.
-    if (.not. all(ieee_is_finite(a))) return
-
-    do k = 1, n - 1
-        pivot = k
-        maxabs = abs(a(k, k))
-        do i = k + 1, n
-            if (abs(a(i, k)) > maxabs) then
-                pivot = i
-                maxabs = abs(a(i, k))
-            end if
-        end do
-        pivot_scale = max(1._dl, maxval(abs(a(pivot, k:n))))
-        if (maxabs <= 100._dl*epsilon(1._dl)*pivot_scale) return
-        ipiv(k) = pivot
-        if (pivot /= k) then
-            do j = 1, n
-                temp = a(k, j)
-                a(k, j) = a(pivot, j)
-                a(pivot, j) = temp
-            end do
-        end if
-        do i = k + 1, n
-            factor = a(i, k)/a(k, k)
-            a(i, k) = factor
-            do j = k + 1, n
-                a(i, j) = a(i, j) - factor*a(k, j)
-            end do
-        end do
-    end do
-    ipiv(n) = n
-
-    pivot_scale = max(1._dl, abs(a(n, n)))
-    if (abs(a(n, n)) <= 100._dl*epsilon(1._dl)*pivot_scale) return
-    ok = .true.
-
-    end subroutine FactorSmallLinearSystem
-
-    subroutine SolveFactoredSmallLinearSystem(a, ipiv, rhs, solution, ok)
-    ! Forward/back substitution using the output of FactorSmallLinearSystem
-    real(dl), intent(in) :: a(:, :), rhs(:)
-    integer, intent(in) :: ipiv(:)
-    real(dl), intent(out) :: solution(:)
-    logical, intent(out) :: ok
-    real(dl) :: b(size(rhs)), temp
-    integer :: i, j, k, n
-
-    n = size(rhs)
-    ok = .false.
-    if (.not. all(ieee_is_finite(rhs))) return
-
-    b = rhs
-    do k = 1, n - 1
-        if (ipiv(k) /= k) then
-            temp = b(k)
-            b(k) = b(ipiv(k))
-            b(ipiv(k)) = temp
-        end if
-        do i = k + 1, n
-            b(i) = b(i) - a(i, k)*b(k)
-        end do
-    end do
-
-    solution(n) = b(n)/a(n, n)
-    do i = n - 1, 1, -1
-        solution(i) = b(i)
-        do j = i + 1, n
-            solution(i) = solution(i) - a(i, j)*solution(j)
-        end do
-        solution(i) = solution(i)/a(i, i)
-    end do
-    if (.not. all(ieee_is_finite(solution))) return
-    ok = .true.
-
-    end subroutine SolveFactoredSmallLinearSystem
-
-    logical function RecfastRosenbrockStateOK(y)
-    real(dl), intent(in) :: y(:)
-
-    RecfastRosenbrockStateOK = all(ieee_is_finite(y))
-    if (.not. RecfastRosenbrockStateOK) return
-    if (size(y) >= 2) then
-        RecfastRosenbrockStateOK = minval(y(1:2)) >= -1.e-8_dl
-        if (.not. RecfastRosenbrockStateOK) return
-    end if
-    RecfastRosenbrockStateOK = y(3) > 0._dl
-
-    end function RecfastRosenbrockStateOK
-
-    subroutine EvaluateRecfastODETimeDerivative(this, Ndim, z, y, h, f0, f_t)
-    ! One-sided difference in z of the full hydrogen system,
-    ! reusing the already-computed f0 = f(z, y)
-    class(TRecfast), target :: this
-    integer, intent(in) :: Ndim
-    real(dl), intent(in) :: z, y(Ndim), h, f0(Ndim)
-    real(dl), intent(out) :: f_t(Ndim)
-    real(dl) :: delta_z, delta_z_floor, z_pert
-    real(dl) :: f_pert(Ndim)
-
-    delta_z = min(0.05_dl, max(1.e-4_dl, 1.e-5_dl*max(1._dl, abs(z))))
-    if (abs(h) > 0._dl) then
-        delta_z = min(delta_z, 0.5_dl*abs(h))
-        delta_z_floor = 1.e-8_dl*max(1._dl, abs(z))
-        delta_z = max(delta_z, delta_z_floor)
-    end if
-    ! step in the direction of integration where possible
-    z_pert = max(zfinal, min(zinitial, z + sign(delta_z, h)))
-    if (z_pert == z) z_pert = max(zfinal, min(zinitial, z - sign(delta_z, h)))
-
-    if (z_pert /= z) then
-        call EvaluateRecfastODE(this, Ndim, z_pert, y, f_pert, .true.)
-        f_t = (f_pert - f0)/(z_pert - z)
-    else
-        f_t = 0._dl
-    end if
-
-    end subroutine EvaluateRecfastODETimeDerivative
-
-    subroutine RecfastROS2Step(this, z, y, h, f, f_t, jac, yout, yerr, ok)
-    class(TRecfast), target :: this
-    real(dl), intent(in) :: z, y(:), h, f(:), f_t(:), jac(:, :)
-    real(dl), intent(out) :: yout(:)
-    real(dl), intent(out) :: yerr(:)
-    logical, intent(out) :: ok
-    real(dl) :: f_stage(size(y)), matrix(size(y), size(y))
-    real(dl) :: k1(size(y)), k2(size(y)), rhs(size(y)), y_stage(size(y))
-    real(dl) :: gamma_h, gamma_h2
-    integer :: i, n, ipiv(size(y))
-
-    n = size(y)
-    ok = .false.
-
-    matrix = -ROS2_gamma*h*jac
-    do i = 1, n
-        matrix(i, i) = matrix(i, i) + 1._dl
-    end do
-    ! factor once and reuse for both stage solves
-    call FactorSmallLinearSystem(matrix, ipiv, ok)
-    if (.not. ok) return
-    gamma_h = ROS2_gamma*h
-    gamma_h2 = gamma_h*gamma_h
-
-    rhs = gamma_h*f + gamma_h2*f_t
-    call SolveFactoredSmallLinearSystem(matrix, ipiv, rhs, k1, ok)
-    if (.not. ok) return
-
-    y_stage = y + ROS2_a21*k1
-    call EvaluateRecfastODE(this, n, z + h, y_stage, f_stage, .true.)
-
-    rhs = gamma_h*f_stage + ROS2_gamma*ROS2_c21*k1 - gamma_h2*f_t
-    call SolveFactoredSmallLinearSystem(matrix, ipiv, rhs, k2, ok)
-    if (.not. ok) return
-
-    yout = y + ROS2_m1*k1 + ROS2_m2*k2
-    yerr = (k1 + k2)/(2._dl*ROS2_gamma)
-    ok = RecfastRosenbrockStateOK(yout) .and. all(ieee_is_finite(yerr))
-
-    end subroutine RecfastROS2Step
-
-    subroutine RecfastRosenbrockAdvance(this, zstart, y, zend, tol, ok)
-    class(TRecfast), target :: this
-    real(dl), intent(in) :: zstart, zend, tol
-    real(dl), intent(inout) :: y(:)
-    logical, intent(out) :: ok
-    real(dl) :: direction, err, factor, min_step, scale, step, z
-    real(dl) :: y_err(size(y)), y_trial(size(y))
-    real(dl) :: f(size(y)), f_t(size(y)), jac(size(y), size(y))
-    integer :: attempt, i
-    logical :: step_ok, need_derivs
-
-    ok = .false.
-    if (zend == zstart) then
-        ok = .true.
-        return
-    end if
-
-    direction = sign(1._dl, zend - zstart)
-    z = zstart
-    step = zend - zstart
-    min_step = max(abs(step)*1.e-8_dl, 1.e-10_dl)
-    need_derivs = .true.
-
-    do attempt = 1, RECFAST_rosenbrock_max_steps
-        if (direction*(zend - z) <= 0._dl) then
-            ok = .true.
-            return
-        end if
-        if (direction*(zend - (z + step)) < 0._dl) step = zend - z
-
-        if (need_derivs) then
-            ! f, jacobian and f_t depend only on (z, y), so can be reused across
-            ! step-size retries (f_t's stencil is sized from the first attempt's step, but
-            ! it estimates an h-independent derivative on scales far below f's z-smoothness,
-            ! so reuse at smaller h is fine). The Rosenbrock path always uses the full
-            ! smooth hydrogen system rather than the old piecewise H switch.
-            call EvaluateRecfastODE(this, size(y), z, y, f, .true., jac)
-            call EvaluateRecfastODETimeDerivative(this, size(y), z, y, step, f, f_t)
-            need_derivs = .false.
-        end if
-        call RecfastROS2Step(this, z, y, step, f, f_t, jac, y_trial, y_err, step_ok)
-
-        err = 0._dl
-        if (step_ok) then
-            do i = 1, size(y)
-                if (i <= 2) then
-                    scale = max(RECFAST_rosenbrock_ion_scale_floor, abs(y(i)), abs(y_trial(i)))
-                else
-                    scale = max(1._dl, abs(y(i)), abs(y_trial(i)))
-                end if
-                err = max(err, abs(y_err(i))/scale)
-            end do
-            if (.not. ieee_is_finite(err)) step_ok = .false.
-        end if
-
-        if (step_ok .and. err <= tol) then
-            y = y_trial
-            y(1:min(2, size(y))) = max(y(1:min(2, size(y))), 0._dl)
-            z = z + step
-            need_derivs = .true.
-            if (direction*(zend - z) <= 0._dl) then
-                ok = .true.
-                return
-            end if
-            if (err == 0._dl) then
-                factor = ROS2_max_scale
-            else
-                factor = ROS2_safety*sqrt(tol/err)
-                factor = min(ROS2_max_scale, max(ROS2_min_scale, factor))
-            end if
-            step = direction*min(abs(step)*factor, abs(zend - z))
-        else
-            if (step_ok) then
-                factor = ROS2_safety*sqrt(tol/max(err, tiny(1._dl)))
-                factor = min(0.9_dl, max(ROS2_min_scale, factor))
-            else
-                factor = ROS2_min_scale
-            end if
-            step = step*factor
-            if (abs(step) < min_step) return
-        end if
-    end do
-
-    end subroutine RecfastRosenbrockAdvance
+    end function EscapeProbability
 
     pure real(dl) function SahaRatio(Calc, ainv, T, ionization_temperature)
     type(RecombinationData), intent(in) :: Calc
@@ -1168,14 +864,15 @@
     type(RecombinationData), intent(in) :: Calc
     real(dl), intent(in) :: z, R, x_H, x_He
     real(dl), intent(out) :: delta
-    real(dl) :: ainv, dxeq_dz, ylag(3), flag(3), jac(3, 3)
+    real(dl) :: ainv, dxeq_dz, ylag(3), flag(3), J
 
     ainv = 1._dl + z
     dxeq_dz = SahaSlope(Calc, ainv, R, CB1_He1, x_He, 1._dl, Calc%fHe, 0._dl)
     ylag = [x_H, x_He, Calc%Tnow]
-    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true., jac)
+    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true.)
+    J = RateDiagonal(this, z, ylag, flag, 2)
     delta = 0._dl
-    if (jac(2, 2) > 0._dl) delta = min(max((dxeq_dz - flag(2))/jac(2, 2), -0.5_dl*x_He), &
+    if (J > 0._dl) delta = min(max((dxeq_dz - flag(2))/J, -0.5_dl*x_He), &
         0.5_dl*(1._dl - x_He))
 
     end subroutine HeliumLag
@@ -1188,30 +885,47 @@
     type(RecombinationData), intent(in) :: Calc
     real(dl), intent(in) :: z, y(:)
     real(dl), intent(out) :: x_H
-    real(dl) :: ylag(3), flag(3), jac(3, 3), dxeq_dz, delta, R, ainv, b
+    real(dl) :: ylag(3), flag(3), J, dxeq_dz, delta, R, ainv, b
 
     ainv = 1._dl + z
     b = Calc%fHe*y(2)
     R = SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1)
     x_H = SahaIonizationFraction(R, b, 1._dl)
     ylag = [x_H, y(2), y(3)]
-    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true., jac)
-    if (jac(1, 1) > 0._dl) then
+    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true.)
+    J = RateDiagonal(this, z, ylag, flag, 1)
+    if (J > 0._dl) then
         dxeq_dz = SahaSlope(Calc, ainv, R, CB1, x_H, b, 1._dl, Calc%fHe*flag(2))
-        delta = min(max((dxeq_dz - flag(1))/jac(1, 1), -0.5_dl*x_H), 0.5_dl*(1._dl - x_H))
+        delta = min(max((dxeq_dz - flag(1))/J, -0.5_dl*x_H), 0.5_dl*(1._dl - x_H))
         x_H = x_H + delta
     end if
 
     end subroutine HydrogenSahaWithLag
 
-    pure subroutine AlgebraicMatterTemperature(Tnow, fHe, ainv, x, Hz, aTmat, tightly_coupled, eps_x)
+    real(dl) function RateDiagonal(this, z, y, f0, k)
+    ! dF_k/dx_k for the lag corrections, by a one-sided difference towards lower
+    ! ionization. This goes through the same RHS, so it includes the dependence of
+    ! the algebraic T_m on x_e; its O(h) error is negligible for a first-order lag.
+    class(TRecfast), target :: this
+    real(dl), intent(in) :: z, y(3), f0(3)
+    integer, intent(in) :: k
+    real(dl) :: ypert(3), fpert(3), h
+
+    h = -1.e-6_dl*y(k)
+    ypert = y
+    ypert(k) = y(k) + h
+    call EvaluateRecfastODE(this, 3, z, ypert, fpert, .true.)
+    RateDiagonal = (fpert(k) - f0(k))/h
+
+    end function RateDiagonal
+
+    pure subroutine AlgebraicMatterTemperature(Tnow, fHe, ainv, x, Hz, aTmat, tightly_coupled)
     ! Set d(T_rad - T_m)/dz = 0 in the full temperature equation.
     ! With q = H*t_C, eps = T_rad*q/(1+2*q); the neglected derivative
-    ! contributes at order q**2. Return a*T_m and optionally d(eps)/dx.
+    ! contributes at order q**2. Returns a*T_m.
     real(dl), intent(in) :: Tnow, fHe, ainv, x, Hz
     real(dl), intent(out) :: aTmat
     logical, intent(out) :: tightly_coupled
-    real(dl), intent(out), optional :: eps_x
     real(dl) :: Trad, coupling, ion_sum, den
 
     Trad = Tnow*ainv
@@ -1221,17 +935,15 @@
     den = coupling*x + 2._dl*ion_sum
     aTmat = Tnow*(1._dl - ion_sum/den)
     tightly_coupled = ion_sum < RECFAST_Tm_handover_frac*coupling*x
-    if (present(eps_x)) eps_x = -Trad*coupling*(1._dl + fHe)/den**2
 
     end subroutine AlgebraicMatterTemperature
 
-    recursive subroutine EvaluateRecfastODE(this, Ndim, z, y, f, full_hydrogen, jacobian)
+    subroutine EvaluateRecfastODE(this, Ndim, z, y, f, full_hydrogen)
     class(TRecfast), target :: this
     integer, intent(in) :: Ndim
     real(dl), intent(in) :: z, y(Ndim)
     real(dl), intent(out) :: f(Ndim)
     logical, intent(in) :: full_hydrogen
-    real(dl), intent(out), optional :: jacobian(Ndim, Ndim)
     real(dl) :: x, n, n_He, Trad, Tmat, Tspin, x_H, x_He, Hz, aTmat, ainv, aTs
     real(dl) :: Rup, Rdown, K, K_He, Rup_He, Rdown_He, He_Boltz
     ! the Pequignot, Petitjean & Boisson fitting parameters for Hydrogen
@@ -1243,47 +955,26 @@
     !      fitting parameters for HeI triplets
     !      (matches Hummer's table with <1% error for 10^2.8 < T/K < 10^4)
     real(dl), parameter :: a_trip = 10.d0**(-16.306d0), b_trip = 0.761d0
-    real(dl) :: ainv2, ainv3, inv_ainv, inv_Tmat, inv_Tmat2
+    real(dl) :: ainv2, ainv3, inv_ainv, inv_Tmat
     real(dl) :: Trad3, Trad4, theta, log_theta, theta_d, cr_tmat, cr_tmat_32
-    real(dl) :: sq_0, sq_1, one_plus_sq_0, one_plus_sq_1, cpd, pgq, pgq_s, pgq_t, pgq_den, AH_fac
+    real(dl) :: sq_0, sq_1, one_plus_sq_0, one_plus_sq_1, cpd, pgq_s, pgq_t
     real(dl) :: log_one_plus_sq_0, log_one_plus_sq_1, log_1pz, gauss_arg1, gauss_arg2
-    real(dl) :: K_He2, C_H2, CHe2, ion_sum, trip_denom, trip_denom2
-    real(dl) :: tauHe_s, pHe_s, dpHe_s_dtau
+    real(dl) :: ion_sum, tauHe_s, pHe_s
     real(dl) :: Rdown_trip, Rup_trip
     real(dl) :: Doppler, gamma_2Ps, qb_s, AHcon
-    ! KIV (2007) H continuum opacity fit shapes; separate constants for the singlet
-    ! and triplet channels so the Jacobian cannot pick up stale values
+    ! KIV (2007) H continuum opacity fit shapes for the singlet and triplet channels
     real(dl), parameter :: pb_s = 0.36d0, pb_t = 0.66d0, qb_t = 0.9d0
-    real(dl) :: tauHe_t, pHe_t, dpHe_t_dtau, CL_PSt, CfHe_t, gamma_2Pt, AHcon_t
+    real(dl) :: tauHe_t, pHe_t, CL_PSt, CfHe_t, gamma_2Pt, AHcon_t
     real(dl) :: daTmat_dz, dTspin_dz
     real(dl) :: C10, z_scale, x_H_eq, R_saha, b_saha
     real(dl) :: He_rate_factor, He_rate_u, He_rate_u2
-    real(dl) :: A_H, A_H_xH, A_H_xHe, A_H_T, B_H, C_H, C_H_xH, C_H_T
-    real(dl) :: A_He, A_He_xH, A_He_xHe, A_He_T
-    real(dl) :: A_trip_term, A_trip_xH, A_trip_xHe, A_trip_T
-    real(dl) :: BHe, BHe_xH, BHe_xHe, BHe_T, CHe, CHe_xH, CHe_xHe, CHe_T
-    real(dl) :: K_He_xH, K_He_xHe, K_He_T
-    real(dl) :: AHcon_xH, AHcon_xHe, AHcon_dT
-    real(dl) :: AHcon_t_xH, AHcon_t_xHe, AHcon_t_dT
-    real(dl) :: dlnRdown, dRdown, dRup, dRupE
-    real(dl) :: dlnRdown_He, dRdown_He, dRup_He, dHe_Boltz, dRupHeE
-    real(dl) :: dlnRdown_trip, dRdown_trip, dRup_trip, dRupTripE, dEPSt
-    real(dl) :: denH, EHe, EPSt, ETrip, LHe, LHe_xHe, LHe_T
-    real(dl) :: MHe, MHe_xHe, MHe_T, pHe_s_xHe, pHe_t_xHe
-    real(dl) :: RupE, RupHeE, RupTripE, eps_x
-    real(dl) :: loose_prefac
-    real(dl) :: Trip_source, Trip_source_xH, Trip_source_xHe, Trip_source_T
-    real(dl) :: CfHe_t_xH, CfHe_t_xHe, CfHe_t_T, ypert_plus(Ndim), ypert_minus(Ndim), fpert_plus(Ndim), &
-        fpert_minus(Ndim), delta
-    real(dl) :: tauHe_s_const, tauHe_t_const
-    integer :: col, row
-    real(dl) :: dfdTmat
+    real(dl) :: A_H, B_H, C_H, A_He, A_trip_term, BHe, CHe
+    real(dl) :: denH, EHe, EPSt, ETrip, LHe, MHe, RupE, RupHeE, RupTripE
     logical :: he_active, he_corrections, tight_coupling, algebraic_Tm
     type(RecombinationData), pointer :: Recomb
 
     Recomb => this%Calc
     f = 0._dl
-    if (present(jacobian)) jacobian = 0._dl
 
     x_H = y(1)
     x_He = y(2)
@@ -1305,17 +996,12 @@
 
     algebraic_Tm = Recomb%algebraic_Tm_active
     if (algebraic_Tm) then
-        if (present(jacobian)) then
-            call AlgebraicMatterTemperature(Recomb%Tnow, Recomb%fHe, ainv, x, Hz, aTmat, tight_coupling, eps_x)
-        else
-            call AlgebraicMatterTemperature(Recomb%Tnow, Recomb%fHe, ainv, x, Hz, aTmat, tight_coupling)
-        end if
+        call AlgebraicMatterTemperature(Recomb%Tnow, Recomb%fHe, ainv, x, Hz, aTmat, tight_coupling)
     else
         aTmat = y(3)
     end if
     Tmat = ainv*aTmat
     inv_Tmat = 1._dl/Tmat
-    inv_Tmat2 = inv_Tmat*inv_Tmat
     cr_tmat = CR*Tmat
     cr_tmat_32 = cr_tmat*sqrt(cr_tmat)
 
@@ -1366,15 +1052,12 @@
 
     tauHe_s = 0._dl
     pHe_s = 1._dl
-    dpHe_s_dtau = -0.5_dl
     K_He = CK_He/Hz
     AHcon = 0._dl
     AHcon_t = 0._dl
     CfHe_t = 0._dl
     CL_PSt = 0._dl
     EPSt = 0._dl
-    pgq_s = 0._dl
-    pgq_t = 0._dl
     He_rate_factor = 1._dl
     if (this%RECFAST_He_rate_correction .and. he_corrections .and. z_scale > RECFAST_He_rate_zmin &
         .and. z_scale < RECFAST_He_rate_zmax) then
@@ -1390,7 +1073,7 @@
     if (he_corrections) then
         ! Singlet 2^1P-1^1S Sobolev escape probability.
         tauHe_s = A2P_s*CK_He*3.d0*n_He*(1.d0 - x_He)/Hz
-        call EscapeProbabilityAndDerivative(tauHe_s, pHe_s, dpHe_s_dtau)
+        pHe_s = EscapeProbability(tauHe_s)
         K_He = 1.d0/(A2P_s*pHe_s*3.d0*n_He*(1.d0 - x_He))
         if (x_H < 0.9999999d0) then
             ! AL changed July 08 to get smoother Helium
@@ -1414,7 +1097,7 @@
         ! opacity in the triplet channel when neutral hydrogen is available.
         tauHe_t = A2P_t*n_He*(1.d0 - x_He)*3.d0
         tauHe_t = tauHe_t/(const_eightpi*Hz*L_He_2Pt**3)
-        call EscapeProbabilityAndDerivative(tauHe_t, pHe_t, dpHe_t_dtau)
+        pHe_t = EscapeProbability(tauHe_t)
         CL_PSt = h_P*c*(L_He_2Pt - L_He_2St)/k_B
         EPSt = exp(-CL_PSt*inv_Tmat)
         if (x_H > 0.99999d0) then
@@ -1497,176 +1180,6 @@
                 f(4) = daTmat_dz
             end if
         end if
-    end if
-
-    if (.not. present(jacobian)) return
-
-    dlnRdown = (b_PPB + cpd*(b_PPB - d_PPB))/(1.d0 + cpd)*inv_Tmat
-    dRdown = Rdown*dlnRdown
-    dRup = Rup*(dlnRdown + 1.5d0*inv_Tmat + CDB*inv_Tmat2)
-    dRupE = RupE*(dlnRdown + 1.5d0*inv_Tmat + CB1*inv_Tmat2)
-
-    A_H_xH = n*Rdown*(x + x_H) + RupE
-    A_H_xHe = n*Rdown*Recomb%fHe*x_H
-    A_H_T = n*x*x_H*dRdown - (1.d0 - x_H)*dRupE
-
-    ! Only the full-rate callers request a Jacobian (Rosenbrock and lag).
-    if (.not. full_hydrogen) then
-        jacobian(1, 1:3) = 0._dl
-    else
-        C_H_xH = -K*n*(Lambda/Recomb%fu + Rup)
-        C_H_T = K*n*(1.d0 - x_H)*dRup
-        C_H2 = C_H*C_H
-        jacobian(1, 1) = ((A_H_xH*B_H - A_H*K*Lambda*n)*C_H - A_H*B_H*C_H_xH)/(denH*C_H2)
-        jacobian(1, 2) = A_H_xHe*B_H/(denH*C_H)
-        jacobian(1, 3) = ainv*(A_H_T*B_H*C_H - A_H*B_H*C_H_T)/(denH*C_H2)
-    end if
-
-    dlnRdown_He = -(1.d0 + (1.d0 - b_VF)*sq_0/one_plus_sq_0 + (1.d0 + b_VF)*sq_1/one_plus_sq_1)
-    dlnRdown_He = 0.5d0*dlnRdown_He*inv_Tmat
-    dRdown_He = Rdown_He*dlnRdown_He
-    dRup_He = Rup_He*(dlnRdown_He + 1.5d0*inv_Tmat + CDB_He*inv_Tmat2)
-    if ((Bfact*inv_Tmat) > 680.d0) then
-        dHe_Boltz = 0._dl
-    else
-        dHe_Boltz = -He_Boltz*Bfact*inv_Tmat2
-    end if
-
-    K_He_xH = 0._dl
-    K_He_xHe = 0._dl
-    K_He_T = 0._dl
-    AHcon_xH = 0._dl
-    AHcon_xHe = 0._dl
-    AHcon_dT = 0._dl
-    if (he_corrections) then
-        tauHe_s_const = A2P_s*CK_He*3.d0*n_He/Hz
-        pHe_s_xHe = dpHe_s_dtau*(-tauHe_s_const)
-        if (x_H < 0.9999999d0) then
-            pgq = pgq_s
-            pgq_den = 1.d0 + pgq
-            AH_fac = A2P_s*qb_s*pgq/(pgq_den*pgq_den)
-            AHcon_xH = -AH_fac/(1.d0 - x_H)
-            AHcon_xHe = AH_fac/(1.d0 - x_He)
-            AHcon_dT = 0.5d0*AH_fac*inv_Tmat
-        end if
-        K_He2 = K_He*K_He
-        K_He_xH = -K_He2*AHcon_xH*3.d0*n_He*(1.d0 - x_He)
-        K_He_xHe = -K_He2*((A2P_s*pHe_s_xHe + AHcon_xHe)*3.d0*n_He*(1.d0 - x_He) &
-            - (A2P_s*pHe_s + AHcon)*3.d0*n_He)
-        K_He_T = -K_He2*AHcon_dT*3.d0*n_He*(1.d0 - x_He)
-    end if
-
-    if (he_active) then
-        dRupHeE = RupHeE*(dlnRdown_He + 1.5d0*inv_Tmat + CB1_He1*inv_Tmat2)
-        A_He = x*x_He*n*Rdown_He - RupHeE*(1.d0 - x_He)
-        A_He_xH = n*Rdown_He*x_He
-        A_He_xHe = n*Rdown_He*(x + Recomb%fHe*x_He) + RupHeE
-        A_He_T = n*x*x_He*dRdown_He - (1.d0 - x_He)*dRupHeE
-
-        LHe = Lambda_He*n_He*(1.d0 - x_He)*He_Boltz
-        LHe_xHe = -Lambda_He*n_He*He_Boltz
-        LHe_T = Lambda_He*n_He*(1.d0 - x_He)*dHe_Boltz
-        MHe = (Lambda_He + Rup_He)*n_He*(1.d0 - x_He)*He_Boltz
-        MHe_xHe = -(Lambda_He + Rup_He)*n_He*He_Boltz
-        MHe_T = n_He*(1.d0 - x_He)*(dRup_He*He_Boltz + (Lambda_He + Rup_He)*dHe_Boltz)
-
-        BHe = 1.d0 + K_He*LHe
-        CHe = 1.d0 + K_He*MHe
-        BHe_xH = K_He_xH*LHe
-        BHe_xHe = K_He_xHe*LHe + K_He*LHe_xHe
-        BHe_T = K_He_T*LHe + K_He*LHe_T
-        CHe_xH = K_He_xH*MHe
-        CHe_xHe = K_He_xHe*MHe + K_He*MHe_xHe
-        CHe_T = K_He_T*MHe + K_He*MHe_T
-
-        CHe2 = CHe*CHe
-        jacobian(2, 1) = ((A_He_xH*BHe + A_He*BHe_xH)*CHe - A_He*BHe*CHe_xH)/(denH*CHe2)
-        jacobian(2, 2) = ((A_He_xHe*BHe + A_He*BHe_xHe)*CHe - A_He*BHe*CHe_xHe)/(denH*CHe2)
-        jacobian(2, 3) = ainv*((A_He_T*BHe + A_He*BHe_T)*CHe - A_He*BHe*CHe_T)/(denH*CHe2)
-
-        if (he_corrections) then
-            dlnRdown_trip = -(1.d0 + (1.d0 - b_trip)*sq_0/one_plus_sq_0 &
-                + (1.d0 + b_trip)*sq_1/one_plus_sq_1)
-            dlnRdown_trip = 0.5d0*dlnRdown_trip*inv_Tmat
-            dRdown_trip = Rdown_trip*dlnRdown_trip
-            dRup_trip = Rup_trip*(dlnRdown_trip + 1.5d0*inv_Tmat + h_P*c*L_He2St_ion/k_B*inv_Tmat2)
-            ! exact exponent in RupTripE is h_P*C*(L_He2St_ion + L_He_2St)/k_B, which equals
-            ! CB1_He1 up to ~5e-6 relative (atomic-data rounding); good enough for the Jacobian
-            dRupTripE = RupTripE*(dlnRdown_trip + 1.5d0*inv_Tmat + CB1_He1*inv_Tmat2)
-
-            A_trip_term = x*x_He*n*Rdown_trip - (1.d0 - x_He)*RupTripE
-            A_trip_xH = n*Rdown_trip*x_He
-            A_trip_xHe = n*Rdown_trip*(x + Recomb%fHe*x_He) + RupTripE
-            A_trip_T = n*x*x_He*dRdown_trip - (1.d0 - x_He)*dRupTripE
-
-            AHcon_t_xH = 0._dl
-            AHcon_t_xHe = 0._dl
-            AHcon_t_dT = 0._dl
-            pHe_t_xHe = dpHe_t_dtau*(-A2P_t*3.d0*n_He/(const_eightpi*Hz*L_He_2Pt**3))
-            dEPSt = EPSt*CL_PSt*inv_Tmat2
-            if (x_H <= 0.99999d0) then
-                pgq = pgq_t
-                pgq_den = 1.d0 + pgq
-                AH_fac = A2P_t*qb_t*pgq/(3.d0*pgq_den*pgq_den)
-                AHcon_t_xH = -AH_fac/(1.d0 - x_H)
-                AHcon_t_xHe = AH_fac/(1.d0 - x_He)
-                AHcon_t_dT = 0.5d0*AH_fac*inv_Tmat
-            end if
-
-            Trip_source = (A2P_t*pHe_t + AHcon_t)*EPSt
-            Trip_source_xH = AHcon_t_xH*EPSt
-            Trip_source_xHe = (A2P_t*pHe_t_xHe + AHcon_t_xHe)*EPSt
-            Trip_source_T = AHcon_t_dT*EPSt + (A2P_t*pHe_t + AHcon_t)*dEPSt
-            trip_denom = Rup_trip + Trip_source
-            trip_denom2 = trip_denom*trip_denom
-            CfHe_t_xH = Trip_source_xH*Rup_trip/trip_denom2
-            CfHe_t_xHe = Trip_source_xHe*Rup_trip/trip_denom2
-            CfHe_t_T = (Trip_source_T*Rup_trip - Trip_source*dRup_trip)/trip_denom2
-
-            jacobian(2, 1) = jacobian(2, 1) + (A_trip_xH*CfHe_t + A_trip_term*CfHe_t_xH)/denH
-            jacobian(2, 2) = jacobian(2, 2) + (A_trip_xHe*CfHe_t + A_trip_term*CfHe_t_xHe)/denH
-            jacobian(2, 3) = jacobian(2, 3) + ainv*(A_trip_T*CfHe_t + A_trip_term*CfHe_t_T)/denH
-        end if
-        jacobian(2, 1:3) = He_rate_factor*jacobian(2, 1:3)
-    else
-        jacobian(2, 1:3) = 0._dl
-    end if
-
-    if (algebraic_Tm) then
-        ! Chain rule: the algebraic temperature depends on total x_e,
-        ! rather than on the dormant y(3). eps_x comes from the same helper.
-        do row = 1, 2
-            dfdTmat = jacobian(row, 3)*inv_ainv
-            jacobian(row, 1) = jacobian(row, 1) - dfdTmat*eps_x
-            jacobian(row, 2) = jacobian(row, 2) - dfdTmat*eps_x*Recomb%fHe
-        end do
-        ! f(3) is identically zero and nothing depends on y(3) any more.
-        jacobian(1:3, 3) = 0._dl
-        jacobian(3, 1:2) = 0._dl
-    else
-        loose_prefac = CT*Trad4*(aTmat - Recomb%Tnow)/(Hz*ion_sum*ion_sum)
-        jacobian(3, 1) = loose_prefac*(1.d0 + Recomb%fHe)*inv_ainv
-        jacobian(3, 2) = loose_prefac*(1.d0 + Recomb%fHe)*Recomb%fHe*inv_ainv
-        jacobian(3, 3) = (CT*Trad4*x/(Hz*ion_sum) + 1.d0)*inv_ainv
-    end if
-
-    if (Ndim > 3) then
-        jacobian(1:3, 4) = 0._dl
-        do col = 1, Ndim
-            delta = 1.e-7_dl*max(1._dl, abs(y(col)))
-            ypert_plus = y
-            ypert_plus(col) = ypert_plus(col) + delta
-            if (col <= 2 .and. y(col) - delta < 0._dl) then
-                call EvaluateRecfastODE(this, Ndim, z, ypert_plus, fpert_plus, full_hydrogen)
-                jacobian(4, col) = (fpert_plus(4) - f(4))/delta
-            else
-                ypert_minus = y
-                ypert_minus(col) = ypert_minus(col) - delta
-                call EvaluateRecfastODE(this, Ndim, z, ypert_plus, fpert_plus, full_hydrogen)
-                call EvaluateRecfastODE(this, Ndim, z, ypert_minus, fpert_minus, full_hydrogen)
-                jacobian(4, col) = (fpert_plus(4) - fpert_minus(4))/(2._dl*delta)
-            end if
-        end do
     end if
 
     end subroutine EvaluateRecfastODE
