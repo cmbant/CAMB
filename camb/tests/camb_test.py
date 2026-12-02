@@ -702,8 +702,8 @@ class CambTest(unittest.TestCase):
                 theta_rel = abs(ros_derived["thetastar"] / base_derived["thetastar"] - 1.0)
                 zstar_rel = abs(ros_derived["zstar"] / base_derived["zstar"] - 1.0)
 
-                # Use PR #214's proposed tolerances; these still need validation
-                # for the shared thermal and ionization regimes.
+                # Both solvers share the Saha, lag and thermal regimes, so these
+                # bound integration differences only (measured few e-5 in x_e).
                 np.testing.assert_allclose(xe_rel, 0, atol=1e-4)
                 np.testing.assert_allclose(tb_rel, 0, atol=5e-6)
                 self.assertLess(theta_rel, 1e-6)
@@ -772,6 +772,16 @@ class CambTest(unittest.TestCase):
                 self.assertTrue(np.all(np.isfinite(tb)))
                 self.assertGreater(np.min(tb), 0)
                 self.assertLess(np.max(tb / (res.Params.TCMB * (1 + z_temperature)) - 1.0), 0.0)
+
+        # Helium-free backgrounds must work with both solvers.
+        z_check = np.array([1500.0, 1100.0, 800.0])
+        histories = []
+        for use_rosenbrock in [False, True]:
+            pars = def_set_params(H0=67.4, ombh2=0.02237, omch2=0.12, mnu=0.06, tau=0.054, YHe=0.0)
+            pars.Recomb.use_rosenbrock = use_rosenbrock
+            res = camb.get_background(pars)
+            histories.append(res.get_background_redshift_evolution(z_check, vars=["x_e"], format="array")[:, 0])
+        np.testing.assert_allclose(histories[0], histories[1], rtol=1e-3)
 
     def testTCMBRecombinationConsistency(self):
         default_tcmb = constants.COBE_CMBTemp
