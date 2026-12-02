@@ -256,7 +256,7 @@
     ! Use the same thermal approximation with either integrator. H*t_C controls
     ! the expansion in tight coupling; the handoff is latched at an output node.
     real(dl), parameter :: RECFAST_Tm_handover_frac = 3.7e-4_dl
-    real(dl), parameter :: RECFAST_Saha_He_end_xHe = 0.99
+    real(dl), parameter :: RECFAST_Saha_He_end_xHe = 0.99_dl
     real(dl), parameter :: RECFAST_He_lag_xHe_max = 0.999_dl
     real(dl), parameter :: RECFAST_Saha_H_end_xH = 0.99_dl
     real(dl), parameter :: RECFAST_delta_xe_end_xH = 0.985_dl
@@ -369,9 +369,6 @@
     real(dl), parameter :: CT = Compton_CT/MPC_in_sec
 
     real(dl), parameter :: Bfact = h_P*c*(L_He_2p - L_He_2s)/k_B
-
-    !       Matter departs from radiation when Compton coupling weakens.
-    !       choose some safely small number
 
     procedure(state_function), private :: dtauda
 
@@ -596,7 +593,7 @@
     integer :: i
     type(RecombinationData), pointer :: Calc
     logical, intent(in), optional :: WantTSpin
-    real(dl) :: z, x, x0, x_H, x_He, x_H0, x_He0, Yp
+    real(dl) :: z, x, x0, x_H, x_H0, x_He0, Yp
     real(dl) :: zstart, zend, z_scale, rosenbrock_tol, rk45_tol_use, background_step_boost
     type(RungeKuttaDP45Settings) :: rk_settings
     real(dl), dimension(:, :), allocatable :: w
@@ -658,11 +655,6 @@
         Hz_node = ainv*ainv/dtauda(State, 1._dl/ainv)/MPC_in_sec
         call AlgebraicMatterTemperature(Calc%Tnow, Calc%fHe, ainv, x0, Hz_node, y(3), node_tight)
         y(4) = y(3)
-        Tmat = ainv*y(3)
-        Tspin = Tmat
-
-        ! OK that's the initial conditions, now start writing output file
-
         ! Set up work-space stuff for RungeKuttaDP45
         ind = 1
         nw = Calc%n_eq
@@ -695,7 +687,7 @@
                         1._dl, Calc%fHe)
                     x0 = 1._dl + Calc%fHe*x_He0
                     x_He_eq_prev = x_He0
-                    if (x_He0 < RECFAST_He_lag_xHe_max) then
+                    if (Calc%fHe > 0._dl .and. x_He0 < RECFAST_He_lag_xHe_max) then
                         call HeliumLag(this, Calc, z, x_H0, x_He0, delta_lag)
                         x_He0 = x_He0 + delta_lag
                         x0 = x0 + Calc%fHe*delta_lag
@@ -726,11 +718,9 @@
                         ! Evolve helium and the hydrogen Saha slope through the row.
                         Calc%hydrogen_saha_active = .true.
                         rk_settings%first_derivative_valid = .false.
-                        call RungeKuttaDP45(this, 3, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
+                        call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
                         Calc%hydrogen_saha_active = .false.
-                        call SahaHandoffHydrogen(Calc, ainv, Hz_node, y, x_H0)
-                        call HydrogenLag(this, Calc, z, x_H0, y, delta_lag)
-                        x_H0 = x_H0 + delta_lag
+                        call HydrogenSahaWithLag(this, Calc, z, y, x_H0)
                         rk_settings%first_derivative_valid = .false.
                         if (x_H0 > RECFAST_Saha_H_end_xH) then
                             y(1) = x_H0
@@ -772,7 +762,6 @@
             Trad = Calc%Tnow*ainv
             Tmat = ainv*y(3)
             x_H = y(1)
-            x_He = y(2)
             x = x0
 
             Calc%zrec(i) = zend
@@ -825,9 +814,11 @@
     !       but not pathological choices of zstart
     !       Initial ionization fraction using Saha for relevant species
     type(RecombinationData) :: Calc
-    real(dl) z, x0, rhs, x_H0, x_He0, z_scale
+    real(dl) :: z, x0, rhs, x_H0, x_He0, z_scale, ainv, Trad
 
-    z_scale = Calc%Tnow/COBE_CMBTemp*(z + 1) - 1
+    ainv = 1._dl + z
+    Trad = Calc%Tnow*ainv
+    z_scale = Trad/COBE_CMBTemp - 1._dl
 
     if (z_scale > 8000._dl) then
         x_H0 = 1._dl
@@ -838,24 +829,19 @@
 
         x_H0 = 1._dl
         x_He0 = 1._dl
-        rhs = exp(1.5d0*log(CR*Calc%Tnow/(1._dl + z)) &
-            - CB1_He2/(Calc%Tnow*(1._dl + z)))/Calc%NNow
-        rhs = rhs*1._dl ! ratio of g's is 1 for He++ <-> He+
+        rhs = SahaRatio(Calc, ainv, Trad, CB1_He2) ! ratio of g's is 1 for He++ <-> He+
         x0 = 1._dl + Calc%fHe*(1._dl + SahaIonizationFraction(rhs, 1._dl + Calc%fHe, Calc%fHe))
 
     else if (z_scale > 2000._dl) then
 
         x_H0 = 1._dl
-        rhs = exp(1.5d0*log(CR*Calc%Tnow/(1._dl + z)) &
-            - CB1_He1/(Calc%Tnow*(1._dl + z)))/Calc%NNow
-        rhs = rhs*4._dl ! ratio of g's is 4 for He+ <-> He0
+        rhs = 4._dl*SahaRatio(Calc, ainv, Trad, CB1_He1) ! ratio of g's is 4 for He+ <-> He0
         x_He0 = SahaIonizationFraction(rhs, 1._dl, Calc%fHe)
         x0 = 1._dl + Calc%fHe*x_He0
 
     else
 
-        rhs = exp(1.5d0*log(CR*Calc%Tnow/(1._dl + z)) &
-            - CB1/(Calc%Tnow*(1._dl + z)))/Calc%NNow
+        rhs = SahaRatio(Calc, ainv, Trad, CB1)
         x_H0 = SahaIonizationFraction(rhs, 0._dl, 1._dl)
         x_He0 = 0._dl
         x0 = x_H0
@@ -978,7 +964,7 @@
     end function RecfastRosenbrockStateOK
 
     subroutine EvaluateRecfastODETimeDerivative(this, Ndim, z, y, h, f0, f_t)
-    ! One-sided difference in z of the full smooth (force_full_hydrogen) system,
+    ! One-sided difference in z of the full hydrogen system,
     ! reusing the already-computed f0 = f(z, y)
     class(TRecfast), target :: this
     integer, intent(in) :: Ndim
@@ -1089,8 +1075,8 @@
         end if
         call RecfastROS2Step(this, z, y, step, f, f_t, jac, y_trial, y_err, step_ok)
 
+        err = 0._dl
         if (step_ok) then
-            err = 0._dl
             do i = 1, size(y)
                 if (i <= 2) then
                     scale = max(RECFAST_rosenbrock_ion_scale_floor, abs(y(i)), abs(y_trial(i)))
@@ -1136,7 +1122,7 @@
     type(RecombinationData), intent(in) :: Calc
     real(dl), intent(in) :: ainv, T, ionization_temperature
 
-    SahaRatio = exp(1.5_dl*log(CR*T) - 3._dl*log(ainv) - ionization_temperature/T)/Calc%NNow
+    SahaRatio = exp(1.5_dl*log(CR*(T/ainv)/ainv) - ionization_temperature/T)/Calc%NNow
 
     end function SahaRatio
 
@@ -1155,47 +1141,16 @@
 
     end function SahaIonizationFraction
 
-    subroutine SahaHandoffHydrogen(Calc, ainv, Hz, y, x_H)
-    ! Value of a hydrogen Saha row on the explicit solver.  Helium is taken from the
-    ! evolved state rather than from equilibrium, because by this redshift helium has left
-    ! equilibrium, and its electrons are included in the hydrogen relation.  The relation
-    ! is evaluated at the algebraic T_m, because every rate coefficient in
-    ! EvaluateRecfastODE is a function of T_m and the photoionization rate is built from the
-    ! recombination rate by detailed balance at that same T_m, so the net rate vanishes on
-    ! the Saha relation at T_m rather than at T_rad.  Called after the step.
+    pure real(dl) function SahaSlope(Calc, ainv, R, ionization_temperature, x, b, abundance, db_dz)
+    ! Differentiate x*(b + abundance*x) = R*(1-x) at T_rad.
     type(RecombinationData), intent(in) :: Calc
-    real(dl), intent(in) :: ainv, Hz, y(:)
-    real(dl), intent(out) :: x_H
-    real(dl) :: a, aTm, x_guess
-    logical :: tight
+    real(dl), intent(in) :: ainv, R, ionization_temperature, x, b, abundance, db_dz
+    real(dl) :: dlnR_dz
 
-    aTm = y(3)
-    if (Calc%algebraic_Tm_active) then
-        x_guess = y(1) + Calc%fHe*y(2)
-        call AlgebraicMatterTemperature(Calc%Tnow, Calc%fHe, ainv, x_guess, Hz, aTm, tight)
-    end if
-    a = SahaRatio(Calc, ainv, ainv*aTm, CB1)
-    x_H = SahaIonizationFraction(a, Calc%fHe*y(2), 1._dl)
+    dlnR_dz = (ionization_temperature/(Calc%Tnow*ainv) - 1.5_dl)/ainv
+    SahaSlope = (x*(b + abundance*x)*dlnR_dz - x*db_dz)/(b + 2._dl*abundance*x + R)
 
-    end subroutine SahaHandoffHydrogen
-
-    pure real(dl) function SahaHydrogenSlope(Calc, z, b, db_dz)
-    ! Total dx_eq/dz of the hydrogen Saha root x*(x + b) = S*(1 - x) at T_rad, where b = fHe*x_He
-    ! is helium's share of the electrons and db_dz its rate of change:
-    !     dx/dz = (x*(x + b)*(d ln S/dz) - x*db_dz)/(2x + b + S),
-    !     d ln S/dz = -3/(2(1+z)) + CB1/(Tnow*(1+z)^2).
-    ! It needs no H(z).  x*(x + b) stands for S*(1 - x), which would cancel when x is close to 1.
-    type(RecombinationData), intent(in) :: Calc
-    real(dl), intent(in) :: z, b, db_dz
-    real(dl) :: ainv, S, x
-
-    ainv = 1._dl + z
-    S = exp(1.5d0*log(CR*Calc%Tnow/ainv) - CB1/(Calc%Tnow*ainv))/Calc%NNow
-    x = SahaIonizationFraction(S, b, 1._dl)
-    SahaHydrogenSlope = (x*(x + b)*(-1.5_dl/ainv + CB1/(Calc%Tnow*ainv*ainv)) - x*db_dz) &
-        /(2._dl*x + b + S)
-
-    end function SahaHydrogenSlope
+    end function SahaSlope
 
     subroutine HeliumLag(this, Calc, z, x_H, x_He, delta)
     ! Linearize the full rate about the radiation-temperature Saha root:
@@ -1206,12 +1161,11 @@
     type(RecombinationData), intent(in) :: Calc
     real(dl), intent(in) :: z, x_H, x_He
     real(dl), intent(out) :: delta
-    real(dl) :: ainv, R, dlnR_dz, dxeq_dz, ylag(3), flag(3), jac(3, 3)
+    real(dl) :: ainv, R, dxeq_dz, ylag(3), flag(3), jac(3, 3)
 
     ainv = 1._dl + z
-    R = 4._dl*exp(1.5d0*log(CR*Calc%Tnow/ainv) - CB1_He1/(Calc%Tnow*ainv))/Calc%NNow
-    dlnR_dz = -1.5_dl/ainv + CB1_He1/(Calc%Tnow*ainv*ainv)
-    dxeq_dz = x_He*(1._dl + Calc%fHe*x_He)*dlnR_dz/(1._dl + 2._dl*Calc%fHe*x_He + R)
+    R = 4._dl*SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1_He1)
+    dxeq_dz = SahaSlope(Calc, ainv, R, CB1_He1, x_He, 1._dl, Calc%fHe, 0._dl)
     ylag = [x_H, x_He, Calc%Tnow]
     call EvaluateRecfastODE(this, 3, z, ylag, flag, .true., jac)
     delta = 0._dl
@@ -1220,23 +1174,29 @@
 
     end subroutine HeliumLag
 
-    subroutine HydrogenLag(this, Calc, z, x_H, y, delta)
-    ! The hydrogen counterpart of HeliumLag, using the full Peebles rate.
-    ! Use the radiation-temperature slope to leading order in H*t_C;
-    ! the Saha value and rate residual use the matter temperature.
+    subroutine HydrogenSahaWithLag(this, Calc, z, y, x_H)
+    ! Linearize the full rate about the radiation-temperature Saha root,
+    ! just as for helium. The residual F includes the difference between
+    ! radiation and the actual matter temperature used by the rate.
     class(TRecfast), target :: this
     type(RecombinationData), intent(in) :: Calc
-    real(dl), intent(in) :: z, x_H, y(:)
-    real(dl), intent(out) :: delta
-    real(dl) :: ylag(3), flag(3), jac(3, 3)
+    real(dl), intent(in) :: z, y(:)
+    real(dl), intent(out) :: x_H
+    real(dl) :: ylag(3), flag(3), jac(3, 3), dxeq_dz, delta, R, ainv, b
 
+    ainv = 1._dl + z
+    b = Calc%fHe*y(2)
+    R = SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1)
+    x_H = SahaIonizationFraction(R, b, 1._dl)
     ylag = [x_H, y(2), y(3)]
     call EvaluateRecfastODE(this, 3, z, ylag, flag, .true., jac)
-    delta = 0._dl
-    if (jac(1, 1) > 0._dl) delta = min(max((SahaHydrogenSlope(Calc, z, Calc%fHe*y(2), &
-        Calc%fHe*flag(2)) - flag(1))/jac(1, 1), -0.5_dl*x_H), 0.5_dl*(1._dl - x_H))
+    if (jac(1, 1) > 0._dl) then
+        dxeq_dz = SahaSlope(Calc, ainv, R, CB1, x_H, b, 1._dl, Calc%fHe*flag(2))
+        delta = min(max((dxeq_dz - flag(1))/jac(1, 1), -0.5_dl*x_H), 0.5_dl*(1._dl - x_H))
+        x_H = x_H + delta
+    end if
 
-    end subroutine HydrogenLag
+    end subroutine HydrogenSahaWithLag
 
     pure subroutine AlgebraicMatterTemperature(Tnow, fHe, ainv, x, Hz, aTmat, tightly_coupled, eps_x)
     ! Set d(T_rad - T_m)/dz = 0 in the full temperature equation.
@@ -1246,23 +1206,25 @@
     real(dl), intent(out) :: aTmat
     logical, intent(out) :: tightly_coupled
     real(dl), optional, intent(out) :: eps_x
-    real(dl) :: Trad, q, factor
+    real(dl) :: Trad, coupling, ion_sum, den
 
     Trad = Tnow*ainv
-    q = Hz*(1._dl + x + fHe)/(CT*Trad**4*x)
-    factor = 1._dl/(1._dl + 2._dl*q)
-    aTmat = Tnow*(1._dl - q*factor)
-    tightly_coupled = q < RECFAST_Tm_handover_frac
-    if (present(eps_x)) eps_x = -Hz*(1._dl + fHe)/(CT*Trad**3*x*x)*factor**2
+    coupling = CT*Trad**4/Hz
+    ion_sum = 1._dl + x + fHe
+    ! Write q/(1+2*q) as ion_sum/(coupling*x + 2*ion_sum), avoiding 1/x.
+    den = coupling*x + 2._dl*ion_sum
+    aTmat = Tnow*(1._dl - ion_sum/den)
+    tightly_coupled = ion_sum < RECFAST_Tm_handover_frac*coupling*x
+    if (present(eps_x)) eps_x = -Trad*coupling*(1._dl + fHe)/den**2
 
     end subroutine AlgebraicMatterTemperature
 
-    recursive subroutine EvaluateRecfastODE(this, Ndim, z, y, f, force_full_hydrogen, jacobian)
+    recursive subroutine EvaluateRecfastODE(this, Ndim, z, y, f, full_hydrogen, jacobian)
     class(TRecfast), target :: this
     integer, intent(in) :: Ndim
     real(dl), intent(in) :: z, y(Ndim)
     real(dl), intent(out) :: f(Ndim)
-    logical, intent(in), optional :: force_full_hydrogen
+    logical, intent(in) :: full_hydrogen
     real(dl), intent(out), optional :: jacobian(Ndim, Ndim)
     real(dl) :: x, n, n_He, Trad, Tmat, Tspin, x_H, x_He, Hz, aTmat, ainv, aTs
     real(dl) :: Rup, Rdown, K, K_He, Rup_He, Rdown_He, He_Boltz
@@ -1288,7 +1250,7 @@
     real(dl), parameter :: pb_s = 0.36d0, pb_t = 0.66d0, qb_t = 0.9d0
     real(dl) :: tauHe_t, pHe_t, dpHe_t_dtau, CL_PSt, CfHe_t, gamma_2Pt, AHcon_t
     real(dl) :: daTmat_dz, dTspin_dz
-    real(dl) :: C10, z_scale
+    real(dl) :: C10, z_scale, x_H_eq, R_saha, b_saha
     real(dl) :: He_rate_factor, He_rate_u, He_rate_u2
     real(dl) :: A_H, A_H_xH, A_H_xHe, A_H_T, B_H, C_H, C_H_xH, C_H_T
     real(dl) :: A_He, A_He_xH, A_He_xHe, A_He_T
@@ -1310,19 +1272,17 @@
     real(dl) :: tauHe_s_const, tauHe_t_const
     integer :: col, row
     real(dl) :: dfdTmat
-    logical :: full_hydrogen, he_corrections, tight_coupling, algebraic_Tm
+    logical :: he_active, he_corrections, tight_coupling, algebraic_Tm
     type(RecombinationData), pointer :: Recomb
 
     Recomb => this%Calc
-    full_hydrogen = .true.
-    if (present(force_full_hydrogen)) full_hydrogen = force_full_hydrogen
-
     f = 0._dl
     if (present(jacobian)) jacobian = 0._dl
 
     x_H = y(1)
     x_He = y(2)
-    he_corrections = x_He >= RECFAST_x_He_freeze_threshold .and. x_He <= 0.98d0
+    he_active = Recomb%fHe > 0._dl .and. x_He >= RECFAST_x_He_freeze_threshold
+    he_corrections = he_active .and. x_He <= 0.98d0
     x = x_H + Recomb%fHe*x_He
     ion_sum = 1.d0 + x + Recomb%fHe
     ainv = 1._dl + z
@@ -1477,7 +1437,7 @@
     end if
 
     ! turn off the He once it is small
-    if (x_He < RECFAST_x_He_freeze_threshold) then
+    if (.not. he_active) then
         f(2) = 0._dl
     else
         EHe = exp(-CL_He*inv_Tmat)
@@ -1498,8 +1458,12 @@
         f(2) = He_rate_factor*f(2)
     end if
 
-    if (.not. full_hydrogen) &
-        f(1) = SahaHydrogenSlope(Recomb, z, Recomb%fHe*x_He, Recomb%fHe*f(2))
+    if (.not. full_hydrogen) then
+        b_saha = Recomb%fHe*x_He
+        R_saha = SahaRatio(Recomb, ainv, Trad, CB1)
+        x_H_eq = SahaIonizationFraction(R_saha, b_saha, 1._dl)
+        f(1) = SahaSlope(Recomb, ainv, R_saha, CB1, x_H_eq, b_saha, 1._dl, Recomb%fHe*f(2))
+    end if
 
     if (algebraic_Tm) then
         ! y(3) is dormant until the thermal handoff; the rates use aTmat above.
@@ -1544,8 +1508,6 @@
     if (.not. full_hydrogen) then
         jacobian(1, 1:3) = 0._dl
     else
-        B_H = 1.d0 + K*Lambda*n*(1.d0 - x_H)
-        C_H = 1.d0/Recomb%fu + K*Lambda*n*(1.d0 - x_H)/Recomb%fu + K*Rup*n*(1.d0 - x_H)
         C_H_xH = -K*n*(Lambda/Recomb%fu + Rup)
         C_H_T = K*n*(1.d0 - x_H)*dRup
         C_H2 = C_H*C_H
@@ -1588,7 +1550,7 @@
         K_He_T = -K_He2*AHcon_dT*3.d0*n_He*(1.d0 - x_He)
     end if
 
-    if (x_He >= RECFAST_x_He_freeze_threshold) then
+    if (he_active) then
         dRupHeE = RupHeE*(dlnRdown_He + 1.5d0*inv_Tmat + CB1_He1*inv_Tmat2)
         A_He = x*x_He*n*Rdown_He - RupHeE*(1.d0 - x_He)
         A_He_xH = n*Rdown_He*x_He
