@@ -1,7 +1,7 @@
     program phi_olver_gate_validation
     use precision
     use constants, only: PI => const_pi
-    use HypersphericalBesselOlver, only: phi_olver
+    use HypersphericalBesselOlver, only: phi_olver, use_closed_endpoint_mode
     use SpherBessels, only: phi_recurs, phi_first_peak_amplitude
     use omp_lib
     implicit none
@@ -18,7 +18,6 @@
     real(dl), parameter :: OLVER_OPEN_ALPHA_LOW_EXP = 0.70_dl
     real(dl), parameter :: OLVER_OPEN_ALPHA_HIGH_EXP = 0.14_dl
     real(dl), parameter :: OLVER_GATE_OPEN_EPS = 3.0e-3_dl
-    real(dl), parameter :: OLVER_GATE_CLOSED_EPS = 7.0e-3_dl
     real(dl), parameter :: SMALLCHI_GATE_ALPHA = 2.5_dl
     integer, parameter :: SMALLCHI_GATE_LOW_ALPHA_L_MIN = 50
     real(dl), parameter :: SMALLCHI_GATE_METRIC = 5.0e-2_dl
@@ -77,7 +76,7 @@
     write(*, '(a, i0)') "cases: ", total_cases
     write(*, '(a, i0)') "points: ", total_points
     write(*, '(a, i0)') "predicted fast-path points: ", total_fast_points
-    write(*, '(a, i0)') "predicted recursive-fallback points: ", total_fallback_points
+    write(*, '(a, i0)') "predicted fallback points: ", total_fallback_points
     write(*, '(a, i0)') "approx warnings above 1e-4: ", approx_warnings
     write(*, '(a, i0)') "approx failures above target: ", approx_failures
     write(*, '(a, i0)') "recursive spline warnings above target: ", spline_failures
@@ -285,7 +284,7 @@
     nfast = 0
     nfallback = 0
     do i = 1, n
-        if (predicts_recursive_fallback(l, k, nu, chi(i))) then
+        if (uses_olver_fallback(l, k, nu, chi(i))) then
             nfallback = nfallback + 1
         else
             nfast = nfast + 1
@@ -398,33 +397,33 @@
 
     end subroutine print_fast_fraction_table
 
-    logical function predicts_recursive_fallback(l, k, nu, chi)
+    logical function uses_olver_fallback(l, k, nu, chi)
     integer, intent(in) :: l, k
     real(dl), intent(in) :: nu, chi
-    real(dl) :: alpha_gate, metric
+    real(dl) :: alpha_gate
 
-    predicts_recursive_fallback = .false.
+    uses_olver_fallback = .false.
     if (k == 0) return
     if (l <= 2) then
-        predicts_recursive_fallback = .true.
+        uses_olver_fallback = .true.
         return
     end if
     if (chi <= 1.0e-12_dl) return
+    if (k == 1) then
+        uses_olver_fallback = use_closed_endpoint_mode(l, k, nu)
+        return
+    end if
 
     alpha_gate = nu/real(l, dl)
     if (use_smallchi_map_test(l, nu, chi, alpha_gate)) return
 
-    if (k == 1) then
-        metric = chi/(2._dl*(nu - real(l, dl)))
-        predicts_recursive_fallback = metric > OLVER_GATE_CLOSED_EPS
-    else if (k == -1) then
+    if (k == -1) then
         if (alpha_gate < open_alpha_cut(l)) then
-            metric = chi/(2._dl*max(nu, tiny(1._dl)))
-            predicts_recursive_fallback = metric > OLVER_GATE_OPEN_EPS
+            uses_olver_fallback = chi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < 100 .or. nu < 7._dl
         end if
     end if
 
-    end function predicts_recursive_fallback
+    end function uses_olver_fallback
 
     real(dl) function open_alpha_cut(l)
     integer, intent(in) :: l
@@ -479,7 +478,7 @@
     real(dl), intent(in) :: nu, chi
 
     if (k == 1) then
-        case_metric = chi/(2._dl*(nu - real(l, dl)))
+        case_metric = PI/(4._dl*(nu - real(l, dl)))
     else
         case_metric = chi/(2._dl*max(nu, tiny(1._dl)))
     end if
@@ -841,7 +840,7 @@
     n = size(chi)
     selected = 0
     do i = 1, n
-        if (predicts_recursive_fallback(l, k, nu, chi(i)) .eqv. want_fallback) selected = selected + 1
+        if (uses_olver_fallback(l, k, nu, chi(i)) .eqv. want_fallback) selected = selected + 1
     end do
     if (selected == 0) then
         deallocate(chi)
@@ -858,7 +857,7 @@
     do repeat = 1, repeats
         !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(i), REDUCTION(+:sink), SCHEDULE(STATIC)
         do i = 1, n
-            if (predicts_recursive_fallback(l, k, nu, chi(i)) .eqv. want_fallback) then
+            if (uses_olver_fallback(l, k, nu, chi(i)) .eqv. want_fallback) then
                 sink = sink + phi_olver(l, k, nu, chi(i))
             end if
         end do
@@ -874,7 +873,7 @@
     do repeat = 1, repeats
         !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(i), REDUCTION(+:sink), SCHEDULE(STATIC)
         do i = 1, n
-            if (predicts_recursive_fallback(l, k, nu, chi(i)) .eqv. want_fallback) then
+            if (uses_olver_fallback(l, k, nu, chi(i)) .eqv. want_fallback) then
                 sink = sink + phi_recurs(l, k, nu, chi(i))
             end if
         end do

@@ -2640,7 +2640,7 @@
     integer :: numerov_step_count, rebootstrap_interval
     integer :: K
 
-    real(dl) :: IntAccuracyBoost, near_flat_boost, numerov_step_boost
+    real(dl) :: IntAccuracyBoost, near_flat_boost
     real(dl) :: num1, num2, scalel
     real(dl) :: dchisource, dchimax, delchi, sgndelchi, sgn
     real(dl) :: nu2, ap1, minphi
@@ -2657,7 +2657,7 @@
 
     real(dl), parameter :: MINPHI1 = 0.5e-4_dl
     integer, parameter :: numerov_rebootstrap_steps = 200
-    integer, parameter :: numerov_low_l_rebootstrap_steps = 25
+    integer, parameter :: numerov_low_l_rebootstrap_steps = 50
     integer, parameter :: numerov_very_low_l_rebootstrap_steps = 25
 
     real(dl) :: phi_vals(abs(nstart - nend) + 1)
@@ -2706,24 +2706,6 @@
         return
     end if
 
-    ! Mid-L modes need both enough source ranges retained and enough Numerov substeps.
-    numerov_step_boost = 1._dl
-
-    if (scalel < 700._dl) then
-        numerov_step_boost = 1.25_dl
-
-    else if (State%closed) then
-        if (scalel < 1100._dl) then
-            ! Closed models already converge with the shorter mid-L taper.
-            numerov_step_boost = 1.25_dl - 0.25_dl*(scalel - 700._dl)/400._dl
-        end if
-
-    else if (scalel < 1200._dl) then
-        ! Open models need denser mid-L non-flat source integration extending
-        ! through the TT-sensitive l~800-1000 band.
-        numerov_step_boost = 1.25_dl - 0.25_dl*(scalel - 700._dl)/500._dl
-    end if
-
     start_n = nstart
     if (nstart > IV%SourceSteps .and. nend < IV%SourceSteps) then
         chi = (State%tau0 - State%TimeSteps%points(IV%SourceSteps))/State%curvature_radius
@@ -2745,15 +2727,11 @@
     nu2 = nu*nu
     ap1 = real(l, dl)*real(l + 1, dl)
 
-    if (scalel < 1100._dl) then
-        dchimax = 0.3_dl*num1
-    else if (scalel < 1400._dl) then
-        dchimax = 0.25_dl*num1*1.5_dl
-    else
-        dchimax = 0.35_dl*num1*1.5_dl
-    end if
-
-    dchimax = dchimax/(IntAccuracyBoost*numerov_step_boost)
+    ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
+    ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
+    ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
+    ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
+    dchimax = 0.525_dl*num1/IntAccuracyBoost
 
     chi_end = chi + real(nIntSteps, dl)*dchisource*sgn
     chi_max_range = max(abs(chi), abs(chi_end))
@@ -2791,7 +2769,10 @@
             ch = cosh(chi)
         end if
 
-        if (y1 == 0._dl) y1 = u_olver(l, K, nu, chi)
+        ! Evaluate both Numerov seeds directly (the second one below). Reusing the
+        ! propagated y1 would pair a value carrying Numerov drift with a freshly mapped
+        ! one, and the resulting slope error grows when integrating into the evanescent region.
+        y1 = u_olver(l, K, nu, chi)
 
         phi = y1/sh
         phi_vals(1) = phi
@@ -3064,7 +3045,8 @@
 
     dchimax = dchimax/IntAccuracyBoost
 
-    if (y1 == 0._dl) y1 = u_olver(l, K, nu, chi)
+    ! As in the scalar integrator, evaluate both seeds directly.
+    y1 = u_olver(l, K, nu, chi)
     phi = y1/sh
     out = 0
     phi_vals(1) = phi

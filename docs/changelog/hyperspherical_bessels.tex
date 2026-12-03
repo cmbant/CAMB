@@ -62,7 +62,13 @@
 \maketitle
 
 \begin{abstract}
-This note explains how CAMB evaluates the regular hyperspherical Bessel functions (also called ultraspherical Bessel functions) used in non-flat source integration.  The mathematical object is the curved-space radial function \(\phi_l^\nu(K,\chi)\), whose flat limit is the spherical Bessel function \(j_l(\nu\chi)\).  The main fast point approximation is a leading-order Olver, or uniform Liouville-Green, mapping: the curved radial equation is transformed into a flat spherical-Bessel equation at an effective radius \(z(\chi)\), with a transport amplitude \(A(\chi)\).  This makes the calculation exact in the flat limit and smooth through the turning point, but it does not evaluate the higher Olver correction terms.  The note also compares this with earlier Langer/Airy WKB and \textsc{CLASS} flat-rescaling approaches, explains the stable recursive fallback \code{phi_recurs} and the rare open small-\(\nu\) fallback, the closed-space Gegenbauer Miller start, how CAMB obtains nearby Bessel values by Numerov integration during source integration, and how the current shifted-\(\nu\) shortcut is the constant-map, fastest small-\(\chi\) limit of the Olver expansion.
+CAMB evaluates hyperspherical Bessel functions for non-flat source
+integration. The main Olver map obtains them from ordinary spherical Bessels
+at a transformed radius. Near the closed spectral endpoint, a short
+normalized recurrence supplies consistent values across each mode. Open
+modes outside the map's range use an Airy approximation, a short outgoing-wave
+series, a small-frequency approximation, or recurrence. In source integration,
+flat-table lookups and Numerov stepping supply values across a range.
 \end{abstract}
 
 \tableofcontents
@@ -770,110 +776,99 @@ matching, the relevant curvature-dependent remainder falls rapidly with
 \(\alpha\)-based fast-path guard there.  At low \(l\), in open cases with very
 small \(\nu/l\), and in closed-space endpoint tails, the validation errors are
 better organized by the endpoint metrics \(\chi/(2\nu)\) in open models and
-\(\chi/[2(\nu-l)]\) in closed models.  The code therefore combines a high-\(l\)
-open-space \(\alpha\) shortcut with metric gates, and otherwise falls back to
-stable recurrence.  The numerical thresholds are calibrated on peak-normalized
-errors; a local relative error or the pointwise ratio \(\Psi/(\ell^2 f_0)\)
-would be misleading near turning points and Bessel zeros.
+\(\chi/[2(\nu-l)]\) in closed models. These metrics and the open-space
+\(\alpha\) cutoff were calibrated using errors relative to the Bessel peak,
+which remain meaningful near zeros.
 
 \subsection{Pointwise Bessel calls}
+\label{sec:pointwise-bessels}
 
-The full action-map Olver value means the \code{compute_olver_z_amp} path:
-compute \(z\) and \(A\), call \code{BJL(l,nu*z,j_l)}, and multiply by the
-transport amplitude.  This leading-order value is exact in the flat limit, but
-for \(K=\pm1\) it is still an asymptotic approximation.  The public pointwise
-calls therefore apply empirical gates before accepting that raw full action-map
-Olver value.
+\code{phi_olver} and \code{u_olver} share a dispatcher. The latter returns the
+reduced function \(u=\SK(\chi)\phi\). In closed geometry \code{normalize_chi}
+reduces \(\chi\) modulo \(2\pi\) and folds it into \([0,\pi/2]\), applying
+\((-1)^l\) for reflection through \(\pi\) and \((-1)^{\nu-l-1}\) for
+reflection through \(\pi/2\). The latter follows from the parity of the
+Gegenbauer polynomial in \eqref{eq:gegenbauer-form}, since reflection through
+the equator changes the sign of \(\cos\chi\) and preserves \(\sin\chi\).
+The dispatcher applies the exact parity before returning the folded
+evaluator's result.
 
-The decision order in \code{olver_value}/\code{olver_reduced} is:
+The dispatcher checks the following conditions in order.
 \begin{enumerate}[leftmargin=*]
-\item For \(l\le2\), use \code{phi_recurs}.
-\item For \(l>2\), first try the local small-\(\chi\) approximation to the
-Olver map, if
+\item For \(K=0\), return the flat \code{BJL} value at \(\nu\chi\).
+For curved modes with \(l\le2\), use \code{phi_recurs}. For larger curved
+multipoles, return zero at folded \(\chi\le10^{-12}\).
+\item For closed modes with \(\nu-l<d_{\max}(l)\), use the
+normalized recurrence in Sec.~\ref{sec:closed-endpoint}, where
+\begin{equation}
+  d_{\max}(l)=\begin{cases}
+  \pi/[4(7\times10^{-3})]\simeq112.2, & l\le500,\\
+  \min\left[190,\ 112.2+36\ln(l/500)\right], & l>500.
+  \end{cases}
+\end{equation}
+The first value is the maximum of the old radial metric over the folded
+domain. Above \(l=500\) the leading map's error at \(\chi=\pi/2\) is about
+\(E(l)/(\nu-l)\), with \(E\) rising from \(0.011\) at \(l=500\) to \(0.02\)
+for \(l\gtrsim5000\), so the band is widened to keep that error below
+\(10^{-4}\) of the peak. The condition selects the same evaluator at every
+radius in the mode.
+\item For the remaining modes, use the small-\(\chi\) map if
 \begin{equation}
   \left[\frac{\nu}{l}>2.5\quad\hbox{or}\quad
   \left(l\ge50\ \hbox{and}\ \frac{\nu}{l}>1\right)\right],\qquad
   \frac{l^2\chi^7}{\nu}<5\times10^{-2}.
 \end{equation}
-This pointwise gate deliberately uses \(\nu/l\) and \(l^2\) as cheap high-\(l\)
-proxies; the map itself still uses the more accurate
-\(\sqrt{l(l+1)}\) curvature scale.
-\item If the small-\(\chi\) map is not used, the open model accepts the full
-action-map Olver value without an additional endpoint metric restriction only
-when \(\nu/l\) clears the calibrated continuous cutoff
+The gate uses \(l\) as a cheap proxy for the curvature scale
+\(\sqrt{l(l+1)}\) in the map itself. The gate often falls near the turning
+point, where the map's error can reach \(1.3\times10^{-4}\) of the peak
+against \(\sim10^{-6}\) for the full map just beyond it. A threshold of
+\(10^{-2}\) would reduce the largest jump to \(3\times10^{-5}\), but moves
+about 10\% of closed-model evaluations to the full map, which costs twice as
+much. With both Numerov seeds evaluated directly (Sec.~\ref{sec:numerov}),
+the tested spectra are much less sensitive to the jump, so the cheaper
+threshold is kept. The jump itself remains, and a seed pair that straddles
+the gate can still have a larger slope error than its individual value
+errors suggest.
+\item Otherwise use the full leading Olver map \code{compute_olver_z_amp},
+except in open modes that satisfy both
 \begin{equation}
-  \frac{\nu}{l}\ge\alpha_{\rm open}(l),
-  \qquad
-  \alpha_{\rm open}(l)=\max\!\left[
-  0.095,\,
-  0.12\left(\frac{500}{l}\right)^{p(l)}
-  \right],
+  \left[\chi>2\nu(3\times10^{-3})\ \hbox{or}\ l<100\ \hbox{or}\ \nu<7\right],\qquad
+  \frac{\nu}{l}<\alpha_{\rm open}(l),\qquad
+  \alpha_{\rm open}(l)=\max\!\left[0.095,\,
+    0.12\left(\frac{500}{l}\right)^{p(l)}\right],
 \end{equation}
-with \(p(l)=0.70\) for \(l<500\) and \(p(l)=0.14\) for \(l\ge500\). Raw open-space
-cutoff scans give \(\alpha_{\rm open}\simeq0.12\) near \(l=500\) and
-\(\alpha_{\rm open}\simeq0.095\) by \(l\simeq2000\), remaining there through
-\(l=10000\).
-Outside that regime, open models accept the full action-map value only in the
-small endpoint corner
-\begin{equation}
-  \frac{\chi}{2\nu}\le3.0\times10^{-3}.
-\end{equation}
-\item In closed models, accept the full action-map Olver value only where the
-finite-spectrum endpoint metric is below threshold:
-\begin{equation}
-  \frac{\chi}{2(\nu-l)}\le7.0\times10^{-3}.
-\end{equation}
-Otherwise use the fallback sequence described below.  This closed-space metric
-is still applied at large \(\nu/l\): low-\(l\) and endpoint cases showed that
-an unconditional \(\nu/l\ge3\) pointwise shortcut is too broad.
+where \(p(l)=0.70\) for \(l<500\) and \(p(l)=0.14\) otherwise.
+The radial condition keeps peak-relative errors below \(10^{-4}\), but at
+low \(l\) and small \(\chi\) the leading map can be wrong by order unity
+relative to the tiny local value, which CAMB uses as a Numerov seed for
+outward integration. For \(l<100\) the fallback there is the \(O(l)\)
+recurrence, so it is used at all radii. The leading map also fails as
+\(\nu\to0\) (at \(\nu\lesssim10^{-2}\) and \(\chi<2\nu(3\times10^{-3})\) it
+returned values up to \(4\times10^{8}\) of peak), so modes with \(\nu<7\), which do not
+use the Airy fallback, also use the fallback at all radii; for \(l\ge100\)
+this is mostly the small-\(\nu\) form, which is cheap and returns zero where
+the mode is negligible.
 \end{enumerate}
-Here ``fallback'' does not necessarily mean immediate recurrence.  At high
-\(l\), the code first tries the second-order Airy one-point approximation
-derived in Appendix~\ref{app:second-order-airy}: \(l\ge100\) in open models
-and \(l\ge150\) in closed models, subject to the Airy-specific gates in that
-appendix.  If this Airy branch is outside its calibrated range, open models
-then have a narrow small-\(\nu\) Macdonald-function fallback
-(Appendix~\ref{app:smallnu-open}) before the exact recurrence
-\code{phi_recurs}.  This branch is rarely reached in ordinary runs, because the
-Airy fallback covers most high-\(l\) open points where it would otherwise apply.
 
-For closed models this fallback sequence is not a large uncontrolled slow
-region.  The argument has already been folded into \(0\le\chi\le\pi/2\), so
-failing the closed leading-Olver gate implies
-\[
-  \nu-l < \frac{\chi}{2(7.0\times10^{-3})}\le 112.3 .
-\]
-Inside this region, the closed Airy fallback has the additional gate
-\[
-  \lambda(\beta^2-1)=
-  \frac{\nu^2-\lambda^2}{\lambda}
-  =
-  \frac{(l+d)^2-(l+1/2)^2}{l+1/2}
-  \ge15,\qquad d=\nu-l .
-\]
-For large \(l\) this is approximately \(2d-1\ge15\), so the Airy branch covers
-roughly \(d\gtrsim8\).  High-\(l\) closed points that miss both the leading
-Olver and Airy gates are therefore very close to the finite spectral endpoint,
-with small Gegenbauer degree \(n=d-1\).  For \(l<150\), direct recurrence is
-cheap because the requested order itself is modest.  In both cases the
-finite-spectrum endpoint or Gegenbauer start keeps the exact fallback cheap
-enough for the occasional seed and re-seed values used by the source
-integrator.
-These thresholds are calibrated on peak-normalized Bessel error on a validation
-grid that includes dense low-\(\chi\) points, turning-point stencils, closed
-endpoints, \(l\le10000\), and open-space tails about eighty oscillations past the
-turning region.  The strict envelope is kept close to \(10^{-4}\); a small number
-of small-\(\chi\) fast-path points can sit between \(10^{-4}\) and
-\(2\times10^{-4}\), which is accepted to retain the faster local map.
+In the open fallback, use \code{open_airy_u} for \(l\ge100\) and \(\nu\ge7\)
+(Appendix~\ref{app:second-order-airy}). Otherwise try \code{open_tail_u}, then
+\code{open_smallnu_u} (Appendix~\ref{app:smallnu-open}), and use
+\code{phi_recurs} if both decline the point.
 
-\subsection{Source-integration gates}
+The standalone validation program \code{phi_olver_gate_validation} measures
+absolute differences from recurrence in units of the first-peak amplitude
+of the reference mode. This scale stays finite at nodes and keeps a small
+absolute error in the tail in proportion to the part of the mode that
+contributes most to the projection. Its 54.6-million-point grid covers \(l\le10000\),
+low \(\chi\), turning points, closed endpoints, and open oscillatory tails.
+For a target of about \(10^{-4}\) of peak, the largest sampled error was
+\(1.19\times10^{-4}\), in the open leading map at \(\nu/l=2.9\).
 
-In the line-of-sight source integration, \code{u_olver} is usually not called at
-every source time.  It supplies starting and re-seeding values for Numerov
-stepping, while neighbouring values are advanced with the differential equation.
-As above, \(B_{\rm acc}\) denotes the accuracy-boost factor used for non-flat
-source integration, bounded below by one.  The Numerov step size and re-bootstrap
-interval are scaled by \(B_{\rm acc}\).
+\subsection{Near-flat scalar source ranges}
+\label{sec:source-range-gates}
+
+Let \(B_{\rm acc}\) be the non-flat integration accuracy boost, bounded
+below by one.
 
 Before Numerov, near-flat scalar source ranges can be filled directly from flat
 Bessel tables.  These shortcuts are also tied to a peak-position sampling ratio,
@@ -932,37 +927,22 @@ curvature scale in the hot source-integration path.  Relative to the earlier
 source gate, it is stricter in the endpoint metric but less restrictive in
 \(\nu/l\), which keeps the tested high-\(l\), low-\(\nu/l\) near-flat band.
 \begin{enumerate}[leftmargin=*]
-\item If the common range gate passes, \code{UseNearFlatSmallChiApprox} may fill the range using
-\(j_l(\nu\chi F)\) and the \(F/\sqrt D\) weight.
-\item The shifted-\(\nu\) filler uses the same common range gate, and then adds the
-constant-map residual test from \eqref{eq:shift-error}:
-\begin{equation}
-  \epsilon_{\rm shift}<\frac{10^{-3}}{B_{\rm acc}},
-\end{equation}
-with \(\epsilon_{\rm shift}\) defined in \eqref{eq:shift-error}.  Thus
-shifted-\(\nu\) is used only when the constant-map Olver limit is valid and the
-constant-map approximation to that map is valid.
+\item \code{UseShiftedNuNearFlatIntegration} also requires
+\(\epsilon_{\rm shift}<10^{-3}/B_{\rm acc}\), with \(\epsilon_{\rm shift}\)
+defined by \eqref{eq:shift-error}. When selected, \code{FillShiftedNuPhiVals}
+uses \(j_l(\nu\chi F_0)\) with the amplitude \(\sqrt{F_0}\).
+\item Otherwise \code{FillSmallChiPhiVals} can use \(j_l(\nu\chi F)\) with
+the weight \(F/\sqrt D\) if the range gate passes.
 \end{enumerate}
-The pointwise \code{phi_olver} small-\(\chi\) fast path remains separate and
-keeps the tighter local threshold
-\(l^2\chi^7/\nu<5\times10^{-2}\), because it must preserve the pointwise
-peak-normalized Bessel envelope at individual \(\chi\) values rather than
-integrated source weights.
-
-If neither flat-table filler is used, the code follows the general non-flat
-source-integration route.  A pointwise Bessel evaluator supplies seed and
-re-seed values, usually from the Olver-to-flat approximation, but with the
-same high-\(l\) Airy and recurrence fallbacks selected by the pointwise gates.
-Numerov then propagates these seeds to nearby source samples.  Thus
-\code{phi_recurs} is reached through the pointwise hierarchy, not as an
-automatic consequence of rejecting the table fillers.
-The overall source accuracy is therefore controlled jointly by the pointwise
-Olver gates, the near-flat filler gates, and the Numerov sampling, not by the
-raw Olver asymptotic formula alone.
+Both fillers include the \(\chi/\SK(\chi)\) geometric factor. The pointwise
+gate in Sec.~\ref{sec:pointwise-bessels} uses a separate threshold.
 
 \section{Stable recursive fallback: exact seeds, upward recurrence and Miller recurrence}
 
-The action-map Olver path is a high-throughput leading-order uniform approximation.  For low \(l\), invalid asymptotic corners, and some fallback regions, CAMB uses direct recurrence through \code{phi_recurs}.  This recurrence machinery follows the standard hyperspherical-Bessel relations and the later stable-recursion improvements developed for \textsc{CLASS} \cite{abbott-schaefer,tram2013,lesgourgues-tram2013}.\footnote{A direct comparison with \textsc{CLASS} v3.3.4 shows the same seed formulae, upward recurrence, Miller downward recurrence, continued-fraction logarithmic derivative, and closed-space Gegenbauer start.  The main implementation differences are that \textsc{CLASS} builds interpolation tables over \(l\) and \(\chi\), while CAMB's \code{phi_recurs} is a pointwise reference routine; \textsc{CLASS} uses its \code{get_CF1} continued-fraction helper for some closed-space Miller starts before falling back to Gegenbauer, while CAMB either starts closed-space Miller recursion from the finite endpoint condition \(b_\nu\phi_\nu=0\) or, near the finite-spectrum endpoint, uses \(G\) and \(G'\) from the Gegenbauer recurrence to set the Miller pair directly; \textsc{CLASS} normalizes the Miller sequence with \(\phi_0\), while CAMB normalizes with whichever of \(\phi_0\) or \(\phi_1\) is numerically safer; and CAMB computes \(G\) and \(G'\) together in the Gegenbauer recurrence rather than using the final derivative identity with a division by \(1-x^2\).  Here \code{get_CF1} is the \textsc{CLASS} routine evaluating the modified continued fraction for \(D_l=(\phi_l^\nu)'/\phi_l^\nu\), with an auxiliary sign used to choose the arbitrary Miller start amplitude.}  This section explains that routine because it is part of the actual new path.
+\code{phi_recurs} is CAMB's pointwise recurrence evaluator and the reference
+used to validate the approximate paths. It uses the hyperspherical Bessel
+relations and stable recursion methods described in
+Refs.~\cite{abbott-schaefer,tram2013,lesgourgues-tram2013}.
 
 The exact seed functions are
 \begin{equation}
@@ -1072,6 +1052,11 @@ The implementation evaluates this with a modified continued-fraction iteration.
 
 \subsection{Closed-space Gegenbauer Miller start}
 
+When \code{phi_recurs} selects downward recurrence in a closed mode with
+\(\nu-l>64\), it first tries Miller recurrence from the finite endpoint \(b_\nu\phi_\nu=0\). It normalizes the
+sequence at \(l=0\) or \(l=1\), using the better-conditioned seed. Otherwise
+it constructs the Miller starting pair from the Gegenbauer representation.
+
 For \(K=+1\), the regular solution has an exact finite Gegenbauer-polynomial form,
 \begin{equation}
   \phi_l^\nu(+1,\chi)=N_{l\nu}\,\sin^l\chi\,
@@ -1101,31 +1086,75 @@ When \(G\) is safely non-zero, the arbitrary Miller amplitude is rescaled to \(\
 \begin{equation}
   C_k^\lambda(x)=\frac{2(k+\lambda-1)xC_{k-1}^\lambda(x)-(k+2\lambda-2)C_{k-2}^\lambda(x)}{k},
 \end{equation}
-with the derivative recurrence obtained by differentiating this relation.  This provides a stable top boundary condition for the Miller recurrence in a finite closed spectrum.  The Gegenbauer calculation is not used as a separate final approximation; it only supplies the Miller start in \eqref{eq:gegenbauer-direct-start}.
+with the derivative found by differentiating this relation. This supplies
+only the starting pair for \code{phi_recurs}.
 
-\section{How CAMB actually uses the approximations in source integration}
+\subsection{Normalized recurrence at the closed spectral endpoint}
+\label{sec:closed-endpoint}
 
-The line-of-sight source integral needs the Bessel function at many neighbouring time points.  The computational pressure is the same one discussed in the non-flat \textsc{CLASS} implementation: hyperspherical Bessel functions are too expensive to store globally and too common in the transfer integral to evaluate with a slow special-function path \cite{lesgourgues-tram2013}.  CAMB's main path therefore uses a hierarchy rather than calling \code{u_olver} independently at every source time.
+At fixed \(\nu\), the largest allowed angular order is \(j=\nu-1\).
+The polynomial in \eqref{eq:gegenbauer-form} then has degree zero, so the
+reduced mode is just \(N\sin^\nu\!\chi\). Matching its small-\(\chi\)
+coefficient to \eqref{eq:normalization} gives
+\[
+ N^2=\frac{\sqrt{\pi}}{2\nu}\frac{\Gamma(\nu)}{\Gamma(\nu+1/2)}.
+\]
+This known normalization lets \code{closed_endpoint_u} stop as soon as it
+reaches the requested \(l\). Its cost is set by the separation from the
+endpoint, \(n=\nu-l-1\), which is at most 189 under the mode gate.
+Without rescaling, \(|p|\le10^{150}\) and the normalization is below
+\(\sqrt{(2n)^n/n!}<10^{70}\), so if \(\sin^{l+1}\chi\) underflows the
+result is below \(10^{-88}\) and is returned as zero.
+
+Writing \(u_j=N\sin^{j+1}\!\chi\,p_j\) in the downward recurrence
+\eqref{eq:down-recurrence} gives the starting value \(p_{\nu-1}=1\) and
+the update
+\[
+ p_{j-1}=\frac{(2j+1)\cos\chi\,p_j-b_{j+1}\sin^2\!\chi\,p_{j+1}}{b_j},
+ \qquad b_j=\sqrt{(\nu-j)(\nu+j)}.
+\]
+The term from the next order vanishes at the starting step because
+\(b_\nu=0\). Keeping \(\sin^{j+1}\!\chi\) outside the recurrence avoids
+starting from a numerically zero value near a pole, where the sectoral mode
+can underflow even when the requested lower-order mode is representable.
+The normalization uses log-gamma for \(\nu<16\) and the expansion
+\(\Gamma(\nu)/\Gamma(\nu+1/2)
+ =\nu^{-1/2}[1+1/(8\nu)+1/(128\nu^2)+\order(\nu^{-3})]\) otherwise.
+For \(n>0\), the code absorbs the factors \(b_j/\sqrt{2\nu n}\) into
+the polynomial recurrence and accumulates their squared product. The steps
+then use squared coefficients and take the square root of that product only
+at the end. Large intermediate values are rescaled, with their scale and the
+radius power combined in logarithms when needed.
+
+\section{Bessel functions in the line-of-sight integral}
+
+Schematically, the scalar transfer function projects a source
+\(S(q,\tau)\) onto the radial mode:
+\[
+  \Delta_l(q)\sim\int\dd\tau\,S(q,\tau)\,
+    \phi_l^\nu\!\left(K,\frac{\tau_0-\tau}{R_K}\right)
+    \qquad (K\ne0).
+\]
+Each mode needs values at many neighbouring source times. A table lookup or
+a step of the radial equation is usually cheaper than evaluating the
+pointwise approximation independently at every sample.
 
 For flat models, \code{DoFlatIntegration} uses precomputed flat Bessel tables.  It converts each time point to a flat argument \(x=q(\tau_0-\tau)\), finds the bracketing table point, and evaluates a cubic spline in Horner form.  This is the baseline fast method.
 
-For near-flat models there are two table-based shortcuts.  \code{DoNearFlatIntegration} uses the shifted-\(\nu\) argument \(x=\nu_{\rm eff}\chi\), with
-\begin{equation}
-  h=K\frac{l(l+1)}{\nu^2},\qquad
-  F_0=1-\frac{h}{6}-\frac{13h^2}{360}-\frac{737h^3}{45360},
-  \qquad
-  \nu_{\rm eff}=\nu F_0,\qquad
-  \nu_{\rm amp}=\sqrt{F_0}.
-\end{equation}
-The tabulated \(j_l\) value is multiplied by this amplitude factor and by precomputed time/geometric weights.  \code{DoNearFlatSmallChiIntegration} instead uses the small-\(\chi\) Olver map \(x=\nu\chi F\) and weights proportional to \(F/\sqrt D\).  Both paths reduce the curved Bessel problem to looking up the existing flat Bessel table.
-
-For genuinely non-flat source integration, \code{IntegrateSourcesBessels} first chooses a starting point near the turning point,
-\begin{equation}
-  \chi_{\rm diss}=\SK^{-1}(\ell/\nu),
-\end{equation}
-then evaluates \(u_l^\nu\) there using \code{u_olver}.  The source integral is split into ranges above and below this starting point.  On each range, \code{DoRangeInt} either fills all grid values with a near-flat approximation, or steps the reduced differential equation by Numerov integration.
+For curved models, \code{IntegrateSourcesBessels} uses the turning condition
+\eqref{eq:turning-condition} to locate the onset of oscillations. It
+evaluates \(u\) at a nearby source sample and starts both integration
+directions there. In the direction of smaller \(\chi\) the physical
+solution decays towards the origin. In the other direction it enters the
+oscillatory region. Time ranges set the source spacing for the substeps.
+The scalar integrator
+\code{DoRangeInt} tries the flat-table fillers in
+Sec.~\ref{sec:source-range-gates} before using Numerov or direct evaluation
+on the source grid. The tensor integrator \code{DoRangeIntTensor} uses
+Numerov.
 
 \section{Nearby values by Numerov integration}
+\label{sec:numerov}
 
 Numerov integration is used because the reduced equation has the special form
 \begin{equation}
@@ -1146,13 +1175,51 @@ update used in the code is
   {1-\frac{\eta^2Q_{n+1}}{12}}.
   \label{eq:numerov-update}
 \end{equation}
-This is a fourth-order local correction to the ordinary three-point second-derivative formula.  Because \eqref{eq:numerov-update} is a three-point (two-step) recurrence, it needs \emph{two} consecutive accurate values to start; once these are known from \code{u_olver}, the neighbouring values satisfy the same smooth ODE.
+The undivided recurrence has a residual of order \(\eta^6\) when evaluated
+on the exact smooth solution, giving a fourth-order method over a fixed
+interval (assuming stable propagation and sufficiently accurate seeds).
+Because \eqref{eq:numerov-update} is a three-point (two-step) recurrence, it
+needs \emph{two} consecutive accurate values to start.
 
-The code initializes as follows.  At the start of a range it takes \(y_0\) from the end of the previous range if one is available, and otherwise evaluates
-\begin{equation}
-  y_0=u_l^\nu(K,\chi_0)
-\end{equation}
-using \code{u_olver}.  For the very first substep it then evaluates the next point \(y_1=u_l^\nu(K,\chi_0+\Delta\chi_{\rm sub})\) with a second \code{u_olver} call; these two values are what start the Numerov recurrence.  After that, the update \eqref{eq:numerov-update} propagates \(y\) to all intermediate substeps.  At each source grid point the stored value is
+To see the phase dispersion separately from seed errors, consider the
+constant-frequency oscillatory equation \(Q=-k^2\), with \(k>0\), and write
+\(x=k|\eta|\). Substitution of \(y_n=\exp(in\theta)\) into
+\eqref{eq:numerov-update} gives
+\begin{align}
+  \cos\theta &= \frac{1-5x^2/12}{1+x^2/12},\\
+  \theta &= x+\frac{x^5}{480}+O(x^7),\\
+  \frac{\theta-x}{x} &= \frac{x^4}{480}+O(x^6).
+\end{align}
+The phase advance per substep therefore has an error of order \(x^5\),
+and the relative numerical frequency error is of order \(x^4\); the
+sixth-order residual is not the phase error. For varying \(Q\), the
+constant-frequency result is a useful local estimate away from the turning
+point, with \(k=\sqrt{-Q}\) in the oscillatory region, rather than a global
+error bound.
+
+Each Numerov range starts with a pair at \(\chi_0\) and \(\chi_0+\eta\).
+Both values come from \code{u_olver}, in the scalar and tensor integrators
+and for all modes. A mismatch between the two seed errors,
+\(\delta y_1-\delta y_0\), changes the starting slope by
+\((\delta y_1-\delta y_0)/\eta\). The division by a short step can turn a
+small mismatch in amplitude into appreciable phase error in the
+oscillations. Reusing the previous range's final propagated value as the
+first seed pairs a value carrying Numerov drift with a freshly mapped one;
+with exact Bessel values this alone changed closed tensor \(EE\) and \(BB\)
+spectra by \(4\)--\(6\times10^{-4}\) of the peak. Evaluating both seeds
+directly removes this mismatch between propagated and mapped values. Within
+a smooth approximation branch, nearby seed errors are usually correlated,
+but each call to \code{u_olver} selects its own branch. If the pair straddles
+a discontinuous switch, a jump in the approximation error can still enter
+the slope divided by \(\eta\). The closed endpoint recurrence avoids such
+radial switches within its selected modes, but other gates remain.
+In the tested models, with the propagated first seed, the small-\(\chi\)
+gate jump above produced closed tensor \(EE\) and \(BB\) errors up to
+\(4\times10^{-3}\) at isolated multipoles, against \(2\times10^{-6}\) with
+both seeds evaluated. This is an empirical improvement, not a guarantee of
+seed consistency across every gate. The extra evaluation adds under 1\%
+to the number of Bessel calls. Subsequent substeps use \eqref{eq:numerov-update}.
+At each source grid point the stored value is
 \begin{equation}
   \phi_l^\nu(\chi_n)=\frac{y_n}{\SK(\chi_n)}.
 \end{equation}
@@ -1177,139 +1244,60 @@ two-term linear update with precomputed coefficients
   \end{cases}
   \end{aligned}
 \end{equation}
-with \(s_n=\SK(\chi_n)\), \(c_n=\CK(\chi_n)\).  Then \(Q_n\) follows from
-\(s_n\) alone.  Second, both the angle-addition recursion and the Numerov
-recursion accumulate floating-point drift over many steps, so the code
-periodically re-seeds: it recomputes \(\SK,\CK\) directly from \(\chi\), and
-re-evaluates the two Numerov starting values with fresh \code{u_olver} calls
-before continuing.  The default re-bootstrap interval is 200 substeps, reduced
-by the non-flat integration accuracy boost.  A shorter 25-substep interval is
-used for very low effective multipoles, \(l/s_{\rm peak}<25\), and for the
-moderate-\(\nu\), high-\(\nu/l\) band
-\begin{equation}
-  \nu<1000,\qquad \frac{\nu}{l}>2,
-\end{equation}
-where low- and mid-\(L\) EE is sensitive to small Numerov phase drift.  This
-nu-aware gate avoids applying the frequent re-seeding to all low \(l\) modes,
-while correcting the modes where source integration has too few weighted
-oscillations to average the drift away.  The interval is divided by the
-integration accuracy boost, so higher accuracy settings re-seed more
-frequently.  This bounds the accumulated error without paying for
-an \code{u_olver} call at every step.
+Here \(s_n=\SK(\chi_n)\) gives \(Q_n\) and \(c_n=\CK(\chi_n)\)
+advances the metric factor. During scalar integration, the two Numerov seeds
+are periodically refreshed with \code{u_olver}. The interval is 200 substeps,
+or 50 for effective multipoles below 25 and for modes with \(\nu<1000\)
+and \(\nu/l>2\) (25 for effective multipoles below 25 when an accuracy
+target is set), before scaling by the non-flat accuracy boost. Re-seeding
+these low-\(l\) modes only every 200 substeps changed open-model \(EE\) by
+\(2\times10^{-3}\), so the shorter interval is needed there.
+Both integrators can terminate a range in a decaying tail using the
+amplitude and the sign of a two-point derivative estimate.
 
-\subsection{Direct Olver evaluation for high-substep ranges}
+\subsection{Step size and direct Olver evaluation for high-substep ranges}
 
-The Numerov step \(\eta=\Delta\chi_{\rm sub}\) is capped at
-\(\Delta\chi_{\max}\simeq0.3/\nu\) (the precise coefficient depends on
-\(\ell\) and is scaled by \(B_{\rm acc}\)), independent of the source-grid
-spacing \(\Delta\chi_{\rm source}\).  In genuinely non-flat models
+In the scalar integrator the Numerov step
+\(\eta=\Delta\chi_{\rm sub}\) is capped at
+\(\Delta\chi_{\max}=0.525/(\nu B_{\rm acc})\), independent of the
+source-grid spacing \(\Delta\chi_{\rm source}\).
+In the constant-frequency estimate with \(k=\nu\) and \(B_{\rm acc}=1\),
+this gives a phase error of about \(8.4\times10^{-5}\) radians per substep,
+or about \(1.7\times10^{-2}\) radians over 200 such steps without
+re-seeding. The actual local oscillatory wavenumber is at most \(\nu\),
+and many ranges are shorter or are re-seeded more frequently. These
+estimates are not errors in the source integrals or spectra.
+Earlier scalar versions used coefficients from 0.3 to 0.525 in the
+step cap depending on \(l\), with a further factor \(1/1.25\) below
+\(l\sim700\)--\(1200\). In the tested curved models, with both seeds of
+every range evaluated directly, the single larger step changes the CMB
+spectra by less than \(3\times10^{-5}\) and the lensing potential by less
+than \(5\times10^{-4}\) (\(L\ge5\)) relative to the former step policy,
+while needing 20--40\% less Bessel and Numerov work. These are empirical
+comparisons with the previous step policy, not convergence bounds;
+the seed fix does not remove Numerov's intrinsic phase dispersion.
+
+The tensor integrator retains its separate nominal step caps
+\(0.6/(\nu B_{\rm acc})\), \(0.25/(\nu B_{\rm acc})\), and
+\(0.35/(\nu B_{\rm acc})\) for effective multipoles below 120, from 120
+to below 1400, and at least 1400, respectively.
+
+In genuinely non-flat scalar models
 \(\Delta\chi_{\rm source}\) can be several times \(\Delta\chi_{\max}\), so a
 single source-grid step then requires
 \begin{equation}
   n_{\rm sub}=\max\!\left(1,\left\lceil
   \frac{\Delta\chi_{\rm source}}{\Delta\chi_{\max}}\right\rceil\right)
 \end{equation}
-Numerov substeps.  Profiling shows one \code{u_olver}/\code{phi_olver}
-evaluation costs about the same as \(13\) Numerov substeps, while closed
-models spend most of their substeps in ranges with \(n_{\rm sub}\) of order
-ten to a few tens.  When \(n_{\rm sub}\ge n_\star=10\), \code{DoRangeInt}
-therefore fills \(\phi_l^\nu\) at every source-grid point directly from
-\code{phi_olver}, in \code{FillDirectOlverPhiVals}, rather than
-Numerov-stepping the finer \(\Delta\chi_{\max}\) grid between them. This is a
-strict accuracy improvement as well as a speed-up.
+Numerov substeps. When \(n_{\rm sub}\ge10\), the scalar integrator calls
+\code{FillDirectOlverPhiVals} to evaluate \code{phi_olver} at the source
+points. With many substeps, a single point evaluation can cost less than
+propagating the equation across the interval and also avoids the accumulated
+phase error from that propagation. Increasing the step cap also reduces
+\(n_{\rm sub}\), so some ranges that formerly used direct evaluation instead
+use Numerov; the performance and accuracy changes reflect both effects.
 
 The source integral is then accumulated by a trapezoidal rule: the first and last stored Bessel values in the range get half weight, and the final sum is multiplied by \(\Delta\chi/\sqrt{\abs{\mathcal K}}\), equivalently the conformal-time step.
-
-This explains why the Olver approximation is used differently inside source integration than in a standalone point call.  It supplies a robust starting value near the peak or turning point.  Nearby values are cheaper and sufficiently accurate from the differential equation itself.  The step size is limited to a fraction of \(1/\nu\), with accuracy-boost factors, so that the oscillation is well sampled.  The integration stops early in dissipative tails when \(|\phi_l^\nu|\) is below a threshold or when the solution is clearly moving into the exponentially small closed-space tail.
-
-\section{Near-flat grid fillers inside \code{DoRangeInt}}
-
-Before doing Numerov, \code{DoRangeInt} checks two fast fillers:
-\begin{enumerate}[leftmargin=*]
-\item \code{UseShiftedNuNearFlatIntegration}: if the model is sufficiently near flat and the shifted-\(\nu\) error estimate passes, fill all source-grid Bessel values directly from \(j_l(\nu F_0\chi)\) with the amplitude \(\sqrt{F_0}\) and the \(\chi/\SK\) geometrical factor.
-\item \code{UseNearFlatSmallChiApprox}: if the small-\(\chi\) Olver map is accurate on the whole range, fill all values from \(j_l(\nu\chi F)\) with the \(F/\sqrt D\) amplitude and \(\chi/\SK\) geometrical factor.
-\end{enumerate}
-These branches avoid stepping the full hyperspherical ODE at all.  They are particularly useful in nearly flat models, where the exact curved function is very close to a flat Bessel function but a discontinuous switch between exact flat and non-flat treatment would be numerically undesirable.  This is the same continuity goal emphasized for the \textsc{CLASS} flat-rescaling approximation, although the CAMB fillers use the local Olver coefficients \(F,D\) and \(F_0\) rather than the \textsc{CLASS} \(\gamma,A_\nu^l\) model \cite{lesgourgues-tram2013}.
-
-A useful way to think about the hierarchy is:
-\begin{center}
-\small
-\begin{tabularx}{\linewidth}{Z{0.81}Z{1.05}Z{1.14}}
-\toprule
-Regime & Computation & Reason \\
-\midrule
-Flat & table/spline of \(j_l(q\chi)\) & exact flat result. \\
-Near-flat, very small curvature effect & constant-map shifted-\(\nu\) table lookup & fastest limit of small-\(\chi\) Olver. \\
-Near-flat, local small-\(\chi\) range & table lookup at \(\nu\chi F\), weight \(F/\sqrt D\) & retains next curvature terms in Olver map. \\
-General non-flat range & start with \code{u_olver}, propagate by Numerov & avoids expensive repeated Olver calls. \\
-Non-flat range needing \(\ge10\) Numerov substeps per source step & direct \code{phi_olver} at each source-grid point (\code{FillDirectOlverPhiVals}) & one \code{phi_olver} call \(\approx\) 13 substeps; removes accumulated Numerov phase drift. \\
-High-\(l\) pointwise fallback & second-order Airy one-point approximation & cheaper than recurrence in its calibrated gates; derived in Appendix~\ref{app:second-order-airy}. \\
-Open post-Airy, very small \(\nu\) & action-matched scaled \(K_{i\nu}\) & rare fallback for \(K=-1\), described in Appendix~\ref{app:smallnu-open}. \\
-Low-order or post-fallback remainder & \code{phi_recurs} & exact recurrence is safer; high-\(l\) closed modes left after Airy have very small \(n=\nu-l-1\). \\
-\bottomrule
-\end{tabularx}
-\end{center}
-
-\section{Closed-space symmetry handling}
-
-For \(K=+1\), both the Olver path and \code{phi_recurs} fold \(\chi\) into \([0,\pi/2]\).  The signs come from the exact closed-space representation \eqref{eq:gegenbauer-form} and the closed-space parity relations described in the earlier hyperspherical-Bessel literature \cite{kosowsky1998,tram2013}.  Reducing \(\chi\) modulo \(2\pi\), reflecting around \(\pi\), and reflecting around \(\pi/2\) introduces factors \((-1)^l\) and \((-1)^{\nu-l-1}\).  The accumulated factor is called \code{symm}.  The final reduced result is therefore really
-\begin{equation}
-  u_l^\nu(+1,\chi)\simeq \code{symm}\,A z j_l(\nu z).
-\end{equation}
-It is only the \code{symm} factor that is being claimed exact here: the folding
-into \([0,\pi/2]\) and its sign are an exact parity property of the closed
-eigenfunctions, not an approximation.  The remaining \(Azj_l(\nu z)\) is still
-the leading-order Olver approximation, as the \(\simeq\) indicates; folding
-changes the sign, not the accuracy.
-
-\section{How all pieces fit together}
-
-For a single standalone call in the main Olver region, the compact formula is
-\begin{equation}
-  \boxed{
-  u_l^\nu(K,\chi)\simeq \sigma A(\chi)z(\chi)j_l(\nu z(\chi))
-  }
-\end{equation}
-with \(\sigma=1\) for \(K=0,-1\) and \(\sigma=\code{symm}\) for \(K=+1\).  The public unreduced function is
-\begin{equation}
-  \boxed{
-  \phi_l^\nu(K,\chi)\simeq
-  \frac{\sigma A(\chi)z(\chi)}{\SK(\chi)}j_l(\nu z(\chi)).
-  }
-\end{equation}
-For many neighbouring source points, CAMB usually does not repeat this full calculation: table fillers or Numerov stepping take over as described above.
-
-\section{Where the Airy approximation fits}
-
-The distinction in Sec.~\ref{sec:olver-meaning} is the main one: CAMB's
-default Olver path uses a flat spherical Bessel function as the reference
-solution.  The Langer/Airy construction is still useful, but in a more targeted
-role.  It gives a local turning-point comparison problem for points where the
-leading Olver-to-flat map is outside its calibrated gate and where a high-\(l\)
-recurrence would be unnecessarily expensive.
-
-The Airy formula used in that fallback is not just the first-order WKB
-reference formula.  The older Langer formulae used in the comparisons of
-Refs.~\cite{kosowsky1998,tram2013,lesgourgues-tram2013} are leading uniform
-Airy approximations: they evaluate an \(\Ai\) term with the Langer amplitude
-and action, but do not include the higher Olver correction with a separate
-\(\Ai'\) coefficient.  Appendix~\ref{app:second-order-airy} derives the
-second-order one-point version used by the code: the Airy coordinate gives the
-universal local transition, while the \(B_0\) and \(A_1\) terms account for the
-first residual correction to the transformed equation.  Thus the hierarchy is
-\[
-  \hbox{main path: curved Bessel}\to
-  \hbox{flat spherical Bessel at }z(\chi),
-\]
-\[
-  \hbox{high-}l\hbox{ fallback: curved Bessel}\to
-  \hbox{second-order Airy at }\zeta(\chi),
-\]
-followed by exact recurrence only outside both calibrated approximation
-regions.  This is also why the shifted-\(\nu\) limit is tied to the main
-Olver-to-flat map rather than to the Airy fallback: in the local near-flat
-regime, the spherical-Bessel coordinate map becomes almost a constant
-rescaling of the flat argument.
 
 \section{Relation to the reference papers}
 
@@ -1355,24 +1343,6 @@ Closed Miller start & \code{phi_closed_gegenbauer_start} \\
 \bottomrule
 \end{tabular}
 \end{center}
-
-\section{Summary}
-
-The current non-flat Bessel calculation combines a leading-order Olver-to-flat
-map, a second-order Airy fallback, a rare open small-\(\nu\) fallback, exact
-recurrence fallbacks, and source-integration accelerations.  The main map sends
-the reduced equation
-\(u''+[\nu^2-l(l+1)/\SK^2]u=0\) to the flat comparison solution
-\(zj_l(\nu z)\), with the Jacobian amplitude above, so it is uniform through
-the turning point and exact for \(K=0\).  The Airy branch is a separate
-high-\(l\) fallback, derived in Appendix~\ref{app:second-order-airy}, for
-points where the leading Olver-to-flat map is outside its calibrated gate.  In
-source integration, CAMB uses these point approximations mainly to seed
-Numerov stepping, while near-flat ranges can be filled from flat Bessel tables.
-The shifted-\(\nu\) approximation is the \(\chi\)-independent part of the local
-Olver-to-flat expansion, \(\nu_{\rm eff}=\nu F_0\), with the simpler
-\(q^2=\nu^2-Kl(l+1)/3\) formula retained only as a first-order explanatory
-limit.
 
 \appendix
 
@@ -1632,15 +1602,24 @@ where \(R\) contains the scalar higher-order correction used with the
   \frac{1}{\lambda}\left[
   \frac{1}{12}-\frac{K}{24(\beta^2-K)}
   \right]
-  -\frac{1}{225\lambda^2}
+  -\frac{B_0'(0)}{2\lambda^2}
   -\frac{1}{360\lambda^3}
   +\frac{1}{1260\lambda^5}.
   \label{eq:app-airy-logR}
 \end{equation}
-For \(K=0\) the curvature term in the square brackets vanishes.  This
-normalization is evaluated in logarithmic form in the implementation so that
-large \(l\), very small tails, and closed-space products do not overflow or
-underflow prematurely.
+Here, with \(\kappa=K/\beta^2\),
+\begin{equation}
+ B_0'(0)=\frac{(1+\kappa)(8\kappa^2-9\kappa+8)}{900(1-\kappa)^2}.
+\end{equation}
+For the implemented open fallback, the Stirling expansion of the gamma
+ratios cancels the large logarithmic terms and the first inverse-order
+correction in the normalization. The code uses
+\[
+ \mathcal N\simeq \sqrt{\frac{\pi}{\nu}}\,\lambda^{-1/3}
+ \left[1-\frac{B_0'(0)}{2\lambda^2}\right].
+\]
+The omitted terms and the linearization of the small logarithmic correction
+are below the peak-relative accuracy target in this regime.
 
 \subsection{How the optimized implementation evaluates the second-order terms}
 
@@ -1648,114 +1627,133 @@ The optimized one-point code follows equation
 \eqref{eq:app-second-order-u} directly, but avoids any expensive global
 construction of \(B_0\) and \(A_1\).
 
-First it folds closed-space \(\chi\) into the fundamental interval, keeping the
-exact parity sign \(\sigma\).  It then forms
-\(\lambda=l+1/2\), \(\beta=\nu/\lambda\), the turning point
-\(\chi_t\), the action coordinate \(\zeta\), the local value \(q(\chi)\), and
-the Airy argument \(X=\lambda^{2/3}\zeta\).  The Liouville amplitude is
-\((\zeta/q)^{1/4}\), with the turning-point limit used when either quantity is
-too small for the direct ratio.
+The implemented fallback is for open modes. It forms
+\(\lambda=l+1/2\), \(\beta=\nu/\lambda\), the action coordinate
+\(\zeta\) and the Airy argument \(X=\lambda^{2/3}\zeta\).
+The sign of \(1-\beta^2\SK^2\) identifies the side of the turn without
+computing \(\chi_t\).  The Liouville amplitude is \((\zeta/q)^{1/4}\);
+near the turning point the ratio is formed directly from the regular series
+below.  The already available \(\SK(\chi)\) is reused.
 
-The second-order coefficient calculation is local to the requested point.  The
-code samples \(\psi\) along the same side of the turning point as the requested
-\(\chi\), using the segment
+The second-order coefficient calculation is analytic.  Inserting
+\(q=1/\SK^2-\beta^2\) and \(r=-1/(4\SK^2)\) into
+\eqref{eq:app-B0-integral} gives an elementary primitive.  Define
+\[
+ \kappa=\frac{K}{\beta^2},\quad
+ y=\frac{1-\beta^2\SK^2}{1-K\SK^2},\quad
+ t=\sqrt{\frac{1-K\SK^2}{|1-\beta^2\SK^2|}},\quad
+ \epsilon=\operatorname{sgn}\zeta.
+\]
+On either side of the turning point the real formula is
 \begin{equation}
-  \chi_i=\chi_t+\tau_i(\chi-\chi_t),
-  \qquad
-  \tau_i=\left\{0,\,
-  0.1464466094,\,
-  0.5,\,
-  0.8535533906,\,
-  1\right\}.
-  \label{eq:app-second-nodes}
+ B_0(\zeta)=
+ \frac{t[5t^2/3-\epsilon(1+\kappa)]}{8(1-\kappa)\sqrt{|\zeta|}}
+ -\frac{5}{48\zeta^2}.
 \end{equation}
-At each sample point it computes \(\zeta_i\) from the analytic action and then
-evaluates \(\psi(\zeta_i)\) from \eqref{eq:app-psi}.  Very near the turning
-point, \(\abs{\zeta}\le2\times10^{-3}\), it uses the finite value \(\psi_t\)
-from \eqref{eq:app-psi-turn} instead of the subtractive formula.  If the
-requested \(\abs{\zeta}\) is below \(1.6\times10^{-2}\), the fit segment is
-enlarged to this fixed magnitude on the same side of the turn; this keeps the
-polynomial fit well conditioned while still evaluating the final coefficients
-at the requested \(\zeta\).
+Using \eqref{eq:app-B0-ode}, the product \(\psi B_0\) is just
+\((\zeta B_0^2)'\).  Therefore \eqref{eq:app-A1-integral} becomes
+\begin{equation}
+ A_1(\zeta)=\frac12\left[\zeta B_0^2-B_0'(\zeta)+B_0'(0)\right].
+\end{equation}
+Away from the turning point the derivative is also elementary:
+\[
+ B_0'=-\frac{\epsilon\beta^2\SK^2[5t^2-\epsilon(1+\kappa)]}
+ {8(1-\beta^2\SK^2)^2}-\frac{B_0}{2\zeta}+\frac{5}{32\zeta^3}.
+\]
+These expressions require no extra action evaluations or residual interpolation.
 
-The sampled values are converted to a degree-four polynomial in a scaled
-coordinate,
-\begin{equation}
-  \psi(v)\simeq \sum_{i=0}^{4}c_i\left(\frac{v}{\zeta_s}\right)^i,
-  \label{eq:app-psi-poly}
-\end{equation}
-where normally \(\zeta_s=\zeta\), with a small fixed lower magnitude used close
-to the turning point.  The interpolation uses Newton divided differences,
-which is cheaper than a dense linear solve for this fixed small degree.
-Because the Olver functionals \eqref{eq:app-B0-real} and
-\eqref{eq:app-A1-integral} are integrals of \(\psi\), the polynomial makes
-\(B_0\) and \(A_1\) analytic sums.  With
-\(\rho=\zeta/\zeta_s\), and for \(\zeta\ne0\),
-\begin{equation}
-  B_0(\zeta)\simeq
-  \sum_{i=0}^{4}\frac{c_i\rho^i}{2i+1},
-  \label{eq:app-code-B0}
-\end{equation}
-and
-\begin{equation}
-  A_1(\zeta)\simeq
-  \frac12\left[
-  \zeta
-  \sum_{i=0}^{4}\sum_{j=0}^{4}
-  \frac{c_i c_j\rho^{i+j}}{(2j+1)(i+j+1)}
-  -\frac{1}{\zeta}
-  \sum_{i=2}^{4}\frac{i\,c_i\rho^i}{2i+1}
-  \right].
-  \label{eq:app-code-A1}
-\end{equation}
-At the turning point the limiting convention is used instead:
-\begin{equation}
-  B_0(0)=\psi_t,\qquad A_1(0)=0.
-  \label{eq:app-code-turn-limit}
-\end{equation}
-Thus the apparent \(1/\zeta\) in \eqref{eq:app-code-A1} is not evaluated at
-\(\zeta=0\); it is only the finite-\(\zeta\) polynomial form of the integral
-\eqref{eq:app-A1-integral}.  This turning-point coefficient limit is separate
-from the Liouville-amplitude limit \((\zeta/q)^{1/4}\).
-For the fitted polynomial approximation to \(\psi\), these sums evaluate the
-Olver functionals analytically.  The remaining error is the local interpolation
-error in \(\psi\).  No inverse \(\zeta\mapsto\chi\) solve and no whole-window
-residual fit is needed.
+Near the turn, let \(c=[(1-\kappa)/2]^{2/3}\) and
+\[
+ F(y)=\sum_{j=0}^{\infty}
+ \frac{3(1+\kappa+\cdots+\kappa^j)}{2j+3}y^j.
+\]
+Then \(\zeta=cyF^{2/3}\).  In the local region the code keeps terms through
+\(j=5\) in \(F\), evaluated using \(h_j=\sum_{i=0}^j y^{j-i}(\kappa y)^i\)
+and \(h_j=(1+\kappa)y h_{j-1}-\kappa y^2 h_{j-2}\).
+This avoids cancellation and extra transcendental action evaluations, and
+gives \(\zeta/q=cF^{2/3}\SK^2/(1-K\SK^2)\) directly, including at the turn.
+For the coefficient,
+\[
+ B_0=\frac{F^{-4/3}}{8(1-\kappa)\sqrt c}\,
+ \frac{[5/3-(1+\kappa)y]F-5/3}{y^2}.
+\]
+Expanding the removable singularity gives the short polynomial used when
+\(\max(1,|\kappa|)|y|\le0.05\):
+\begin{align}
+ B_0&\simeq\frac{p_0+p_1y+p_2y^2}{8(1-\kappa)\sqrt c},\\
+ p_0&=(\kappa-4)(4\kappa-1)/35,\\
+ p_1&=(1+\kappa)(8\kappa^2-9\kappa+8)/225,\\
+ p_2&=[11108(\kappa^4+1)-2543(\kappa^3+\kappa)+823\kappa^2]/606375.
+\end{align}
+Differentiate this polynomial using the action identity
+\[
+ \frac{\dd y}{\dd\zeta}
+ =\frac{2(1-y)(1-\kappa y)}{1-\kappa}\sqrt{|\zeta/y|},
+\]
+with the limit \(1/c\) extremely close to the turn.  This gives the regular
+coefficient \(B_0(0)=\psi_t\) and \(A_1(0)=0\) without cancellation.
+The quadratic local truncation meets the peak-relative error budget.
 
-The final value is then obtained by evaluating \(\Ai(X)\) and \(\Ai'(X)\),
-forming the bracket in \eqref{eq:app-second-order-u}, multiplying by the
-logarithmic normalization \(\mathcal N\) and the Liouville amplitude, and
-dividing by \(\SK(\chi)\) if the unreduced \(\phi_l^\nu\) is requested.  The
-acceptance gates are deliberately simple.  The branch is considered only for
-\(l\ge10\), positive \(\nu\), and nonzero \(\chi\).  Flat models then pass this
-base gate.  Open models require \(\nu\ge7\), excluding the low-frequency regime
-where the asymptotic normalization and local residual fit are no longer the
-best cheap approximation.  Closed models require \(\beta>1\) and
-\(\lambda(\beta^2-1)\ge15\), keeping the calculation away from the
-near-degenerate endpoint where the closed turning point approaches the pole
-and recurrence is more reliable.  There is no symmetric high-\(\abs{X}\)
-acceptance cut.  Instead, when \(X>25.77\) the code returns zero, since this is
-the exponentially small positive Airy tail and is negligible on the
-peak-normalized accuracy scale.  Outside the remaining gates the caller can use
-the other approximations or the stable recurrence fallback.
+\code{open_airy_u} uses \code{airy_fast} for \(\Ai(X)\) and \(\Ai'(X)\)
+in \eqref{eq:app-second-order-u}. It returns zero when \(X>25.77\),
+where the evanescent tail is negligible. The caller selects this evaluator
+as described in Sec.~\ref{sec:pointwise-bessels}.
 
-Relative to the leading Airy approximation, the new content is therefore not
-the Airy action map itself, but the local second-order residual correction:
-\(B_0(\zeta)\) supplies the \(\Ai'\) admixture, and \(A_1(\zeta)\) supplies the
-next scalar correction to the \(\Ai\) amplitude.  The implementation keeps just
-enough local information about \(\psi\) to evaluate these two functions at the
-single point being requested.
-
-\section{Open-space small-\texorpdfstring{\(\nu\)}{nu} approximation}
+\section{Open-space outgoing-wave and small-frequency fallbacks}
 \label{app:smallnu-open}
 
-There is one open-space corner where the usual high-frequency Olver map is not
-the most efficient description.  For \(K=-1\), when \(\nu\) is small compared
-with the angular barrier, the turning point
-\(\sinh\chi_t= \sqrt{l(l+1)}/\nu\) moves far out in the open tail.  The
-radial equation then spends a long range in a slowly varying exponential
-barrier.  This appendix describes the special small-\(\nu\) approximation used
-for that regime.
+At small radial frequency in an open model, the turning condition
+\eqref{eq:turning-condition} puts the turn at large \(\chi\). In this
+region the centrifugal barrier falls roughly as \(e^{-2\chi}\), so waves
+far enough out approach free sines and cosines. The outgoing-wave series
+expands around that limit. Where the series is too costly near the barrier,
+the Macdonald comparison retains the effect of an exponential barrier.
+
+\subsection{Short outgoing-wave series}
+
+For the outgoing component of \eqref{eq:reduced-equation}, set
+\(z=e^{-2\chi}\) and write the solution as
+\(e^{i\nu\chi}(1-z)^{-l}P(z)\). Substitution gives Gauss's hypergeometric
+equation, with \(P(0)=1\) fixing the outgoing amplitude. The parameter
+\(-l\) makes the series terminate.
+
+The regular standing wave is selected by the origin normalization.
+Starting from \(u_0=\sin(\nu\chi)/\nu\), the multipole raising relation
+\(b_j u_j=j\coth\chi\,u_{j-1}-u_{j-1}'\) multiplies the far-tail outgoing
+amplitude by \((j-i\nu)/b_j\), where \(b_j=\sqrt{j^2+\nu^2}\).
+The modulus stays unity and the phase shifts by \(-\arctan(\nu/j)\).
+Writing \(\delta=\sum_{j=1}^l\arctan(\nu/j)\), the resulting reduced
+solution is
+\[
+ u=\frac{(1-z)^{-l}}{\nu}\Im\bigl[e^{i(\nu\chi-\delta)}P(z)\bigr],
+ \qquad P(z)={}_2F_1(-l,-l-i\nu;1-i\nu;z).
+\]
+With \(T_0=1\), its terms obey
+\[
+ \frac{T_{j+1}}{T_j}=
+ z\frac{(l-j)(l-j+i\nu)}{(j+1)(j+1-i\nu)}.
+\]
+\code{open_tail_u} accepts \(z\le1/8\) and \(|T_1|\le2\), which limit
+the prefactor and bound subsequent term ratios by \(2/(j+1)\).
+It sums at most 20 terms after \(T_0\) and can stop after two terms when
+\(|\Re T_j|+|\Im T_j/\nu|<10^{-9}\). The sum carries \(\Im T_j/\nu\)
+directly, giving a finite limit at zero frequency.
+
+The outgoing-wave and Macdonald evaluators share the phase calculation
+\begin{equation}
+  \log\Lambda_{l\nu}=\frac{\Im\log\Gamma(l+1+i\nu)}{\nu},
+  \qquad
+  \delta=\nu\log\Lambda_{l\nu}-\Im\log\Gamma(1+i\nu).
+  \label{eq:app-smallnu-loglambda}
+\end{equation}
+The log-gamma phase is continuous from \(\nu=0\).
+\code{open_smallnu_loglambda} uses Stirling's expansion for \(l\ge8\)
+with the division by \(\nu\) performed analytically. For smaller \(l\) it
+adds the arctangent sum for \(\delta\) to the Lanczos evaluation of
+\(\Im\log\Gamma(1+i\nu)\). As \(\nu\to0\), \(\log\Lambda_{l\nu}\)
+approaches \(H_l-\gamma\), with harmonic number \(H_l\) and Euler's
+constant \(\gamma\). In this limit \(\sin(\nu\chi-\delta)/\nu\) becomes
+\(\chi-H_l\) in the outgoing-wave sum.
 
 \subsection{Macdonald comparison solution}
 
@@ -1764,329 +1762,170 @@ For open models the reduced equation is
   u''+\left[\nu^2-\frac{l(l+1)}{\sinh^2\chi}\right]u=0.
   \label{eq:app-smallnu-open-eq}
 \end{equation}
-Let
+For \(\sinh\chi\gg1\) the barrier is
 \begin{equation}
-  a_l=\sqrt{l(l+1)},\qquad b=\abs{\nu}.
+  \frac{l(l+1)}{\sinh^2\chi}=4l(l+1)\,e^{-2\chi}\left[1+2e^{-2\chi}+O(e^{-4\chi})\right].
+  \label{eq:app-smallnu-barrier}
 \end{equation}
-The symbol \(a_l\) is local to this appendix.  Unless otherwise stated, the
-formulae below are written for \(b>0\); the implementation uses the
-corresponding \(K_0\) and small-\(b\) limits when \(b\) is zero or extremely
-small.  At large \(\chi\),
-\(a_l^2/\sinh^2\chi\simeq4a_l^2e^{-2\chi}\), so the tail of
-\eqref{eq:app-smallnu-open-eq} resembles an exponential-barrier equation.  The
-comparison equation is solved by a modified Bessel, or Macdonald, function of
-imaginary order.  Define the scaled real function
+Keeping the leading term, the variable \(x=2\Lambda e^{-\chi}\) with
+\(\Lambda^2\simeq l(l+1)\) turns \eqref{eq:app-smallnu-open-eq} into the modified
+Bessel equation of imaginary order,
+\(x^2u_{xx}+xu_x-(x^2-\nu^2)u=0\). The solution that decays towards small
+\(\chi\) (large \(x\)) is the Macdonald function \(K_{i\nu}(x)\). Define the
+scaled real function
 \begin{equation}
-  \mathcal K_b(x)=
-  \left[\frac{\sinh(\pi b)}{\pi b}\right]^{1/2}K_{ib}(x),
+  \mathcal K_\nu(x)=
+  \left[\frac{\sinh(\pi \nu)}{\pi \nu}\right]^{1/2}K_{i\nu}(x),
   \label{eq:app-scaled-K}
 \end{equation}
-with the limiting \(K_0(x)\) interpretation as \(b\to0\).  The simplest
-small-\(\nu\) approximation is then
+with the limit \(K_0(x)\) as \(\nu\to0\). As \(x\to0\),
 \begin{equation}
-  u_l^\nu(-1,\chi)\simeq
-  \mathcal K_b\!\left(2\Lambda_{l\nu}e^{-\chi}\right),\qquad
-  \phi_l^\nu(-1,\chi)\simeq\frac{u_l^\nu(-1,\chi)}{\sinh\chi}.
-  \label{eq:app-smallnu-simple}
-\end{equation}
-Here \(\Lambda_{l\nu}\) is a phase-matching constant.  It is fixed by the large-\(\chi\) phase.  As \(x\to0\),
-\begin{equation}
-  \mathcal K_b(x)\sim
-  -\frac{1}{b}\sin\!\left[
-  b\log\!\left(\frac{x}{2}\right)-\arg\Gamma(1+ib)
+  \mathcal K_\nu(x)\sim
+  -\frac{1}{\nu}\sin\!\left[
+  \nu\log\!\left(\frac{x}{2}\right)-\arg\Gamma(1+i\nu)
   \right].
   \label{eq:app-smallnu-K-smallx}
 \end{equation}
-The exact open hyperspherical Bessel has the asymptotic phase
-\begin{equation}
-  u_l^\nu(-1,\chi)\sim
-  \frac{1}{b}\sin\!\left[
-  b\chi-\sum_{j=1}^{l}\arctan\!\left(\frac{b}{j}\right)
-  \right].
-  \label{eq:app-smallnu-tail-phase}
-\end{equation}
-Using
-\begin{equation}
-  \arg\Gamma(l+1+ib)=
-  \arg\Gamma(1+ib)+
-  \sum_{j=1}^{l}\arctan\!\left(\frac{b}{j}\right),
-\end{equation}
-where the argument is the continuous branch obtained by starting at
-\(\arg\Gamma(1)=0\) and increasing \(b\ge0\), not a principal value folded
-back into \((-\pi,\pi]\).  With this branch choice, the comparison phase
-matches \eqref{eq:app-smallnu-tail-phase} if
-\begin{equation}
-  \log\Lambda_{l\nu}
-  =\frac{\Im\log\Gamma(l+1+i b)}{b}.
-  \label{eq:app-smallnu-loglambda}
-\end{equation}
-This expression has a smooth \(b\to0\) limit:
-\begin{equation}
-  \log\Lambda_{l0}=H_l-\gamma,
-\end{equation}
-where \(H_l\) is the harmonic number and \(\gamma\) is Euler's constant.  For
-small \(b/(l+1)\), the branch-continuous expansion used in the code is
-\begin{equation}
-  \log\Lambda_{l\nu}=
-  H_l-\gamma+
-  \sum_{m=1}^{\infty}
-  \frac{(-1)^{m+1}b^{2m}}{2m+1}
-  \sum_{n=l+1}^{\infty}\frac{1}{n^{2m+1}}.
-  \label{eq:app-smallnu-loglambda-series}
-\end{equation}
-This is just the small-\(b\) expansion of the gamma-function phase, written as
-a rapidly convergent tail sum.  It is also the branch-continuous route used
-when \(b/(l+1)\) is small, avoiding any ambiguity from jumps of a principal
-complex logarithm.
+With \(\Lambda=\Lambda_{l\nu}\) from \eqref{eq:app-smallnu-loglambda}
+(\(\Lambda_{l\nu}\simeq l+\tfrac12\) at small \(\nu\)), this is exactly the
+outgoing-wave limit \(\sin(\nu\chi-\delta)/\nu\), whose amplitude is \(1/\nu\)
+(so \(\nu u\) has unit amplitude), and no separate normalization constant is
+needed.
 
-\subsection{Action-matched argument}
-
-Equation \eqref{eq:app-smallnu-simple} matches the asymptotic phase, but its
-effective exponential barrier is still only an approximation to
-\(a_l^2/\sinh^2\chi\).  The optimized version keeps the same comparison
-function \(\mathcal K_b\), but replaces the argument
-\(2\Lambda_{l\nu}e^{-\chi}\) by an action-matched argument \(x_*(\chi)\).
-The formulae involving \(1/b\) and the comparison actions below are again
-understood for \(b>0\); the code switches to the limiting \(K_0\) and
-small-\(b\) expressions when \(b\) falls below its zero threshold.
-
-The useful variable for the exact open problem is
+The leading form \(\mathcal K_\nu(2\Lambda_{l\nu}e^{-\chi})\) has a
+peak-normalized error of roughly \(0.2(\nu/l)^2\), plus a floor of about
+\(7\times10^{-5}(100/l)^2\) as \(\nu\to0\), from the neglected
+\(e^{-2\chi}\) term in \eqref{eq:app-smallnu-barrier}. Most of this is removed
+by modifying the argument,
 \begin{equation}
-  y=\frac{a_l}{\sinh\chi}.
+  x(\chi)=2\Lambda_{l\nu}\,e^{-\chi}\left(1-e^{-2\chi}\right)^{-p}.
 \end{equation}
-Then \(\dd\chi=-\dd y/[y\sqrt{1+y^2/a_l^2}]\), and the exact WKB action from
-the turning point \(y=b\) is
+For \(u(\chi)=W(x(\chi))\), with \(W=\mathcal K_\nu\) solving the modified
+Bessel equation, the transformed equation is exactly
 \begin{equation}
-  S_{\rm osc}(y)=
-  \int_y^b
-  \frac{\sqrt{b^2-t^2}}{t\sqrt{1+t^2/a_l^2}}\,\dd t,\qquad 0\le y\le b,
-  \label{eq:app-smallnu-true-osc}
+  u''=x'^2\left(1-\frac{\nu^2}{x^2}\right)W
+  +\left(x''-\frac{x'^2}{x}\right)W_x .
+  \label{eq:app-smallnu-transformed}
 \end{equation}
-on the oscillatory side, and
+The barrier part of the first term is
+\(x'^2=x^2[1+2pe^{-2\chi}+O(e^{-4\chi})]^2\simeq
+4\Lambda^2e^{-2\chi}[1+6pe^{-2\chi}]\), so \(p=1/3\) matches the
+\(1+2e^{-2\chi}\) of \eqref{eq:app-smallnu-barrier}. This does not cancel
+every first-order correction in \eqref{eq:app-smallnu-transformed}. The
+derivative term \((x''-x'^2/x)W_x=x(\log x)''W_x\simeq4pe^{-2\chi}xW_x\) is
+also \(O(e^{-2\chi})\). The frequency term picks up
+\(-\nu^2(x'/x)^2\simeq-\nu^2(1+4pe^{-2\chi})\) in place of \(-\nu^2\). And
+\(\Lambda_{l\nu}^2\) differs from \(l(l+1)\) by \(O(1)\) (for example
+\((l+\frac12)^2=l(l+1)+\frac14\) at small \(\nu\)). These remainders account for
+the residual error and limit the range in \(\nu/l\). The implemented
+approximation is therefore
 \begin{equation}
-  S_{\rm forb}(y)=
-  \int_b^y
-  \frac{\sqrt{t^2-b^2}}{t\sqrt{1+t^2/a_l^2}}\,\dd t,\qquad y\ge b,
-  \label{eq:app-smallnu-true-forb}
-\end{equation}
-on the forbidden side.  These integrals have stable closed forms.  For
-\(0\le y\le b\), with \(s=\sqrt{b^2-y^2}\),
-\begin{equation}
-  S_{\rm osc}(y)=
-  b\,\atanh\!\left[
-  \frac{s}{b\sqrt{1+y^2/a_l^2}}
-  \right]
-  -a_l\asin\!\left[
-  \frac{s}{\sqrt{a_l^2+b^2}}
-  \right].
-  \label{eq:app-smallnu-Sosc}
-\end{equation}
-For \(y\ge b\), with \(s=\sqrt{y^2-b^2}\),
-\begin{equation}
-  S_{\rm forb}(y)=
-  a_l\,\atanh\!\left[
-  \frac{s}{\sqrt{a_l^2+y^2}}
-  \right]
-  -b\asin\!\left[
-  \frac{a_l s}{y\sqrt{a_l^2+b^2}}
-  \right].
-  \label{eq:app-smallnu-Sforb}
-\end{equation}
-The comparison Macdonald equation has the simpler actions
-\begin{equation}
-  C_{\rm osc}(x)=
-  \int_x^b\frac{\sqrt{b^2-t^2}}{t}\,\dd t
-  =b\log\!\left(\frac{b+\sqrt{b^2-x^2}}{x}\right)
-  -\sqrt{b^2-x^2},
-  \label{eq:app-smallnu-Cosc}
-\end{equation}
-for \(0<x\le b\), and
-\begin{equation}
-  C_{\rm forb}(x)=
-  \int_b^x\frac{\sqrt{t^2-b^2}}{t}\,\dd t
-  =\sqrt{x^2-b^2}-b\arccos\!\left(\frac{b}{x}\right),
-  \label{eq:app-smallnu-Cforb}
-\end{equation}
-for \(x\ge b\).
-Equations \eqref{eq:app-smallnu-Cosc} and \eqref{eq:app-smallnu-Cforb} are
-the \(b>0\) forms; the same limiting convention described above is used for
-the very small-\(b\) implementation.
-
-The additive constant is chosen so that the action-matched argument has the
-same far-tail limit as the phase-matched approximation:
-\begin{equation}
-  x_*(\chi)\longrightarrow 2\Lambda_{l\nu}e^{-\chi},
-  \qquad \chi\to\infty.
-\end{equation}
-This gives
-\begin{equation}
-  c_\infty=
-  b\left[\frac12\log(a_l^2+b^2)-\log\Lambda_{l\nu}\right]
-  -b+a_l\arctan\!\left(\frac{b}{a_l}\right).
-  \label{eq:app-smallnu-cphase}
-\end{equation}
-Define the signed target action
-\begin{equation}
-  T(y)=
-  \begin{cases}
-  S_{\rm osc}(y)+c_\infty, & y<b,\\
-  -S_{\rm forb}(y)+c_\infty, & y\ge b.
-  \end{cases}
-  \label{eq:app-smallnu-target}
-\end{equation}
-The argument \(x_*\) is then the point in the comparison problem with the same
-signed action:
-\begin{equation}
-  C_{\rm osc}(x_*)=T,\qquad T\ge0,
-  \label{eq:app-smallnu-xstar-osc}
-\end{equation}
-and
-\begin{equation}
-  C_{\rm forb}(x_*)=-T,\qquad T<0.
-  \label{eq:app-smallnu-xstar-forb}
-\end{equation}
-The final action-matched approximation is
-\begin{equation}
-  u_l^\nu(-1,\chi)\simeq \mathcal K_b(x_*(\chi)),\qquad
-  \phi_l^\nu(-1,\chi)\simeq \frac{\mathcal K_b(x_*(\chi))}{\sinh\chi}.
-  \label{eq:app-smallnu-action-result}
-\end{equation}
-For the original calibrated range no extra Liouville amplitude is applied.  The
-code does not multiply \(\mathcal K_b(x_*)\) by a square-root Jacobian built
-from \(\dd x_*/\dd\chi\), or by a ratio of exact and comparison WKB momenta.
-It is an action-matched argument replacement, with the normalization fixed by
-the phase-matched Macdonald tail.  For the extended high-\(l\) range now used
-only in the normalized fallback wrapper, the code does multiply by the leading
-slowly varying factor
-\begin{equation}
-  A_0(\chi)=
-  \sqrt{\frac{\asinh(\cosech\chi)}{\cosech\chi}},
-  \label{eq:app-smallnu-A0}
-\end{equation}
-while deliberately omitting the next \((\nu/\sqrt{l(l+1)})^2\) refinement,
-which worsened the calibrated mid-\(l\) gate.  This high-\(l\) amplitude factor
-is not the full \(x_*\) Jacobian transformation; it is only a validated
-extension of the post-Airy open fallback.
-
-\subsection{Scaled \texorpdfstring{\(K_{i\nu}\)}{Kinu} evaluation}
-
-The numerical problem is not only to choose \(x_*\), but also to evaluate
-\(\mathcal K_b(x)\) without forming a huge \(e^{\pi b/2}\) factor times a tiny
-Macdonald function.  The implementation uses the identity
-\begin{equation}
-  \mathcal K_b(x)=
-  -\frac{1}{b}\Im\left[
-  e^{i\theta}
-  \sum_{k=0}^{\infty}
-  \frac{(x^2/4)^k}{k!\,(1+ib)_k}
-  \right],
+  u_l^\nu(-1,\chi)\simeq
+  \mathcal K_\nu\!\left(2\Lambda_{l\nu}\,e^{-\chi}\left(1-e^{-2\chi}\right)^{-1/3}\right),
   \qquad
-  \theta=b\log\!\left(\frac{x}{2}\right)-\arg\Gamma(1+ib),
-  \label{eq:app-smallnu-K-series}
+  \phi_l^\nu(-1,\chi)=\frac{u_l^\nu(-1,\chi)}{\sinh\chi}.
+  \label{eq:app-smallnu-simple}
 \end{equation}
-where \((1+ib)_k\) is the rising Pochhammer symbol.  The normalization in
-\eqref{eq:app-scaled-K} cancels the modulus of \(\Gamma(1+ib)\), leaving only
-the phase \(\theta\).  For very small \(x\) the series is replaced by its
-leading term, which is the small-\(x\) phase formula
-\eqref{eq:app-smallnu-K-smallx}.
+Since \(x\to2\Lambda_{l\nu}e^{-\chi}\) as \(\chi\to\infty\), the tail phase and
+amplitude are unchanged. At small \(\chi\) the form is poor, but there \(x\) is
+large and \(u\) is exponentially small compared with the peak. Against
+recurrence, the peak-normalized error for \(l\ge100\) and \(\nu\le0.02\,l\) is
+below \(4.5\times10^{-5}\) (largest near \(\nu/l=0.02\) at \(l=100\)). At fixed
+\(\nu\) it falls as \(1/l^2\): as \(\nu\to0\) it is \(1.6\times10^{-5}\),
+\(1.8\times10^{-6}\) and \(1.7\times10^{-7}\) at \(l=100\), 300 and 1000. At
+fixed \(\nu/l\) it decreases only slowly with \(l\): at \(\nu/l=0.02\) it is
+\(4.1\times10^{-5}\) at \(l=100\) and \(2.7\times10^{-5}\) at \(l=300\). For comparison, \(p=0\) gives
+\(7\)--\(14\times10^{-5}\) at \(l=100\).
 
-For \(b\gtrsim20\) the power series becomes cancellation-prone near the
-Macdonald turning point \(x\simeq b\).  The code then uses a leading uniform
-Airy approximation to the Macdonald function.  Write \(x=bz\).  Define a local
-Macdonald Airy coordinate \(\zeta_K\), unrelated to the hyperspherical Airy
-coordinate in Appendix~\ref{app:second-order-airy}, by
-\begin{equation}
-  \frac23\zeta_K^{3/2}
-  =\atanh\!\sqrt{1-z^2}-\sqrt{1-z^2},\qquad z<1,
-  \label{eq:app-smallnu-K-zeta-osc}
-\end{equation}
-and
-\begin{equation}
-  \frac23(-\zeta_K)^{3/2}
-  =\sqrt{z^2-1}-\arctan\!\sqrt{z^2-1},\qquad z>1.
-  \label{eq:app-smallnu-K-zeta-forb}
-\end{equation}
-Thus \(\zeta_K>0\) on the oscillatory side of \(K_{ib}\) and
-\(\zeta_K<0\) on the decaying side.  With
-\begin{equation}
-  \Phi_K(z)=
-  \left(\frac{4\abs{\zeta_K}}{\abs{1-z^2}}\right)^{1/4},
-  \qquad \Phi_K(1)=2^{1/3},
-\end{equation}
-the leading approximation used by the router is
-\begin{equation}
-  \mathcal K_b(bz)\simeq
-  \exp\!\left[
-  \frac12\log\!\left(\frac{\sinh(\pi b)}{\pi b}\right)
-  +\log\pi-\frac{\pi b}{2}-\frac13\log b
-  \right]
-  \Phi_K(z)\,\Ai\!\left(-b^{2/3}\zeta_K\right).
-  \label{eq:app-smallnu-K-airy}
-\end{equation}
-For \(z<1\) the Airy argument is negative and oscillatory; for \(z>1\) it is
-positive and exponentially decaying.
+\subsection{Evaluating \texorpdfstring{\(K_{i\nu}\)}{Kinu}}
 
-\subsection{Implementation details and gates}
-
-The small-\(\nu\) branch is open-space only.  Define
+\code{open_smallnu_u} evaluates
 \begin{equation}
-  \nu_0(l)=
-  \max\!\left[
-  1.2\times10^{-4}\,l^{3/2},\,
-  \min\!\left(12\left(\frac{l}{1000}\right)^3,\,0.032\,l\right)
-  \right].
-  \label{eq:app-smallnu-base-gate}
+  K_{i\nu}(x)=\int_0^\infty e^{-x\cosh t}\cos(\nu t)\,\dd t
+  \label{eq:app-smallnu-K-integral}
 \end{equation}
-The intended peak-normalized validity region is
+with the trapezoid rule. The integrand is analytic in the strip
+\(\abs{\Im t}<\pi/2\), where \(\abs{\cos(\nu t)}\le e^{\nu\pi/2}\). The
+absolute discretization error with step \(h\) is therefore roughly
+\(e^{\pi\nu/2-\pi^2/h}\), up to an algebraic prefactor, for \(K_{i\nu}\), and
+roughly \(e^{\pi\nu-\pi^2/h}\) for the normalized \(\mathcal K_\nu\), whose
+oscillation amplitude is \(1/\nu\). Since \(K_{i\nu}\) has zeros, the useful
+criterion is an absolute error, not a pointwise relative error. An absolute
+error in \(u\) is not strictly equivalent to a peak-normalized error in
+\(\phi\), because \(\phi=u/\sinh\chi\) weights it by a radius-dependent
+factor. Here, though, the quadrature errors are many orders of magnitude
+below the \(10^{-4}\) target, so the distinction does not matter. The
+accuracy figures quoted above are peak-normalized errors in \(\phi\). The integral
+is truncated at \(t_{\max}=\operatorname{arccosh}(1+40/x)\), where the
+integrand has fallen by \(e^{-40}\) relative to its value at \(t=0\), and uses
+\(n=\max\{16,\lceil t_{\max}(\pi\nu+25)/\pi^2\rceil\}\) intervals.
+
+In routed use the floor of 16 always applies. \code{open_tail_u} is accepted
+roughly when \(zl^2\lesssim2\sqrt{1+\nu^2}\), with \(z=e^{-2\chi}\), so wherever
+this branch is reached \(x\gtrsim2\sqrt{2\sqrt{1+\nu^2}}\ge2.8\). The adaptive
+formula then needs at most about 12 intervals (at \(\nu\to7\)). It is kept as a
+safeguard for direct calls at smaller \(x\).
+
+The values \(\cosh(kh)\) and \(\cos(k\nu h)\) follow from the Chebyshev
+recurrence \(c_{k+1}=2c_1c_k-c_{k-1}\), so each node costs one exponential.
+Points with \(x>700\) return zero. Rounding is amplified by the
+\(e^{\pi\nu/2}\) normalization against terms of size up to \(e^{-x}\), giving an
+absolute error in \(\mathcal K_\nu\) of order \(10^{-16}e^{\pi\nu/2}\), at most
+about \(10^{-11}\) for \(\nu<7\). That is negligible against a peak of order
+\(1/\nu\). A point costs about 60\,ns, against 1--10\,\(\mu\)s for recurrence at
+\(l=150\)--3000.
+
+\subsection{Gates and use in CAMB}
+
+The open fallback tries \code{open_airy_u} for \(l\ge100\) and \(\nu\ge7\),
+then \code{open_tail_u}, then \eqref{eq:app-smallnu-simple} for
 \begin{equation}
-  l>20,\qquad
-  \nu\le
-  \begin{cases}
-    \nu_0(l), & l<3000,\\[3pt]
-    \max\!\left[
-      \nu_0(l),\,0.04\,l,\,
-      \min\!\left(8\left(\dfrac{l}{1000}\right)^2,\,0.16\,l\right)
-    \right], & l\ge3000 .
-  \end{cases}
+  l\ge100,\qquad \nu\le0.02\,l,\qquad \nu<7,
   \label{eq:app-smallnu-gate}
 \end{equation}
-Outside this calibrated corner the ordinary Olver, Airy, or recurrence paths
-are preferable.  In the current pointwise hierarchy the Airy fallback is tried
-first, so this small-\(\nu\) branch is mainly a rare post-Airy safety net,
-especially at high \(l\).
+and otherwise \code{phi_recurs}. The function checks the absolute bound
+\(\nu<7\) itself, although the dispatcher already sends \(\nu\ge7\) to Airy:
+at larger \(\nu\) the \(e^{\pi\nu/2}\) amplification of rounding error by the
+normalization (and the \(e^{\pi\nu}\) factor in the discretization error) makes
+the quadrature unreliable (for example, a spurious \(u\sim10^{32}\) at
+\(l=10^4\), \(\nu=200\)), and \(\sinh(\pi\nu)\) overflows above
+\(\nu\approx225\). The small-\(\nu\) form therefore covers all \(\nu<7\) once
+\(l\ge350\).
 
-The implementation first computes \(\log\Lambda_{l\nu}\).  For
-\(b<10^{-8}\) it uses \(H_l-\gamma\).  For \(l\ge8\) and
-\(b/(l+1)<0.30\), it evaluates the tail series
-\eqref{eq:app-smallnu-loglambda-series} with Euler--Maclaurin estimates for
-the zeta tails, keeping terms through \(m=4\), and adding the \(m=5,6\) terms
-when \(b/(l+1)\ge0.20\); otherwise it evaluates
-\(\arg\Gamma(1+ib)+\sum_{j=1}^{l}\arctan(b/j)\) directly with a real
-Lanczos phase calculation on the same continuous branch
-\(\arg\Gamma(1)=0\).  The action-matched argument uses
-\(y=a_l/\sinh\chi\), or \(y\simeq2a_l e^{-\chi}\) for very large \(\chi\), and
-uses stable endpoint forms of \eqref{eq:app-smallnu-Sosc}--\eqref{eq:app-smallnu-Sforb}.
-The inverse comparison actions \eqref{eq:app-smallnu-xstar-osc} and
-\eqref{eq:app-smallnu-xstar-forb} are solved by a few safeguarded Halley steps
-using small-action and tail asymptotic starting values.  If \(x_*\) underflows
-to zero, the code falls back to the non-action small-\(x\) phase form, which is
-the same asymptotic limit.
+CAMB itself does not reach this branch. In open models,
+\code{DoSourceIntegration} limits \(l\le17\) when \(\nu\sinh\chi_0<15\), and
+otherwise \(l\le\nu\sinh(\chi_0+6\pi/\nu)\). With \(\chi_0\lesssim1.6\) for
+\(\Omega_K\le0.3\), modes with \(l\ge100\) then have \(\nu\) well above
+\eqref{eq:app-smallnu-gate}: an instrumented run at \(\Omega_K=0.3\) found only
+34 open calls with \(l\ge100\) and \(\nu<7\) (all with \(\nu\ge5.95\),
+\(l\le350\)), and none for \(\Omega_K\le0.1\). The branch matters for direct
+\code{phi_olver} calls from Python, where it replaces \(O(l)\) recurrence.
 
-The scaled Macdonald evaluator is also routed by regime.  It works with
-\(\log(x/2)\) whenever possible.  For \(b<10^{-8}\) it evaluates the limiting
-\(K_0\) form.  If \(\log(x/2)>120\), it returns zero; if
-\(\log(x/2)<-20\), it uses the leading small-\(x\) phase.  For \(b<20\), it
-keeps the older conservative route: the \(I_{ib}\) series for
-\(x\le\min[20,\max(3,0.85b+1)]\), a large-\(x\) asymptotic expansion when
-\(x>45+4b^2\), and otherwise a robust real-axis quadrature of the defining
-\(K_{ib}\) integral.  For \(b\ge20\), it uses the checked series while
-\begin{equation}
-  Q_{\rm ser}\equiv\frac{x^2}{4b}\le25
-\end{equation}
-and the terms converge, with at most 384 terms and a squared-term tolerance of
-\(4\times10^{-32}\); once this test fails, or when \(x>b+5\), it switches to
-the Airy formula \eqref{eq:app-smallnu-K-airy}.  This keeps the fast series in
-the region where it is accurate, but avoids its near-turning cancellation.
+\subsection{Change from the CAMB~v2 paper}
+
+The CAMB~v2 paper describes this branch as a narrow, action-matched
+Macdonald-function approximation. That version replaced
+\(2\Lambda_{l\nu}e^{-\chi}\) by an argument \(x_*(\chi)\) found by matching
+closed-form WKB actions of the exact and comparison equations, solved by
+safeguarded Halley iteration. For \(l\ge3000\) it also applied an extra
+Liouville amplitude factor. It evaluated \(\mathcal K_\nu\) through a
+regime router (the \(I_{i\nu}\) power series, a uniform Airy form for
+\(\nu\ge20\), real-axis Gauss quadrature, and a large-\(x\) asymptotic
+expansion). Its gate was the calibrated
+\(\nu\le\max[1.2\times10^{-4}l^{3/2},\min(12(l/1000)^3,0.032\,l)]\), widened
+above \(l=3000\), for example \(\nu\le0.12\) at \(l=100\) and
+\(\nu\le0.8\) at \(l=350\).
+
+The present form \eqref{eq:app-smallnu-simple} keeps the same comparison
+function and phase matching, but replaces the action-matched argument with
+the explicit \((1-e^{-2\chi})^{-1/3}\) correction, and the router with the
+single quadrature \eqref{eq:app-smallnu-K-integral}. This shortens the module
+from about 1000 to about 200 lines. The gate is wider at moderate \(l\)
+(\(\nu\le2\) at \(l=100\), \(\nu\le7\) at \(l=350\)), so fewer direct calls
+fall through to recurrence, at a peak-normalized error below
+\(5\times10^{-5}\). Branches that matter only for \(\nu\ge7\), where the Airy
+fallback is used, are no longer needed. CAMB spectra are unchanged, since
+CAMB does not call the branch (see above).
 
 \begin{thebibliography}{99}
 \bibitem{olver}
