@@ -270,7 +270,7 @@
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
     real(dl) w(EV%nvar, 9), y(EV%nvar), yout(EV%nvar), tol1, tau, tauend
     integer ind, nu_i
-    real(dl) cs2, opacity, dopacity
+    real(dl) cs2, opacity, dopacity, octg_init
     real(dl) tau_switch_ktau, tau_switch_nu_massless, tau_switch_nu_massive, next_switch
     real(dl) tau_switch_no_nu_multpoles, tau_switch_no_phot_multpoles, tau_switch_nu_nonrel
     real(dl) noSwitch, smallTime, switchBoost, latePhotSwitchBoost
@@ -358,19 +358,21 @@
             if (second_order_tightcoupling) then
                 ! Francis-Yan Cyr-Racine November 2010
 
-                y(EV%g_ix + 3) = (3._dl/7._dl)*y(EV%g_ix + 2)*(EV%k_buf/opacity)*(1._dl + dopacity/opacity**2) + &
-                    (3._dl/7._dl)*EV%pigdot*(EV%k_buf/opacity**2)*(-1._dl)
+                ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
+                if (EV%lmaxg > 2) y(EV%g_ix + 3) = (3._dl/7._dl)*y(EV%g_ix + 2)*(EV%k_buf/opacity)* &
+                    (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*EV%pigdot*(EV%k_buf/opacity**2)*(-1._dl)
 
                 y(EV%polind + 2) = EV%pig/4 + EV%pigdot*(1._dl/opacity)*(-5._dl/8._dl - &
                     (25._dl/16._dl)*dopacity/opacity**2) + &
                     EV%pig*(EV%k_buf/opacity)**2*(-5._dl/56._dl)
-                y(EV%polind + 3) = (3._dl/7._dl)*(EV%k_buf/opacity)*y(EV%polind + 2)*(1._dl + &
-                    dopacity/opacity**2) + (3._dl/7._dl)*(EV%k_buf/opacity**2)*((EV%pigdot/4._dl)* &
+                if (EV%lmaxgpol > 2) y(EV%polind + 3) = (3._dl/7._dl)*(EV%k_buf/opacity)*y(EV%polind + 2)* &
+                    (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*(EV%k_buf/opacity**2)*((EV%pigdot/4._dl)* &
                     (1._dl + (5._dl/2._dl)*dopacity/opacity**2))*(-1._dl)
             else
-                y(EV%g_ix + 3) = 3./7*y(EV%g_ix + 2)*EV%k_buf/opacity
+                octg_init = 3._dl/7*EV%pig*EV%k_buf/opacity
+                if (EV%lmaxg > 2) y(EV%g_ix + 3) = octg_init
                 y(EV%polind + 2) = EV%pig/4
-                y(EV%polind + 3) = y(EV%g_ix + 3)/4
+                if (EV%lmaxgpol > 2) y(EV%polind + 3) = octg_init/4
             end if
         else if (next_switch == tau_switch_ktau) then
             ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
