@@ -1129,6 +1129,37 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
 
+    def testMatterPowerExtrapolation(self):
+        # With fewer than two output points inside the computed k range there is no pair of output values to
+        # extrapolate from, so the tail must follow the last two computed k values
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, redshifts=[0.0, 1.0], kmax=1.0, silent=True
+        )
+        pars.WantCls = False
+        results = camb.get_results(pars)
+        kh_calc, _, pk_calc = results.get_linear_matter_power_spectrum()
+        kh_max = kh_calc[-1]
+        # The primordial spectrum is a power law, so linear extrapolation in the log is a power law in P(k)
+        slope = np.log(pk_calc[:, -1] / pk_calc[:, -2]) / np.log(kh_max / kh_calc[-2])
+
+        def from_last_computed(kh):
+            return pk_calc[:, -1:] * (kh / kh_max) ** slope[:, np.newaxis]
+
+        with self.assertLogs("camb.results", level="WARNING"):
+            # No output points inside the computed range
+            kh, _, pk = results.get_matter_power_spectrum(2 * kh_max, 20 * kh_max, 5, have_power_spectra=True)
+            np.testing.assert_allclose(pk, from_last_computed(kh), rtol=1e-6)
+            # Only the first output point inside the computed range
+            kh, _, pk = results.get_matter_power_spectrum(0.9 * kh_max, 20 * kh_max, 4, have_power_spectra=True)
+            np.testing.assert_allclose(pk[:, 1:], from_last_computed(kh[1:]), rtol=1e-6)
+            self.assertTrue(np.all(pk[:, 0] > pk[:, 1]))
+            # One point below the computed range, one inside and one above
+            kh, _, pk = results.get_matter_power_spectrum(kh_calc[0] / 100, 100 * kh_max, 3, have_power_spectra=True)
+            np.testing.assert_allclose(pk[:, 2], from_last_computed(kh[2:])[:, 0], rtol=1e-6)
+            # Two output points inside: continues the line through them, as before
+            kh, _, pk = results.get_matter_power_spectrum(0.4 * kh_max, 6.4 * kh_max, 5, have_power_spectra=True)
+            np.testing.assert_allclose(pk[:, 2:], pk[:, 1:-1] ** 2 / pk[:, :-2], rtol=1e-6)
+
     def testSave(self):
         pars = def_set_params(
             H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=[0.4, 31.5], kmax=0.1, silent=True
