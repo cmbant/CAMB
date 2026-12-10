@@ -1593,9 +1593,16 @@ def check_accuracy_output_num_unequal(filename):
             printlog(f"could not parse numeric output in {filename}: {error}")
         return True
     if orig_cols != new_cols:
-        if args.verbose_diff_output:
-            printlog(f"num columns do not match in {filename}: reference and test headers differ")
-        return True
+        if is_transfer and len(new_cols) > len(orig_cols) and new_cols[: len(orig_cols)] == orig_cols:
+            # new transfer variables appended as extra columns: compare only those in the reference
+            if args.verbose_diff_output:
+                printlog(f"ignoring new columns {new_cols[len(orig_cols) :]} in {filename}")
+            new_cols = orig_cols
+            new_rows = [row[: len(orig_cols)] for row in new_rows]
+        else:
+            if args.verbose_diff_output:
+                printlog(f"num columns do not match in {filename}: reference and test headers differ")
+            return True
 
     inifile = get_diff_ini(filename)
     if is_matter_power:
