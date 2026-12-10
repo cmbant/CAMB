@@ -427,8 +427,8 @@ already folded into \(0\le\chi\le\pi/2\)) is
   \asinh\frac{\alpha u}{x\sqrt{\alpha^2-1}}
   -\alpha\,\asinh\frac{u}{\sqrt{\alpha^2-1}}, & x<1,\\[1.5ex]
   \displaystyle
-  \frac{\alpha}{2}\,\atanTwo\!\left(2\sqrt{(x^2-1)(\alpha^2-x^2)},\;\alpha^2+1-2x^2\right)
-  -\atanTwo\!\left(\alpha\sqrt{x^2-1},\;\sqrt{\alpha^2-x^2}\right), & x>1,
+  \frac{\alpha}{2}\atanTwo\!\left(2\sqrt{(x^2-1)(\alpha^2-x^2)},\alpha^2+1-2x^2\right)
+  -\atanTwo\!\left(\alpha\sqrt{x^2-1},\sqrt{\alpha^2-x^2}\right), & x>1,
   \end{cases}
   \label{eq:qexact-closed}
 \end{equation}
@@ -832,10 +832,12 @@ errors suggest.
 \item Otherwise use the full leading Olver map \code{compute_olver_z_amp},
 except in open modes that satisfy both
 \begin{equation}
+  \begin{gathered}
   \left[\chi>2\nu(3\times10^{-3})\ \hbox{or}\ l<100\ \hbox{or}\ \nu<7\right],\qquad
-  \frac{\nu}{l}<\alpha_{\rm open}(l),\qquad
+  \frac{\nu}{l}<\alpha_{\rm open}(l),\\
   \alpha_{\rm open}(l)=\max\!\left[0.095,\,
     0.12\left(\frac{500}{l}\right)^{p(l)}\right],
+  \end{gathered}
 \end{equation}
 where \(p(l)=0.70\) for \(l<500\) and \(p(l)=0.14\) otherwise.
 The radial condition keeps peak-relative errors below \(10^{-4}\), but at
