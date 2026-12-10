@@ -101,10 +101,16 @@ tuning, validation, and implementation details.
   helium and deuterium table, replacing the 2021 PRIMAT table. For typical
   Planck-like models this lowers the default helium mass fraction by about
   2e-4, with sub-per-mille effects on fixed-parameter CMB spectra.
-- RECFAST now uses a Rosenbrock integrator while stiff. The new path is tuned
-  against high-accuracy internal references and scales with CAMB accuracy boosts.
-  It is intended to improve the speed/accuracy tradeoff of the recombination
-  background calculation.
+- RECFAST solves its near-equilibrium regimes analytically, so a single explicit
+  RK45 integrator suffices: the tight-coupling matter temperature is algebraic
+  in the actual background H(z) (no approximate dH/dz, so it is consistent for
+  early dark energy and other extra components), and the hydrogen and helium
+  Saha solutions carry bounded first-order lag corrections. The HeIII Saha tail
+  is no longer truncated at z = 5000, and helium-free (YHe = 0) models now work.
+  The Rosenbrock integrator of CAMB 2.0.0-2.0.6 is removed; its `use_rosenbrock`,
+  `rosenbrock_handoff_xH` and `rosenbrock_tol` settings are ignored (Python warns).
+  The recombination step is slightly more accurate and about 10% faster, but
+  histories are no longer bitwise identical to earlier releases.
 - The default RECFAST approximation is now the `recfast_cosmorec` fit, including
   the helium-rate correction calibrated against direct CosmoRec histories.
   Planck-era RECFAST parameters remain available as `recfast_planck` and are
