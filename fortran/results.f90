@@ -1787,8 +1787,8 @@
     real(dl), intent(out) :: all_Cl(lSet%lmin:*)
     integer, intent(in) :: max_ind
     integer, intent(in), optional :: template_index
-    integer maxdelta, il, lo, hi
-    real(dl) template_scale, template_l, frac
+    integer maxdelta, il
+    real(dl) template_scale
     real(dl) DeltaCL(lSet%nl)
     real(dl), allocatable :: tmpall(:), template_cl(:)
 
@@ -1799,52 +1799,27 @@
             ! Using unlensed for template, seems to be good enough
             maxdelta = max_ind
             template_scale = lSet%template_l_scale
-            if (template_scale == 1._dl) then
-                do while (lSet%l(maxdelta) > lmax_extrap_highl)
-                    maxdelta = maxdelta - 1
-                end do
-                DeltaCL(1:maxdelta) = iCl(1:maxdelta) - highL_CL_template(lSet%l(1:maxdelta), template_index)
-
-                call lSet%InterpolateClArr(DeltaCL, all_Cl, maxdelta)
-
-                do il = lSet%lmin, lSet%l(maxdelta)
-                    all_Cl(il) = all_Cl(il) + highL_CL_template(il, template_index)
-                end do
-            else
-                do while (maxdelta > 1 .and. lSet%l(maxdelta)/template_scale > lmax_extrap_highl)
-                    maxdelta = maxdelta - 1
-                end do
-                if (lSet%l(maxdelta)/template_scale > lmax_extrap_highl) then
-                    call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
-                    return
-                end if
-
-                allocate(template_cl(lSet%lmin:lSet%l(maxdelta)))
-                do il = lSet%lmin, lSet%l(maxdelta)
-                    template_l = real(il, dl)/template_scale
-                    if (template_l <= 1._dl) then
-                        template_cl(il) = highL_CL_template(1, template_index)
-                    else if (template_l >= lmax_extrap_highl) then
-                        template_cl(il) = highL_CL_template(lmax_extrap_highl, template_index)
-                    else
-                        lo = int(template_l)
-                        hi = lo + 1
-                        frac = template_l - lo
-                        template_cl(il) = (1._dl - frac)*highL_CL_template(lo, template_index) &
-                            + frac*highL_CL_template(hi, template_index)
-                    end if
-                end do
-                do il = 1, maxdelta
-                    DeltaCL(il) = iCl(il) - template_cl(lSet%l(il))
-                end do
-
-                call lSet%InterpolateClArr(DeltaCL, all_Cl, maxdelta)
-
-                do il = lSet%lmin, lSet%l(maxdelta)
-                    all_Cl(il) = all_Cl(il) + template_cl(il)
-                end do
-                deallocate(template_cl)
+            ! Template shifted in l by the acoustic peak-scale ratio (unshifted if template_scale = 1)
+            do while (maxdelta > 1 .and. lSet%l(maxdelta)/template_scale > lmax_extrap_highl)
+                maxdelta = maxdelta - 1
+            end do
+            if (lSet%l(maxdelta)/template_scale > lmax_extrap_highl) then
+                call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
+                return
             end if
+
+            allocate(template_cl(lSet%lmin:lSet%l(maxdelta)))
+            do il = lSet%lmin, lSet%l(maxdelta)
+                template_cl(il) = HighLTemplateAt(il/template_scale, template_index)
+            end do
+            do il = 1, maxdelta
+                DeltaCL(il) = iCl(il) - template_cl(lSet%l(il))
+            end do
+
+            call lSet%InterpolateClArr(DeltaCL, all_Cl, maxdelta)
+
+            all_Cl(lSet%lmin:lSet%l(maxdelta)) = all_Cl(lSet%lmin:lSet%l(maxdelta)) + template_cl
+            deallocate(template_cl)
 
             if (maxdelta < max_ind) then
                 ! directly interpolate high L where no template (doesn't effect lensing spectrum much anyway)

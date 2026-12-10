@@ -115,4 +115,22 @@
 
     end subroutine CheckLoadedHighLTemplate
 
+    pure real(dl) function HighLTemplateAt(l, ix)
+    ! High-L template at a (non-integer) multipole, linearly interpolated and clamped
+    ! to the tabulated range. Exact template values at integer l.
+    real(dl), intent(in) :: l
+    integer, intent(in) :: ix
+    integer :: lo
+    real(dl) :: frac
+
+    if (l >= lmax_extrap_highl) then
+        HighLTemplateAt = highL_CL_template(lmax_extrap_highl, ix)
+    else
+        lo = max(1, int(l))
+        frac = max(0._dl, l - lo)
+        HighLTemplateAt = (1._dl - frac)*highL_CL_template(lo, ix) + frac*highL_CL_template(lo + 1, ix)
+    end if
+
+    end function HighLTemplateAt
+
     end module config

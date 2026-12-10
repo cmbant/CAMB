@@ -44,7 +44,7 @@
   - Shifting only TE fixes the TE failure but leaves the EE tail phase error (`4.1e-3` lensed EE error near the top
     against `Max_l = 4500`), so TT/EE are shifted too.
   - No extra sampling or range, so there is no runtime trade-off to tune.
-- Change: `fortran/lensing.f90` (`ShiftedHighLTemplate`, `PrepareLensedCLSpectra`), `camb/correlations.py`
+- Change: `fortran/lensing.f90` (`PrepareLensedCLSpectra`, using the shared `HighLTemplateAt` interpolation in `fortran/config.f90`), `camb/correlations.py`
   (`_extrapolate_lensing_inputs`, `lensed_cls`), `camb/tests/camb_test.py` (`testPowers` passes
   `template_l_scale=data.scale`; new `testLensingTemplateTailPhase`).
 - Before/after (`check_accuracy`, standard vs default boosted reference, `600 <= L <= 2800`):

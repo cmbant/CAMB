@@ -75,20 +75,15 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
     if lmax > cls_lmax:
         if cls_lmax < 2:
             raise ValueError("CMB cls must include l>=2 to extrapolate with the high-L template")
-        # TT, EE and TE are shifted in L by the acoustic peak-scale ratio (as Fortran PrepareLensedCLSpectra)
+        # TT, EE and TE are shifted in L by the acoustic peak-scale ratio (as Fortran PrepareLensedCLSpectra),
+        # and rescaled to match the supplied cls at cls_lmax
+        ell = np.arange(cls_lmax, lmax + 1) / template_l_scale
         template_ell = np.arange(template.shape[0])
-        tail_ell = np.arange(cls_lmax + 1, lmax + 1) / template_l_scale
-
-        def shifted(ell, ix):
-            return np.interp(ell, template_ell, template[:, ix])
-
-        tt_scale = cls_out[cls_lmax, 0] / shifted(cls_lmax / template_l_scale, 0)
-        ee_scale = cls_out[cls_lmax, 1] / shifted(cls_lmax / template_l_scale, 1)
+        tail = np.stack([np.interp(ell, template_ell, template[:, ix]) for ix in (0, 1, 3)], axis=1)
+        tt_scale, ee_scale = cls_out[cls_lmax, :2] / tail[0, :2]
         te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))
-        cls_out[cls_lmax + 1 :, 0] = shifted(tail_ell, 0) * tt_scale
-        cls_out[cls_lmax + 1 :, 1] = shifted(tail_ell, 1) * ee_scale
+        cls_out[cls_lmax + 1 :, [0, 1, 3]] = tail[1:] * [tt_scale, ee_scale, te_scale]
         cls_out[cls_lmax + 1 :, 2] = template[cls_lmax + 1 : lmax + 1, 2]
-        cls_out[cls_lmax + 1 :, 3] = shifted(tail_ell, 3) * te_scale
 
     if lmax > clpp_lmax:
         if clpp_lmax < 2:
