@@ -45,6 +45,14 @@ tuning, validation, and implementation details.
 - The branch includes new hyperspherical Bessel implementations and validation
   paths: Olver-style approximations, small-chi/open-small-nu fallbacks, Airy
   utilities, and Python-accessible math utilities for testing.
+- Hyperspherical Bessel evaluation targets roughly `1e-4` of the peak: closed
+  modes near the spectral endpoint use a short normalized recurrence, and open
+  modes outside the leading Olver map use an analytic Airy approximation, a
+  short outgoing-wave series, a simple small-frequency (Macdonald-function)
+  form, or recurrence. Both Numerov seeds of each source range are now evaluated
+  directly, which fixes closed-model tensor EE/BB errors of up to a few 1e-3
+  and lets curved scalar integration use a single larger Numerov step. See
+  `docs/changelog/hyperspherical_bessels.tex`.
 - In the documented branch comparison, default non-flat/matter-power cases were
   about three times faster than the CAMB 1.x baseline in that test set. Focused
   non-flat scalar integration timings show larger speedups in some curvature
@@ -147,6 +155,15 @@ tuning, validation, and implementation details.
   existing Fortran CMB-lensing or local-primordial bispectrum calculation using
   normal `CAMBparams` objects, writes large tables directly to files, and
   returns small Fisher summaries when the library is built with Fisher support.
+- Matter transfer outputs now include the Newtonian-gauge potentials `Psi_N`
+  (`Transfer_Psi_N = 14`) and `Phi_N` (`Transfer_Phi_N = 15`), scaled by `k^2`
+  like `Weyl`. They differ from the Weyl potential by the anisotropic stress,
+  and can be used as `var1`/`var2` in matter power spectra. Transfer function
+  output files have two extra columns.
+- Extrapolating the matter power spectrum beyond the computed k range no longer
+  reads out of bounds (returning garbage) when fewer than two requested points
+  lie inside the computed range; it then extrapolates from the last two
+  computed k values.
 - Documentation now includes pages for the bispectrum wrapper, SP(k), nonlinear
   models, check-accuracy workflow, and math utilities.
 - CAMB now targets Python 3.10+ and uses the ruff/pre-commit toolchain for
