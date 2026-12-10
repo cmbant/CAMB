@@ -71,6 +71,12 @@ tuning, validation, and implementation details.
   and faster Legendre tables exposed through `camb.mathutils`.
 - Low-l EE tapering and high-L template extension behavior have been clarified
   and made more consistent between the Python and Fortran lensing paths.
+- The high-L template used to extend TT, EE and TE above `max_l` for lensing is
+  now shifted in L by the acoustic peak-scale ratio, so its tail is in phase with
+  the model. This removes ringing in lensed TE/EE over the top few hundred output
+  multipoles (up to ~2e-3) for models whose acoustic scale differs from Planck by
+  a few percent. `correlations.lensed_cls` has a matching `template_l_scale`
+  argument.
 
 ## Matter Power And Non-Linear Modelling
 
