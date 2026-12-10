@@ -697,7 +697,7 @@ class CambTest(unittest.TestCase):
         coarse = camb.get_background(make_pars(nz=32))
         self.assertAlmostEqual(coarse.get_derived_params()["zstar"] / fine.get_derived_params()["zstar"], 1, delta=0.01)
 
-        # Obsolete Rosenbrock settings (CAMB 2.0.0-2.0.6) warn and are ignored
+        # Obsolete Rosenbrock settings (CAMB 2.0.0-2.0.5) warn and are ignored
         legacy = make_pars()
         for name, value in [("use_rosenbrock", True), ("rosenbrock_handoff_xH", 0.5), ("rosenbrock_tol", 1e-5)]:
             with self.assertWarns(DeprecationWarning):
