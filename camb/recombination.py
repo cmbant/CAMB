@@ -155,7 +155,7 @@ def _removed_recfast_setting(name: str, legacy_value):
             stacklevel=2,
         )
 
-    return property(getter, setter, doc="Obsolete (CAMB 2.0.0-2.0.6 Rosenbrock setting); ignored.")
+    return property(getter, setter, doc="Obsolete (CAMB 2.0.0-2.0.5 Rosenbrock setting); ignored.")
 
 
 for _name, _legacy in (("use_rosenbrock", False), ("rosenbrock_handoff_xH", 0.976), ("rosenbrock_tol", 3e-4)):

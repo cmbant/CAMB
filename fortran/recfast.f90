@@ -390,7 +390,7 @@
     call Ini%Read('wGauss2', this%wGauss2)
     this%Nz = Ini%Read_Int("RECFAST_nz", this%Nz)
     ! RECFAST_use_rosenbrock, RECFAST_rosenbrock_handoff_xH and RECFAST_rosenbrock_tol
-    ! (CAMB 2.0.0-2.0.6) are obsolete and ignored.
+    ! (CAMB 2.0.0-2.0.5) are obsolete and ignored.
 
     end subroutine TRecfast_ReadParams
 

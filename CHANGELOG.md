@@ -115,7 +115,7 @@ tuning, validation, and implementation details.
   early dark energy and other extra components), and the hydrogen and helium
   Saha solutions carry bounded first-order lag corrections. The HeIII Saha tail
   is no longer truncated at z = 5000, and helium-free (YHe = 0) models now work.
-  The Rosenbrock integrator of CAMB 2.0.0-2.0.6 is removed; its `use_rosenbrock`,
+  The Rosenbrock integrator of CAMB 2.0.0-2.0.5 is removed; its `use_rosenbrock`,
   `rosenbrock_handoff_xH` and `rosenbrock_tol` settings are ignored (Python warns).
   The recombination step is slightly more accurate and about 10% faster, but
   histories are no longer bitwise identical to earlier releases.
