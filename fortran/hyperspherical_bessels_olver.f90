@@ -8,8 +8,8 @@
     use FlatBessels, only: BJL
     use SpherBessels, only: phi_recurs
     use HypersphericalBesselUtils, only: normalize_chi, turning_point, curved_radius, qintegral_exact, CACHE_EPS
-    use HypersphericalBesselAiry, only: airy_u_normalized, airy_ok
-    use HypersphericalBesselSmallNu, only: open_smallnu_u
+    use HypersphericalBesselAiry, only: open_airy_u
+    use HypersphericalBesselSmallNu, only: open_smallnu_u, open_tail_u
     implicit none
     private
 
@@ -22,15 +22,42 @@
     real(dl), parameter :: OLVER_OPEN_ALPHA_HIGH_EXP = 0.14_dl
     real(dl), parameter :: OLVER_GATE_OPEN_EPS = 3.0e-3_dl
     real(dl), parameter :: OLVER_GATE_CLOSED_EPS = 7.0e-3_dl
+    ! Leading Olver's error at chi=pi/2 is about E(l)/(nu-l), with E rising from
+    ! 0.011 at l=500 to 0.02 for l >= 5000. Widen the endpoint band above l=500 to
+    ! keep it below 1e-4 of peak.
+    real(dl), parameter :: CLOSED_ENDPOINT_D_MIN = const_pi/(4*OLVER_GATE_CLOSED_EPS)
+    real(dl), parameter :: CLOSED_ENDPOINT_D_MAX = 190._dl
+    real(dl), parameter :: CLOSED_ENDPOINT_L_JOIN = 500._dl
+    real(dl), parameter :: CLOSED_ENDPOINT_D_SLOPE = 36._dl
     real(dl), parameter :: SMALLCHI_GATE_ALPHA = 2.5_dl
     integer, parameter :: SMALLCHI_GATE_LOW_ALPHA_L_MIN = 50
     real(dl), parameter :: SMALLCHI_GATE_METRIC = 5.0e-2_dl
     integer, parameter :: AIRY_FALLBACK_OPEN_L_MIN = 100
-    integer, parameter :: AIRY_FALLBACK_CLOSED_L_MIN = 150
+    real(dl), parameter :: AIRY_FALLBACK_OPEN_NU_MIN = 7._dl
 
-    public :: phi_olver, u_olver
+    public :: phi_olver, u_olver, use_closed_endpoint_mode
 
     contains
+
+    elemental logical function use_closed_endpoint_mode(l, K, nu) result(use_endpoint)
+    ! The maximum of the old closed radial metric on the folded domain is
+    ! pi/[4(nu-l)]. Select the evaluator for the whole mode, including small chi:
+    ! a radial switch can amplify errors in adjacent Numerov seed values.
+    ! The recurrence takes at most nint(CLOSED_ENDPOINT_D_MAX)-1 steps.
+    integer, intent(in) :: l, K
+    real(dl), intent(in) :: nu
+    real(dl) :: d
+
+    use_endpoint = .false.
+    if (K /= 1) return
+    d = nu - real(l, dl)
+    if (d < CLOSED_ENDPOINT_D_MIN) then
+        use_endpoint = .true.
+    else if (d < CLOSED_ENDPOINT_D_MAX .and. l > CLOSED_ENDPOINT_L_JOIN) then
+        use_endpoint = d < CLOSED_ENDPOINT_D_MIN + CLOSED_ENDPOINT_D_SLOPE*log(real(l, dl)/CLOSED_ENDPOINT_L_JOIN)
+    end if
+
+    end function use_closed_endpoint_mode
 
     function phi_olver(l, K, nu, chi) result(phi)
     ! phi_l^nu(chi).  Assumes l >= 0, chi >= 0, and for K=1 an integer nu > l
@@ -102,6 +129,11 @@
     real(dl) :: u
     real(dl) :: alpha_gate, z, amp, j_l
 
+    if (use_closed_endpoint_mode(l, K, nu)) then
+        u = symm*closed_endpoint_u(l, nint(nu), achi, sin_k)
+        return
+    end if
+
     alpha_gate = nu/real(l, dl)
 
     if (use_smallchi_map(l, nu, achi, alpha_gate)) then
@@ -111,32 +143,17 @@
             return
         end if
     else
-        ! Empirical recurrence fallback for corners where the leading Olver map
-        ! is not pointwise reliable at the 1e-4 peak-normalized level.
-        ! The raw open-space approximation is accepted over the full sampled
-        ! interval when alpha ~= nu/l clears a smooth, grid-calibrated cutoff
-        ! in l. Below that cutoff, and for closed-space endpoint tails, the
-        ! accepted region is limited by the small endpoint parameter
-        !
-        !   open:   eps_peak = O(chi / (2 nu))
-        !   closed: eps_peak = O(chi / (2 (nu-l))).
-        !
-        ! Constants are grid-calibrated against phi_recurs, including low-l
-        ! cases, high-l cases to l=10000, dense turning samples, very small chi,
-        ! and open-space tails about 80 oscillations past the turning region.
-        !
-        ! Both metrics are cheap, so they are tested before open_alpha_cut,
-        ! which costs a real-exponent power.
-        if (K == 1) then
-            ! nu is an integer mode > l for K=1, so the denominator is >= 2.
-            if (achi/(2._dl*(nu - real(l, dl))) > OLVER_GATE_CLOSED_EPS) then
-                u = fallback_reduced(l, K, nu, achi, sin_k, symm)
-                return
-            end if
-        else if (K == -1) then
-            if (achi/(2._dl*max(nu, tiny(1._dl))) > OLVER_GATE_OPEN_EPS &
-                .and. alpha_gate < open_alpha_cut(l)) then
-                u = fallback_reduced(l, K, nu, achi, sin_k, symm)
+        ! Below the calibrated alpha cutoff, restrict leading Olver to
+        ! chi/(2 nu) <= OLVER_GATE_OPEN_EPS. That is fine relative to the peak, but
+        ! at low l and small chi the map can be wrong by O(1) relative to the tiny
+        ! local value, which CAMB uses to seed outward Numerov integration. The
+        ! low-l fallback there is the O(l) recurrence, so use it at all chi.
+        ! The map also fails as nu -> 0, so modes below the Airy threshold use the
+        ! fallback (mostly the small-nu K_{i nu} form) at all chi.
+        if (K == -1) then
+            if ((achi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < AIRY_FALLBACK_OPEN_L_MIN .or. &
+                nu < AIRY_FALLBACK_OPEN_NU_MIN) .and. alpha_gate < open_alpha_cut(l)) then
+                u = open_fallback_u(l, nu, achi, sin_k)
                 return
             end if
         end if
@@ -149,51 +166,88 @@
 
     end function olver_reduced
 
-    function fallback_reduced(l, K, nu, achi, sin_k, symm) result(u)
-    ! The Olver gates above are unchanged; within their recursive fallback
-    ! region, use validated faster approximations where available before
-    ! falling back to phi_recurs.
-    integer, intent(in) :: l, K
-    real(dl), intent(in) :: nu, achi, sin_k, symm
+    function open_fallback_u(l, nu, chi, sinh_chi) result(u)
+    integer, intent(in) :: l
+    real(dl), intent(in) :: nu, chi, sinh_chi
     real(dl) :: u
     logical :: ok
 
-    if (use_airy_fallback(l, K, nu, achi)) then
-        u = airy_u_normalized(l, K, nu, achi, ok)
-        if (ok) then
-            u = symm*u
-            return
-        end if
+    if (l >= AIRY_FALLBACK_OPEN_L_MIN .and. nu >= AIRY_FALLBACK_OPEN_NU_MIN) then
+        u = open_airy_u(l, nu, sinh_chi)
+        return
     end if
 
-    if (K == -1) then
-        u = open_smallnu_u(l, nu, achi, ok)
-        if (ok) then
-            u = symm*u
-            return
+    u = open_tail_u(l, nu, chi, ok)
+    if (ok) return
+
+    u = open_smallnu_u(l, nu, chi, ok)
+    if (.not. ok) u = sinh_chi*phi_recurs(l, -1, nu, chi)
+
+    end function open_fallback_u
+
+    pure real(dl) function closed_endpoint_u(l, inu, chi, sin_k) result(u)
+    ! Start at the normalized sectoral mode and step down only inu-l-1
+    ! orders. Factor out sin(chi)**(j+1) at each order j so the starting
+    ! value cannot underflow even when the requested result is representable.
+    integer, intent(in) :: l, inu
+    real(dl), intent(in) :: chi, sin_k
+    real(dl) :: nu, x, s2, inv_nu, gamma_ratio, norm, p_hi, p, next, b_sq, b_hi_sq, p_norm_sq
+    real(dl) :: log_scale, radius, inv_b_scale_sq
+    real(dl), parameter :: rescale = 1.e150_dl
+    integer :: j, n
+
+    nu = real(inu, dl)
+    n = inu - l - 1
+    s2 = sin_k*sin_k
+    inv_nu = 1._dl/nu
+    ! The sectoral normalization contains Gamma(nu)/Gamma(nu+1/2).
+    if (inu < 16) then
+        gamma_ratio = exp(log_gamma(nu) - log_gamma(nu + 0.5_dl))
+    else
+        gamma_ratio = sqrt(inv_nu)*(1 + inv_nu*(1._dl/8 + inv_nu/128))
+    end if
+    norm = sqrt(sqrt(const_pi)*gamma_ratio/(2*nu))
+    ! Absorb the product of the recurrence denominators into p, so
+    ! the steps use squared b coefficients. Scaling b by sqrt(2*nu*n)
+    ! keeps their squared product between n!/(2*n)**n and 1.
+    inv_b_scale_sq = 0.5_dl*inv_nu/max(1, n)
+    x = cos(chi)*sqrt(inv_b_scale_sq)
+    p_hi = 0._dl
+    p = 1._dl
+    b_hi_sq = 0._dl
+    p_norm_sq = 1._dl
+    log_scale = 0._dl
+    do j = inu - 1, l + 1, -1
+        b_sq = (inu - j)*(nu + j)*inv_b_scale_sq
+        next = (2._dl*j + 1)*x*p - b_hi_sq*s2*p_hi
+        p_hi = p
+        p = next
+        b_hi_sq = b_sq
+        p_norm_sq = p_norm_sq*b_sq
+        if (abs(p) > rescale) then
+            p = p/rescale
+            p_hi = p_hi/rescale
+            log_scale = log_scale + log(rescale)
         end if
+    end do
+    norm = norm/sqrt(p_norm_sq)
+    radius = sin_k**(l + 1)
+    if (log_scale == 0._dl) then
+        ! Without rescaling, |p| <= 1e150 and the normalization is below
+        ! sqrt((2n)**n/n!) < 1e70 for n < 190, so an underflowed radius
+        ! leaves |u| < 1e-88, negligible next to the peak.
+        if (radius >= tiny(radius)) then
+            u = radius*(norm*p)
+        else
+            u = 0._dl
+        end if
+    else if (p /= 0._dl) then
+        u = sign(exp((l + 1)*log(sin_k) + log(norm*abs(p)) + log_scale), p)
+    else
+        u = 0._dl
     end if
 
-    u = symm*phi_recurs(l, K, nu, achi)*sin_k
-
-    end function fallback_reduced
-
-    logical function use_airy_fallback(l, K, nu, achi) result(use_airy)
-    ! Second-order Olver/Airy patch: validated only well away from low l.
-    integer, intent(in) :: l, K
-    real(dl), intent(in) :: nu, achi
-
-    use_airy = .false.
-    if (.not. airy_ok(l, K, nu, achi)) return
-
-    select case (K)
-    case (-1)
-        use_airy = l >= AIRY_FALLBACK_OPEN_L_MIN
-    case (1)
-        use_airy = l >= AIRY_FALLBACK_CLOSED_L_MIN
-    end select
-
-    end function use_airy_fallback
+    end function closed_endpoint_u
 
     elemental real(dl) function open_alpha_cut(l) result(alpha_cut)
     ! Smooth grid-calibrated cutoff in alpha = nu/l below which the raw open-space
