@@ -3482,18 +3482,19 @@
     ! total perturbations with and without neutrinos, with neutrinos+dark energy in the numerator
         Transfer_Weyl = 10, & ! the Weyl potential, for lensing and ISW
         Transfer_Newt_vel_cdm = 11, Transfer_Newt_vel_baryon = 12, & ! -k v_Newtonian/H
-        Transfer_vel_baryon_cdm = 13 ! relative velocity of baryons and CDM
+        Transfer_vel_baryon_cdm = 13, & ! relative velocity of baryons and CDM
+        Transfer_Psi_N = 14, Transfer_Phi_N = 15 ! Newtonian-gauge acceleration and curvature potentials
     ! Sources
     ! Alternatively for 21cm
     integer, parameter :: Transfer_monopole = 4, Transfer_vnewt = 5, Transfer_Tmat = 6
 
-    integer, parameter :: Transfer_max = Transfer_vel_baryon_cdm
+    integer, parameter :: Transfer_max = Transfer_Phi_N
     character(len=name_tag_len) :: Transfer_name_tags(Transfer_max - 1) = &
         ['CDM     ', 'baryon  ', 'photon  ', 'nu      ', 'mass_nu ', 'total   ', &
-        'no_nu   ', 'total_de', 'Weyl    ', 'v_CDM   ', 'v_b     ', 'v_b-v_c ']
+        'no_nu   ', 'total_de', 'Weyl    ', 'v_CDM   ', 'v_b     ', 'v_b-v_c ', 'Psi_N   ', 'Phi_N   ']
     character(len=name_tag_len) :: Transfer21cm_name_tags(Transfer_max - 1) = &
         ['CDM      ', 'baryon   ', 'photon   ', 'monopole ', 'v_newt   ', 'delta_T_g', &
-        'no_nu    ', 'total_de ', 'Weyl     ', 'v_CDM    ', 'v_b      ', 'v_b-v_c  ']
+        'no_nu    ', 'total_de ', 'Weyl     ', 'v_CDM    ', 'v_b      ', 'v_b-v_c  ', 'Psi_N    ', 'Phi_N    ']
 
     logical :: transfer_interp_matterpower = .true. ! output regular grid in log k
     ! set to false to output calculated values for later interpolation
@@ -3901,7 +3902,7 @@
     real(dl), intent(in) :: minkh, dlnkh
     integer, intent(in), optional :: var1, var2
 
-    integer ik, llo, il, lhi, lastix
+    integer ik, llo, il, lhi, lastix, firstix
     real(dl) matpower(MTrans%num_q_trans), kh, kvals(MTrans%num_q_trans), ddmat(MTrans%num_q_trans)
     real(dl) atransfer, xi, a0, b0, ho, logmink, k, h
     integer itf
@@ -3951,6 +3952,7 @@
 
     llo = 1
     lastix = npoints + 1
+    firstix = npoints + 1
     do il = 1, npoints
         xi = logmink + dlnkh*(il - 1)
         if (xi < kvals(1)) then
@@ -3965,6 +3967,7 @@
             lastix = il
             exit
         end if
+        if (firstix > npoints) firstix = il
         lhi = llo + 1
         ho = kvals(lhi) - kvals(llo)
         a0 = (kvals(lhi) - xi)/ho
@@ -3974,12 +3977,26 @@
             + (b0**3 - b0)*ddmat(lhi))*ho**2/6
     end do
 
-    do while (lastix <= npoints)
+    if (lastix <= npoints) then
         ! Do linear extrapolation in the log
         ! Obviouly inaccurate, non-linear etc, but OK if only using in tails of window functions
-        outpower(lastix) = 2*outpower(lastix - 1) - outpower(lastix - 2)
-        lastix = lastix + 1
-    end do
+        if (lastix - firstix >= 2) then
+            ! Continue the line through the last two output points inside the computed k range
+            do il = lastix, npoints
+                outpower(il) = 2*outpower(il - 1) - outpower(il - 2)
+            end do
+        else
+            ! Fewer than two output points are inside the computed k range, so there is no pair of
+            ! output values to continue from: use the line through the last two computed k values
+            lhi = MTrans%num_q_trans
+            llo = lhi - 1
+            ho = kvals(lhi) - kvals(llo)
+            do il = lastix, npoints
+                xi = logmink + dlnkh*(il - 1)
+                outpower(il) = matpower(lhi) + (xi - kvals(lhi))*(matpower(lhi) - matpower(llo))/ho
+            end do
+        end if
+    end if
 
     if (log_interp) then
         outpower = sign*exp(max(-30.d0, outpower))

@@ -1,6 +1,11 @@
 # Olver Hyperspherical Bessel Approximation
 
-This note records the current implementation and accuracy checks for the
+> **Note (December 2026).** The current implementation, including the closed endpoint
+> recurrence, open-mode fallbacks and gates, is described in `hyperspherical_bessels.tex`
+> in this directory. This page is kept as a record of the earlier development and checks;
+> some gates and fallbacks described below have since been simplified or replaced.
+
+This note records the implementation and accuracy checks for the
 Olver-style hyperspherical Bessel approximation. The target use case is
 near-flat open/closed models, with small radial distances, high multipoles,
 and comoving wavenumbers up to the usual CAMB transfer range.

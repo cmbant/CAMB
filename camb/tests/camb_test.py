@@ -671,73 +671,54 @@ class CambTest(unittest.TestCase):
             self.assertGreater(pars.nu_mass_fractions[1], 0)
             self.assertAlmostEqual(sum(pars.nu_mass_fractions[:2]), 1)
 
-    def testRecfastRosenbrockAgreement(self):
-        redshifts = np.geomspace(1.0, 3001.0, 400) - 1.0
+    def testRecfastConvergence(self):
+        # Recombination era only; below z~30 reionization also responds to IntTolBoost.
+        redshifts = np.geomspace(30.0, 3001.0, 400) - 1.0
 
-        def make_pars(nz, use_rosenbrock=False, handoff=0.985):
+        def make_pars(nz=None, tol_boost=1):
             pars = new_def_params()
             pars.set_cosmology(H0=67.4, ombh2=0.02237, omch2=0.12, mnu=0.06, tau=0.054, YHe=0.2453)
             pars.InitPower.set_params(As=2.1e-9, ns=0.965)
-            pars.Recomb.Nz = nz
-            pars.Recomb.use_rosenbrock = use_rosenbrock
-            pars.Recomb.rosenbrock_handoff_xH = handoff
-            pars.Recomb.rosenbrock_tol = 3e-4
+            if nz is not None:
+                pars.Recomb.Nz = nz
+            pars.Accuracy.IntTolBoost = tol_boost
             return pars
 
-        for nz, handoff in [(2048, 0.976), (10000, 0.985)]:
-            with self.subTest(nz=nz, handoff=handoff):
-                base = camb.get_background(make_pars(nz))
-                ros = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=handoff))
+        base = camb.get_background(make_pars())
+        fine = camb.get_background(make_pars(nz=16384, tol_boost=4))
+        base_hist = base.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
+        fine_hist = fine.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
+        # Measured about 2e-6 in both x_e and T_b
+        np.testing.assert_allclose(base_hist[:, 0], fine_hist[:, 0], rtol=2e-5)
+        np.testing.assert_allclose(base_hist[:, 1], fine_hist[:, 1], rtol=1e-5)
+        for name in ["thetastar", "zstar"]:
+            self.assertAlmostEqual(base.get_derived_params()[name] / fine.get_derived_params()[name], 1, delta=1e-7)
+        # Very coarse grid: the hydrogen release row starts where the full rate is stiff; must not run away
+        coarse = camb.get_background(make_pars(nz=32))
+        self.assertAlmostEqual(coarse.get_derived_params()["zstar"] / fine.get_derived_params()["zstar"], 1, delta=0.01)
 
-                base_hist = base.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
-                ros_hist = ros.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
-
-                xe_denom = np.maximum(np.maximum(np.abs(base_hist[:, 0]), np.abs(ros_hist[:, 0])), 1e-12)
-                tb_denom = np.maximum(np.maximum(np.abs(base_hist[:, 1]), np.abs(ros_hist[:, 1])), 1e-12)
-                xe_rel = (base_hist[:, 0] - ros_hist[:, 0]) / xe_denom
-                tb_rel = (base_hist[:, 1] - ros_hist[:, 1]) / tb_denom
-
-                base_derived = base.get_derived_params()
-                ros_derived = ros.get_derived_params()
-                theta_rel = abs(ros_derived["thetastar"] / base_derived["thetastar"] - 1.0)
-                zstar_rel = abs(ros_derived["zstar"] / base_derived["zstar"] - 1.0)
-
-                np.testing.assert_allclose(xe_rel, 0, atol=1e-3)
-                np.testing.assert_allclose(tb_rel, 0, atol=1e-6)
-                self.assertLess(theta_rel, 1e-6)
-                self.assertLess(zstar_rel, 1e-6)
-
-        nz = 2048
-        delta_z = 1.0e4 / nz
-        nodes = 1.0e4 - np.arange(1, nz + 1, dtype=np.float64) * delta_z
-        base_nodes = camb.get_background(make_pars(nz)).get_background_redshift_evolution(
-            nodes, vars=["x_e"], format="array"
-        )[:, 0]
-        snap_index = np.flatnonzero(base_nodes < 0.976)[0]
-        upper_x = base_nodes[snap_index - 1]
-        lower_x = base_nodes[snap_index]
-        handoff_a = lower_x + 0.25 * (upper_x - lower_x)
-        handoff_b = lower_x + 0.75 * (upper_x - lower_x)
-        ros_a = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=handoff_a))
-        ros_b = camb.get_background(make_pars(nz, use_rosenbrock=True, handoff=handoff_b))
-        hist_a = ros_a.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
-        hist_b = ros_b.get_background_redshift_evolution(redshifts, vars=["x_e", "T_b"], format="array")
-        np.testing.assert_allclose(hist_a, hist_b, rtol=0, atol=1e-15)
+        # Obsolete Rosenbrock settings (CAMB 2.0.0-2.0.5) warn and are ignored
+        legacy = make_pars()
+        for name, value in [("use_rosenbrock", True), ("rosenbrock_handoff_xH", 0.5), ("rosenbrock_tol", 1e-5)]:
+            with self.assertWarns(DeprecationWarning):
+                setattr(legacy.Recomb, name, value)
+        legacy_hist = camb.get_background(legacy).get_background_redshift_evolution(
+            redshifts, vars=["x_e", "T_b"], format="array"
+        )
+        np.testing.assert_array_equal(legacy_hist, base_hist)
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            ini_path = os.path.join(temp_dir, "recfast_rosenbrock.ini")
-            make_pars(2048, use_rosenbrock=True, handoff=0.985).write_ini(ini_path)
+            ini_path = os.path.join(temp_dir, "recfast.ini")
+            make_pars(2048).write_ini(ini_path)
             roundtrip = camb.read_ini(ini_path)
-            self.assertTrue(roundtrip.Recomb.use_rosenbrock)
             self.assertEqual(roundtrip.Recomb.Nz, 2048)
-            self.assertAlmostEqual(roundtrip.Recomb.rosenbrock_handoff_xH, 0.985)
-            self.assertAlmostEqual(roundtrip.Recomb.rosenbrock_tol, 3e-4)
             self.assertAlmostEqual(roundtrip.Recomb.RECFAST_fudge, 1.125)
 
             with open(ini_path) as ini_file:
                 ini_lines = ini_file.readlines()
             self.assertTrue(any(line.startswith("RECFAST_H_fudge") for line in ini_lines))
             self.assertFalse(any(line.startswith("RECFAST_fudge =") for line in ini_lines))
+            self.assertFalse(any("rosenbrock" in line for line in ini_lines))
 
             legacy_ini_path = os.path.join(temp_dir, "legacy_recfast_fudge.ini")
             with open(legacy_ini_path, "w") as legacy_ini:
@@ -746,8 +727,34 @@ class CambTest(unittest.TestCase):
                         legacy_ini.write("RECFAST_fudge = 1.14\n")
                     else:
                         legacy_ini.write(line)
+                legacy_ini.write("\nRECFAST_use_rosenbrock = T\nRECFAST_rosenbrock_tol = 1e-5\n")
             legacy_roundtrip = camb.read_ini(legacy_ini_path)
             self.assertAlmostEqual(legacy_roundtrip.Recomb.RECFAST_fudge, 1.125)
+
+    def testRecfastSahaRegimes(self):
+        # The HeIII tail must not be truncated at z=5000, and the HeI Saha-to-ODE
+        # handoff must not create a temperature overshoot.
+        pars = def_set_params(H0=67.4, ombh2=0.02237, omch2=0.12, mnu=0.06, tau=0.054, YHe=0.2453)
+        res = camb.get_background(pars)
+        xe = res.get_background_redshift_evolution([5100.0, 4900.0, 4000.0], vars=["x_e"], format="array")[:, 0]
+        self.assertGreater(xe[0], xe[1])
+        self.assertGreater(xe[1] - xe[2], 1e-5)
+        z_temperature = np.linspace(2700.0, 3000.0, 60001)
+        tb = res.get_background_redshift_evolution(z_temperature, vars=["T_b"], format="array")[:, 0]
+        self.assertTrue(np.all(np.isfinite(tb)))
+        self.assertGreater(np.min(tb), 0)
+        self.assertLess(np.max(tb / (res.Params.TCMB * (1 + z_temperature)) - 1.0), 0.0)
+
+        # Helium-free and helium-rich backgrounds (YHe=0 failed before)
+        z_check = np.array([3000.0, 1500.0, 1100.0, 800.0, 200.0])
+        for yhe in [0.0, 0.45]:
+            with self.subTest(YHe=yhe):
+                pars = def_set_params(H0=67.4, ombh2=0.02237, omch2=0.12, mnu=0.06, tau=0.054, YHe=yhe)
+                res = camb.get_background(pars)
+                hist = res.get_background_redshift_evolution(z_check, vars=["x_e", "T_b"], format="array")
+                self.assertTrue(np.all(np.isfinite(hist)))
+                self.assertTrue(np.all(np.diff(hist[:, 0]) < 0))
+                self.assertTrue(np.all(hist[:, 1] < res.Params.TCMB * (1 + z_check)))
 
     def testTCMBRecombinationConsistency(self):
         default_tcmb = constants.COBE_CMBTemp
@@ -847,6 +854,22 @@ class CambTest(unittest.TestCase):
         self.assertTrue(np.all(np.abs(transfer_k * kh**2 * (pars.H0 / 100) ** 2 / ev[:, 0, 1] - 1) < 1e-3))
         ix = 1
         self.assertAlmostEqual(transfer_k2[ix] * kh[ix] ** 2 * (pars.H0 / 100) ** 2, ev[ix, 1, 0], 4)
+
+    def testNewtonianPotentials(self):
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=[0, 1], kmax=1, silent=True
+        )
+        # super-horizon radiation era: phi = (1 + 2 R_nu / 5) psi from neutrino anisotropic stress
+        ev = camb.get_background(pars).get_time_evolution([1e-3], [1.0], ["Psi_N", "Phi_N"])
+        rho_nu = 7 / 8 * (4 / 11) ** (4 / 3) * pars.N_eff
+        self.assertAlmostEqual(ev[0, 0, 1] / ev[0, 0, 0], 1 + 2 / 5 * rho_nu / (1 + rho_nu), places=4)
+        pars.WantCls = False
+        transfer = camb.get_transfer_functions(pars).get_matter_transfer_data().transfer_data
+        weyl = transfer[model.Transfer_Weyl - 1]
+        psi = transfer[model.Transfer_Psi_N - 1]
+        phi = transfer[model.Transfer_Phi_N - 1]
+        # the Weyl potential is the mean of the two Newtonian-gauge potentials
+        np.testing.assert_allclose((psi + phi) / 2, weyl, rtol=1e-5, atol=1e-6 * np.max(np.abs(weyl)))
 
     def testEvolutionRunSettings(self):
         # time evolution is of scalar modes, whatever modes the stored run wanted
@@ -1144,6 +1167,37 @@ class CambTest(unittest.TestCase):
         te_diff = np.abs(fast[ell, 3] - full[ell, 3]) / np.sqrt(full[ell, 0] * full[ell, 1])
         self.assertLess(np.max(te_diff), 5e-4)
         np.testing.assert_allclose(fast[ell, 1], full[ell, 1], rtol=3e-4)
+
+    def testMatterPowerExtrapolation(self):
+        # With fewer than two output points inside the computed k range there is no pair of output values to
+        # extrapolate from, so the tail must follow the last two computed k values
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, redshifts=[0.0, 1.0], kmax=1.0, silent=True
+        )
+        pars.WantCls = False
+        results = camb.get_results(pars)
+        kh_calc, _, pk_calc = results.get_linear_matter_power_spectrum()
+        kh_max = kh_calc[-1]
+        # The primordial spectrum is a power law, so linear extrapolation in the log is a power law in P(k)
+        slope = np.log(pk_calc[:, -1] / pk_calc[:, -2]) / np.log(kh_max / kh_calc[-2])
+
+        def from_last_computed(kh):
+            return pk_calc[:, -1:] * (kh / kh_max) ** slope[:, np.newaxis]
+
+        with self.assertLogs("camb.results", level="WARNING"):
+            # No output points inside the computed range
+            kh, _, pk = results.get_matter_power_spectrum(2 * kh_max, 20 * kh_max, 5, have_power_spectra=True)
+            np.testing.assert_allclose(pk, from_last_computed(kh), rtol=1e-6)
+            # Only the first output point inside the computed range
+            kh, _, pk = results.get_matter_power_spectrum(0.9 * kh_max, 20 * kh_max, 4, have_power_spectra=True)
+            np.testing.assert_allclose(pk[:, 1:], from_last_computed(kh[1:]), rtol=1e-6)
+            self.assertTrue(np.all(pk[:, 0] > pk[:, 1]))
+            # One point below the computed range, one inside and one above
+            kh, _, pk = results.get_matter_power_spectrum(kh_calc[0] / 100, 100 * kh_max, 3, have_power_spectra=True)
+            np.testing.assert_allclose(pk[:, 2], from_last_computed(kh[2:])[:, 0], rtol=1e-6)
+            # Two output points inside: continues the line through them, as before
+            kh, _, pk = results.get_matter_power_spectrum(0.4 * kh_max, 6.4 * kh_max, 5, have_power_spectra=True)
+            np.testing.assert_allclose(pk[:, 2:], pk[:, 1:-1] ** 2 / pk[:, :-2], rtol=1e-6)
 
     def testSave(self):
         pars = def_set_params(

@@ -45,6 +45,14 @@ tuning, validation, and implementation details.
 - The branch includes new hyperspherical Bessel implementations and validation
   paths: Olver-style approximations, small-chi/open-small-nu fallbacks, Airy
   utilities, and Python-accessible math utilities for testing.
+- Hyperspherical Bessel evaluation targets roughly `1e-4` of the peak: closed
+  modes near the spectral endpoint use a short normalized recurrence, and open
+  modes outside the leading Olver map use an analytic Airy approximation, a
+  short outgoing-wave series, a simple small-frequency (Macdonald-function)
+  form, or recurrence. Both Numerov seeds of each source range are now evaluated
+  directly, which fixes closed-model tensor EE/BB errors of up to a few 1e-3
+  and lets curved scalar integration use a single larger Numerov step. See
+  `docs/changelog/hyperspherical_bessels.tex`.
 - In the documented branch comparison, default non-flat/matter-power cases were
   about three times faster than the CAMB 1.x baseline in that test set. Focused
   non-flat scalar integration timings show larger speedups in some curvature
@@ -101,10 +109,16 @@ tuning, validation, and implementation details.
   helium and deuterium table, replacing the 2021 PRIMAT table. For typical
   Planck-like models this lowers the default helium mass fraction by about
   2e-4, with sub-per-mille effects on fixed-parameter CMB spectra.
-- RECFAST now uses a Rosenbrock integrator while stiff. The new path is tuned
-  against high-accuracy internal references and scales with CAMB accuracy boosts.
-  It is intended to improve the speed/accuracy tradeoff of the recombination
-  background calculation.
+- RECFAST solves its near-equilibrium regimes analytically, so a single explicit
+  RK45 integrator suffices: the tight-coupling matter temperature is algebraic
+  in the actual background H(z) (no approximate dH/dz, so it is consistent for
+  early dark energy and other extra components), and the hydrogen and helium
+  Saha solutions carry bounded first-order lag corrections. The HeIII Saha tail
+  is no longer truncated at z = 5000, and helium-free (YHe = 0) models now work.
+  The Rosenbrock integrator of CAMB 2.0.0-2.0.5 is removed; its `use_rosenbrock`,
+  `rosenbrock_handoff_xH` and `rosenbrock_tol` settings are ignored (Python warns).
+  The recombination step is slightly more accurate and about 10% faster, but
+  histories are no longer bitwise identical to earlier releases.
 - The default RECFAST approximation is now the `recfast_cosmorec` fit, including
   the helium-rate correction calibrated against direct CosmoRec histories.
   Planck-era RECFAST parameters remain available as `recfast_planck` and are
@@ -141,6 +155,15 @@ tuning, validation, and implementation details.
   existing Fortran CMB-lensing or local-primordial bispectrum calculation using
   normal `CAMBparams` objects, writes large tables directly to files, and
   returns small Fisher summaries when the library is built with Fisher support.
+- Matter transfer outputs now include the Newtonian-gauge potentials `Psi_N`
+  (`Transfer_Psi_N = 14`) and `Phi_N` (`Transfer_Phi_N = 15`), scaled by `k^2`
+  like `Weyl`. They differ from the Weyl potential by the anisotropic stress,
+  and can be used as `var1`/`var2` in matter power spectra. Transfer function
+  output files have two extra columns.
+- Extrapolating the matter power spectrum beyond the computed k range no longer
+  reads out of bounds (returning garbage) when fewer than two requested points
+  lie inside the computed range; it then extrapolates from the last two
+  computed k values.
 - Documentation now includes pages for the bispectrum wrapper, SP(k), nonlinear
   models, check-accuracy workflow, and math utilities.
 - CAMB now targets Python 3.10+ and uses the ruff/pre-commit toolchain for

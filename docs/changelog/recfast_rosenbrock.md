@@ -1,5 +1,12 @@
 # RECFAST Rosenbrock Integrator
 
+> **Superseded (December 2026).** The Rosenbrock integrator described here (CAMB 2.0.0-2.0.5) has been
+> removed. RECFAST now solves the stiff near-equilibrium regimes analytically (algebraic tight-coupling
+> T_m from the background H(z), and Saha solutions with first-order lag corrections), and integrates the
+> rest with the explicit RK45 only. This is more accurate and faster at default settings; the
+> `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` settings are now ignored. This page is
+> kept as a historical record.
+
 ## Summary
 
 CAMB now has an optional ROS2 Rosenbrock integrator for the RECFAST H/He/Tm system.
