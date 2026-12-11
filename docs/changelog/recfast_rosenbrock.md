@@ -6,6 +6,10 @@
 > rest with the explicit RK45 only. This is more accurate and faster at default settings; the
 > `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` settings are now ignored. This page is
 > kept as a historical record.
+>
+> The HeI Saha-to-ODE handoff is at an equilibrium fraction x_He = 0.998 (initially 0.99, where the
+> second-order lag error gave up to 1.5e-5 in x_e for ΛCDM and 1.1e-4 at YHe = 0.45 near z ~ 2800; now
+> about 1e-7 against a converged reference, at ~7% more RK45 evaluations).
 
 ## Summary
 
