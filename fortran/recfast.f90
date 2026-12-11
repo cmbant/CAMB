@@ -968,7 +968,7 @@
     real(dl) :: daTmat_dz, dTspin_dz
     real(dl) :: C10, z_scale, x_H_eq, R_saha, b_saha
     real(dl) :: He_rate_factor, He_rate_u, He_rate_u2
-    real(dl) :: A_H, B_H, C_H, x_H_neutral, A_He, A_trip_term, BHe, CHe
+    real(dl) :: A_H, B_H, C_H, x_H_neutral, x_He_neutral, A_He, A_trip_term, BHe, CHe
     real(dl) :: denH, EHe, EPSt, ETrip, LHe, MHe, RupE, RupHeE, RupTripE
     logical :: he_active, he_corrections, tight_coupling, algebraic_Tm
     type(RecombinationData), pointer :: Recomb
@@ -1134,8 +1134,11 @@
         EHe = exp(-CL_He*inv_Tmat)
         RupHeE = Rup_He*EHe
         A_He = x*x_He*n*Rdown_He - RupHeE*(1.d0 - x_He)
-        LHe = Lambda_He*n_He*(1.d0 - x_He)*He_Boltz
-        MHe = (Lambda_He + Rup_He)*n_He*(1.d0 - x_He)*He_Boltz
+        ! As for hydrogen, bound the neutral fraction so a stiff overshoot (x_He > 1)
+        ! cannot zero or flip the sign of C_He.
+        x_He_neutral = max(1.d0 - x_He, 0._dl)
+        LHe = Lambda_He*n_He*x_He_neutral*He_Boltz
+        MHe = (Lambda_He + Rup_He)*n_He*x_He_neutral*He_Boltz
         BHe = 1.d0 + K_He*LHe
         CHe = 1.d0 + K_He*MHe
         f(2) = A_He*BHe/(denH*CHe)

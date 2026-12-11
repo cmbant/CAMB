@@ -10,6 +10,10 @@
 > The HeI Saha-to-ODE handoff is at an equilibrium fraction x_He = 0.998 (initially 0.99, where the
 > second-order lag error gave up to 1.5e-5 in x_e for ΛCDM and 1.1e-4 at YHe = 0.45 near z ~ 2800; now
 > about 1e-7 against a converged reference, at ~7% more RK45 evaluations).
+>
+> The helium Peebles B/C factors now bound the neutral fraction at zero, as hydrogen already did, so a stiff
+> RK45 overshoot to x_He > 1 cannot flip the sign of C_He and run away. Default histories are unchanged; this
+> made very late Saha ends (e.g. 0.999999 for convergence references) fail for most early dark energy models.
 
 ## Summary
 
