@@ -159,11 +159,13 @@ class CambSlowTest(unittest.TestCase):
         expected_dark_energy = {
             "f": 0.07349221972278186,
             "m": 2.148395411050108e-54,
-            "zc": 1e4,
-            "fde_zc": 0.1,
         }
         for name, expected_value in expected_dark_energy.items():
             self.assertAlmostEqual(getattr(dark_energy, name), expected_value, delta=5e-5 * abs(expected_value))
+        # zc and fde_zc are inputs; the background table should peak there (zc to the table resolution)
+        fde = np.array(dark_energy.fde)
+        self.assertAlmostEqual(fde.max(), 0.1, delta=1e-5)
+        self.assertAlmostEqual(1 / dark_energy.sampled_a[np.argmax(fde)] - 1, 1e4, delta=50)
 
         derived = results.get_derived_params()
         expected_derived = {

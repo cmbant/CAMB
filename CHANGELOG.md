@@ -114,7 +114,8 @@ tuning, validation, and implementation details.
 - The `EarlyQuintessence` early dark energy model has been reviewed, fixed and
   sped up. The background table now uses a fixed number of steps in log scale
   factor that are refined only where the field oscillates (5000 points instead
-  of about 140000 for a typical model, and no longer growing with `zc`), the
+  of about 140000 for a typical model, and for `n >= 3` hardly growing with
+  `zc`), the
   solution for `f` and `m` giving a requested `zc` and `fde_zc` is a
   two-dimensional Newton iteration on the same integration that builds the
   table (so the result has the requested peak, typically using 8 background

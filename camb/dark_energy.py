@@ -323,10 +323,8 @@ class EarlyQuintessence(Quintessence):
 
     def write_ini(self, state) -> None:
         state.set("dark_energy_model", "EarlyQuintessence")
-        names = ["n", "f", "m", "theta_i", "use_zc"]
-        if self.use_zc:
-            names += ["zc", "fde_zc"]
-        names.append("late_perturbation_tol")
+        names = ["n", "f", "m", "theta_i", "frac_lambda0", "use_zc", "zc", "fde_zc", "astart", "integrate_tol"]
+        names += ["npoints", "min_steps_per_osc", "late_perturbation_tol", "DebugLevel"]
         state.write_fields(self, names=names, rename={name: "EarlyQuintessence_" + name for name in names})
 
 

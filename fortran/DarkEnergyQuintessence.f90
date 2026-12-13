@@ -182,7 +182,7 @@
             end if
         end if
         ! The field values are in physical units; allow for different normalization (e.g. grhov=1 for relative density)
-        if (grhov /= this%State%grhov) grhov_t = grhov_t*(grhov/this%State%grhov)
+        if (grhov /= this%State%grhov .and. this%State%grhov /= 0) grhov_t = grhov_t*(grhov/this%State%grhov)
     end if
 
     end subroutine TQuintessence_BackgroundDensityAndPressure
@@ -310,11 +310,14 @@
         return
     case (perturb_subhorizon)
         ! Stop evolving the field perturbation, which oscillates rapidly for large k, and use the solution
-        ! k^2 clxq = -k*z*phidot for k much larger than the expansion and background field oscillation rates.
-        ! The density perturbation is smaller than the heat flux by a factor of order adotoa/k.
+        ! k^2 clxq = -k*z*phidot sourced by the metric, valid for k much larger than the expansion and background
+        ! field oscillation rates. This neglects the (decaying) freely oscillating part of the perturbation.
+        ! The density perturbation follows from the time derivative of this solution, using the background field
+        ! equation and z' = -adotoa*z - dgrho/(2k) in matter domination.
         call this%ValsAta(a, phi, phidot)
-        dgrhoe = 0
-        dgqe = -phidot**2*(0.5_dl*dgrho/k + etak)/adotoa
+        z = (0.5_dl*dgrho/k + etak)/adotoa
+        dgqe = -phidot**2*z
+        dgrhoe = phidot**2*(3*adotoa*z + 0.5_dl*dgrho/k)/k
         ayprime(w_ix:w_ix + 1) = 0
         return
     end select
@@ -636,6 +639,7 @@
     ! Uses the largest value of the estimates at later times, so that perturbations are never turned back on.
     class(TEarlyQuintessence), intent(inout) :: this
     real(dl), parameter :: rate_fac = 3._dl ! safety factor for sub-horizon error estimate
+    real(dl), parameter :: neglect_fac = 0.01_dl ! safety factor for neglecting perturbations entirely
     real(dl), parameter :: min_a_over_aeq = 10._dl
     real(dl) tol, a, a_eq, fde_max, err_max, grhov_t, rate2
     integer bin, ix
@@ -661,7 +665,7 @@
             err_max = max(err_max, fde_max*rate2)
             ix = ix - 1
         end do
-        if (fde_max < tol) then
+        if (fde_max < tol*neglect_fac) then
             this%k2_perturb_off(bin) = 0
         else if (a > min_a_over_aeq*a_eq) then
             this%k2_perturb_off(bin) = rate_fac*err_max/tol
@@ -757,24 +761,41 @@
     subroutine MatchZcFde(this, OK)
     ! Find the m and f that give the required zc and fde_zc (redshift and value of the peak early dark energy
     ! density fraction), starting from the input values.
-    ! Newton iteration for log(fde_zc), log(1+zc) as function of log(f), log(m), using a finite-difference
-    ! Jacobian with Broyden updates. Does not assume anything about the form of the potential.
+    ! Newton iteration for log(fde_zc/(1-fde_zc)), log(1+zc) as function of log(f), log(m), using a
+    ! finite-difference Jacobian with Broyden updates. Does not assume anything about the form of the potential,
+    ! except for an alternative starting guess if the input values are not close.
     class(TEarlyQuintessence), intent(inout) :: this
     logical, intent(out) :: OK
     real(dl), parameter :: tol = 1e-7_dl, fd_step = 1e-2_dl, max_step = 20._dl
+    real(dl), parameter :: max_start_err = 2._dl ! use the starting guess if input values are further off than this
     integer, parameter :: max_evals = 100
-    real(dl) x(2), xnew(2), F(2), Fnew(2), J(2, 2), dx(2), dF(2), det, step, a
+    real(dl) x(2), xnew(2), F(2), Fnew(2), J(2, 2), dx(2), dF(2), det, step, a, H, V
     integer i, nevals
-    logical has_J, fresh_J, improved
+    logical has_J, fresh_J, improved, start_OK
 
     OK = .false.
     nevals = 0
     x = [log(this%f), log(this%m)]
-    if (.not. this%ZcFdeResidual(x, F, nevals)) then
-        ! No peak using the starting values; guess the mass scale from the expansion rate at zc
+    start_OK = this%ZcFdeResidual(x, F, nevals)
+    if (.not. start_OK .or. maxval(abs(F)) > max_start_err) then
+        ! No peak using the input values, or it is far from that required. Try a guess with mass scale from the
+        ! expansion rate H at zc (when the field starts to roll), and f to give the required density at zc
         a = 1/(1 + this%zc)
-        x(2) = log(3*sqrt(this%State%grho_no_de(a)/3)/a**2*Tpl/MPC_in_sec)
-        if (.not. this%ZcFdeResidual(x, F, nevals)) return
+        H = sqrt(this%State%grho_no_de(a)/3)/a**2
+        xnew = x
+        xnew(2) = log(3*H*Tpl/MPC_in_sec)
+        this%f = 1
+        this%m = exp(xnew(2))
+        V = this%V_early(this%theta_i)
+        if (V > 0) xnew(1) = log(H*sqrt(3*this%fde_zc/(1 - this%fde_zc)/V))
+        if (this%ZcFdeResidual(xnew, Fnew, nevals)) then
+            if (.not. start_OK .or. maxval(abs(Fnew)) < maxval(abs(F))) then
+                x = xnew
+                F = Fnew
+                start_OK = .true.
+            end if
+        end if
+        if (.not. start_OK) return
     end if
     has_J = .false.
     fresh_J = .false.
@@ -833,8 +854,8 @@
     end subroutine MatchZcFde
 
     logical function ZcFdeResidual(this, x, F, nevals)
-    ! Differences F of log(fde_zc) and log(1+zc) from the required values, for log(f) = x(1), log(m) = x(2)
-    ! False if there is no peak
+    ! Differences F of log(fde_zc/(1-fde_zc)) and log(1+zc) from the required values, for log(f) = x(1),
+    ! log(m) = x(2). False if there is no peak
     class(TEarlyQuintessence), intent(inout) :: this
     real(dl), intent(in) :: x(2)
     real(dl), intent(out) :: F(2)
@@ -847,9 +868,10 @@
     this%m = exp(x(2))
     call this%Evolve(.false., has_peak, a_c, fde_c, OK)
     ZcFdeResidual = has_peak .and. OK
-    if (ZcFdeResidual) ZcFdeResidual = fde_c > 0 .and. a_c > 0
+    if (ZcFdeResidual) ZcFdeResidual = fde_c > 0 .and. fde_c < 1 .and. a_c > 0
     if (ZcFdeResidual) then
-        F(1) = log(fde_c/this%fde_zc)
+        ! ratio to the density of the other components, which also behaves well when fde_zc is close to one
+        F(1) = log(fde_c/(1 - fde_c)*(1 - this%fde_zc)/this%fde_zc)
         F(2) = -log(a_c*(1 + this%zc))
         if (this%DebugLevel > 1) write(*, *) 'search f, m, zc, fde_zc', this%f, this%m, 1/a_c - 1, fde_c
     else
@@ -886,12 +908,17 @@
     call Ini%Read('EarlyQuintessence_f', this%f)
     call Ini%Read('EarlyQuintessence_m', this%m)
     call Ini%Read('EarlyQuintessence_theta_i', this%theta_i)
+    call Ini%Read('EarlyQuintessence_frac_lambda0', this%frac_lambda0)
     call Ini%Read('EarlyQuintessence_use_zc', this%use_zc)
-    if (this%use_zc) then
-        this%zc = Ini%Read_Double('EarlyQuintessence_zc')
-        this%fde_zc = Ini%Read_Double('EarlyQuintessence_fde_zc')
-    end if
+    ! zc and fde_zc must be set if use_zc (checked in Init)
+    call Ini%Read('EarlyQuintessence_zc', this%zc)
+    call Ini%Read('EarlyQuintessence_fde_zc', this%fde_zc)
+    call Ini%Read('EarlyQuintessence_astart', this%astart)
+    call Ini%Read('EarlyQuintessence_integrate_tol', this%integrate_tol)
+    call Ini%Read('EarlyQuintessence_npoints', this%npoints)
+    call Ini%Read('EarlyQuintessence_min_steps_per_osc', this%min_steps_per_osc)
     call Ini%Read('EarlyQuintessence_late_perturbation_tol', this%late_perturbation_tol)
+    call Ini%Read('EarlyQuintessence_DebugLevel', this%DebugLevel)
 
     end subroutine TEarlyQuintessence_ReadParams
 

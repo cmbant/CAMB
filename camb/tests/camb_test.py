@@ -1535,14 +1535,47 @@ class CambTest(unittest.TestCase):
         )
         np.testing.assert_allclose(pk, results_exact.get_matter_power_spectrum(maxkh=1, npoints=50)[2], rtol=3e-5)
 
-        # ini file round trip
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            ini_file = os.path.join(tmp_dir, "early_quintessence.ini")
-            pars.write_ini(ini_file)
-            ini_pars = camb.read_ini(ini_file)
-        self.assertIsInstance(ini_pars.DarkEnergy, dark_energy.EarlyQuintessence)
-        for name in ["n", "f", "m", "theta_i", "use_zc", "zc", "fde_zc", "late_perturbation_tol"]:
-            self.assertEqual(getattr(ini_pars.DarkEnergy, name), getattr(pars.DarkEnergy, name), name)
+        # ini file round trip, including non-default settings and parameters solved for
+        ini_names = ["n", "f", "m", "theta_i", "frac_lambda0", "use_zc", "zc", "fde_zc", "astart", "integrate_tol"]
+        ini_names += ["npoints", "min_steps_per_osc", "late_perturbation_tol", "DebugLevel"]
+        pars_settings = pars.copy()
+        pars_settings.DarkEnergy.astart = 1e-6
+        pars_settings.DarkEnergy.npoints = 4000
+        pars_settings.DarkEnergy.min_steps_per_osc = 12
+        pars_settings.DarkEnergy.integrate_tol = 1e-7
+        pars_settings.DarkEnergy.late_perturbation_tol = 2e-6
+        for test_pars in [pars, pars_settings, direct.Params]:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                ini_file = os.path.join(tmp_dir, "early_quintessence.ini")
+                test_pars.write_ini(ini_file)
+                ini_pars = camb.read_ini(ini_file)
+            self.assertIsInstance(ini_pars.DarkEnergy, dark_energy.EarlyQuintessence)
+            for name in ini_names:
+                self.assertEqual(getattr(ini_pars.DarkEnergy, name), getattr(test_pars.DarkEnergy, name), name)
+
+        # solution does not depend on the starting values, and works for large fractions
+        for start in [{"m": 1e-40}, {"f": 100.0}, {"m": 1e-70, "f": 1e-4}]:
+            solved = camb.get_background(
+                def_set_params(
+                    ombh2=0.022,
+                    omch2=0.122,
+                    H0=results.Params.H0,
+                    dark_energy_model="EarlyQuintessence",
+                    n=n,
+                    theta_i=3.1,
+                    zc=1e4,
+                    fde_zc=0.1,
+                    **start,
+                ),
+                no_thermo=True,
+            ).Params.DarkEnergy
+            self.assertAlmostEqual(solved.f / ede.f, 1, delta=1e-5)
+            self.assertAlmostEqual(solved.m / ede.m, 1, delta=1e-5)
+        high_fde = camb.get_background(
+            def_set_params(H0=67, dark_energy_model="EarlyQuintessence", n=n, zc=3000, fde_zc=0.99, theta_i=3.1),
+            no_thermo=True,
+        )
+        self.assertAlmostEqual(np.max(high_fde.Params.DarkEnergy.fde), 0.99, delta=1e-5)
 
         # low critical redshifts
         low_z = camb.get_background(

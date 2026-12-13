@@ -37,7 +37,11 @@ The same `get_results` call takes 0.56 s for LCDM.
   values) failed for `zc` below a few hundred, and with the Python default `theta_i=0` ran for about
   500 evaluations before failing. A helper for it used `stop`, ending the calling process.
 - `ReadParams` read no model parameters, and `zc`, `fde_zc` had no default values, so the model
-  could not be used from `.ini` files.
+  could not be used from `.ini` files. All the settings can now be read (`EarlyQuintessence_n`,
+  `_f`, `_m`, `_theta_i`, `_frac_lambda0`, `_use_zc`, `_zc`, `_fde_zc`, `_astart`,
+  `_integrate_tol`, `_npoints`, `_min_steps_per_osc`, `_late_perturbation_tol`, `_DebugLevel`) and
+  are written by the Python `write_ini`; the Python parameter object can also now be pickled
+  (without the computed tables).
 - Spline end conditions for the field tables assumed zero derivatives.
 - `TAxionEffectiveFluid` with `fde_zc = 0` set `is_cosmological_constant` but still requested two
   perturbation equations, which were then written outside the perturbation array (heap corruption).
@@ -51,10 +55,13 @@ log step is subdivided into equal steps in `a` only where needed for `min_steps_
 between turning points of the field. The peak of `fde` is located by golden-section search,
 re-integrating from the bracketing node.
 
-`MatchZcFde` solves for `(log f, log m)` by Newton iteration on `(log fde_zc, log(1+zc))` with a
-finite-difference Jacobian followed by Broyden updates, with step limiting and a fallback starting
-mass (field starts rolling at the requested `zc`) when the supplied starting values give no peak.
-Tested for `zc` from 1 to 5e6, `fde_zc` from 1e-4 to 0.9 and `theta_i` from 0.1 to 3.14159.
+`MatchZcFde` solves for `(log f, log m)` by Newton iteration on `(log(fde_zc/(1-fde_zc)),
+log(1+zc))` with a finite-difference Jacobian followed by Broyden updates and step limiting. If the
+supplied starting values give no peak, or one far from that requested, it starts instead from a
+guess with the field starting to roll at `zc` (`m` about `3H(zc)`) and `f` giving the requested
+density there, so the result does not depend on having reasonable starting values.
+Tested for `zc` from 1 to 5e6, `fde_zc` from 1e-8 to 0.999, `theta_i` from 1e-3 to 3.14159 and
+starting values wrong by many orders of magnitude.
 
 ## Late-time field perturbations
 
@@ -65,21 +72,30 @@ dark energy density is negligible, which limited the time steps of the perturbat
     fde * (H_conformal^2 + a^2 |V''|) / k^2 < late_perturbation_tol / AccuracyBoost
 
 (using the maximum of the left-hand side at all later times, with a safety factor of 3), the
-perturbation is no longer evolved and the sub-horizon solution `k^2 dphi = -k z phi'` is used; where
-`fde` itself is below the tolerance at all later times the perturbations are neglected. Simply
-dropping the perturbations is not accurate: the sourced part is needed to get the right growth of
-matter perturbations on small scales (errors of 4e-3 in P(k) at `k/h=2` otherwise).
+perturbation is no longer evolved and the sub-horizon solution `k^2 dphi = -k z phi'` sourced by the
+metric is used for the heat flux and density perturbation. Where `fde` itself is below 1% of the
+tolerance at all later times the perturbations are neglected for all `k`. Simply dropping the
+perturbations earlier is not accurate: the sourced part is needed to get the right growth of matter
+perturbations on small scales (errors of 4e-3 in P(k) at `k/h=2` otherwise), and neglecting them on
+large scales once `fde` is below the tolerance itself gave errors of up to 1e-4 at low multipoles.
+
+The sub-horizon solution does not include any freely oscillating part of the perturbation. At
+default accuracy the fully evolved result has such a component at the 1e-4 level in instantaneous
+outputs like `delta_tot_de` and `Weyl` from `get_redshift_evolution`, but it is numerical: it
+decreases with `AccuracyBoost`, and by `AccuracyBoost=6` the evolved and approximate results agree
+to the single precision of the output. The approximate result at default accuracy is the closer of
+the two to that converged value (1e-6 compared to 1e-4 for `Weyl` at `k=1/Mpc`, `z=10`).
 
 With the default `late_perturbation_tol = 1e-6`, differences from evolving the perturbations
-throughout (`late_perturbation_tol = 0`) for a range of `n`, `theta_i`, `zc`, `fde_zc`:
+throughout (`late_perturbation_tol = 0`) for 20 models covering `n` from 2 to 6, `theta_i` from 0.5
+to 3.14, `zc` from 2 to 1e5 and `fde_zc` from 0.03 to 0.5, with a mean 34% reduction in time:
 
 | | typical | worst case in tests |
 |---|---|---|
-| lensed TT, EE; TE/sqrt(TT EE) | 1e-6 to 5e-6 | 1e-4 (`n=6`, low-l TT) |
-| lensing potential | 1e-7 to 1e-6 | 1e-6 |
-| P(k) to `k/h=2` | 1e-6 to 1e-5 | 3e-5 |
+| lensed TT, EE; TE/sqrt(TT EE) | 1e-9 to 2e-6 | 3e-5 (`n=6`, TE) |
+| lensing potential | 1e-8 to 3e-7 | 9e-7 |
+| P(k) to `k/h=2` | 3e-7 to 1e-5 | 3e-5 (`n=6`) |
 
-The differences are several times larger with a tolerance of 1e-5, with no gain in speed.
 Results for the test models with the old and new code agree to better than 1e-5, apart from the
 solved `m` (4e-5, from the more accurate peak) and the numerically unstable `n=2.5` case below.
 
@@ -102,8 +118,14 @@ better than 1e-9).
 
 - Potentials with `n` below about 2.5 have unstable (resonant) field perturbations for large
   initial angles; `n=2`, `theta_i=3.1` fails in the transfer functions, and results for `n=2.5` are
-  not numerically stable at low multipoles. `n=1` needs very many oscillations to be sampled, and
-  fails cleanly for high `zc`.
+  not numerically stable at low multipoles.
+- For `n < 2` the field keeps oscillating ever faster in `a` and does not dilute quickly, so the
+  table is large (6e5 points for `n=1`, `zc=1000`), there is an error if it would need more than
+  5e6 points (`n=1` with `zc` of 5000 or more), and the default `min_steps_per_osc = 10` is not
+  enough for the late-time density: for `n=1`, `zc=1000` the field density today is 28% low (1% low
+  with 20 steps, converged with 40). The old code used a fixed step that did not resolve the late
+  oscillations at all, giving nonsense there (`H0` of 266 rather than 71 km/s/Mpc for that model)
+  without an error. For `n=2` the same effect is 1% of a density fraction below 1e-4.
 - Any dark energy perturbation with unit sound speed (including the standard fluid with `w` not -1)
   has the same step size limitation from oscillations that the late-time approximation above
   removes for `EarlyQuintessence`.
