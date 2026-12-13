@@ -157,10 +157,10 @@ class CambSlowTest(unittest.TestCase):
         self.assertGreater(abs(np.log(dark_energy.f / initial_f)), 0.1)
         self.assertGreater(abs(np.log(dark_energy.m / initial_m)), 1.0)
         expected_dark_energy = {
-            "f": 0.07349231493298547,
-            "m": 2.1483074472631176e-54,
-            "zc": 9999.78625792854,
-            "fde_zc": 0.10000009623280172,
+            "f": 0.07349221972278186,
+            "m": 2.148395411050108e-54,
+            "zc": 1e4,
+            "fde_zc": 0.1,
         }
         for name, expected_value in expected_dark_energy.items():
             self.assertAlmostEqual(getattr(dark_energy, name), expected_value, delta=5e-5 * abs(expected_value))

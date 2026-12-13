@@ -111,6 +111,32 @@ tuning, validation, and implementation details.
 
 ## Recombination, Reionization, And Backgrounds
 
+- The `EarlyQuintessence` early dark energy model has been reviewed, fixed and
+  sped up. The background table now uses a fixed number of steps in log scale
+  factor that are refined only where the field oscillates (5000 points instead
+  of about 140000 for a typical model, and no longer growing with `zc`), the
+  solution for `f` and `m` giving a requested `zc` and `fde_zc` is a
+  two-dimensional Newton iteration on the same integration that builds the
+  table (so the result has the requested peak, typically using 8 background
+  evolutions), and the field perturbations use their sub-horizon solution at
+  late times instead of evolving the rapid oscillations (new
+  `late_perturbation_tol`). Background set-up is more than ten times faster
+  and full CMB+matter power calculations about 40% faster, with results
+  unchanged at the 1e-5 level. Fixes: `zc` and `fde_zc` are no longer
+  overwritten when `use_zc` is set; `fde` was wrong at late times (and its
+  first element was uninitialized); `get_dark_energy_rho_w` returned unscaled
+  densities; critical redshifts below a few hundred failed; invalid
+  parameters now give errors rather than long failing searches or stopping
+  the program; `.ini` files can now set the model parameters
+  (`EarlyQuintessence_*`). The Python default `theta_i` is now 3.1 rather
+  than the unusable 0. `AxionEffectiveFluid` with `fde_zc = 0` no longer
+  corrupts memory. See
+  `docs/changelog/2026-12-13-early-dark-energy-review.md`.
+- Conformal time and age integrals over wide ranges of scale factor are now
+  integrated in sections of fixed scale factor ratio. Conformal times from
+  the big bang are about 20 times faster (60 or more with early dark energy)
+  and at least as accurate as before; the age is more accurate, which
+  increases it by a fractional 2e-5.
 - The default BBN consistency relation now uses the September 2024 PRIMAT
   helium and deuterium table, replacing the 2021 PRIMAT table. For typical
   Planck-like models this lowers the default helium mass fraction by about

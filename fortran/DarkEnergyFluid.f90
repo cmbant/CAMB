@@ -199,9 +199,18 @@
         this%om = 2*this%fde_zc/(1 - this%fde_zc)* &
             (State%grho_no_de(this%a_c)/this%a_c**4/State%grhocrit + State%Omega_de)/(1 + 1/this%acpow)
         this%omL = State%Omega_de - this%om ! Omega_de is total dark energy density today
+        if (this%is_cosmological_constant) then
+            ! no perturbation variables are allocated in this case
+            this%num_perturb_equations = 0
+            return
+        end if
         this%num_perturb_equations = 2
         if (this%w_n < 0.9999) then
             ! n <> infinity
+            if (this%theta_i <= 0 .or. this%theta_i > const_pi) then
+                call GlobalError('AxionEffectiveFluid: theta_i must be between zero and pi', error_darkenergy)
+                return
+            end if
             ! get (very) approximate result for sound speed parameter; arXiv:1806.10608 Eq 30
             ! (but mu may not exactly agree with what they used)
             n = nint((1 + this%w_n)/(1 - this%w_n))
