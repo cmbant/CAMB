@@ -957,8 +957,9 @@ class CambTest(unittest.TestCase):
         # frees the old value
         pars = camb.CAMBparams()
         pars.Recomb.set_params(recfast_approx_model=recombination.recfast_planck)
+        state = pars.Recomb.__getstate__()
         pars.Recomb = pars.Recomb
-        self.assertEqual(pars.Recomb.RECFAST_fudge_He, 0.86)
+        self.assertEqual(pars.Recomb.__getstate__(), state)  # the allocator typically overwrites the first fields
         pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.3, sigma=0.04)]
         pars.SourceWindows = list(pars.SourceWindows) + [sources.GaussianSourceWindow(redshift=1, sigma=0.1)]
         self.assertEqual([w.redshift for w in pars.SourceWindows], [0.5, 1])
