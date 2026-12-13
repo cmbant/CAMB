@@ -6,7 +6,7 @@
 integration in `a` over the whole range. For a range starting at `a=0` the number of steps is then
 set by the structure at early times (matter-radiation equality, or early dark energy), so the whole
 range is sampled at that resolution. They now call `Integrate_a_sections`, which for `a1 < a2/4`
-integrates in sections with `a` ratios of 4 (down to `1e-8 a2`, with one final section to `a1`).
+integrates in up to 14 sections with `a` ratios of 4 (the last one from `a1` to about `1.5e-8 a2`).
 Narrower ranges, and negative `a1`, use a single Romberg integration as before.
 
 The tolerance for each section is 100 times smaller than requested. Sections only need a few
@@ -22,20 +22,26 @@ accuracy; times are for one call of `conformal_time(0)`.
 
 | model | before | after |
 |---|---|---|
-| LCDM | 0.37 ms, error 1.2e-9 | 0.017 ms, error 9e-12 |
-| massive neutrinos | 0.39 ms, error 1.2e-9 | 0.019 ms, error 9e-12 |
-| `w0`, `wa` (PPF) | 0.92 ms, error 1.2e-9 | 0.033 ms, error 9e-12 |
-| axion effective fluid | 1.7 ms, error 1.0e-9 | 0.036 ms, error 9e-12 |
-| early quintessence, `zc=1e4` | 10 ms, error 3.9e-9 | 0.17 ms, error 1.0e-9 |
-| early quintessence, `zc=1e5` | 58 ms, error 2.1e-6 | 0.29 ms, error 8e-10 |
+| LCDM | 0.38 ms, error 1.3e-10 | 0.019 ms, error 2e-13 |
+| three massive neutrinos | 0.38 ms, error 1.3e-10 | 0.020 ms, error 2e-13 |
+| `w0`, `wa` (PPF) | 0.95 ms, error 1.3e-10 | 0.034 ms, error 2e-13 |
+| axion effective fluid | 1.7 ms, error 3e-11 | 0.034 ms, error 2e-13 |
+| early quintessence, `zc=1e5` | 48 ms | 0.34 ms |
+| early quintessence, `zc=1e6` | 440 ms | 1.3 ms |
 
-The errors of 9e-12 are the accuracy of the reference. The age integral used a looser tolerance
-(1e-4) and for LCDM was 2.1e-5 low; it is now accurate to 2e-10, so **ages increase by a fractional
-2e-5**. An age calculation takes 0.008 ms rather than 0.005 ms.
+For early quintessence the error before depends on the parameters (1e-8 to 6e-7 for `zc=1e5`), and
+those runs printed hundreds of "mismatch in integrated times" warnings from `CalcScalarSources`,
+which no longer appear. Over 13 models, including curvature, `N_eff = 6`, fluid and PPF dark energy
+and early quintessence with `zc` up to `1e6`, the conformal time is now accurate to 5e-11 and the
+age to 5e-9. `get_background` and `set_params` with `thetastar` are faster as a result (4.5 to
+1.2 ms for LCDM `thetastar`); `get_results` is unchanged.
 
-Conformal times change at the 1e-9 level. LCDM lensed spectra change by less than 4e-9 for `l > 30`
-(3e-6 at `l=2`), and the matter power spectrum by less than 5e-7.
+The age integral used a looser tolerance (1e-4) and was 2.0e-5 low; it is now accurate to 2e-10,
+so **ages increase by a fractional 2e-5**. An age calculation takes 0.008 ms rather than 0.005 ms.
 
-A unit test that compared `conformal_time_a1_a2(0, 1)` to the sum of two parts to 7 decimal places
-(5e-11 relative, well below the integration tolerance) now uses a relative tolerance of 1e-9, and
-`testBackground` compares the conformal time and age to direct integrals.
+Lensed spectra change by at most 1e-7 and the matter power spectrum by at most 2e-6 (with three
+massive neutrinos; less otherwise).
+
+`testBackground` now compares the conformal time (to 5e-11) and age (to 1e-8) with direct integrals.
+On the previous code the conformal time comparison fails by a factor of about three and the age by
+a factor of 2000.

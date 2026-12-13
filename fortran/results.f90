@@ -704,20 +704,23 @@
     procedure(obj_function) :: f
     real(dl), intent(in) :: a1, a2, tol
     real(dl) res, a_low, a_high
-    real(dl), parameter :: section = 0.25_dl, min_ratio = 1e-8_dl, section_tol_fac = 0.01_dl
+    real(dl), parameter :: section = 0.25_dl, section_tol_fac = 0.01_dl
+    integer, parameter :: max_sections = 14 ! the last section is from a1 to 0.25**13 a2 ~ 1.5e-8 a2
+    integer i
 
-    if (a1 < 0 .or. a1 >= a2*section) then
-        res = Integrate_Romberg(this, f, a1, a2, tol)
-    else
+    if (a1 >= 0 .and. a1 < a2*section .and. a2 < huge(a2)) then
         res = 0
         a_high = a2
-        do
+        do i = 1, max_sections
             a_low = a_high*section
-            if (a_low <= a1 .or. a_low < a2*min_ratio) a_low = a1
+            if (a_low <= a1 .or. i == max_sections) a_low = a1
             res = res + Integrate_Romberg(this, f, a_low, a_high, tol*section_tol_fac)
             if (a_low == a1 .or. global_error_flag /= 0) exit
             a_high = a_low
         end do
+    else
+        ! narrow range, or reversed, negative, infinite or NaN limits
+        res = Integrate_Romberg(this, f, a1, a2, tol)
     end if
 
     end function Integrate_a_sections

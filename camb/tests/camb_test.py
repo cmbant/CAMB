@@ -580,8 +580,7 @@ class CambTest(unittest.TestCase):
 
         self.assertEqual(data.physical_time(0.4), data.physical_time([0.2, 0.4])[1])
         d = data.conformal_time_a1_a2(0, 0.5) + data.conformal_time_a1_a2(0.5, 1)
-        # separate integrals only agree to the integration accuracy
-        np.testing.assert_allclose(d, data.conformal_time_a1_a2(0, 1), rtol=1e-9)
+        self.assertAlmostEqual(d, data.conformal_time_a1_a2(0, 1))
         self.assertAlmostEqual(d, sum(data.conformal_time_a1_a2([0, 0.5], [0.5, 1])))
 
         # conformal time and age against direct integration in log a (radiation domination before the start)
@@ -596,8 +595,8 @@ class CambTest(unittest.TestCase):
         edges = np.linspace(np.log(1e-10), 0, 201)
         sections = list(itertools.pairwise(edges))
         tau = dtau_dlna(edges[0]) + sum(quad(dtau_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
-        np.testing.assert_allclose(data.conformal_time_a1_a2(0, 1), tau, rtol=1e-8)
-        np.testing.assert_allclose(data.conformal_time(0), tau, rtol=1e-8)
+        np.testing.assert_allclose(data.conformal_time_a1_a2(0, 1), tau, rtol=5e-11)
+        np.testing.assert_allclose(data.conformal_time(0), tau, rtol=5e-11)
         age = dt_dlna(edges[0]) / 2 + sum(quad(dt_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
         np.testing.assert_allclose(data.physical_time(0), age * constants.Mpc / constants.c / constants.Gyr, rtol=1e-8)
 
