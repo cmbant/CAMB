@@ -930,6 +930,9 @@ class CambTest(unittest.TestCase):
         transfers = camb.get_transfer_functions(pars)
         self.assertEqual(transfers.get_sigma8()[0], results.get_sigma8()[0])
         self.assertEqual(camb.get_transfer_functions(pars).get_fsigma8()[0], results.get_fsigma8()[0])
+        self.assertIsNone(camb.get_transfer_functions(pars).get_matter_transfer_data().sigma_8)
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars).get_sigmaR(8)
 
     def testCalcPowerSpectraOwnParams(self):
         # results.Params is a view of the Fortran parameters, which are reset between the tensor and scalar passes
