@@ -101,18 +101,9 @@ solved `m` (4e-5, from the more accurate peak) and the numerically unstable `n=2
 
 ## Conformal time integration
 
-`DeltaTime` and `DeltaPhysicalTimeGyr` used Romberg integration in `a` over the whole range. For a
-range starting at `a=0` the number of steps was set by the structure at early times, which is very
-inefficient. Wide ranges are now integrated in sections with `a` ratios of 4, with the tolerance
-for each section 100 times smaller so that the result is no less accurate than before (the old
-result was much more accurate than the tolerance at late times, which the consistency check on
-transfer function output times relies on). Conformal time errors relative to an independent
-integration are below 4e-9 for all models tested (previously 1e-9 for LCDM, up to 2e-6 for early
-dark energy), and `conformal_time(0)` for LCDM takes 0.017 ms rather than 0.37 ms.
-
-This affects all models: conformal times change at the 1e-9 level, and the age increases by a
-fractional 2e-5 because the old age integral was only accurate to that level (it is now accurate to
-better than 1e-9).
+Much of the remaining background time was in the conformal time integral, which is now integrated
+in sections of scale factor for all models; see `2026-12-13-conformal-time-sections.md`. The timings
+above include that change.
 
 ## Known limitations (not changed)
 

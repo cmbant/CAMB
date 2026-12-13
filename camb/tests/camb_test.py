@@ -1,3 +1,4 @@
+import itertools
 import os
 import pickle
 import platform
@@ -579,9 +580,26 @@ class CambTest(unittest.TestCase):
 
         self.assertEqual(data.physical_time(0.4), data.physical_time([0.2, 0.4])[1])
         d = data.conformal_time_a1_a2(0, 0.5) + data.conformal_time_a1_a2(0.5, 1)
-        # different integration sections, so only equal to well within the integration tolerance
+        # separate integrals only agree to the integration accuracy
         np.testing.assert_allclose(d, data.conformal_time_a1_a2(0, 1), rtol=1e-9)
         self.assertAlmostEqual(d, sum(data.conformal_time_a1_a2([0, 0.5], [0.5, 1])))
+
+        # conformal time and age against direct integration in log a (radiation domination before the start)
+        from scipy.integrate import quad
+
+        def dtau_dlna(log_a):
+            return 1 / (np.exp(log_a) * data.h_of_z(np.exp(-log_a) - 1))
+
+        def dt_dlna(log_a):
+            return 1 / data.h_of_z(np.exp(-log_a) - 1)
+
+        edges = np.linspace(np.log(1e-10), 0, 201)
+        sections = list(itertools.pairwise(edges))
+        tau = dtau_dlna(edges[0]) + sum(quad(dtau_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
+        np.testing.assert_allclose(data.conformal_time_a1_a2(0, 1), tau, rtol=1e-8)
+        np.testing.assert_allclose(data.conformal_time(0), tau, rtol=1e-8)
+        age = dt_dlna(edges[0]) / 2 + sum(quad(dt_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
+        np.testing.assert_allclose(data.physical_time(0), age * constants.Mpc / constants.c / constants.Gyr, rtol=1e-8)
 
     def testNuMassRoundTrip(self):
         def physical_mass_sum(pars, data, eigenstates=None):
