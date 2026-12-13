@@ -118,7 +118,6 @@
     real(dl), intent(in) :: xend, tol_in
     type(RungeKuttaDP45Settings), intent(inout) :: settings
     real(dl) :: tol, temp, x_target, dense_reach
-    logical :: have_first_derivative
     real(dl), parameter :: one_fifth = 1._dl/5._dl
     real(dl), parameter :: default_max_step_size = 20._dl
     real(dl), parameter :: dense_safety = 0.75_dl
@@ -194,7 +193,6 @@
 
     resume_after_interrupt1 = .false.
     resume_after_interrupt2 = .false.
-    have_first_derivative = .false.
     dense_reach = 0._dl
 
     select case (ind)
@@ -235,11 +233,10 @@
             y(1:n) = w(1:n, 9)
             w(1:n, 1) = w(1:n, 7)
             settings%dense_valid = .false.
-            have_first_derivative = .true.
+            settings%first_derivative_valid = .true.
             if (x == xend) then
                 settings%previous_xend = xend
                 settings%xend_reached = .true.
-                if (settings%reuse_first_derivative) settings%first_derivative_valid = .true.
                 return
             end if
         end if
@@ -264,11 +261,9 @@
             end if
 
             if (ind /= 6) then
-                if (have_first_derivative) then
-                    have_first_derivative = .false.
-                else if (settings%reuse_first_derivative .and. settings%first_derivative_valid) then
-                    ! w(:,1) still holds fcn(x, y) saved from the final stage of the
-                    ! step that reached the previous xend.
+                if (settings%first_derivative_valid) then
+                    ! w(:,1) still holds fcn(x, y) saved from the final stage of the step that
+                    ! reached x (set only with reuse_first_derivative or dense output)
                     settings%first_derivative_valid = .false.
                 else
                     call fcn(EV, n, x, y, w(1, 1))

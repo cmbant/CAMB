@@ -37,8 +37,8 @@ tuning, validation, and implementation details.
   the spacing of the source output times, a step runs on for up to two more
   intervals and the outputs inside it are interpolated rather than each ending
   a step. This is only done where the step's error estimate is well inside the
-  tolerance. A default run needs 16% fewer derivative evaluations and is
-  typically around 5% faster, with numerical errors unchanged. See
+  tolerance. A default run needs 16% fewer derivative evaluations (a few
+  percent of run time); spectra change by about 1e-6. See
   `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
