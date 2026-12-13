@@ -166,6 +166,12 @@ tuning, validation, and implementation details.
   like `Weyl`. They differ from the Weyl potential by the anisotropic stress,
   and can be used as `var1`/`var2` in matter power spectra. Transfer function
   output files have two extra columns.
+- `CAMBdata.get_sigma8()` and `get_fsigma8()` now work on results from
+  `camb.get_transfer_functions` (calculating the power spectra first) rather
+  than returning uninitialized values. `correlations.lensing_correlations` and
+  `lensing_R` accept `lmax` below the length of the input spectrum. `max_zrei`
+  is now read from `.ini` files, and parameters with `Reion.Reionization=False`
+  can be written with `write_ini`.
 - Extrapolating the matter power spectrum beyond the computed k range no longer
   reads out of bounds (returning garbage) when fewer than two requested points
   lie inside the computed range; it then extrapolates from the last two

@@ -989,13 +989,20 @@ class CAMBdata(F2003Class):
         else:
             return sigma_R
 
+    def _check_sigma8(self):
+        if not self.Params.WantTransfer:
+            raise CAMBError("must have Params.WantTransfer to get sigma8")
+        if self.OnlyTransfers:
+            # sigma8 is only calculated with the power spectra (as in get_linear_matter_power_spectrum)
+            self.calc_power_spectra()
+
     def get_sigma8(self):
         r"""
         Get :math:`\sigma_8` values at Params.PK_redshifts (must previously have calculated power spectra)
 
         :return: array of :math:`\sigma_8` values, in order of increasing time (decreasing redshift)
         """
-        assert self.Params.WantTransfer
+        self._check_sigma8()
         sigma8 = np.empty(self.Params.Transfer.PK_num_redshifts, dtype=np.float64)
         CAMBdata_GetSigma8(byref(self), sigma8, byref(c_int(0)))
         return sigma8
@@ -1019,7 +1026,7 @@ class CAMBdata(F2003Class):
 
         :return: array of f*sigma_8 values, in order of increasing time (decreasing redshift)
         """
-        assert self.Params.WantTransfer
+        self._check_sigma8()
         fsigma8 = np.empty(self.Params.Transfer.PK_num_redshifts, dtype=np.float64)
         CAMBdata_GetSigma8(byref(self), fsigma8, byref(c_int(1)))
         return fsigma8
