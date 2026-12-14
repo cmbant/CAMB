@@ -51,6 +51,11 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 - When updating the version, update **both**:
   - the Python `__version__`, and
   - the version defined near the top of `fortran/config.f90`.
+- The Fortran regression test (`fortran/tests/run_tests.py`) compares with reference outputs from the
+  `CAMB_test_outputs` tag named by `DEFAULT_REFERENCE_BRANCH` (the CAMB version they were generated for). When
+  intended changes make the references stale, regenerate them with
+  `python fortran/tests/CAMB_test_files.py <dir> --make_ini --boosted_reference`, tag them with the next release
+  version, and update `DEFAULT_REFERENCE_BRANCH`.
 - When adding new class or `.ini` file parameters, make sure to check python class write_ini or the corresponding `.ini` write logic in `camb/_ini.py`.
 
 ---
