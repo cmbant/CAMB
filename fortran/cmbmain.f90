@@ -565,6 +565,7 @@
 
     subroutine InitTransfer
     integer nu, lastnu, ntodo, nq, q_ix, first_i, nlow
+    integer, parameter :: nu_closed_all = 20
     real(dl) dlog_min, dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk, boost
     real(dl) amin, q_switch_lowk, q_switch_lowk1, q_switch_osc, q_switch_highk
     real(dl), dimension(:), allocatable :: q_transfer
@@ -608,18 +609,27 @@
 
         amin = 5e-5_dl
 
-        ! Also sample from the largest scale used for the CMB up to amin. The spectra are very smooth there in flat
+        ! Also sample the largest scales used for the CMB, below amin. The spectra are very smooth there in flat
         ! models, where one point per log interval is enough; they are not smooth near the curvature scale
         dlog_min = dlog_lowk1
-        if (State%flat) dlog_min = 1
+        if (State%flat) dlog_min = max(1._dl, dlog_lowk1/3)
         nlow = 0
-        if (qmin < amin) nlow = ceiling(log(amin/qmin)*dlog_min)
+        if (State%closed) then
+            ! only integer nu = q*curvature_radius >= 3 exist: use all the lowest ones (repeats are removed below)
+            nlow = max(0, min(nu_closed_all, int(CP%Transfer%kmax*State%curvature_radius)) - 2)
+        else if (qmin < amin) then
+            nlow = ceiling(log(amin/qmin)*dlog_min)
+        end if
 
         nq = int((log(CP%Transfer%kmax/amin))*max(d_osc, k_per_logint)) + 1 + nlow
         allocate(q_transfer(nq))
 
         do q_ix = 1, nlow
-            q_transfer(q_ix) = amin*(qmin/amin)**(real(nlow - q_ix + 1, dl)/nlow)
+            if (State%closed) then
+                q_transfer(q_ix) = (q_ix + 2)/State%curvature_radius
+            else
+                q_transfer(q_ix) = amin*(qmin/amin)**(real(nlow - q_ix + 1, dl)/nlow)
+            end if
         end do
 
         nq = int((log(q_switch_lowk1/amin))*dlog_lowk1) + 1
