@@ -791,9 +791,7 @@ class CAMBdata(F2003Class):
 
         :return: :class:`.MatterTransferData` instance holding output arrays (copies, not pointers)
         """
-        if not self.Params.WantTransfer:
-            raise CAMBError("must have Params.WantTransfer to get matter transfers and power")
-
+        self._check_transfers()
         cdata = _MatterTransferData()
         CAMBdata_mattertransferdata(byref(self), byref(cdata))
         data = MatterTransferData()
@@ -801,11 +799,11 @@ class CAMBdata(F2003Class):
         from numpy import ctypeslib as nplib
 
         data.q = nplib.as_array(cdata.q_trans, shape=(data.nq,)).copy()
-        if cdata.sigma_8_size:
+        if cdata.sigma_8_size and not self.OnlyTransfers:  # sigma8 only calculated with the power spectra
             data.sigma_8 = nplib.as_array(cdata.sigma_8, shape=(cdata.sigma_8_size,)).copy()
         else:
             data.sigma_8 = None
-        if cdata.sigma2_vdelta_8_size:
+        if cdata.sigma2_vdelta_8_size and not self.OnlyTransfers:
             data.sigma2_vdelta_8 = nplib.as_array(cdata.sigma2_vdelta_8, shape=(cdata.sigma2_vdelta_8_size,)).copy()
         else:
             data.sigma2_vdelta_8 = None
@@ -954,7 +952,7 @@ class CAMBdata(F2003Class):
                            (where R always Mpc units not h^{-1}Mpc and R, z are arrays)
         :return: array of :math:`\sigma_R` values, or 2D array indexed by (redshift, R)
         """
-        assert self.Params.WantTransfer
+        self._check_transfers()
         var1, var2 = self._transfer_var(var1, var2)
         if hubble_units:
             if not np.isscalar(R):
@@ -989,13 +987,25 @@ class CAMBdata(F2003Class):
         else:
             return sigma_R
 
+    def _check_transfers(self):
+        num_k = c_int(0)
+        CAMBdata_mattertransferks(byref(self), byref(num_k), np.array([]))
+        if not self.Params.WantTransfer or not num_k.value:
+            raise CAMBError("matter transfer functions not calculated (need Params.WantTransfer)")
+
+    def _check_sigma8(self):
+        self._check_transfers()
+        if self.OnlyTransfers:
+            # sigma8 is only calculated with the power spectra (as in get_linear_matter_power_spectrum)
+            self.calc_power_spectra()
+
     def get_sigma8(self):
         r"""
-        Get :math:`\sigma_8` values at Params.PK_redshifts (must previously have calculated power spectra)
+        Get :math:`\sigma_8` values at Params.PK_redshifts (calculating the power spectra if only transfers calculated)
 
         :return: array of :math:`\sigma_8` values, in order of increasing time (decreasing redshift)
         """
-        assert self.Params.WantTransfer
+        self._check_sigma8()
         sigma8 = np.empty(self.Params.Transfer.PK_num_redshifts, dtype=np.float64)
         CAMBdata_GetSigma8(byref(self), sigma8, byref(c_int(0)))
         return sigma8
@@ -1013,13 +1023,13 @@ class CAMBdata(F2003Class):
 
     def get_fsigma8(self):
         r"""
-        Get :math:`f\sigma_8` growth values (must previously have calculated power spectra).
+        Get :math:`f\sigma_8` growth values (calculating the power spectra if only transfers calculated).
         For general models :math:`f\sigma_8` is defined as in the Planck 2015 parameter paper in terms of
         the velocity-density correlation: :math:`\sigma^2_{vd}/\sigma_{dd}` for :math:`8 h^{-1} {\rm Mpc}` spheres.
 
         :return: array of f*sigma_8 values, in order of increasing time (decreasing redshift)
         """
-        assert self.Params.WantTransfer
+        self._check_sigma8()
         fsigma8 = np.empty(self.Params.Transfer.PK_num_redshifts, dtype=np.float64)
         CAMBdata_GetSigma8(byref(self), fsigma8, byref(c_int(1)))
         return fsigma8

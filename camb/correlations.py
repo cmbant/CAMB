@@ -299,8 +299,9 @@ def lensing_correlations(clpp, xvals, lmax=None):
     """
     if lmax is None:
         lmax = clpp.shape[0] - 1
+    xvals = np.asarray(xvals)
     ls = np.arange(1, lmax + 1, dtype=np.float64)
-    cldd = clpp[1:] / (ls * (ls + 1))
+    cldd = clpp[1 : lmax + 1] / (ls * (ls + 1))
     cphil3 = (2 * ls + 1) * cldd / 2  # (2*L+1)L(L+1)/4pi C_phi_phi
     sigmasq = np.zeros(xvals.shape)
     Cg2 = np.zeros(xvals.shape)
@@ -327,7 +328,7 @@ def lensing_R(clpp, lmax=None):
     if lmax is None:
         lmax = clpp.shape[0] - 1
     ls = np.arange(1, lmax + 1, dtype=np.float64)
-    cldd = clpp[1:] / (ls * (ls + 1))
+    cldd = clpp[1 : lmax + 1] / (ls * (ls + 1))
     cphil3 = (2 * ls + 1) * cldd / 4
     return np.sum(cphil3)
 
