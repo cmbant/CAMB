@@ -198,6 +198,10 @@ tuning, validation, and implementation details.
   reads out of bounds (returning garbage) when fewer than two requested points
   lie inside the computed range; it then extrapolates from the last two
   computed k values.
+- Python sub-objects read from a parent (`pars.InitPower`, `pars.SourceWindows`,
+  `pars.z_outputs`, ...) are views of the parent's memory. They now keep the
+  parent alive (so `camb.set_params(...).InitPower` no longer reads freed
+  memory), and assigning a view back to a member copies it first.
 - Documentation now includes pages for the bispectrum wrapper, SP(k), nonlinear
   models, check-accuracy workflow, and math utilities.
 - CAMB now targets Python 3.10+ and uses the ruff/pre-commit toolchain for

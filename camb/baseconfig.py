@@ -214,14 +214,30 @@ class _AllocatableObject(FortranAllocatable):
     def get_allocatable(self):
         _get_allocatable(byref(self), byref(_reuse_typed_id), byref(_reuse_pointer))
         if _reuse_pointer:
-            return ctypes.cast(_reuse_pointer, POINTER(F2003Class._class_pointers[tuple(_reuse_typed_id)])).contents
+            obj = ctypes.cast(_reuse_pointer, POINTER(F2003Class._class_pointers[tuple(_reuse_typed_id)])).contents
+            # obj is a view of memory owned by the parent object: keep the parent alive while the view is in use
+            obj._parent_ref = self
+            return obj
         else:
             return None
 
     def set_allocatable(self, instance, name):
         if instance and not isinstance(instance, self._baseclass):
             raise TypeError(f"{name} expects an object that is an instance of {self._baseclass.__name__}")
-        _set_allocatable(byref(self), byref(instance.fortran_self) if instance else None)
+        if instance:
+            instance = _owned_instance(instance)  # must stay referenced until the call returns
+            _set_allocatable(byref(self), byref(instance.fortran_self))
+        else:
+            _set_allocatable(byref(self), None)
+
+
+def _owned_instance(instance):
+    # Fortran frees the old value of an allocatable before copying in the new one. If instance is a view of memory
+    # owned by another object (e.g. pars.InitPower, or an element of pars.SourceWindows), it may be (part of) the
+    # value being replaced, so assign from an independent copy instead.
+    if getattr(instance, "_key", None) is None:
+        return instance.copy()
+    return instance
 
 
 _class_cache: dict[type, type] = {}
@@ -248,7 +264,9 @@ class _AllocatableArray(FortranAllocatable):  # member corresponding to allocata
     def get_allocatable(self):
         size = self._get_allocatable_1D_array(byref(self), byref(_reuse_pointer))
         if size:
-            return ctypes.cast(_reuse_pointer, POINTER(self._ctype * size)).contents
+            arr = ctypes.cast(_reuse_pointer, POINTER(self._ctype * size)).contents
+            arr._parent_ref = self  # keep the owning object alive while the view is in use
+            return arr
         else:
             return np.empty(0, dtype=self._dtype)
 
@@ -307,7 +325,9 @@ class _AllocatableObjectArray(FortranAllocatable):
     def get_allocatable(self):
         size = self._get_allocatable_object_1D_array(byref(self), byref(_reuse_pointer))
         if size:
-            return ctypes.cast(_reuse_pointer, POINTER(_make_array_class(self._baseclass, size))).contents
+            arr = ctypes.cast(_reuse_pointer, POINTER(_make_array_class(self._baseclass, size))).contents
+            arr._parent_ref = self  # keep the owning object alive while the view is in use
+            return arr
         else:
             return []
 
@@ -315,10 +335,12 @@ class _AllocatableObjectArray(FortranAllocatable):
         if array is None:
             array = []
         pointers = (f_pointer * len(array))()
+        instances = []  # keep any copies alive until the Fortran assignment is done
         for i, instance in enumerate(array):
             if not isinstance(instance, self._baseclass):
                 raise TypeError(f"{name} expects an object that is an instance of {self._baseclass.__name__}")
-            pointers[i] = instance.fortran_self
+            instances.append(_owned_instance(instance))
+            pointers[i] = instances[-1].fortran_self
 
         self._set_allocatable_object_1D_array(byref(self), byref(pointers), byref(c_int(len(array))))
 
@@ -749,8 +771,9 @@ class F2003Class(CAMB_Structure):
     # of class _methods_ from Fortran.
     #
     # Note that assigning to allocatable fields makes a deep copy of the object so the object always owns all memory
-    # belonging to its fields. Accessing an allocatable field makes a new class pointer object on the fly. It can
-    # become undefined if the allocatable field is reassigned.
+    # belonging to its fields. Accessing an allocatable field makes a new class pointer object on the fly, which
+    # is a view of the owner's memory: it keeps the owner alive, but becomes undefined if the allocatable field is
+    # reassigned.
 
     # Classes are referenced by their Fortran null pointer object. _class_pointers is a dictionary relating these
     # f_pointer objects to Python classes. Elements are added for each class by the @fortran_class decorator.
