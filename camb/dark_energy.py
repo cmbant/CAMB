@@ -288,7 +288,7 @@ class EarlyQuintessence(Quintessence):
         :param m: mass parameter in reduced Planck mass units; only the starting value for the search if use_zc is True
         :param theta_i: initial field value :math:`\phi/f` (must be non-zero for there to be any early dark energy)
         :param use_zc: solve for f and m to give the required zc and fde_zc
-        :param zc: redshift of the peak of the early dark energy density fraction (if use_zc)
+        :param zc: redshift of the first peak of the early dark energy density fraction (if use_zc)
         :param fde_zc: peak early dark energy density as fraction of the total (if use_zc)
         """
         self.n = n

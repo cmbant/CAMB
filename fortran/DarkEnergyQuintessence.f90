@@ -103,7 +103,6 @@
     procedure, private :: ZcFdeResidual
     procedure, private :: SetPerturbationSwitch
     procedure :: LatePerturbationApprox => TEarlyQuintessence_LatePerturbationApprox
-    procedure :: calc_zc_fde
     procedure :: assume_scale_indep_lowz_growth => TEarlyQuintessence_assume_scale_indep_lowz_growth
 
     end type TEarlyQuintessence
@@ -638,7 +637,9 @@
     ! Neglecting the field perturbations entirely gives errors of order fde.
     ! Uses the largest value of the estimates at later times, so that perturbations are never turned back on.
     class(TEarlyQuintessence), intent(inout) :: this
-    real(dl), parameter :: rate_fac = 3._dl ! safety factor for sub-horizon error estimate
+    ! Safety factor for the sub-horizon error estimate: the errors in the matter and CMB power spectra accumulate over
+    ! time, and for steep potentials (n >= 4) are up to 100 times the instantaneous estimate
+    real(dl), parameter :: rate_fac = 300._dl
     real(dl), parameter :: neglect_fac = 0.01_dl ! safety factor for neglecting perturbations entirely
     real(dl), parameter :: min_a_over_aeq = 10._dl
     real(dl) tol, a, a_eq, fde_max, err_max, grhov_t, rate2
@@ -769,7 +770,7 @@
     real(dl), parameter :: tol = 1e-7_dl, fd_step = 1e-2_dl, max_step = 20._dl
     real(dl), parameter :: max_start_err = 2._dl ! use the starting guess if input values are further off than this
     integer, parameter :: max_evals = 100
-    real(dl) x(2), xnew(2), F(2), Fnew(2), J(2, 2), dx(2), dF(2), det, step, a, H, V
+    real(dl) x(2), xnew(2), F(2), Fnew(2), J(2, 2), dx(2), dF(2), det, step, a, H, V, scale
     integer i, nevals
     logical has_J, fresh_J, improved, start_OK
 
@@ -787,7 +788,12 @@
         this%f = 1
         this%m = exp(xnew(2))
         V = this%V_early(this%theta_i)
-        if (V > 0) xnew(1) = log(H*sqrt(3*this%fde_zc/(1 - this%fde_zc)/V))
+        if (V > 0) then
+            ! scale m so that the effective mass^2, 2V/phi^2, is (3H)^2: much less than m^2 for small theta_i
+            scale = 2*V/(V_units*(this%m*this%theta_i)**2)
+            xnew(2) = xnew(2) - log(scale)/2
+            xnew(1) = log(H*sqrt(3*this%fde_zc/(1 - this%fde_zc)/(V/scale)))
+        end if
         if (this%ZcFdeResidual(xnew, Fnew, nevals)) then
             if (.not. start_OK .or. maxval(abs(Fnew)) < maxval(abs(F))) then
                 x = xnew
@@ -879,24 +885,6 @@
     end if
 
     end function ZcFdeResidual
-
-    subroutine calc_zc_fde(this, z_c, fde_zc)
-    ! Get z_c and f_de(z_c) where z_c is the redshift of (first) peak of f_de (de energy fraction)
-    ! for the current parameters (z_c = -1 if there is no peak)
-    class(TEarlyQuintessence), intent(inout) :: this
-    real(dl), intent(out) :: z_c, fde_zc
-    real(dl) a_c
-    logical has_peak, OK
-
-    call this%Evolve(.false., has_peak, a_c, fde_zc, OK)
-    if (has_peak .and. OK) then
-        z_c = 1/a_c - 1
-    else
-        z_c = -1
-        fde_zc = 0
-    end if
-
-    end subroutine calc_zc_fde
 
     subroutine TEarlyQuintessence_ReadParams(this, Ini)
     use IniObjects

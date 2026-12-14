@@ -118,8 +118,8 @@ tuning, validation, and implementation details.
   `zc`), the
   solution for `f` and `m` giving a requested `zc` and `fde_zc` is a
   two-dimensional Newton iteration on the same integration that builds the
-  table (so the result has the requested peak, typically using 8 background
-  evolutions), and the field perturbations use their sub-horizon solution at
+  table (so the result has the requested first peak, typically using 8
+  background evolutions), and the field perturbations use their sub-horizon solution at
   late times instead of evolving the rapid oscillations (new
   `late_perturbation_tol`). Background set-up is more than ten times faster
   and full CMB+matter power calculations about 40% faster, with results

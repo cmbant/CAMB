@@ -16,9 +16,9 @@ Timings below are for `n=3`, `theta_i=3.1`, `zc=1e4`, `fde_zc=0.1` with 4 thread
 | same for `zc=1e5` | 837 ms | 8.1 ms |
 | `conformal_time(0)` | 10 ms | 0.17 ms |
 | `set_params` with `thetastar` | 0.75 s | 0.06 s |
-| `get_results`, lmax 2500 + P(k) to kmax=2 | 1.05 s | 0.65 s |
+| `get_results`, lmax 2500 + P(k) to kmax=2 | 1.00 s | 0.62 s |
 
-The same `get_results` call takes 0.56 s for LCDM.
+The same `get_results` call takes 0.42 s for LCDM.
 
 ## Problems fixed
 
@@ -50,18 +50,23 @@ The same `get_results` call takes 0.56 s for LCDM.
 ## Background table and parameter solution
 
 `Evolve` integrates the field in `log a` with one Runge-Kutta call per table node, and is used both
-for the search and to make the table, so the table has exactly the peak that was solved for. Each
+for the search and to make the table, so the table has exactly the peak that was solved for. The
+peak is the first maximum of `fde`: for `theta_i` very close to pi and `n <= 3` a later oscillation
+can be slightly higher (2% for `n=2`, `theta_i=3.14159`). Each
 log step is subdivided into equal steps in `a` only where needed for `min_steps_per_osc` samples
 between turning points of the field. The peak of `fde` is located by golden-section search,
-re-integrating from the bracketing node.
+re-integrating from the bracketing node. With the default `npoints` each node is reached in one
+Runge-Kutta step with error well below `integrate_tol`, so the accuracy is set by `npoints` and
+`min_steps_per_osc` and changing `integrate_tol` has no effect.
 
 `MatchZcFde` solves for `(log f, log m)` by Newton iteration on `(log(fde_zc/(1-fde_zc)),
 log(1+zc))` with a finite-difference Jacobian followed by Broyden updates and step limiting. If the
 supplied starting values give no peak, or one far from that requested, it starts instead from a
-guess with the field starting to roll at `zc` (`m` about `3H(zc)`) and `f` giving the requested
-density there, so the result does not depend on having reasonable starting values.
-Tested for `zc` from 1 to 5e6, `fde_zc` from 1e-8 to 0.999, `theta_i` from 1e-3 to 3.14159 and
-starting values wrong by many orders of magnitude.
+guess with the field starting to roll at `zc` (effective mass, from `2V/phi^2`, of `3H(zc)`) and `f`
+giving the requested density there, so the result does not depend on having reasonable starting
+values. On a grid of 800 models with `n` of 2, 3, 4 and 6, `zc` from 1 to 5e6, `fde_zc` from 1e-8 to
+0.999 and `theta_i` from 1e-3 to 3.14159, the solution is found for all but 24, which give an error:
+21 with `fde_zc = 0.999` and three with `n=2`, `zc=5e6`, `theta_i=3.14159`.
 
 ## Late-time field perturbations
 
@@ -71,7 +76,7 @@ dark energy density is negligible, which limited the time steps of the perturbat
 
     fde * (H_conformal^2 + a^2 |V''|) / k^2 < late_perturbation_tol / AccuracyBoost
 
-(using the maximum of the left-hand side at all later times, with a safety factor of 3), the
+(using the maximum of the left-hand side at all later times, with a safety factor of 300), the
 perturbation is no longer evolved and the sub-horizon solution `k^2 dphi = -k z phi'` sourced by the
 metric is used for the heat flux and density perturbation. Where `fde` itself is below 1% of the
 tolerance at all later times the perturbations are neglected for all `k`. Simply dropping the
@@ -79,22 +84,26 @@ perturbations earlier is not accurate: the sourced part is needed to get the rig
 perturbations on small scales (errors of 4e-3 in P(k) at `k/h=2` otherwise), and neglecting them on
 large scales once `fde` is below the tolerance itself gave errors of up to 1e-4 at low multipoles.
 
-The sub-horizon solution does not include any freely oscillating part of the perturbation. At
-default accuracy the fully evolved result has such a component at the 1e-4 level in instantaneous
-outputs like `delta_tot_de` and `Weyl` from `get_redshift_evolution`, but it is numerical: it
-decreases with `AccuracyBoost`, and by `AccuracyBoost=6` the evolved and approximate results agree
-to the single precision of the output. The approximate result at default accuracy is the closer of
-the two to that converged value (1e-6 compared to 1e-4 for `Weyl` at `k=1/Mpc`, `z=10`).
+The left-hand side is the instantaneous error in the total perturbations. The errors in the power
+spectra accumulate over time, and for steep potentials were up to 100 times larger (with a safety
+factor of 3, 7e-5 in P(k) and 5e-5 in TT for `n=6`, 2e-5 and 1e-5 for `n=4`, below 4e-6 for
+`n=3`), which is the reason for the large safety factor: it costs 2 to 4% in run time for `n` of
+2.6 or more.
 
 With the default `late_perturbation_tol = 1e-6`, differences from evolving the perturbations
-throughout (`late_perturbation_tol = 0`) for 20 models covering `n` from 2 to 6, `theta_i` from 0.5
-to 3.14, `zc` from 2 to 1e5 and `fde_zc` from 0.03 to 0.5, with a mean 34% reduction in time:
+throughout (`late_perturbation_tol = 0`) for 11 models with `n` from 2 to 6, `theta_i` from 0.5 to
+3.1, `zc` from 50 to 1e5 and `fde_zc` from 0.03 to 0.5 (lmax 2500, P(k) at `z=0`):
 
-| | typical | worst case in tests |
+| | typical | worst cases |
 |---|---|---|
-| lensed TT, EE; TE/sqrt(TT EE) | 1e-9 to 2e-6 | 3e-5 (`n=6`, TE) |
-| lensing potential | 1e-8 to 3e-7 | 9e-7 |
-| P(k) to `k/h=2` | 3e-7 to 1e-5 | 3e-5 (`n=6`) |
+| lensed TT, EE; TE/sqrt(TT EE) | 1e-9 to 4e-8 | 7e-7 (`n=6`, `zc=1e5`, `fde_zc=0.5`) |
+| lensing potential | 1e-8 to 5e-7 | 4e-6 (same model) |
+| P(k) to `k/h=2` | 2e-7 to 2e-6 | 5e-6 (`zc=50`); 1.4e-4 (`n=6`, `zc=1e5`, `fde_zc=0.5`) |
+
+The run time is 33 to 43% lower for `n` of 2.6 or more. For `n=2` the field dilutes like matter, so
+the approximation applies later or not at all (0 to 20% lower). For the extreme `n=6`, `zc=1e5`,
+`fde_zc=0.5` model the P(k) difference is at isolated `k` and only decreases for much smaller
+tolerances (4e-6 at 1e-10); the cause was not identified.
 
 Results for the test models with the old and new code agree to better than 1e-5, apart from the
 solved `m` (4e-5, from the more accurate peak) and the numerically unstable `n=2.5` case below.

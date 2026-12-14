@@ -1546,11 +1546,11 @@ class CambTest(unittest.TestCase):
         pars_exact.DarkEnergy.late_perturbation_tol = 0
         results_exact = camb.get_results(pars_exact)
         cls_exact = results_exact.get_total_cls(2500, CMB_unit="muK")
-        np.testing.assert_allclose(cls[2:, :2], cls_exact[2:, :2], rtol=3e-5)
+        np.testing.assert_allclose(cls[2:, :2], cls_exact[2:, :2], rtol=1e-6)
         np.testing.assert_allclose(
-            (cls[2:, 3] - cls_exact[2:, 3]) / np.sqrt(cls_exact[2:, 0] * cls_exact[2:, 1]), 0, atol=3e-5
+            (cls[2:, 3] - cls_exact[2:, 3]) / np.sqrt(cls_exact[2:, 0] * cls_exact[2:, 1]), 0, atol=1e-6
         )
-        np.testing.assert_allclose(pk, results_exact.get_matter_power_spectrum(maxkh=1, npoints=50)[2], rtol=3e-5)
+        np.testing.assert_allclose(pk, results_exact.get_matter_power_spectrum(maxkh=1, npoints=50)[2], rtol=3e-6)
 
         # ini file round trip, including non-default settings and parameters solved for
         ini_names = ["n", "f", "m", "theta_i", "frac_lambda0", "use_zc", "zc", "fde_zc", "astart", "integrate_tol"]
