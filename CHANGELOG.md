@@ -121,6 +121,14 @@ tuning, validation, and implementation details.
   evaluation by multiplications. The HMcode step is about 30% faster (a few
   percent of a typical non-linear `get_results` call), with results unchanged to
   rounding error.
+- `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
+  matter transfer functions, so a default call is over twice as fast. Results
+  change by up to about 1e-3, within the default accuracy. When the CMB is not
+  calculated, the automatic transfer function wavenumber sampling now starts
+  at the same largest scale as the CMB calculation (`k` about 7e-6/Mpc rather
+  than 5e-5/Mpc), using a few extra sparsely sampled modes, and in closed
+  models includes all of the lowest modes (`nu` from 3 to 20), so outputs of
+  transfer-only runs gain a few low-`k` rows.
 
 ## Recombination, Reionization, And Backgrounds
 
