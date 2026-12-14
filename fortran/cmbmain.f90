@@ -1015,6 +1015,7 @@
 
     tau = taustart
     ind = 1
+    EV%tau_dense_limit = State%TimeSteps%points(State%TimeSteps%npoints)
 
     ! Begin timestep loop.
     itf = 1
