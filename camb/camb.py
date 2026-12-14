@@ -466,7 +466,8 @@ def get_matter_power_interpolator(
        it does not provide a separately calibrated nonlinear model for each
        pair of transfer variables.
 
-    This function recalculates results from scratch with the given parameters.
+    This function recalculates results from scratch with the given parameters, calculating only the matter transfer
+    functions (not the CMB).
     If you already have a :class:`~.results.CAMBdata` result object, you should instead
     use :meth:`~.results.CAMBdata.get_matter_power_interpolator`
     (call :meth:`.model.CAMBparams.set_matter_power` as needed to set up the required ranges for the matter power
@@ -499,6 +500,8 @@ def get_matter_power_interpolator(
         zs = zmin + np.exp(np.log(zmax - zmin + 1) * np.linspace(0, 1, nz_step)) - 1
     pars.set_matter_power(redshifts=zs, kmax=kmax, k_per_logint=k_per_logint, silent=True)
     pars.NonLinear = model.NonLinear_none
+    # only the matter transfer functions are needed: calculating the CMB as well would take most of the time
+    pars.WantCls = False
     results = get_results(pars)
 
     return results.get_matter_power_interpolator(

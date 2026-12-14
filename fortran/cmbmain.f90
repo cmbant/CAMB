@@ -564,8 +564,8 @@
     end subroutine SourceToTransfers
 
     subroutine InitTransfer
-    integer nu, lastnu, ntodo, nq, q_ix, first_i
-    real(dl) dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk, boost
+    integer nu, lastnu, ntodo, nq, q_ix, first_i, nlow
+    real(dl) dlog_min, dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk, boost
     real(dl) amin, q_switch_lowk, q_switch_lowk1, q_switch_osc, q_switch_highk
     real(dl), dimension(:), allocatable :: q_transfer
     type(MatterTransferData), pointer :: MT
@@ -608,14 +608,25 @@
 
         amin = 5e-5_dl
 
-        nq = int((log(CP%Transfer%kmax/amin))*max(d_osc, k_per_logint)) + 1
+        ! Also sample from the largest scale used for the CMB up to amin. The spectra are very smooth there in flat
+        ! models, where one point per log interval is enough; they are not smooth near the curvature scale
+        dlog_min = dlog_lowk1
+        if (State%flat) dlog_min = 1
+        nlow = 0
+        if (qmin < amin) nlow = ceiling(log(amin/qmin)*dlog_min)
+
+        nq = int((log(CP%Transfer%kmax/amin))*max(d_osc, k_per_logint)) + 1 + nlow
         allocate(q_transfer(nq))
+
+        do q_ix = 1, nlow
+            q_transfer(q_ix) = amin*(qmin/amin)**(real(nlow - q_ix + 1, dl)/nlow)
+        end do
 
         nq = int((log(q_switch_lowk1/amin))*dlog_lowk1) + 1
         do q_ix = 1, nq
-            q_transfer(q_ix) = amin*exp((q_ix - 1)/dlog_lowk1)
+            q_transfer(nlow + q_ix) = amin*exp((q_ix - 1)/dlog_lowk1)
         end do
-        MT%num_q_trans = nq
+        MT%num_q_trans = nlow + nq
 
         nq = int(log(q_switch_lowk/q_transfer(MT%num_q_trans))*dlog_lowk) + 1
         do q_ix = 1, nq

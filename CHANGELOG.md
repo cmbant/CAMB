@@ -108,6 +108,12 @@ tuning, validation, and implementation details.
   evaluation, at accuracy costs many orders of magnitude below HMcode's own
   uncertainty. See
   `docs/changelog/2026-08-04-hmcode-wiggle-reuse-batched-nonlinear.md`.
+- `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
+  matter transfer functions, so a default call is over twice as fast. Results
+  change by up to about 1e-3, within the default accuracy. When the CMB is not
+  calculated, the automatic transfer function wavenumber sampling now starts
+  at the same largest scale as the CMB calculation (`k` about 7e-6/Mpc rather
+  than 5e-5/Mpc), using a few extra sparsely sampled modes.
 
 ## Recombination, Reionization, And Backgrounds
 

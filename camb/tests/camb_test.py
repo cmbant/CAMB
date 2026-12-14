@@ -986,6 +986,15 @@ class CambTest(unittest.TestCase):
         camb.set_feedback_level(0)
 
         PKnonlin = camb.get_matter_power_interpolator(pars, nonlinear=True)
+        # the CMB is not calculated, whether or not the parameters ask for it
+        pars_cls = pars.copy()
+        pars_cls.WantCls = not pars.WantCls
+        kh_test = np.logspace(-4.9, 1, 30)
+        np.testing.assert_allclose(
+            camb.get_matter_power_interpolator(pars_cls, nonlinear=True).P([0, 1], kh_test),
+            PKnonlin.P([0, 1], kh_test),
+            rtol=1e-10,
+        )
         pars.set_matter_power(
             redshifts=[0, 0.09, 0.15, 0.42, 0.76, 1.5, 2.3, 5.5, 8.9], silent=True, kmax=10, k_per_logint=5
         )
