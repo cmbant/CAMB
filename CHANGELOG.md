@@ -111,6 +111,12 @@ tuning, validation, and implementation details.
 
 ## Recombination, Reionization, And Backgrounds
 
+- Conformal time and age integrals over wide ranges of scale factor are now
+  integrated in sections of fixed scale factor ratio. Conformal times from
+  the big bang are about 20 times faster (60 or more with early dark energy)
+  and at least as accurate as before; the age is more accurate, which
+  increases it by a fractional 2e-5. See
+  `docs/changelog/2026-12-13-conformal-time-sections.md`.
 - The default BBN consistency relation now uses the September 2024 PRIMAT
   helium and deuterium table, replacing the 2021 PRIMAT table. For typical
   Planck-like models this lowers the default helium mass fraction by about

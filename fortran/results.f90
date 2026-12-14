@@ -690,9 +690,40 @@
     real(dl), intent(in), optional :: in_tol
 
     atol = PresentDefault(base_tol/1000/exp(this%CP%Accuracy%AccuracyBoost*this%CP%Accuracy%IntTolBoost - 1), in_tol)
-    CAMBdata_DeltaTime = Integrate_Romberg(this, dtauda_obj, a1, a2, atol)
+    CAMBdata_DeltaTime = Integrate_a_sections(this, dtauda_obj, a1, a2, atol)
 
     end function CAMBdata_DeltaTime
+
+    function Integrate_a_sections(this, f, a1, a2, tol) result(res)
+    ! Romberg integration of f between scale factors a1 and a2 to relative accuracy tol.
+    ! A wide range is integrated in sections with equal ratios of a, so that structure at a << a2
+    ! (e.g. matter-radiation equality or early dark energy) does not need tiny steps in a everywhere.
+    ! The sections only need a few steps, so a tighter tolerance is used for them: the result is then at least
+    ! as accurate as integrating the whole range at once, where the late-time part is very over-sampled.
+    class(CAMBdata) :: this
+    procedure(obj_function) :: f
+    real(dl), intent(in) :: a1, a2, tol
+    real(dl) res, a_low, a_high
+    real(dl), parameter :: section = 0.25_dl, section_tol_fac = 0.01_dl
+    integer, parameter :: max_sections = 14 ! the last section is from a1 to 0.25**13 a2 ~ 1.5e-8 a2
+    integer i
+
+    if (a1 >= 0 .and. a1 < a2*section .and. a2 < huge(a2)) then
+        res = 0
+        a_high = a2
+        do i = 1, max_sections
+            a_low = a_high*section
+            if (a_low <= a1 .or. i == max_sections) a_low = a1
+            res = res + Integrate_Romberg(this, f, a_low, a_high, tol*section_tol_fac)
+            if (a_low == a1 .or. global_error_flag /= 0) exit
+            a_high = a_low
+        end do
+    else
+        ! narrow range, or reversed, negative, infinite or NaN limits
+        res = Integrate_Romberg(this, f, a1, a2, tol)
+    end if
+
+    end function Integrate_a_sections
 
     subroutine CAMBdata_DeltaTimeArr(this, arr, a1, a2, n, tol)
     class(CAMBdata) :: this
@@ -757,7 +788,7 @@
     real(dl) CAMBdata_DeltaPhysicalTimeGyr, atol
 
     atol = PresentDefault(1d-4/exp(this%CP%Accuracy%AccuracyBoost - 1), in_tol)
-    CAMBdata_DeltaPhysicalTimeGyr = Integrate_Romberg(this, dtda, a1, a2, atol)*Mpc/c/Gyr
+    CAMBdata_DeltaPhysicalTimeGyr = Integrate_a_sections(this, dtda, a1, a2, atol)*Mpc/c/Gyr
 
     end function CAMBdata_DeltaPhysicalTimeGyr
 
