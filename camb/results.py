@@ -1055,13 +1055,15 @@ class CAMBdata(F2003Class):
         """
 
         if not have_power_spectra:
+            if params is None:
+                self._check_transfers()
             self.calc_power_spectra(params)
 
         # Require three points so extrapolation in the Fortran routine is safe.
         if npoints < 3:
             raise CAMBError("Need at least three points in get_matter_power_spectrum")
 
-        assert self.Params.WantTransfer
+        self._check_transfers()
         if self.Params.Transfer.kmax < maxkh * self.Params.h:
             logger.warning("get_matter_power_spectrum using larger k_max than input parameter Transfer.kmax")
         if self.Params.NonLinear != model.NonLinear_none and self.Params.Transfer.kmax < 1:
@@ -1174,7 +1176,7 @@ class CAMBdata(F2003Class):
                 else:
                     return self(z, np.log(kh))
 
-        assert self.Params.WantTransfer
+        self._check_transfers()
         khs, zs, pk = self.get_linear_matter_power_spectrum(var1, var2, hubble_units, nonlinear=nonlinear)
         kh_max = khs[-1]
         if not k_hunit:
