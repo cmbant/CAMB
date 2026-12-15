@@ -386,7 +386,8 @@
     if (P%WantTransfer .and. .not. back_only) then
         this%CP%WantScalars = .true.
         if (.not. P%WantCls) then
-            this%CP%Accuracy%AccuratePolarization = .false.
+            ! High-precision P(k) needs accurate polarization (~3e-4 effect at k~0.1/Mpc)
+            if (.not. P%Transfer%high_precision) this%CP%Accuracy%AccuratePolarization = .false.
             ! Sources
             this%CP%Reion%Reionization = this%CP%transfer_21cm_cl
         end if
