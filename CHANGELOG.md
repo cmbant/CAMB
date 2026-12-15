@@ -110,7 +110,11 @@ tuning, validation, and implementation details.
   `docs/changelog/2026-08-04-hmcode-wiggle-reuse-batched-nonlinear.md`.
 - `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
   matter transfer functions, so a default call is over twice as fast. Results
-  change by up to about 1e-3, within the default accuracy. When the CMB is not
+  change by up to about 2e-4, within the default accuracy.
+  Transfer-only runs with `Transfer.high_precision` (as set by
+  `set_matter_power`) now keep the full photon hierarchy and accurate
+  polarization: the shortened hierarchy gave a P(k) bias of up to 1e-3 at
+  `k` about 0.02/Mpc that did not decrease with `AccuracyBoost`. When the CMB is not
   calculated, the automatic transfer function wavenumber sampling now starts
   at the same largest scale as the CMB calculation (`k` about 7e-6/Mpc rather
   than 5e-5/Mpc), using a few extra sparsely sampled modes, and in closed

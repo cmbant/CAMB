@@ -616,7 +616,7 @@
         nlow = 0
         if (State%closed) then
             ! only integer nu = q*curvature_radius >= 3 exist: use all the lowest ones (repeats are removed below)
-            nlow = max(0, min(nu_closed_all, int(CP%Transfer%kmax*State%curvature_radius)) - 2)
+            nlow = max(0, int(min(real(nu_closed_all, dl), CP%Transfer%kmax*State%curvature_radius)) - 2)
         else if (qmin < amin) then
             nlow = ceiling(log(amin/qmin)*dlog_min)
         end if
