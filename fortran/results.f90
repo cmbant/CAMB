@@ -703,23 +703,26 @@
     class(CAMBdata) :: this
     procedure(obj_function) :: f
     real(dl), intent(in) :: a1, a2, tol
-    real(dl) res, a_low, a_high
+    real(dl) res, a_low, a_high, a_min, a_max
     real(dl), parameter :: section = 0.25_dl, section_tol_fac = 0.01_dl
     integer, parameter :: max_sections = 14 ! the last section is from a1 to 0.25**13 a2 ~ 1.5e-8 a2
     integer i
 
-    if (a1 >= 0 .and. a1 < a2*section .and. a2 < huge(a2)) then
+    a_min = min(a1, a2)
+    a_max = max(a1, a2)
+    if (a_min >= 0 .and. a_min < a_max*section .and. a_max < huge(a_max)) then
         res = 0
-        a_high = a2
+        a_high = a_max
         do i = 1, max_sections
             a_low = a_high*section
-            if (a_low <= a1 .or. i == max_sections) a_low = a1
+            if (a_low <= a_min .or. i == max_sections) a_low = a_min
             res = res + Integrate_Romberg(this, f, a_low, a_high, tol*section_tol_fac)
-            if (a_low == a1 .or. global_error_flag /= 0) exit
+            if (a_low == a_min .or. global_error_flag /= 0) exit
             a_high = a_low
         end do
+        if (a1 > a2) res = -res
     else
-        ! narrow range, or reversed, negative, infinite or NaN limits
+        ! narrow range, or negative, infinite or NaN limits
         res = Integrate_Romberg(this, f, a1, a2, tol)
     end if
 
