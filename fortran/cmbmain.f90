@@ -149,6 +149,9 @@
             maximum_l = CP%Max_l
             maximum_qeta = CP%Max_eta_k
         end if
+    else
+        ! not used for the C_l, but sets the time sampling: do not depend on an earlier CMB run
+        maximum_qeta = 3000._dl
     end if
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%Start(starttime)
@@ -564,8 +567,9 @@
     end subroutine SourceToTransfers
 
     subroutine InitTransfer
-    integer nu, lastnu, ntodo, nq, q_ix, first_i, nlow
+    integer nu, lastnu, ntodo, nq, q_ix, first_i, nlow, nclosed
     integer, parameter :: nu_closed_all = 20
+    real(dl) q_closed
     real(dl) dlog_min, dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk, boost
     real(dl) amin, q_switch_lowk, q_switch_lowk1, q_switch_osc, q_switch_highk
     real(dl), dimension(:), allocatable :: q_transfer
@@ -573,6 +577,10 @@
     real(dl) k_per_logint
 
     MT => State%MT
+    if (CP%Transfer%kmax < 1e-4_dl) then
+        call GlobalError('Transfer kmax must be at least 1e-4 /Mpc', error_unsupported_params)
+        return
+    end if
     if (CP%Transfer%k_per_logint == 0 .or. State%needs_good_pk_sampling) then
         ! Optimized spacing
         ! Large log spacing on superhorizon scales
@@ -614,19 +622,27 @@
         dlog_min = dlog_lowk1
         if (State%flat) dlog_min = max(1._dl, dlog_lowk1/3)
         nlow = 0
+        nclosed = 0
         if (State%closed) then
             ! only integer nu = q*curvature_radius >= 3 exist: use all the lowest ones (repeats are removed below)
-            nlow = max(0, int(min(real(nu_closed_all, dl), CP%Transfer%kmax*State%curvature_radius)) - 2)
+            nclosed = max(0, int(min(real(nu_closed_all, dl), CP%Transfer%kmax*State%curvature_radius)) - 2)
+            nlow = nclosed
+            ! in nearly flat models, also sample between the highest of these and amin
+            q_closed = (nclosed + 2)/State%curvature_radius
+            if (nclosed > 0 .and. q_closed < amin) nlow = nclosed + max(0, ceiling(log(amin/q_closed)*dlog_min) - 1)
         else if (qmin < amin) then
             nlow = ceiling(log(amin/qmin)*dlog_min)
         end if
 
-        nq = int((log(CP%Transfer%kmax/amin))*max(d_osc, k_per_logint)) + 1 + nlow
+        ! The segments below each add at most one point more than their share of the log range
+        nq = int(log(max(CP%Transfer%kmax, amin)/amin)*max(d_osc, k_per_logint)) + 6 + nlow
         allocate(q_transfer(nq))
 
         do q_ix = 1, nlow
-            if (State%closed) then
+            if (q_ix <= nclosed) then
                 q_transfer(q_ix) = (q_ix + 2)/State%curvature_radius
+            else if (State%closed) then
+                q_transfer(q_ix) = q_closed*(amin/q_closed)**(real(q_ix - nclosed, dl)/(nlow - nclosed + 1))
             else
                 q_transfer(q_ix) = amin*(qmin/amin)**(real(nlow - q_ix + 1, dl)/nlow)
             end if
