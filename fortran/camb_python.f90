@@ -708,6 +708,8 @@
     w = 0
     y = 0
     taustart = GetTauStart(min(500._dl, EV%q))
+    ! No dense output; set explicitly since EV is an OpenMP private copy (not reliably default-initialized)
+    EV%tau_dense_limit = 0
     call initial(EV, y, taustart)
 
     tau = taustart
