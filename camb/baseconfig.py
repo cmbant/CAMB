@@ -738,7 +738,10 @@ class CAMB_Structure(Structure, metaclass=CAMBStructureMeta):
 
     def __getstate__(self) -> dict:
         state = {}
+        exclude = getattr(self, "_pickle_exclude", ())
         for field_name, _ in self.get_all_fields():
+            if field_name in exclude:
+                continue
             obj = getattr(self, field_name)
             if isinstance(obj, (ctypes.Array, np.ndarray, _ArrayOfAllocatable)):
                 state[field_name] = list(obj[: len(obj)])

@@ -129,7 +129,9 @@ class DarkEnergyFluid(DarkEnergyEqnOfState):
 
     def validate_params(self) -> None:
         super().validate_params()
-        if not self.use_tabulated_w and self.wa and (self.w < -1 - 1e-6 or 1 + self.w + self.wa < -1e-6):
+        # w(a) = w + wa(1-a) is monotonic, so only crosses -1 if its values at a=1 and a=0 are either side
+        w0, w_early = 1 + self.w, 1 + self.w + self.wa
+        if not self.use_tabulated_w and self.wa and (w0 < -1e-6 < w_early or w_early < -1e-6 < w0):
             raise CAMBError("fluid dark energy model does not support w crossing -1")
 
     def set_w_a_table(self, a, w) -> "DarkEnergyEqnOfState":
@@ -304,22 +306,24 @@ class EarlyQuintessence(Quintessence):
         self.validate_params()
 
     def validate_params(self) -> None:
-        if self.n < 1:
+        # (written so that NaN values fail)
+        if not self.n >= 1:
             raise CAMBError("EarlyQuintessence requires n >= 1")
+        if not (self.f > 0 and self.m > 0):
+            raise CAMBError("EarlyQuintessence requires f > 0 and m > 0")
         if self.use_zc:
             if not self.zc > 0:
                 raise CAMBError("EarlyQuintessence zc must be positive")
             if not 0 < self.fde_zc < 1:
                 raise CAMBError("EarlyQuintessence fde_zc must be between 0 and 1")
-            if self.theta_i == 0:
+            if not abs(self.theta_i) > 0:
                 raise CAMBError("EarlyQuintessence theta_i must be non-zero")
 
+    # only the parameters are pickled, not the computed background tables (which can have >1e5 points)
+    _pickle_exclude = ("sampled_a", "phi_a", "phidot_a", "fde")
+
     def __getstate__(self) -> dict:
-        # only the parameters; the computed background tables are not saved
-        state = super(Quintessence, self).__getstate__()
-        for name in ("sampled_a", "phi_a", "phidot_a", "fde"):
-            state.pop(name, None)
-        return state
+        return super(Quintessence, self).__getstate__()
 
     def write_ini(self, state) -> None:
         state.set("dark_energy_model", "EarlyQuintessence")

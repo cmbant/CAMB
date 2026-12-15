@@ -430,7 +430,7 @@
     subroutine TEarlyQuintessence_Init(this, State)
     class(TEarlyQuintessence), intent(inout) :: this
     class(TCAMBdata), intent(in), target :: State
-    real(dl) a_c, fde_c
+    real(dl) a_c, fde_c, f_in, m_in
     logical has_peak, OK
     type(TTimer) :: Timer
 
@@ -440,8 +440,9 @@
 
     call this%TQuintessence%Init(State)
 
-    if (this%n < 1 .or. this%f <= 0 .or. this%m <= 0 .or. this%npoints < 10 .or. this%min_steps_per_osc < 1 &
-        .or. this%astart <= 0 .or. this%astart >= 1 .or. this%integrate_tol <= 0) then
+    ! (written so that NaN values fail)
+    if (.not. (this%n >= 1 .and. this%f > 0 .and. this%m > 0 .and. this%npoints >= 10 .and. &
+        this%min_steps_per_osc >= 1 .and. this%astart > 0 .and. this%astart < 1 .and. this%integrate_tol > 0)) then
         call GlobalError('TEarlyQuintessence: invalid parameters (need n >= 1, f > 0, m > 0)', error_darkenergy)
         return
     end if
@@ -461,8 +462,13 @@
         ! Find underlying parameters m,f to give specified zc and fde_zc (peak early dark energy fraction)
         ! Input m,f are used as starting values for search
         if (this%DebugLevel > 0) call Timer%Start()
+        f_in = this%f
+        m_in = this%m
         call this%MatchZcFde(OK)
         if (.not. OK) then
+            ! leave the input values, not those of the last trial
+            this%f = f_in
+            this%m = m_in
             call GlobalError('TEarlyQuintessence ERROR finding solution for fde, zc', error_darkenergy)
             return
         end if
@@ -651,7 +657,8 @@
     tol = this%late_perturbation_tol/this%State%CP%Accuracy%AccuracyBoost
     if (tol <= 0) return
 
-    a_eq = (this%State%grhog + this%State%grhornomass)/(this%State%grhoc + this%State%grhob)
+    a_eq = (this%State%grhog + this%State%grhornomass + sum(this%State%grhormass))/ &
+        (this%State%grhoc + this%State%grhob)
     fde_max = 0
     err_max = 0
     ix = size(this%fde)
@@ -660,7 +667,8 @@
         do while (ix >= this%bin_start(bin))
             a = this%sampled_a(ix)
             fde_max = max(fde_max, this%fde(ix))
-            call this%BackgroundDensityAndPressure(this%State%grhov, a, grhov_t)
+            ! (as BackgroundDensityAndPressure, at a table point)
+            grhov_t = this%phidot_a(ix)**2/2 + a**2*this%VofPhi(this%phi_a(ix), 0)
             ! adotoa^2 and mass^2 of the field perturbation
             rate2 = (this%State%grho_no_de(a)/a**2 + grhov_t)/3 + a**2*abs(this%VofPhi(this%phi_a(ix), 2))
             err_max = max(err_max, fde_max*rate2)
@@ -932,15 +940,18 @@
     ! Unlike a generic slowly-rolling TQuintessence, this field oscillates near zc, where the
     ! effective mass a^2*V'' can be comparable to or exceed k^2 for matter-power-relevant scales
     ! (the same physics that gives TAxionEffectiveFluid's fluid approximation a scale-dependent
-    ! effective sound speed). But by construction the early component's density fraction is
+    ! effective sound speed). For the intended models the early component's density fraction is
     ! only significant close to zc and negligible by z=0 (frac_lambda0 ~ 1), and this method only
     ! has to hold for the low redshifts relevant for late-time structure (see
     ! TDarkEnergyModel_assume_scale_indep_lowz_growth), well below zc for the intended use of this
-    ! class. So the inherited TQuintessence default of scale-independent low-z growth still applies.
+    ! class. So scale-independent low-z growth applies for high zc (input, or found from the background
+    ! evolution if use_zc is false), but not for n < 2, where the field redshifts no faster than radiation
+    ! (n=1 like matter), leaving percent-level early dark energy at low z.
+    ! (Not tested on the density itself, to avoid a switch inside a usual parameter range.)
     class(TEarlyQuintessence) :: this
     logical :: TEarlyQuintessence_assume_scale_indep_lowz_growth
 
-    TEarlyQuintessence_assume_scale_indep_lowz_growth = this%use_zc .and. this%zc > 50._dl
+    TEarlyQuintessence_assume_scale_indep_lowz_growth = this%zc > 50._dl .and. this%n >= 2
 
     end function TEarlyQuintessence_assume_scale_indep_lowz_growth
 
