@@ -223,11 +223,17 @@
         end if
         settings%xend_reached = .false.
         if (settings%dense_valid) then
-            if ((xend - settings%dense_x1)*(settings%dense_x1 - settings%dense_x0) < 0._dl) then
+            if ((xend - settings%dense_x0)*(settings%dense_x1 - settings%dense_x0) < 0._dl) then
+                ! xend is before the stored step: discard it and integrate from the current x, y
+                settings%dense_valid = .false.
+                settings%first_derivative_valid = .false.
+            else if ((xend - settings%dense_x1)*(settings%dense_x1 - settings%dense_x0) < 0._dl) then
                 ! xend is inside the stored step
                 call dense_interpolate()
                 return
             end if
+        end if
+        if (settings%dense_valid) then
             ! Continue from the end of the stored step, where stage 7 is the derivative
             x = settings%dense_x1
             y(1:n) = w(1:n, 9)
@@ -342,10 +348,15 @@
         if (.not. resume_after_interrupt2) then
             x_target = xend
             if (dense_reach > abs(xend - x) .and. (settings%dense_limit - xend)*(xend - x) > 0._dl) then
-                if (dense_reach < abs(settings%dense_limit - x)) then
-                    x_target = x + sign(dense_reach, xend - x)
-                else
-                    x_target = settings%dense_limit
+                ! Go past xend at most as far as a single step can reach, so the step is never split
+                temp = min(dense_reach, settings%computed_max_step_size, &
+                    settings%xend_stretch*settings%current_step_size)
+                if (temp > abs(xend - x)) then
+                    if (temp < abs(settings%dense_limit - x)) then
+                        x_target = x + sign(temp, xend - x)
+                    else
+                        x_target = settings%dense_limit
+                    end if
                 end if
             end if
             temp = abs(x_target - x)
@@ -446,7 +457,9 @@
         else
             settings%successive_failures = settings%successive_failures + 1
 
-            if (settings%current_step_size <= settings%computed_min_step_size) then
+            if (settings%current_step_size <= settings%computed_min_step_size .and. &
+                settings%estimated_error > tol) then
+                ! (a step rejected only by the dense output test is retried with a step to xend)
                 ind = -3
                 return
             end if
