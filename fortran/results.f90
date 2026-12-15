@@ -679,6 +679,8 @@
     call Free_ClTransfer(this%CLdata%CTransVec)
     call Free_ClTransfer(this%CLdata%CTransTens)
     call this%MT%Free()
+    ! (not in MT%Free, which Transfer_Allocate calls before allocating num_q_trans points)
+    this%MT%num_q_trans = 0
     if (allocated(this%CAMB_PK)) deallocate(this%CAMB_PK)
 
     end subroutine CAMBdata_Free
