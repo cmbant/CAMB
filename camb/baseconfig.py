@@ -203,18 +203,17 @@ class FortranAllocatable(Structure):
     pass
 
 
-_reuse_pointer = ctypes.c_void_p()
-_reuse_typed_id = f_pointer()
-
-
 # member corresponding to class(...), allocatable :: member in fortran
 class _AllocatableObject(FortranAllocatable):
     _fields_ = (("allocatable", f_pointer),)
 
     def get_allocatable(self):
-        _get_allocatable(byref(self), byref(_reuse_typed_id), byref(_reuse_pointer))
-        if _reuse_pointer:
-            obj = ctypes.cast(_reuse_pointer, POINTER(F2003Class._class_pointers[tuple(_reuse_typed_id)])).contents
+        # local ctypes scratch variables: the Fortran call releases the GIL, so shared ones are not thread safe
+        pointer = ctypes.c_void_p()
+        typed_id = f_pointer()
+        _get_allocatable(byref(self), byref(typed_id), byref(pointer))
+        if pointer:
+            obj = ctypes.cast(pointer, POINTER(F2003Class._class_pointers[tuple(typed_id)])).contents
             # obj is a view of memory owned by the parent object: keep the parent alive while the view is in use
             obj._parent_ref = self
             return obj
@@ -262,9 +261,10 @@ class _AllocatableArray(FortranAllocatable):  # member corresponding to allocata
     _fields_ = (("allocatable", ctypes.c_void_p * (_f_allocatable_array_size // ctypes.sizeof(ctypes.c_void_p))),)
 
     def get_allocatable(self):
-        size = self._get_allocatable_1D_array(byref(self), byref(_reuse_pointer))
+        pointer = ctypes.c_void_p()
+        size = self._get_allocatable_1D_array(byref(self), byref(pointer))
         if size:
-            arr = ctypes.cast(_reuse_pointer, POINTER(self._ctype * size)).contents
+            arr = ctypes.cast(pointer, POINTER(self._ctype * size)).contents
             arr._parent_ref = self  # keep the owning object alive while the view is in use
             return arr
         else:
@@ -323,9 +323,10 @@ class _AllocatableObjectArray(FortranAllocatable):
     )
 
     def get_allocatable(self):
-        size = self._get_allocatable_object_1D_array(byref(self), byref(_reuse_pointer))
+        pointer = ctypes.c_void_p()
+        size = self._get_allocatable_object_1D_array(byref(self), byref(pointer))
         if size:
-            arr = ctypes.cast(_reuse_pointer, POINTER(_make_array_class(self._baseclass, size))).contents
+            arr = ctypes.cast(pointer, POINTER(_make_array_class(self._baseclass, size))).contents
             arr._parent_ref = self  # keep the owning object alive while the view is in use
             return arr
         else:
@@ -387,7 +388,7 @@ def fortran_array(c_pointer, shape, dtype: type = np.float64, order="F", own_dat
     arr_size = np.prod(shape[:]) * np.dtype(dtype).itemsize
     buf_from_mem = ctypes.pythonapi.PyMemoryView_FromMemory
     buf_from_mem.restype = ctypes.py_object
-    buf_from_mem.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
+    buf_from_mem.argtypes = (ctypes.c_void_p, ctypes.c_ssize_t, ctypes.c_int)
     buffer = buf_from_mem(c_pointer, arr_size, 0x100)
     arr: np.ndarray = np.ndarray(tuple(shape[:]), dtype, buffer, order=order)
     if own_data and not arr.flags.owndata:
@@ -914,8 +915,9 @@ def fortran_class(cls, optional=False):
                 f"Class {cls.__name__} cannot find fortran {cls._fortran_class_name_}_SelfPointer method in module {class_module}."
             )
 
-    _get_id(byref(cls._fortran_selfpointer_function), byref(_reuse_typed_id))
-    F2003Class._class_pointers[tuple(_reuse_typed_id)] = cls
+    typed_id = f_pointer()
+    _get_id(byref(cls._fortran_selfpointer_function), byref(typed_id))
+    F2003Class._class_pointers[tuple(typed_id)] = cls
     F2003Class._class_names[cls.__name__] = cls
     return cls
 
