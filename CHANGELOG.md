@@ -128,7 +128,9 @@ tuning, validation, and implementation details.
   for their change of integration variable, replacing a library `pow` call per
   evaluation by multiplications. The HMcode step is about 30% faster (a few
   percent of a typical non-linear `get_results` call), with results unchanged to
-  rounding error.
+  rounding error. The halo-model tables also no longer compute the `sigma_V(100)`
+  and `sigma_8(z)` integrals that the selected HMcode version does not use (about
+  1% of the HMcode step, results unchanged).
 - `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
   matter transfer functions, so a default call is over twice as fast. Results
   change by up to about 2e-4, within the default accuracy.

@@ -1292,14 +1292,19 @@
     mmax = 1e18
     nm = 256
 
-    ! Find value of sigma_v, sig8, etc.
+    ! Find value of sigma_v, sig8, etc. Only those used by this HMcode version are computed:
+    ! sigv100 for imead=1, sig8z for imead=1,2 and sig8z_cold for imead=3,4,5 (which share these
+    ! tables in the feedback response model). sigv is used by imead=1,2,3.
     lut%sigv = sigmaV(0.d0, z, 0, cosm)
     if (HM_verbose) write(*, *) 'HALOMOD: sigv [Mpc/h]:', lut%sigv
-    if (global_error_flag == 0) lut%sigv100 = sigmaV(100.d0, z, 0, cosm)
+    lut%sigv100 = 0
+    lut%sig8z = 0
+    lut%sig8z_cold = 0
+    if (global_error_flag == 0 .and. lut%imead == 1) lut%sigv100 = sigmaV(100.d0, z, 0, cosm)
     if (HM_verbose) write(*, *) 'HALOMOD: sigv100 [Mpc/h]:', lut%sigv100
     if (global_error_flag == 0) then
-        lut%sig8z = sigma_integral(8.d0, z, 0, cosm)
-        lut%sig8z_cold = sigma_integral(8.d0, z, 1, cosm)
+        if (lut%imead == 1 .or. lut%imead == 2) lut%sig8z = sigma_integral(8.d0, z, 0, cosm)
+        if (lut%imead >= 3) lut%sig8z_cold = sigma_integral(8.d0, z, 1, cosm)
     end if
     if (HM_verbose) then
         write(*, *) 'HALOMOD: sig8(z):', lut%sig8z
