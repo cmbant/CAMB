@@ -707,6 +707,14 @@
         end do
         MT%num_q_trans = ntodo
     end if
+    if (.not. CP%WantCls .and. MT%num_q_trans < 2) then
+        ! e.g. kmax below the lowest closed-universe mode, or below 0.1/tau0 with fixed k_per_logint spacing
+        call GlobalError('Transfer kmax too small to sample the matter transfer functions', &
+            error_unsupported_params)
+        deallocate(q_transfer)
+        MT%num_q_trans = 0
+        return
+    end if
 
     if (CP%WantCls) then
         ntodo = MT%num_q_trans

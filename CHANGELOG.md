@@ -142,7 +142,9 @@ tuning, validation, and implementation details.
   at the same largest scale as the CMB calculation (`k` about 7e-6/Mpc rather
   than 5e-5/Mpc), using a few extra sparsely sampled modes, and in closed
   models includes all of the lowest modes (`nu` from 3 to 20), so outputs of
-  transfer-only runs gain a few low-`k` rows.
+  transfer-only runs gain a few low-`k` rows. A `Transfer.kmax` too small to
+  sample at least two modes (e.g. below the lowest closed-universe mode) now
+  gives an error rather than empty or out-of-bounds transfer data.
 
 ## Recombination, Reionization, And Backgrounds
 
