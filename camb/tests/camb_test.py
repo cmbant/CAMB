@@ -419,6 +419,15 @@ class CambTest(unittest.TestCase):
             pars.copy().set_dark_energy_w_a(np.array([0.5, 0.1, 1.0]), np.array([-0.9, -0.9, -0.9]))
         with self.assertRaises(CAMBError):
             camb.get_background(pars, no_thermo=True).get_time_evolution(0.1, [100.0])
+        # spectra that were not calculated give errors rather than crashes
+        background = camb.get_background(pars)
+        for getter in (
+            background.calc_power_spectra,
+            background.get_unlensed_scalar_cls,
+            background.get_lens_potential_cls,
+        ):
+            with self.assertRaises(CAMBError):
+                getter()
         with self.assertRaises(CAMBError):
             data.get_time_evolution(-0.1, [100.0])
         with self.assertRaises(CAMBError):

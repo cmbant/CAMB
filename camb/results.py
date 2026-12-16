@@ -1243,6 +1243,7 @@ class CAMBdata(F2003Class):
         res = np.empty((lmax + 1, 4))
         opt = c_int(lmax)
         CAMB_SetTotCls(byref(self), byref(opt), res)
+        config.check_global_error("get_total_cls")
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
@@ -1262,6 +1263,7 @@ class CAMBdata(F2003Class):
         res = np.empty((lmax + 1, 4))
         opt = c_int(lmax)
         CAMB_SetTensorCls(byref(self), byref(opt), res)
+        config.check_global_error("get_tensor_cls")
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
@@ -1278,6 +1280,7 @@ class CAMBdata(F2003Class):
         res = np.empty((lmax + 1, 4))
         opt = c_int(lmax)
         CAMB_SetUnlensedScalCls(byref(self), byref(opt), res)
+        config.check_global_error("get_unlensed_scalar_cls")
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
@@ -1307,6 +1310,7 @@ class CAMBdata(F2003Class):
         res = np.empty((lmax + 1, 4))
         opt = c_int(lmax)
         CAMB_SetLensedScalCls(byref(self), byref(opt), res)
+        config.check_global_error("get_lensed_scalar_cls")
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
@@ -1327,6 +1331,7 @@ class CAMBdata(F2003Class):
         res = np.empty((lmax + 1, 3))
         opt = c_int(lmax)
         CAMB_SetLensPotentialCls(byref(self), byref(opt), res)
+        config.check_global_error("get_lens_potential_cls")
         self._scale_cls(res, CMB_unit, raw_cl, lens_potential=True)
         return res
 
@@ -1346,6 +1351,7 @@ class CAMBdata(F2003Class):
         n = 3 + len(self.Params.SourceWindows) + self.Params.CustomSources.num_custom_sources
         res = np.empty((n, n, lmax + 1), order="F")
         CAMB_SetUnlensedScalarArray(byref(self), byref(c_int(lmax)), res, byref(c_int(n)))
+        config.check_global_error("get_unlensed_scalar_array_cls")
         return res
 
     def get_cmb_unlensed_scalar_array_dict(self, params=None, lmax=None, CMB_unit=None, raw_cl=False):
@@ -1482,10 +1488,12 @@ class CAMBdata(F2003Class):
             GetFlatSkyCgrads = lib_import("lensing", "", "getflatskycgradswithspectrum")
             GetFlatSkyCgrads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
             GetFlatSkyCgrads(byref(self), clpp, byref(opt), res)
+            config.check_global_error("get_lensed_gradient_cls")
         else:
             GetFlatSkyCgrads = lib_import("lensing", "", "getflatskycgrads")
             GetFlatSkyCgrads.argtypes = [POINTER(CAMBdata), int_arg, numpy_1d]
             GetFlatSkyCgrads(byref(self), byref(opt), res)
+            config.check_global_error("get_lensed_gradient_cls")
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
@@ -1519,6 +1527,7 @@ class CAMBdata(F2003Class):
         finally:
             if original_method is not None:
                 config.lensing_method = original_method
+        config.check_global_error("get_lensed_cls_with_spectrum")
         res = res[: min(lmax_lensed.value, lmax or lmax_lensed.value) + 1, :]
         self._scale_cls(res, CMB_unit, raw_cl)
         return res

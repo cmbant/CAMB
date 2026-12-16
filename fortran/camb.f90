@@ -29,6 +29,19 @@
     type(CAMBdata) :: CData
     logical :: want_tensors, want_vectors
 
+    if (CData%CP%WantCls) then
+        if ((CData%CP%WantScalars .and. .not. (allocated(CData%ScalarTimeSources) .or. &
+            allocated(CData%CLdata%CTransScal%Delta_p_l_k))) .or. &
+            (CData%CP%WantTensors .and. .not. allocated(CData%CLdata%CTransTens%Delta_p_l_k)) .or. &
+            (CData%CP%WantVectors .and. .not. allocated(CData%CLdata%CTransVec%Delta_p_l_k))) then
+            call GlobalError('CMB transfer functions have not been calculated', error_unsupported_params)
+            return
+        end if
+    end if
+    if (CData%CP%WantTransfer .and. .not. allocated(CData%MT%TransferData)) then
+        call GlobalError('Matter transfer functions have not been calculated', error_unsupported_params)
+        return
+    end if
     call SetActiveState(CData)
     CData%OnlyTransfer = .false.
     call CData%CP%InitPower%Init(CData%CP)

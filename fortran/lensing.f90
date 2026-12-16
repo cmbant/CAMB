@@ -149,7 +149,9 @@
     integer :: l, method
 
     method = effective_lensing_method(State%CP)
+    lmax_lensed = 0
     call CorrFuncFullSkyWithSpectrum(State, CLout, CPP, method == lensing_method_curv_corr_full)
+    if (global_error_flag /= 0) return
     lmax_lensed = CLout%lmax_lensed
 
     do l = State%CP%Min_l, lmax_lensed
