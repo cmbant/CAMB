@@ -290,6 +290,8 @@
     real(dl), intent(out) :: Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax)
     integer :: l
     real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale
+    real(dl) :: tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1), 3)
+    logical :: fitted
 
     associate(CP => State%CP)
         do l = lmin, CP%Max_l
@@ -307,27 +309,33 @@
             return
         end if
         if (lmax > CP%Max_l) then
-            ! The template is the Planck 2018 fiducial model. Shift its TT, EE and TE in l by the
-            ! acoustic peak-scale ratio State%scale (as for the Cl interpolation template), so the
-            ! acoustic phase of the tail matches the model at CP%Max_l. Without this, TE (matched
-            ! only in amplitude) can jump by tens of percent at CP%Max_l, and the short-range
-            ! correlation-function lensing rings from the step into the top few hundred output L.
-            ! The lensing potential has no acoustic phase, so its tail is not shifted.
-            template_l_scale = State%scale
+            ! The template is the Planck 2018 fiducial model, with acoustic peaks at about l/template_l_scale
+            ! in this model. A tail matched only at CP%Max_l is biased by the local peak phase, and the
+            ! short-range correlation-function lensing rings from any mismatch into the top few hundred
+            ! output L. So fit the template to the model over the last few acoustic peaks (FitTemplateTail).
+            ! The lensing potential has no acoustic phase, so its tail is just matched in amplitude.
+            template_l_scale = State%lensing_template_l_scale()
+            call FitTemplateTail(CL, CP%Max_l, lmax, template_l_scale, tail, fitted)
             l = CP%Max_l
-            sc = LensingClWeight(l, flat_sky)
-            fac2 = CTT(CP%Max_l)/(sc*HighLTemplateAt(CP%Max_l/template_l_scale, C_Temp))
-            fac3 = CEE(CP%Max_l)/(sc*HighLTemplateAt(CP%Max_l/template_l_scale, C_E))
-            tail_te_fac = sqrt(max(0._dl, fac2*fac3))
             fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
+            if (.not. fitted) then
+                ! too few multipoles to fit: match amplitudes at CP%Max_l
+                fac2 = CL%Cl_scalar(l, C_Temp)/HighLTemplateAt(l/template_l_scale, C_Temp)
+                fac3 = CL%Cl_scalar(l, C_E)/HighLTemplateAt(l/template_l_scale, C_E)
+                tail_te_fac = sqrt(max(0._dl, fac2*fac3))
+            end if
             do l = CP%Max_l + 1, lmax
                 ! Fill in tail from template
                 sc = LensingClWeight(l, flat_sky)
                 Cphil3(l) = highL_CL_template(l, C_Phi)*fac*LensingPhiWeight(l, flat_sky)
-
-                CTT(l) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac2*sc
-                CEE(l) = HighLTemplateAt(l/template_l_scale, C_E)*fac3*sc
-                CTE(l) = HighLTemplateAt(l/template_l_scale, C_Cross)*tail_te_fac*sc
+                if (.not. fitted) then
+                    tail(l, 1) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac2
+                    tail(l, 2) = HighLTemplateAt(l/template_l_scale, C_E)*fac3
+                    tail(l, 3) = HighLTemplateAt(l/template_l_scale, C_Cross)*tail_te_fac
+                end if
+                CTT(l) = tail(l, 1)*sc
+                CEE(l) = tail(l, 2)*sc
+                CTE(l) = tail(l, 3)*sc
             end do
             if (Cphil3(CP%Max_l + 1) > 1e-7_dl) then
                 call MpiStop('You need to normalize the high-L template so it is dimensionless')
@@ -341,6 +349,177 @@
     end associate
 
     end subroutine PrepareLensedCLSpectra
+
+    subroutine FitTemplateTail(CL, lcut, lmax, s, tail, fitted)
+    ! Unlensed TT, EE, TE above lcut from the high-L template, evaluated at (l - delta)/s for acoustic scale
+    ! ratio s, fitted to the model over the last (up to) 600 multipoles below lcut:
+    ! - TT and EE: log(C_l/template) fitted by a straight line in l (amplitude and damping slope), with the
+    !   residual at lcut decaying over blend_l so the tail is continuous; for EE also the shift delta in l
+    !   (phase) that best fits, since baryon density changes the phase of the peaks
+    ! - TE: correlation coefficient TE/sqrt(TT EE) fitted as a linear combination of the template's (at the EE
+    !   shift), its derivative and a constant, again with the residual at lcut decaying over blend_l.
+    ! fitted is false (tail not set) if lcut is too low to fit.
+    ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
+    type(TCLdata), intent(in) :: CL
+    integer, intent(in) :: lcut, lmax
+    real(dl), intent(in) :: s
+    real(dl), intent(inout) :: tail(lcut + 1:, :)
+    logical, intent(out) :: fitted
+    integer, parameter :: fit_window = 600, min_fit_l = 200, max_shift = 40
+    real(dl), parameter :: blend_l = 150._dl, max_slope = 3e-3_dl
+    integer :: l0, l, i, k
+    real(dl) :: c0(2), b(2), jump(2), shift(2), rss(-1:1), best, den, w, r_jump, r_pred
+    real(dl) :: A(3, 3), rhs(3), basis(3), coef(3)
+
+    fitted = .false.
+    l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
+    if (lcut - l0 < 100) return
+    if (any(CL%Cl_scalar(l0:lcut, C_Temp) <= 0) .or. any(CL%Cl_scalar(l0:lcut, C_E) <= 0)) return
+    fitted = .true.
+
+    shift(1) = 0
+    ! EE shift: best on a grid of integer shifts, refined by a parabola through the neighbouring values
+    best = huge(1._dl)
+    shift(2) = -max_shift
+    do i = -max_shift, max_shift
+        call LogRatioFit(2, real(i, dl), c0(2), b(2), rss(0))
+        if (rss(0) < best) then
+            best = rss(0)
+            shift(2) = i
+        end if
+    end do
+    if (abs(shift(2)) < max_shift) then
+        do i = -1, 1
+            call LogRatioFit(2, shift(2) + i, c0(2), b(2), rss(i))
+        end do
+        den = rss(-1) - 2*rss(0) + rss(1)
+        if (den > 0) shift(2) = shift(2) + (rss(-1) - rss(1))/(2*den)
+    end if
+    do k = 1, 2
+        call LogRatioFit(k, shift(k), c0(k), b(k), rss(0), jump(k))
+        b(k) = max(-max_slope, min(max_slope, b(k)))
+    end do
+    do l = lcut + 1, ubound(tail, 1)
+        w = exp(-(l - lcut)/blend_l)
+        do k = 1, 2
+            tail(l, k) = TemplateCl((l - shift(k))/s, k)*exp(c0(k) + b(k)*(l - lcut) + jump(k)*w)
+        end do
+    end do
+
+    ! TE correlation coefficient, normal equations for the three basis functions
+    A = 0
+    rhs = 0
+    do l = l0, lcut
+        call TEBasis((l - shift(2))/s, basis)
+        do i = 1, 3
+            A(:, i) = A(:, i) + basis*basis(i)
+        end do
+        rhs = rhs + basis*CL%Cl_scalar(l, C_Cross)/sqrt(CL%Cl_scalar(l, C_Temp)*CL%Cl_scalar(l, C_E))
+    end do
+    call Solve3(A, rhs, coef)
+    call TEBasis((lcut - shift(2))/s, basis)
+    r_jump = CL%Cl_scalar(lcut, C_Cross)/sqrt(CL%Cl_scalar(lcut, C_Temp)*CL%Cl_scalar(lcut, C_E)) &
+        - dot_product(basis, coef)
+    do l = lcut + 1, ubound(tail, 1)
+        call TEBasis((l - shift(2))/s, basis)
+        r_pred = dot_product(basis, coef) + r_jump*exp(-(l - lcut)/blend_l)
+        r_pred = max(-0.99_dl, min(0.99_dl, r_pred))
+        tail(l, 3) = r_pred*sqrt(tail(l, 1)*tail(l, 2))
+    end do
+
+    contains
+
+    real(dl) function TemplateCl(lt, k)
+    real(dl), intent(in) :: lt
+    integer, intent(in) :: k
+
+    if (k == 1) then
+        TemplateCl = HighLTemplateAt(lt, C_Temp)
+    else
+        TemplateCl = HighLTemplateAt(lt, C_E)
+    end if
+
+    end function TemplateCl
+
+    subroutine LogRatioFit(k, delta, c0, b, rss, jump)
+    ! least-squares straight line c0 + b*(l - lcut) for log(C_l/template((l - delta)/s)), l = l0..lcut
+    integer, intent(in) :: k
+    real(dl), intent(in) :: delta
+    real(dl), intent(out) :: c0, b, rss
+    real(dl), intent(out), optional :: jump
+    real(dl) :: y(l0:lcut), x, sx, sxx, sy, sxy, n
+    integer :: l, ix
+
+    ix = C_Temp
+    if (k == 2) ix = C_E
+    sx = 0
+    sxx = 0
+    sy = 0
+    sxy = 0
+    do l = l0, lcut
+        y(l) = log(CL%Cl_scalar(l, ix)/TemplateCl((l - delta)/s, k))
+        x = l - lcut
+        sx = sx + x
+        sxx = sxx + x**2
+        sy = sy + y(l)
+        sxy = sxy + x*y(l)
+    end do
+    n = lcut - l0 + 1
+    b = (n*sxy - sx*sy)/(n*sxx - sx**2)
+    c0 = (sy - b*sx)/n
+    rss = 0
+    do l = l0, lcut
+        rss = rss + (y(l) - c0 - b*(l - lcut))**2
+    end do
+    if (present(jump)) jump = y(lcut) - c0
+
+    end subroutine LogRatioFit
+
+    subroutine TEBasis(lt, basis)
+    ! template correlation coefficient, its change over one multipole of the model, and a constant
+    real(dl), intent(in) :: lt
+    real(dl), intent(out) :: basis(3)
+
+    basis(1) = TemplateR(lt)
+    basis(2) = TemplateR(lt + 0.5_dl/s) - TemplateR(lt - 0.5_dl/s)
+    basis(3) = 1
+
+    end subroutine TEBasis
+
+    real(dl) function TemplateR(lt)
+    real(dl), intent(in) :: lt
+
+    TemplateR = HighLTemplateAt(lt, C_Cross)/sqrt(HighLTemplateAt(lt, C_Temp)*HighLTemplateAt(lt, C_E))
+
+    end function TemplateR
+
+    subroutine Solve3(A, rhs, x)
+    ! Gaussian elimination with partial pivoting for a 3x3 system
+    real(dl), intent(in) :: A(3, 3), rhs(3)
+    real(dl), intent(out) :: x(3)
+    real(dl) :: M(3, 4), row(4)
+    integer :: i, j, p
+
+    M(:, 1:3) = A
+    M(:, 4) = rhs
+    do i = 1, 3
+        p = i - 1 + maxloc(abs(M(i:3, i)), 1)
+        if (p /= i) then
+            row = M(i, :)
+            M(i, :) = M(p, :)
+            M(p, :) = row
+        end if
+        do j = i + 1, 3
+            M(j, i:4) = M(j, i:4) - M(j, i)/M(i, i)*M(i, i:4)
+        end do
+    end do
+    do i = 3, 1, -1
+        x(i) = (M(i, 4) - dot_product(M(i, i + 1:3), x(i + 1:3)))/M(i, i)
+    end do
+
+    end subroutine Solve3
+
+    end subroutine FitTemplateTail
 
     subroutine CorrFuncFullSkyApodized(State, CL, CLout, CPP, lmin, lmax)
     ! Accurate curved sky correlation function method

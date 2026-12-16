@@ -80,11 +80,14 @@ tuning, validation, and implementation details.
 - Low-l EE tapering and high-L template extension behavior have been clarified
   and made more consistent between the Python and Fortran lensing paths.
 - The high-L template used to extend TT, EE and TE above `max_l` for lensing is
-  now shifted in L by the acoustic peak-scale ratio, so its tail is in phase with
-  the model. This removes ringing in lensed TE/EE over the top few hundred output
-  multipoles (up to ~2e-3) for models whose acoustic scale differs from Planck by
-  a few percent. `correlations.lensed_cls` has a matching `template_l_scale`
-  argument.
+  now scaled in L by the ratio of the model's acoustic scale theta_* to the
+  template's (`CAMBdata.lensing_template_l_scale()`), and fitted to the model over
+  the last ~600 multipoles below `max_l` (EE phase shift, log-linear amplitude and
+  damping slope, and TE through the TT-EE correlation coefficient) rather than
+  matched at the single point `max_l`. Over the top ~500 output multipoles this
+  reduces lensed-spectrum errors for models with acoustic scales a few percent from
+  Planck from up to ~4e-3 to below ~7e-4. `correlations.lensed_cls` has a matching
+  `template_l_scale` argument.
 
 ## Matter Power And Non-Linear Modelling
 
