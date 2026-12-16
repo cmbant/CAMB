@@ -58,6 +58,7 @@
     class(TCAMBdata), intent(in), target :: State
 
     call this%TDarkEnergyEqnOfState%Init(State)
+    if (global_error_flag /= 0) return
     if (this%is_cosmological_constant) then
         this%num_perturb_equations = 0
     else

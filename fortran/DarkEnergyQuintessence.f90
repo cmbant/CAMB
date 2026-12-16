@@ -488,18 +488,20 @@
     call this%SetSplines()
     call this%SetPerturbationSwitch()
 
-    ! Early dark energy remaining today (e.g. zc of order 1, or n = 1 where it dilutes like matter) is not
-    ! subtracted from the cosmological constant, so H(z=0) exceeds the input H0 by about half its fraction of
-    ! the critical density (frac_lambda0 < 1 can be used to compensate)
+    ! The input H0 fixes the cosmological constant as if all the dark energy today were in it. Early dark energy
+    ! remaining today (e.g. zc of order 1, or n = 1 where it dilutes like matter), and frac_lambda0 /= 1 (which
+    ! can be used to compensate), change H(z=0) from the input H0
     call this%ValsAta(1._dl, phi0, phidot0)
-    H0_shift = 0.5_dl*(0.5_dl*phidot0**2 + this%V_early(phi0))/this%State%grhocrit
-    if (.not. (H0_shift <= ede_H0_shift_error)) then
-        write(msg, '(a, es9.2, a)') 'TEarlyQuintessence: early dark energy remaining today changes H(z=0) by', &
+    H0_shift = 1 + (0.5_dl*phidot0**2 + this%V_early(phi0) + (this%frac_lambda0 - 1)*this%State%grhov) &
+        /this%State%grhocrit
+    if (H0_shift > 0) H0_shift = sqrt(H0_shift) - 1
+    if (.not. (abs(H0_shift) <= ede_H0_shift_error)) then
+        write(msg, '(a, es10.2, a)') 'TEarlyQuintessence: the dark energy density today changes H(z=0) by', &
             H0_shift, ' relative to the input H0'
         call GlobalError(trim(msg), error_darkenergy)
         return
-    else if (H0_shift > ede_H0_shift_warn .and. print_fortran_warnings) then
-        write(*, '(a, es9.2, a)') 'Warning: early dark energy remaining today changes H(z=0) by', H0_shift, &
+    else if (abs(H0_shift) > ede_H0_shift_warn .and. print_fortran_warnings) then
+        write(*, '(a, es10.2, a)') 'Warning: the early dark energy density today changes H(z=0) by', H0_shift, &
             ' relative to the input H0'
     end if
 
