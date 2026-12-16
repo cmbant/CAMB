@@ -170,7 +170,12 @@ tuning, validation, and implementation details.
   `camb.get_transfer_functions` (calculating the power spectra first) rather
   than returning uninitialized values, and the sigma and matter-transfer
   getters raise an error instead of crashing when no transfer functions were
-  calculated (e.g. after `camb.get_background`).
+  calculated (e.g. after `camb.get_background`). The same applies to
+  `calc_power_spectra`, `power_spectra_from_transfer` and the CMB power
+  spectrum getters (including unlensed and lensing potential spectra from
+  transfer-only runs), and `get_lensed_cls_with_spectrum` and
+  `get_lensed_gradient_cls` now raise errors from the lensing calculation
+  rather than returning zeros.
   `correlations.lensing_correlations` and `lensing_R` accept `lmax` below the
   length of the input spectrum. `max_zrei` is now read from `.ini` files, and
   parameters with `Reion.Reionization=False` can be written with `write_ini`.
