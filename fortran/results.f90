@@ -952,7 +952,7 @@
     class(CAMBdata) :: this
     real(dl), intent(in) :: z
 
-    CAMBdata_sound_horizon = Integrate_Romberg(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
+    CAMBdata_sound_horizon = Integrate_a_sections(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
 
     end function CAMBdata_sound_horizon
 
@@ -1039,7 +1039,7 @@
 
     astar = 1/(1 + zstar)
     atol = 1e-6
-    rs = Integrate_Romberg(this, dsound_da_approx, 1d-8, astar, atol)
+    rs = Integrate_a_sections(this, dsound_da_approx, 1d-8, astar, atol)
     DA = this%AngularDiameterDistance(zstar)/astar
     CAMBdata_CosmomcTheta = rs/DA
 
@@ -2576,7 +2576,7 @@
             !$OMP SECTION
             ThermoDerivedParams(derived_rdrag) = rs
             ThermoDerivedParams(derived_kD) = &
-                sqrt(1.d0/(Integrate_Romberg(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1d-6)/6))
+                sqrt(1.d0/(Integrate_a_sections(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1e-6_dl)/6))
             !$OMP END PARALLEL SECTIONS
 
             ThermoDerivedParams(derived_zstar) = this%z_star
