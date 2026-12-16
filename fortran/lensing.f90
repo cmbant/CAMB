@@ -358,7 +358,8 @@
     !   (phase) that best fits, since baryon density changes the phase of the peaks
     ! - TE: correlation coefficient TE/sqrt(TT EE) fitted as a linear combination of the template's (at the EE
     !   shift), its derivative and a constant, again with the residual at lcut decaying over blend_l.
-    ! fitted is false (tail not set) if lcut is too low to fit.
+    ! fitted is false (tail not set) if lcut is too low to fit, or the template is not positive where it is fitted
+    ! (the template EE goes slightly negative at L ~ 7000-7300).
     ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
     type(TCLdata), intent(in) :: CL
     integer, intent(in) :: lcut, lmax
@@ -375,6 +376,9 @@
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
     if (lcut - l0 < 100) return
     if (any(CL%Cl_scalar(l0:lcut, C_Temp) <= 0) .or. any(CL%Cl_scalar(l0:lcut, C_E) <= 0)) return
+    i = min(lmax_extrap_highl, int((lcut + max_shift + 1)/s) + 1)
+    l = max(2, min(i, int((l0 - max_shift - 1)/s)))
+    if (any(highL_CL_template(l:i, C_Temp) <= 0) .or. any(highL_CL_template(l:i, C_E) <= 0)) return
     fitted = .true.
 
     shift(1) = 0
@@ -424,7 +428,7 @@
         call TEBasis((l - shift(2))/s, basis)
         r_pred = dot_product(basis, coef) + r_jump*exp(-(l - lcut)/blend_l)
         r_pred = max(-0.99_dl, min(0.99_dl, r_pred))
-        tail(l, 3) = r_pred*sqrt(tail(l, 1)*tail(l, 2))
+        tail(l, 3) = r_pred*sqrt(max(0._dl, tail(l, 1)*tail(l, 2)))
     end do
 
     contains
@@ -487,9 +491,16 @@
     end subroutine TEBasis
 
     real(dl) function TemplateR(lt)
+    ! template correlation coefficient (zero where the template EE is not positive)
     real(dl), intent(in) :: lt
+    real(dl) :: TTEE
 
-    TemplateR = HighLTemplateAt(lt, C_Cross)/sqrt(HighLTemplateAt(lt, C_Temp)*HighLTemplateAt(lt, C_E))
+    TTEE = HighLTemplateAt(lt, C_Temp)*HighLTemplateAt(lt, C_E)
+    if (TTEE > 0) then
+        TemplateR = max(-1._dl, min(1._dl, HighLTemplateAt(lt, C_Cross)/sqrt(TTEE)))
+    else
+        TemplateR = 0
+    end if
 
     end function TemplateR
 
