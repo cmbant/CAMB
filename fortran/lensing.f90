@@ -321,7 +321,11 @@
             call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, fitted)
             call FitPhiTail(CPP, CP%Max_l, lmax, phi_tail, phi_fitted)
             l = CP%Max_l
-            fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
+            if (highL_CL_template(CP%Max_l, C_Phi) > 0) then
+                fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
+            else
+                fac = 0 ! (custom) template with no lensing potential at Max_l: no tail
+            end if
             if (.not. fitted) then
                 ! too few multipoles to fit, or the template is not usable for a fit: match amplitudes at CP%Max_l.
                 ! Where the template EE is not consistent with the model (it is inaccurate above L ~ 6000, and goes
@@ -394,7 +398,7 @@
     real(dl), intent(inout) :: tail(lcut + 1:)
     logical, intent(out) :: fitted
     integer, parameter :: fit_window = 600, min_fit_l = 200
-    real(dl), parameter :: blend_l = 150._dl, max_index = 10._dl
+    real(dl), parameter :: blend_l = 150._dl, max_index = 3._dl
     integer :: l0, l
     real(dl) :: x, y, sx, sxx, sy, sxy, n, b, c0, jump
 
