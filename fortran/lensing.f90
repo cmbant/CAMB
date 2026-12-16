@@ -291,7 +291,8 @@
     integer :: l
     real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale
     real(dl) :: tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1), 3)
-    logical :: fitted
+    real(dl) :: phi_tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1))
+    logical :: fitted, phi_fitted
 
     associate(CP => State%CP)
         do l = lmin, CP%Max_l
@@ -313,9 +314,11 @@
             ! in this model. A tail matched only at CP%Max_l is biased by the local peak phase, and the
             ! short-range correlation-function lensing rings from any mismatch into the top few hundred
             ! output L. So fit the template to the model over the last few acoustic peaks (FitTemplateTail).
-            ! The lensing potential has no acoustic phase, so its tail is just matched in amplitude.
+            ! The lensing potential has no acoustic phase, but its high-L slope depends on the model (e.g.
+            ! linear vs non-linear lensing), so its amplitude and slope are fitted (FitPhiTail).
             template_l_scale = State%lensing_template_l_scale()
             call FitTemplateTail(CL, CP%Max_l, lmax, template_l_scale, tail, fitted)
+            call FitPhiTail(CPP, CP%Max_l, lmax, phi_tail, phi_fitted)
             l = CP%Max_l
             fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
             if (.not. fitted) then
@@ -327,7 +330,11 @@
             do l = CP%Max_l + 1, lmax
                 ! Fill in tail from template
                 sc = LensingClWeight(l, flat_sky)
-                Cphil3(l) = highL_CL_template(l, C_Phi)*fac*LensingPhiWeight(l, flat_sky)
+                if (phi_fitted) then
+                    Cphil3(l) = phi_tail(l)*LensingPhiWeight(l, flat_sky)
+                else
+                    Cphil3(l) = highL_CL_template(l, C_Phi)*fac*LensingPhiWeight(l, flat_sky)
+                end if
                 if (.not. fitted) then
                     tail(l, 1) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac2
                     tail(l, 2) = HighLTemplateAt(l/template_l_scale, C_E)*fac3
@@ -349,6 +356,50 @@
     end associate
 
     end subroutine PrepareLensedCLSpectra
+
+    subroutine FitPhiTail(CPP, lcut, lmax, tail, fitted)
+    ! Lensing potential above lcut from the high-L template, with log(CPP/template) fitted by a straight
+    ! line in l over the last (up to) 600 multipoles below lcut (slope clipped), and the residual at lcut
+    ! decaying over blend_l so the tail is continuous; as for TT and EE in FitTemplateTail.
+    ! fitted is false (tail not set) if lcut is too low to fit or the spectra are not positive.
+    ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
+    integer, intent(in) :: lcut, lmax
+    real(dl), intent(in) :: CPP(0:lcut)
+    real(dl), intent(inout) :: tail(lcut + 1:)
+    logical, intent(out) :: fitted
+    integer, parameter :: fit_window = 600, min_fit_l = 200
+    real(dl), parameter :: blend_l = 150._dl, max_slope = 3e-3_dl
+    integer :: l0, l
+    real(dl) :: x, y, sx, sxx, sy, sxy, n, b, c0, jump
+
+    fitted = .false.
+    l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
+    if (lcut - l0 < 100 .or. lcut > lmax_extrap_highl) return
+    if (any(CPP(l0:lcut) <= 0) .or. any(highL_CL_template(l0:min(lmax, lmax_extrap_highl), C_Phi) <= 0)) return
+    fitted = .true.
+    sx = 0
+    sxx = 0
+    sy = 0
+    sxy = 0
+    do l = l0, lcut
+        x = l - lcut
+        y = log(CPP(l)/highL_CL_template(l, C_Phi))
+        sx = sx + x
+        sxx = sxx + x**2
+        sy = sy + y
+        sxy = sxy + x*y
+    end do
+    n = lcut - l0 + 1
+    b = (n*sxy - sx*sy)/(n*sxx - sx**2)
+    c0 = (sy - b*sx)/n
+    jump = log(CPP(lcut)/highL_CL_template(lcut, C_Phi)) - c0
+    b = max(-max_slope, min(max_slope, b))
+    do l = lcut + 1, ubound(tail, 1)
+        tail(l) = highL_CL_template(min(l, lmax_extrap_highl), C_Phi)* &
+            exp(c0 + b*(l - lcut) + jump*exp(-(l - lcut)/blend_l))
+    end do
+
+    end subroutine FitPhiTail
 
     subroutine FitTemplateTail(CL, lcut, lmax, s, tail, fitted)
     ! Unlensed TT, EE, TE above lcut from the high-L template, evaluated at (l - delta)/s for acoustic scale

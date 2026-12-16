@@ -88,6 +88,11 @@ tuning, validation, and implementation details.
   reduces lensed-spectrum errors for models with acoustic scales a few percent from
   Planck from up to ~4e-3 to below ~7e-4. `correlations.lensed_cls` has a matching
   `template_l_scale` argument.
+- The lensing potential above `max_l` is likewise fitted (log-linear amplitude and
+  slope over the last ~600 multipoles) instead of matched to the template at
+  `max_l`. The template's high-L slope differs from linear-lensing models by
+  ~10-35% within 1500 multipoles, which biased lensed BB near the top output L by
+  ~1e-2 (fiducial, `max_l = 3000`); this is now ~1e-3.
 
 ## Matter Power And Non-Linear Modelling
 
