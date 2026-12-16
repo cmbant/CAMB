@@ -45,3 +45,12 @@ massive neutrinos; less otherwise).
 `testBackground` now compares the conformal time (to 5e-11) and age (to 1e-8) with direct integrals.
 On the previous code the conformal time comparison fails by a factor of about three and the age by
 a factor of 2000.
+
+The sound horizon (`CAMBdata_sound_horizon`), `cosmomc_theta` and the damping scale `kD` also
+integrated from `a = 1e-8` or `1e-9` in one Romberg pass with uniform steps in `a`, so any feature at
+small `a` forced tiny steps over the whole range (found by an external review). They now use
+`Integrate_a_sections`. `sound_horizon(z = 0)` takes 0.02 ms rather than 0.53 ms for LCDM, 0.15 ms
+rather than 13.7 ms for early quintessence with `zc = 1e4`, and 0.6 ms rather than 450 ms for
+`zc = 1e6`; values change by at most 8e-7, within the 1e-6 integration tolerance (derived `kd` for
+`zc = 1e4`; 4e-8 or less otherwise). The sound horizons at `z_star` and `z_drag` used in every run were
+already fast (below 1 ms).
