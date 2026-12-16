@@ -1006,6 +1006,12 @@ class CambTest(unittest.TestCase):
         # the largest scales, which the transfer-only wavenumber sampling has to include
         self.assertLess(kh[0], 1.1e-5)
         np.testing.assert_allclose(pk_interp[:, kh < 2e-4], pk[:, kh < 2e-4], rtol=1e-3)
+        # a small kmax still has to give the non-linear correction enough range
+        PK_smallk = camb.get_matter_power_interpolator(pars, kmax=0.05, zs=[0, 1], nonlinear=True)
+        PK_bigk = camb.get_matter_power_interpolator(pars, kmax=1, zs=[0, 1], nonlinear=True)
+        np.testing.assert_allclose(
+            PK_smallk.P([0, 1], kh_test[kh_test < 0.05]), PK_bigk.P([0, 1], kh_test[kh_test < 0.05]), rtol=1e-6
+        )
         # closed models, where only integer nu exist: compare with the sampling used when the CMB is calculated
         pars_closed = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965, omk=-0.02)
         pars_closed.set_matter_power(redshifts=[0, 1], kmax=0.5, silent=True)

@@ -110,7 +110,9 @@ tuning, validation, and implementation details.
   `docs/changelog/2026-08-04-hmcode-wiggle-reuse-batched-nonlinear.md`.
 - `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
   matter transfer functions, so a default call is over twice as fast. Results
-  change by up to about 2e-4, within the default accuracy.
+  change by up to about 5e-4 (3e-4 in flat models), within the default accuracy.
+  With `nonlinear=True`, the matter power is calculated to at least `kmax` = 1/Mpc, as
+  the non-linear correction needs it (the CMB wavenumbers used to provide this).
   Transfer-only runs with `Transfer.high_precision` (as set by
   `set_matter_power`) now keep the full photon hierarchy and accurate
   polarization: the shortened hierarchy gave a P(k) bias of up to 1e-3 at
