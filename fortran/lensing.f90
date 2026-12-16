@@ -289,10 +289,11 @@
     real(dl), intent(in) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
     real(dl), intent(out) :: Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax)
     integer :: l
-    real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale
+    real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale, template_tt, template_ee, r_cut
     real(dl) :: tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1), 3)
     real(dl) :: phi_tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1))
-    logical :: fitted, phi_fitted
+    logical :: fitted, phi_fitted, ee_from_tt
+    real(dl), parameter :: te_decay_l = 150._dl
 
     associate(CP => State%CP)
         do l = lmin, CP%Max_l
@@ -317,14 +318,28 @@
             ! The lensing potential has no acoustic phase, but its high-L slope depends on the model (e.g.
             ! linear vs non-linear lensing), so its amplitude and slope are fitted (FitPhiTail).
             template_l_scale = State%lensing_template_l_scale()
-            call FitTemplateTail(CL, CP%Max_l, lmax, template_l_scale, tail, fitted)
+            call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, fitted)
             call FitPhiTail(CPP, CP%Max_l, lmax, phi_tail, phi_fitted)
             l = CP%Max_l
             fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
             if (.not. fitted) then
-                ! too few multipoles to fit: match amplitudes at CP%Max_l
-                fac2 = CL%Cl_scalar(l, C_Temp)/HighLTemplateAt(l/template_l_scale, C_Temp)
-                fac3 = CL%Cl_scalar(l, C_E)/HighLTemplateAt(l/template_l_scale, C_E)
+                ! too few multipoles to fit, or the template is not usable for a fit: match amplitudes at CP%Max_l.
+                ! Where the template EE is not consistent with the model (it is inaccurate above L ~ 6000, and goes
+                ! negative at L ~ 7000-7300), use the TT template shape for EE, and decay the model's TE
+                ! correlation coefficient at CP%Max_l, rather than dividing by a template value near zero.
+                template_tt = HighLTemplateAt(l/template_l_scale, C_Temp)
+                template_ee = HighLTemplateAt(l/template_l_scale, C_E)
+                fac2 = CL%Cl_scalar(l, C_Temp)/template_tt
+                ee_from_tt = .not. (template_ee/template_tt > &
+                    0.2_dl*CL%Cl_scalar(l, C_E)/CL%Cl_scalar(l, C_Temp))
+                if (ee_from_tt) then
+                    fac3 = CL%Cl_scalar(l, C_E)/template_tt
+                    r_cut = CL%Cl_scalar(l, C_Cross) &
+                        /sqrt(max(tiny(1._dl), CL%Cl_scalar(l, C_Temp)*CL%Cl_scalar(l, C_E)))
+                    r_cut = max(-0.99_dl, min(0.99_dl, r_cut))
+                else
+                    fac3 = CL%Cl_scalar(l, C_E)/template_ee
+                end if
                 tail_te_fac = sqrt(max(0._dl, fac2*fac3))
             end if
             do l = CP%Max_l + 1, lmax
@@ -337,19 +352,27 @@
                 end if
                 if (.not. fitted) then
                     tail(l, 1) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac2
-                    tail(l, 2) = HighLTemplateAt(l/template_l_scale, C_E)*fac3
-                    tail(l, 3) = HighLTemplateAt(l/template_l_scale, C_Cross)*tail_te_fac
+                    if (ee_from_tt) then
+                        tail(l, 2) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac3
+                        tail(l, 3) = r_cut*exp(-(l - CP%Max_l)/te_decay_l)*sqrt(tail(l, 1)*tail(l, 2))
+                    else
+                        tail(l, 2) = HighLTemplateAt(l/template_l_scale, C_E)*fac3
+                        tail(l, 3) = HighLTemplateAt(l/template_l_scale, C_Cross)*tail_te_fac
+                    end if
                 end if
                 CTT(l) = tail(l, 1)*sc
                 CEE(l) = tail(l, 2)*sc
                 CTE(l) = tail(l, 3)*sc
             end do
-            if (Cphil3(CP%Max_l + 1) > 1e-7_dl) then
-                call MpiStop('You need to normalize the high-L template so it is dimensionless')
+            if (.not. (Cphil3(CP%Max_l + 1) <= 1e-7_dl)) then
+                ! (the fitted tail follows the model, so this can also be an unstable model rather than the template)
+                call GlobalError('Lensing potential above max_l is unrealistically large (or the high-L template ' &
+                    // 'is not dimensionless)', error_unsupported_params)
+                return
             end if
         end if
         if (ALens_Fiducial > 0) then
-            do l = 2, lmax
+            do l = 2, min(lmax, lmax_extrap_highl)
                 Cphil3(l) = LensingPhiWeight(l, flat_sky)*highL_CL_template(l, C_Phi)*ALens_Fiducial
             end do
         end if
@@ -401,7 +424,7 @@
 
     end subroutine FitPhiTail
 
-    subroutine FitTemplateTail(CL, lcut, lmax, s, tail, fitted)
+    subroutine FitTemplateTail(CL, lcut, s, tail, fitted)
     ! Unlensed TT, EE, TE above lcut from the high-L template, evaluated at (l - delta)/s for acoustic scale
     ! ratio s, fitted to the model over the last (up to) 600 multipoles below lcut:
     ! - TT and EE: log(C_l/template) fitted by a straight line in l (amplitude and damping slope), with the
@@ -409,11 +432,11 @@
     !   (phase) that best fits, since baryon density changes the phase of the peaks
     ! - TE: correlation coefficient TE/sqrt(TT EE) fitted as a linear combination of the template's (at the EE
     !   shift), its derivative and a constant, again with the residual at lcut decaying over blend_l.
-    ! fitted is false (tail not set) if lcut is too low to fit, or the template is not positive where it is fitted
-    ! (the template EE goes slightly negative at L ~ 7000-7300).
+    ! fitted is false (tail not set) if lcut is too low to fit, the fit window extends beyond the template, or the
+    ! template is not positive where it is fitted (the template EE goes slightly negative at L ~ 7000-7300).
     ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
     type(TCLdata), intent(in) :: CL
-    integer, intent(in) :: lcut, lmax
+    integer, intent(in) :: lcut
     real(dl), intent(in) :: s
     real(dl), intent(inout) :: tail(lcut + 1:, :)
     logical, intent(out) :: fitted
@@ -427,7 +450,9 @@
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
     if (lcut - l0 < 100) return
     if (any(CL%Cl_scalar(l0:lcut, C_Temp) <= 0) .or. any(CL%Cl_scalar(l0:lcut, C_E) <= 0)) return
-    i = min(lmax_extrap_highl, int((lcut + max_shift + 1)/s) + 1)
+    ! (beyond the template the fit would be to a constant, and the TE normal equations singular)
+    if ((lcut + max_shift + 1)/s >= lmax_extrap_highl - 1) return
+    i = int((lcut + max_shift + 1)/s) + 1
     l = max(2, min(i, int((l0 - max_shift - 1)/s)))
     if (any(highL_CL_template(l:i, C_Temp) <= 0) .or. any(highL_CL_template(l:i, C_E) <= 0)) return
     fitted = .true.

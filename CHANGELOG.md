@@ -85,6 +85,11 @@ tuning, validation, and implementation details.
   `max_l`. The template's high-L slope differs from linear-lensing models by
   ~10-35% within 1500 multipoles, which biased lensed BB near the top output L by
   ~1e-2 (fiducial, `max_l = 3000`); this is now ~1e-3.
+- The high-L template is only accurate to about `L = 6000` and stops at 8000:
+  lensed spectra within ~1500 of `lmax` are percent-level inaccurate for `lmax`
+  above ~6000. Requests near the template's negative-EE region no longer give
+  large EE errors, and an unrealistically large lensing potential above `max_l`
+  is an error rather than stopping the program.
 
 ## Matter Power And Non-Linear Modelling
 
