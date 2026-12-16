@@ -29,6 +29,9 @@
 
     real(dl), parameter :: Tpl = sqrt(kappa*hbar/c**5) ! sqrt(8 pi G hbar/c^5), reduced planck time
     real(dl), parameter :: V_units = MPC_in_sec**2/Tpl**2 ! convert potential to units of 1/Mpc^2
+    ! Early dark energy remaining today is added to the cosmological constant, so it makes H(z=0) larger than
+    ! the input H0: warn, or for larger changes stop, if the fractional change exceeds these
+    real(dl), parameter :: ede_H0_shift_warn = 1e-4_dl, ede_H0_shift_error = 1e-2_dl
 
     ! Options for treating the field perturbations, see LatePerturbationApprox
     integer, parameter :: perturb_evolve = 0, perturb_subhorizon = 1, perturb_neglect = 2
@@ -430,9 +433,10 @@
     subroutine TEarlyQuintessence_Init(this, State)
     class(TEarlyQuintessence), intent(inout) :: this
     class(TCAMBdata), intent(in), target :: State
-    real(dl) a_c, fde_c, f_in, m_in
+    real(dl) a_c, fde_c, f_in, m_in, phi0, phidot0, H0_shift
     logical has_peak, OK
     type(TTimer) :: Timer
+    character(len=256) :: msg
 
     ! Make interpolation table, etc,
     ! At this point massive neutrinos have been initialized
@@ -483,6 +487,21 @@
     end if
     call this%SetSplines()
     call this%SetPerturbationSwitch()
+
+    ! Early dark energy remaining today (e.g. zc of order 1, or n = 1 where it dilutes like matter) is not
+    ! subtracted from the cosmological constant, so H(z=0) exceeds the input H0 by about half its fraction of
+    ! the critical density (frac_lambda0 < 1 can be used to compensate)
+    call this%ValsAta(1._dl, phi0, phidot0)
+    H0_shift = 0.5_dl*(0.5_dl*phidot0**2 + this%V_early(phi0))/this%State%grhocrit
+    if (.not. (H0_shift <= ede_H0_shift_error)) then
+        write(msg, '(a, es9.2, a)') 'TEarlyQuintessence: early dark energy remaining today changes H(z=0) by', &
+            H0_shift, ' relative to the input H0'
+        call GlobalError(trim(msg), error_darkenergy)
+        return
+    else if (H0_shift > ede_H0_shift_warn .and. print_fortran_warnings) then
+        write(*, '(a, es9.2, a)') 'Warning: early dark energy remaining today changes H(z=0) by', H0_shift, &
+            ' relative to the input H0'
+    end if
 
     if (.not. this%use_zc) then
         ! Outputs: redshift and early dark energy fraction of the (first) peak
