@@ -24,7 +24,7 @@
     type, extends(TDarkEnergyModel) :: TAxionEffectiveFluid
         real(dl) :: w_n = 1._dl ! Effective equation of state when oscillating
         real(dl) :: fde_zc = 0._dl ! energy density fraction at a_c (not the same as peak dark energy fraction)
-        real(dl) :: zc ! transition redshift (scale factor a_c)
+        real(dl) :: zc = 0._dl ! transition redshift (scale factor a_c)
         real(dl) :: theta_i = const_pi/2 ! Initial value
         ! om is Omega of the early DE component today (assumed to be negligible compared to omega_lambda)
         ! omL is the lambda component of the total dark energy omega
@@ -77,6 +77,7 @@
     class(TCAMBdata), intent(in), target :: State
 
     call this%TDarkEnergyEqnOfState%Init(State)
+    if (global_error_flag /= 0) return
 
     if (this%is_cosmological_constant) then
         this%num_perturb_equations = 0
@@ -195,8 +196,12 @@
 
     select type (State)
     class is (CAMBdata)
-        if (.not. (this%fde_zc >= 0 .and. this%fde_zc < 1 .and. this%zc > 0)) then
-            call GlobalError('AxionEffectiveFluid: need 0 <= fde_zc < 1 and zc > 0', error_darkenergy)
+        if (.not. (this%fde_zc >= 0 .and. this%fde_zc < 1 .and. this%zc > 0 .and. this%zc < huge(1._dl))) then
+            call GlobalError('AxionEffectiveFluid: need 0 <= fde_zc < 1 and finite zc > 0', error_darkenergy)
+            return
+        end if
+        if (.not. (this%w_n >= 0 .and. this%w_n <= 1)) then
+            call GlobalError('AxionEffectiveFluid: need 0 <= w_n <= 1', error_darkenergy)
             return
         end if
         this%is_cosmological_constant = this%fde_zc == 0

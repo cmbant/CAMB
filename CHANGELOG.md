@@ -132,8 +132,12 @@ tuning, validation, and implementation details.
   (`EarlyQuintessence_*`). The Python default `theta_i` is now 3.1 rather
   than the unusable 0. `AxionEffectiveFluid` with `fde_zc = 0` no longer
   corrupts memory. Early dark energy left today raises `H(z=0)` above the
-  input `H0`; there is now a warning when the change is above 1e-4 and an
-  error above 1e-2 (for example `n=1`, `zc=1000`). See
+  input `H0` (as does `frac_lambda0` other than 1, which can be used to
+  compensate); there is now a warning when the change is above 1e-4 and an
+  error above 1e-2 (for example `n=1`, `zc=1000`). Non-finite `w`, `wa`, `cs2`
+  or tabulated `w`, and `AxionEffectiveFluid` `w_n` outside [0, 1], now give
+  errors rather than long hangs and crashes, and phantom fluid models that
+  touch `w=-1` are no longer rejected. See
   `docs/changelog/2026-12-13-early-dark-energy-review.md`.
 - Conformal time and age integrals over wide ranges of scale factor are now
   integrated in sections of fixed scale factor ratio. Conformal times from

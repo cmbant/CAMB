@@ -116,14 +116,17 @@ above include that change.
 
 ## Early dark energy remaining today
 
-The field potential is added to the cosmological constant density, which is set from the input `H0`
-as if the field had no density today. Any field energy left at `a=1` therefore makes `H(z=0)`
-larger than the input `H0` by half the field density in units of the critical density. That is
+The field potential is added to `frac_lambda0` times the cosmological constant density, which is set
+from the input `H0` as if the field had no density today. Any field energy left at `a=1` therefore
+makes `H(z=0)` larger than the input `H0`, by about half the field density in units of the critical
+density (exactly, `H(z=0)/H0 = sqrt(1 + (rho_field + (frac_lambda0 - 1) rho_Lambda)/rho_crit)`, which
+is what is checked, so `frac_lambda0 < 1` can compensate). That is
 negligible for the usual `n >= 3` and `zc` of thousands (2e-7 for `n=3`, `zc=3000`, `fde_zc=0.1`),
 but not for low `zc` or `n < 3`: with `fde_zc=0.1` and `H0=70` the change is 2.3e-4 for `n=3`,
 `zc=20`, 4.5e-3 for `n=3`, `zc=1`, 1.3e-3 for `n=2`, `zc=10`, and 1.4e-2 for `n=1`, `zc=1000`. The
 initialization now prints a warning (when Fortran warnings are on) if the change is above 1e-4, and
-gives an error above 1e-2. The estimate agrees with `hubble_parameter(0)` to the digits printed.
+gives an error above 1e-2. The estimate agrees with `hubble_parameter(0)` to the digits printed (for
+`n=1`, `zc=1000` with `frac_lambda0 = 0.96` both give -2.53e-4).
 
 ## Known limitations (not changed)
 

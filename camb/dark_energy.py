@@ -75,8 +75,13 @@ class DarkEnergyEqnOfState(DarkEnergyModel):
         self.validate_params()
 
     def validate_params(self):
-        if not self.use_tabulated_w and self.wa + self.w > 0:
-            raise CAMBError("dark energy model has w + wa > 0, giving w>0 at high redshift")
+        if not self.use_tabulated_w:
+            if not (np.isfinite(self.w) and np.isfinite(self.wa)):
+                raise CAMBError("dark energy w and wa must be finite")
+            if self.wa + self.w > 0:
+                raise CAMBError("dark energy model has w + wa > 0, giving w>0 at high redshift")
+        if not (0 <= self.cs2 < np.inf):
+            raise CAMBError("dark energy cs2 must be finite and non-negative")
 
     def set_w_a_table(self, a, w) -> "DarkEnergyEqnOfState":
         """
@@ -92,6 +97,8 @@ class DarkEnergyEqnOfState(DarkEnergyModel):
         if len(a) != len(w):
             raise CAMBValueError("Dark energy w(a) table non-equal sized arrays")
         check_strictly_increasing("Dark energy w(a) table a", a, positive=True)
+        if not np.all(np.isfinite(w)):
+            raise CAMBValueError("Dark energy w(a) table must be finite")
         if not np.isclose(a[-1], 1):
             raise CAMBValueError("Dark energy w(a) arrays must end at a=1")
 
@@ -131,7 +138,7 @@ class DarkEnergyFluid(DarkEnergyEqnOfState):
         super().validate_params()
         # w(a) = w + wa(1-a) is monotonic, so only crosses -1 if its values at a=1 and a=0 are either side
         w0, w_early = 1 + self.w, 1 + self.w + self.wa
-        if not self.use_tabulated_w and self.wa and (w0 < -1e-6 < w_early or w_early < -1e-6 < w0):
+        if not self.use_tabulated_w and ((w0 < -1e-6 and w_early > 1e-6) or (w_early < -1e-6 and w0 > 1e-6)):
             raise CAMBError("fluid dark energy model does not support w crossing -1")
 
     def set_w_a_table(self, a, w) -> "DarkEnergyEqnOfState":
@@ -311,6 +318,8 @@ class EarlyQuintessence(Quintessence):
             raise CAMBError("EarlyQuintessence requires n >= 1")
         if not (self.f > 0 and self.m > 0):
             raise CAMBError("EarlyQuintessence requires f > 0 and m > 0")
+        if not np.isfinite(self.frac_lambda0):
+            raise CAMBError("EarlyQuintessence frac_lambda0 must be finite")
         if self.use_zc:
             if not self.zc > 0:
                 raise CAMBError("EarlyQuintessence zc must be positive")

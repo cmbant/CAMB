@@ -1342,6 +1342,19 @@ class CambTest(unittest.TestCase):
         a = np.logspace(-5, 0, 200)
         with self.assertLogs("camb.dark_energy", level="WARNING"):
             dark_energy.DarkEnergyFluid().set_w_a_table(a, -1 + 1e-7 + 0.5 * (0.5 - a) ** 2)
+        # phantom models that only touch w=-1 are allowed; crossing and non-finite inputs are errors
+        dark_energy.DarkEnergyFluid().set_params(w=-1.0, wa=-0.1)
+        with self.assertRaises(CAMBError):
+            dark_energy.DarkEnergyFluid().set_params(w=-0.9, wa=-0.3)
+        for de in [dark_energy.DarkEnergyFluid(), dark_energy.DarkEnergyPPF()]:
+            de.wa = np.nan
+            pars.DarkEnergy = de
+            with self.assertRaises(CAMBError):
+                camb.get_background(pars)
+        pars.DarkEnergy = dark_energy.AxionEffectiveFluid()
+        pars.DarkEnergy.set_params(w_n=2, fde_zc=0.1, zc=3000)
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars)
 
     def testInitialPower(self):
         pars = new_def_params()
@@ -1604,11 +1617,20 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(low_z.get_dark_energy_rho_w(1.0)[0], 1, delta=1e-3)
 
         # early dark energy left today breaks the input H0; more than 1% is an error
+        ede_args = {
+            "H0": 70,
+            "dark_energy_model": "EarlyQuintessence",
+            "n": 1,
+            "zc": 1000,
+            "fde_zc": 0.1,
+            "theta_i": 3.1,
+        }
         with self.assertRaises(CAMBError):
-            camb.get_background(
-                def_set_params(H0=70, dark_energy_model="EarlyQuintessence", n=1, zc=1000, fde_zc=0.1, theta_i=3.1),
-                no_thermo=True,
-            )
+            camb.get_background(def_set_params(**ede_args), no_thermo=True)
+        # unless compensated by frac_lambda0
+        pars = def_set_params(**ede_args)
+        pars.DarkEnergy.frac_lambda0 = 0.96
+        self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).hubble_parameter(0), 70, delta=0.03)
 
         # invalid parameters give errors
         for bad in [{"theta_i": 0.0}, {"fde_zc": 0.0}, {"fde_zc": 1.0}, {"zc": -1.0}, {"n": 0.5}]:
