@@ -31,7 +31,17 @@
 - Robustness: the template's EE is slightly negative for template `L` ~ 6987-7262 (an artefact of the template
   file). Tails reaching there (lensing ranges up to `L` ~ 8000, e.g. boosted references at `lmax = 4000`) use a zero
   template correlation coefficient where TT*EE <= 0, and the fit falls back to point matching if the template is
-  not positive over the fit window.
+  not positive over the fit window, or the fit window extends beyond the template (`L = 8000`, where the fit would
+  be to a constant and the TE equations singular). In that fallback the matching at `Max_l` divided by the
+  template EE, which near its zero crossing gave lensed EE errors of 6-23% (Planck-like model at `lmax = 6786`,
+  `Max_l/scale` 6986.8 to 6986.5); where the template EE/TT is not within a factor 5 of the model's at `Max_l`, the
+  EE tail now uses the TT template shape and the TE tail the model's correlation coefficient at `Max_l` decaying
+  over 150 L (EE error `1e-4`).
+- The template itself is not accurate above `L ~ 6000` (TT differs from a converged CAMB calculation of the same
+  model by up to ~30%, EE by much more), and stops at `L = 8000`. Lensed spectra within ~1500 of `lmax` are
+  therefore percent-level wrong for `lmax` above ~6000 (e.g. `lmax = 6500`: TT 3%, BB 6% against `lmax = 9500`,
+  which needs no template), and for closed models where `Max_l/scale` exceeds 8000. Fixing this needs a regenerated,
+  longer template.
 - Lensing potential tail (found while checking the regenerated test references): lensed BB over the top ~600 output
   L was biased by up to `1.6e-2` with both the old and the new CMB tails (Planck-like models at `Max_l = 3000`,
   comparing against `Max_l = 5000` with the same `C_L^phiphi` below 3000). The cause is the `C_L^phiphi` tail above

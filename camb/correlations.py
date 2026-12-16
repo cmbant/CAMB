@@ -63,10 +63,11 @@ def _fit_template_tail(
     """
     TT, EE, TE for lcut < L <= lmax from the high-L template at (L - shift)/s, fitted to cls over the last
     (up to) fit_window multipoles below lcut, as Fortran FitTemplateTail (see there for the method).
-    Returns None if lcut is too low to fit, or the template is not positive where it is fitted.
+    Returns None if lcut is too low to fit, the fit window extends beyond the template, or the template is not
+    positive where it is fitted.
     """
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
-    if lcut - l0 < 100:
+    if lcut - l0 < 100 or (lcut + max_shift + 1) / s >= template.shape[0] - 2:
         return None
     ls = np.arange(l0, lcut + 1, dtype=np.float64)
     tt, ee, te = cls[l0 : lcut + 1, 0], cls[l0 : lcut + 1, 1], cls[l0 : lcut + 1, 3]
@@ -166,13 +167,24 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
         # below cls_lmax (as Fortran PrepareLensedCLSpectra)
         tail = _fit_template_tail(cls, cls_lmax, lmax, template_l_scale, template)
         if tail is None:
-            # too few multipoles to fit: rescale to match the supplied cls at cls_lmax
+            # too few multipoles to fit, or template not usable for a fit: rescale to match the supplied cls at
+            # cls_lmax (as Fortran, using the TT template shape for EE where the template EE is inconsistent)
             ell = np.arange(cls_lmax, lmax + 1) / template_l_scale
             template_ell = np.arange(template.shape[0])
             tail = np.stack([np.interp(ell, template_ell, template[:, ix]) for ix in (0, 1, 3)], axis=1)
-            tt_scale, ee_scale = cls_out[cls_lmax, :2] / tail[0, :2]
-            te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))
-            tail = tail[1:] * [tt_scale, ee_scale, te_scale]
+            tt, ee, te = cls_out[cls_lmax, 0], cls_out[cls_lmax, 1], cls_out[cls_lmax, 3]
+            tt_scale = tt / tail[0, 0]
+            if not tail[0, 1] / tail[0, 0] > 0.2 * ee / tt:
+                ee_scale = ee / tail[0, 0]
+                r_cut = np.clip(te / np.sqrt(max(tt * ee, np.finfo(float).tiny)), -0.99, 0.99)
+                tail = tail[1:]
+                tt_tail, ee_tail = tail[:, 0] * tt_scale, tail[:, 0] * ee_scale
+                decay = np.exp(-np.arange(1, lmax - cls_lmax + 1) / 150.0)
+                tail = np.stack([tt_tail, ee_tail, r_cut * decay * np.sqrt(tt_tail * ee_tail)], axis=1)
+            else:
+                ee_scale = ee / tail[0, 1]
+                te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))
+                tail = tail[1:] * [tt_scale, ee_scale, te_scale]
         cls_out[cls_lmax + 1 :, [0, 1, 3]] = tail
         cls_out[cls_lmax + 1 :, 2] = template[cls_lmax + 1 : lmax + 1, 2]
 

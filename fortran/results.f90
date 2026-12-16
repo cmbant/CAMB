@@ -401,6 +401,8 @@
 
     if (.not. calling_again) then
         this%ThermoData%HasThermoData = .false.
+        ! (lensing_template_l_scale uses z_star when set by the thermal history for these parameters)
+        this%ThermoData%z_star = 0
         if (this%CP%Num_Nu_massive /= sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates))) then
             if (sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates)) /= 0) &
                 call GlobalError('Num_Nu_Massive is not sum of Nu_mass_numbers', error_unsupported_params)
@@ -1022,8 +1024,8 @@
     end function CAMBdata_BAO_D_v
 
     function CAMBdata_lensing_template_l_scale(this) result(scale)
-    ! Ratio of the acoustic scale theta_star to that of the fiducial model of the high-L lensing template:
-    ! the template's TT, EE, TE acoustic peaks are at about l/scale. Uses z_star from the thermal history
+    ! Ratio of the acoustic angular scale theta_star of the fiducial model of the high-L lensing template to that of
+    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template. Uses z_star from the thermal history
     ! (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
     class(CAMBdata) :: this
     real(dl) scale, zstar, rstar, DA
