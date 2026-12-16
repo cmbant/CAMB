@@ -265,7 +265,14 @@ class EarlyQuintessence(Quintessence):
             "mass parameter in reduced Planck mass units; only used for initial search value when use_zc is True",
         ),
         ("theta_i", c_double, "phi/f initial field value"),
-        ("frac_lambda0", c_double, "fraction of dark energy in cosmological constant today (approximated as 1)"),
+        (
+            "frac_lambda0",
+            c_double,
+            (
+                "fraction of the dark energy density today in the cosmological constant "
+                "(set below 1 to compensate early dark energy remaining today, so H(z=0) matches H0)"
+            ),
+        ),
         ("use_zc", c_bool, "solve for f, m to get specific critical redshift zc and fde_zc"),
         ("zc", c_double, "redshift of peak fractional early dark energy density (output if use_zc is False)"),
         ("fde_zc", c_double, "fraction of early dark energy density to total at peak (output if use_zc is False)"),
