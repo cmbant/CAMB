@@ -151,7 +151,7 @@ def _fit_template_tail(
     return tail
 
 
-def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_index=10.0):
+def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_index=3.0):
     """
     Lensing potential for lcut < L <= lmax from the high-L template, with log(clpp/template) fitted by a straight
     line in log(L) over the last (up to) fit_window multipoles below lcut, as Fortran FitPhiTail.
@@ -222,7 +222,7 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
         tail = _fit_phi_tail(clpp, clpp_lmax, lmax, template)
         if tail is None:
             # too few multipoles to fit: rescale to match clpp at clpp_lmax
-            clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4]
+            clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4] if template[clpp_lmax, 4] > 0 else 0.0
             tail = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
         clpp_out[clpp_lmax + 1 :] = tail
 

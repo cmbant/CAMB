@@ -23,7 +23,8 @@
     `0.2%, 1.1%, 1.7%` at L 9000, 11000, 12000), and the unlensed TT, EE, TE decaying with the TT log slope over the
     last 500 L. `LensingExtrapLmax` is capped at `lmax_extrap_lensing`. The fit windows of `FitTemplateTail` stay
     within the template data; `FitPhiTail` now also fits when `Max_l > 8000`.
-  - `FitPhiTail` fits `log(CPP/template)` linearly in `log L` (a power-law correction, index clipped to 10) rather
+  - `FitPhiTail` fits `log(CPP/template)` linearly in `log L` (a power-law correction, index clipped to 3; fitted indices are 0 to -0.1 for non-linear and -0.1 to -0.8
+    for linear lensing, steepening with `lcut`) rather
     than in `L`, as the tail now extends over thousands of L. Fitting at the cut `lcut` and comparing to converged
     `C_L^phiphi`, worst error over `lcut + 4500`: linear lensing `-18% -> +6%` (`lcut = 4500`), `-12% -> +2.4%`
     (`lcut = 6500`), `-7% -> +3%` (8200); non-linear about unchanged (`0.3-2.7%`).

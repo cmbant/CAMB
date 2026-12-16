@@ -1329,6 +1329,19 @@ class CambTest(unittest.TestCase):
         ell = np.arange(5000, 6501)
         for i in range(3):
             self.assertLess(np.max(np.abs(tailed[ell, i] / truth[ell, i] - 1)), 1.5e-3)
+
+        # Fortran: lensed spectra near lmax = 7000 need the lensing range well above 8000 (errors ~1e-1 if capped there)
+        def lensed(lmax):
+            pars = def_set_params(
+                H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9, ns=0.96, lmax=lmax, lens_potential_accuracy=8
+            )
+            pars.max_eta_k = 144000
+            return camb.get_results(pars).get_lensed_scalar_cls(CMB_unit="muK")
+
+        reference, cls = lensed(10000), lensed(7000)
+        ell = np.arange(5500, 7001)
+        for i in range(3):
+            self.assertLess(np.max(np.abs(cls[ell, i] / reference[ell, i] - 1)), 3e-3)
         template = correlations._lensing_template()
         self.assertEqual(template.shape[0], 20001)
         self.assertTrue(np.all(template[8000:, [0, 4]] > 0))
