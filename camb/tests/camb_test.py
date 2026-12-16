@@ -425,6 +425,7 @@ class CambTest(unittest.TestCase):
             background.calc_power_spectra,
             background.get_unlensed_scalar_cls,
             background.get_lens_potential_cls,
+            lambda: background.get_lensed_cls_with_spectrum(np.zeros(pars.max_l + 1)),
         ):
             with self.assertRaises(CAMBError):
                 getter()

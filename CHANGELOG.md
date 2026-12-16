@@ -256,7 +256,8 @@ tuning, validation, and implementation details.
   spectrum getters (including unlensed and lensing potential spectra from
   transfer-only runs), and `get_lensed_cls_with_spectrum` and
   `get_lensed_gradient_cls` now raise errors from the lensing calculation
-  rather than returning zeros.
+  rather than returning zeros (and `get_lensed_cls_with_spectrum` raises an
+  error rather than crashing when the CMB spectra were not calculated).
   `correlations.lensing_correlations` and `lensing_R` accept `lmax` below the
   length of the input spectrum. `max_zrei` is now read from `.ini` files, and
   parameters with `Reion.Reionization=False` can be written with `write_ini`.
