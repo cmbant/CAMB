@@ -1,0 +1,34 @@
+# lensing-template-tail-fit: fit the high-L template tail over the last few acoustic peaks
+
+- Date / issue id: 2026-12-16. Follow-up to `2026-11-27-lensing-template-tail-acoustic-shift.md`, from a review of
+  the merged lensing code.
+- Symptom: with the tail shifted by `State%scale` and matched in amplitude at the single point `CP%Max_l`, lensed
+  spectra over the top ~500 output multipoles are still biased for models whose acoustic scale or damping differs from
+  the Planck 2018 template. Against lensed spectra from unlensed spectra computed to `L = 5000` (13 models: Planck
+  2018 fiducial, `ombh2` 0.018-0.030, `omch2` 0.08/0.15, `omk` +0.04/-0.03, `nnu = 4`, `YHe = 0.32`, `H0 = 75`,
+  `ns = 0.92`), with the cut at `L = 2700` and errors over `2000 <= L <= 2500`, the worst cases were TT `1.7e-3`,
+  EE `3.9e-3` and TE `3.2e-3` (of `sqrt(TT*EE)`), all for `ombh2 = 0.030`.
+- Root cause: (1) `State%scale` is the drag-epoch (BAO) scale ratio, not the CMB acoustic scale `theta_*`, and they
+  differ by up to ~1% for baryon-density changes, putting the tail visibly out of phase; (2) a single-point amplitude
+  match takes whatever peak phase sits at `CP%Max_l`, and the template's damping slope differs from the model's.
+- Fix:
+  - New `CAMBdata%lensing_template_l_scale()` (Python `CAMBdata.lensing_template_l_scale()`): the ratio of the
+    Planck 2018 `theta_*` to the model's, from `z_star` (now computed whenever C_L are wanted); falls back to
+    `State%scale` without a thermal history.
+  - `FitTemplateTail` (`fortran/lensing.f90`) fits the template at `L/scale` to the model over the last (up to) 600
+    multipoles below `CP%Max_l`: an EE phase shift (grid plus parabolic refinement, at most 40), log-linear
+    amplitude ratios for TT and EE (slopes clipped to `3e-3`), and TE through the TT-EE correlation coefficient fitted
+    with the shifted template coefficient, its phase derivative and a constant (clipped to `|r| < 0.99`). The
+    residual at the cut is blended out over 150 L so the tail is continuous. Fewer than 100 usable multipoles fall
+    back to the previous point matching.
+  - `correlations.lensed_cls` mirrors this (`_fit_template_tail`), agreeing with the Fortran to `1e-6`.
+- Result (same 13 models, worst case old -> new):
+  - cut 2700, `L` 2000-2500: TT `1.7e-3 -> 6.7e-4`, EE `3.9e-3 -> 3.4e-4`, TE `3.2e-3 -> 2.6e-4`
+  - cut 2200, `L` 2000-2100: TT `3.3e-3 -> 1.7e-3`, EE `1.3e-2 -> 1.3e-3`, TE `6.1e-3 -> 4.9e-4`
+  - cut 3200, `L` 2000-3000: TT `2.8e-3 -> 7.6e-4`, EE `5.5e-3 -> 5.5e-4`, TE `2.6e-3 -> 1.8e-4`
+  - Some individually small TT errors grow (e.g. `omch2` variants `1e-4 -> 4e-4`; fiducial `5e-6 -> 2e-5`), all well
+    below the previous worst case.
+- Tests: `camb_test` passes, including the Python vs Fortran lensing comparison (now with
+  `template_l_scale=data.lensing_template_l_scale()`), and new `testLensingTemplateTailFit`
+  (`ombh2 = 0.03`, cut 2700, checks the lensed spectra at `L` 2000-2500 against the untruncated result; fails with
+  the point-matched tail: EE `1.7e-3`).

@@ -1054,7 +1054,7 @@ class CambTest(unittest.TestCase):
             delta_cls=False,
             use_lensing_template=True,
             low_l_ee_taper=True,  # the Fortran short-range (AccurateBB=F) path tapers the kernel
-            template_l_scale=data.scale,
+            template_l_scale=data.lensing_template_l_scale(),
         )
         cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=3000, lensing_method=full_method)
         np.testing.assert_allclose(cls_lensed2[2:3000, 2], cls_lensed_full[2:3000, 2], rtol=1e-6, atol=1e-18)
@@ -1167,6 +1167,29 @@ class CambTest(unittest.TestCase):
         te_diff = np.abs(fast[ell, 3] - full[ell, 3]) / np.sqrt(full[ell, 0] * full[ell, 1])
         self.assertLess(np.max(te_diff), 5e-4)
         np.testing.assert_allclose(fast[ell, 1], full[ell, 1], rtol=3e-4)
+
+    def testLensingTemplateTailFit(self):
+        # High ombh2 changes the shape of the damping tail relative to the template, so a template tail matched only
+        # at the cut multipole biases the top few hundred lensed L by a few 1e-3; the fitted tail should not
+        pars = def_set_params(H0=67, ombh2=0.03, omch2=0.12, As=2.1e-9, ns=0.96, lmax=4000)
+        data = camb.get_results(pars)
+        unlensed = data.get_unlensed_scalar_cls(4000)
+        clpp = data.get_lens_potential_cls(4000)[:, 0]
+        truth = correlations.lensed_cls(unlensed, clpp, lmax=4000, lmax_lensed=2500)
+        lcut = 2700
+        tailed = correlations.lensed_cls(
+            unlensed[: lcut + 1],
+            clpp,
+            lmax=4000,
+            lmax_lensed=2500,
+            use_lensing_template=True,
+            template_l_scale=data.lensing_template_l_scale(),
+        )
+        ell = np.arange(2000, 2501)
+        self.assertLess(np.max(np.abs(tailed[ell, 0] / truth[ell, 0] - 1)), 1.2e-3)
+        self.assertLess(np.max(np.abs(tailed[ell, 1] / truth[ell, 1] - 1)), 4e-4)
+        te_err = np.abs(tailed[ell, 3] - truth[ell, 3]) / np.sqrt(truth[ell, 0] * truth[ell, 1])
+        self.assertLess(np.max(te_err), 5e-4)
 
     def testMatterPowerExtrapolation(self):
         # With fewer than two output points inside the computed k range there is no pair of output values to
