@@ -1603,6 +1603,13 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(fde.max(), 0.03, delta=1e-5)
         self.assertAlmostEqual(low_z.get_dark_energy_rho_w(1.0)[0], 1, delta=1e-3)
 
+        # early dark energy left today breaks the input H0; more than 1% is an error
+        with self.assertRaises(CAMBError):
+            camb.get_background(
+                def_set_params(H0=70, dark_energy_model="EarlyQuintessence", n=1, zc=1000, fde_zc=0.1, theta_i=3.1),
+                no_thermo=True,
+            )
+
         # invalid parameters give errors
         for bad in [{"theta_i": 0.0}, {"fde_zc": 0.0}, {"fde_zc": 1.0}, {"zc": -1.0}, {"n": 0.5}]:
             with self.assertRaises(CAMBError):

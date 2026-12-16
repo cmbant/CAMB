@@ -131,7 +131,9 @@ tuning, validation, and implementation details.
   the program; `.ini` files can now set the model parameters
   (`EarlyQuintessence_*`). The Python default `theta_i` is now 3.1 rather
   than the unusable 0. `AxionEffectiveFluid` with `fde_zc = 0` no longer
-  corrupts memory. See
+  corrupts memory. Early dark energy left today raises `H(z=0)` above the
+  input `H0`; there is now a warning when the change is above 1e-4 and an
+  error above 1e-2 (for example `n=1`, `zc=1000`). See
   `docs/changelog/2026-12-13-early-dark-energy-review.md`.
 - Conformal time and age integrals over wide ranges of scale factor are now
   integrated in sections of fixed scale factor ratio. Conformal times from
