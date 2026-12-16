@@ -1190,6 +1190,16 @@ class CambTest(unittest.TestCase):
         self.assertLess(np.max(np.abs(tailed[ell, 1] / truth[ell, 1] - 1)), 4e-4)
         te_err = np.abs(tailed[ell, 3] - truth[ell, 3]) / np.sqrt(truth[ell, 0] * truth[ell, 1])
         self.assertLess(np.max(te_err), 5e-4)
+        # Lensing potential tail fitted above lcut too: BB at high L depends on it (~9e-4 with point matching)
+        tailed_pp = correlations.lensed_cls(
+            unlensed[: lcut + 1],
+            clpp[: lcut + 1],
+            lmax=4000,
+            lmax_lensed=2500,
+            use_lensing_template=True,
+            template_l_scale=data.lensing_template_l_scale(),
+        )
+        self.assertLess(np.max(np.abs(tailed_pp[ell, 2] / truth[ell, 2] - 1)), 3e-4)
         # The template EE is slightly negative at L ~ 7000-7300; tails reaching there must stay finite
         for scale in (0.98, data.lensing_template_l_scale()):
             tail = correlations._fit_template_tail(unlensed, lcut, 7999, scale, correlations._lensing_template())

@@ -32,9 +32,24 @@
   file). Tails reaching there (lensing ranges up to `L` ~ 8000, e.g. boosted references at `lmax = 4000`) use a zero
   template correlation coefficient where TT*EE <= 0, and the fit falls back to point matching if the template is
   not positive over the fit window.
+- Lensing potential tail (found while checking the regenerated test references): lensed BB over the top ~600 output
+  L was biased by up to `1.6e-2` with both the old and the new CMB tails (Planck-like models at `Max_l = 3000`,
+  comparing against `Max_l = 5000` with the same `C_L^phiphi` below 3000). The cause is the `C_L^phiphi` tail above
+  `CP%Max_l`, matched to the template only at `CP%Max_l`: the template's slope differs from linear-lensing models
+  (template/model `1.10, 1.31, 1.60` at `Max_l + 500, 1500, 3000`; `1.01-1.06` for non-linear lensing). In Python
+  with identical inputs, the phi tail alone gives `+1.2e-2` in BB at `L = 2834`, the CMB tail alone `-4e-4`.
+  `FitPhiTail` fits `log(CPP/template)` by a straight line over the last (up to) 600 L with the same slope clip and
+  blend as TT/EE; `correlations._fit_phi_tail` mirrors it. Fortran output with `C_L^phiphi` fixed, `L` 2234-2834,
+  old -> new (TT, EE, BB, TE): `ombh2 = 0.025` `5.3e-4, 1.2e-3, 7.2e-3, 1.4e-3 -> 3.4e-4, 3.3e-4, 2.4e-4, 7.7e-5`;
+  `omch2 = 0.08` `4.3e-4, 1.3e-3, 7.7e-3, 2.9e-4 -> 1.6e-5, 8.5e-5, 1.7e-3, 4.2e-6`; `omk = 0.04`
+  `3.6e-4, 1.2e-3, 1.6e-2, 2.2e-4 -> 5.3e-5, 5.7e-5, 6.8e-4, 9.0e-6`; `ombh2 = 0.022`
+  `1.1e-4, 7.0e-4, 1.5e-2, 3.1e-4 -> 2.4e-5, 1.5e-4, 1.4e-3, 1.3e-5`; `nu_masssplit`
+  `1.1e-4, 5.5e-4, 1.3e-2, 1.3e-4 -> 5.7e-5, 5.4e-5, 2.2e-3, 4.3e-5`. (The phi template above `Max_l` is not
+  itself fully converged in `max_eta_k`: raising it 3x changes `C_L^phiphi` by `1.3%` at `L = 3000`, `5%` at 4500.)
 - `camb_test_slow` EDE regression value for lensed BB at `L = 3000` (`lmax = 3000`, so `Max_l = 3200`) updated:
-  `0.0177716 -> 0.0177581`, against `0.0176903` with `Max_l = 5200` (error `4.6e-3 -> 3.8e-3`).
+  `0.0177716 -> 0.0177003`, against `0.0176896` with `Max_l = 5200` (error `4.6e-3 -> 6e-4`).
 - Tests: `camb_test` passes, including the Python vs Fortran lensing comparison (now with
   `template_l_scale=data.lensing_template_l_scale()`), and new `testLensingTemplateTailFit`
   (`ombh2 = 0.03`, cut 2700, checks the lensed spectra at `L` 2000-2500 against the untruncated result; fails with
-  the point-matched tail: EE `1.7e-3`).
+  the point-matched tail: EE `1.7e-3`); it also checks BB with `C_L^phiphi` truncated at the cut (`1.1e-4`, against
+  `8.6e-4` with the point-matched phi tail).

@@ -124,6 +124,26 @@ def _fit_template_tail(
     return tail
 
 
+def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_slope=3e-3):
+    """
+    Lensing potential for lcut < L <= lmax from the high-L template, with log(clpp/template) fitted by a straight
+    line over the last (up to) fit_window multipoles below lcut, as Fortran FitPhiTail.
+    Returns None if lcut is too low to fit or the spectra are not positive.
+    """
+    l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
+    if lcut - l0 < 100 or np.any(clpp[l0 : lcut + 1] <= 0) or np.any(template[l0 : lmax + 1, 4] <= 0):
+        return None
+    x = np.arange(l0 - lcut, 1, dtype=np.float64)
+    y = np.log(clpp[l0 : lcut + 1] / template[l0 : lcut + 1, 4])
+    n, sx, sxx, sy, sxy = len(x), np.sum(x), np.sum(x**2), np.sum(y), np.sum(x * y)
+    b = (n * sxy - sx * sy) / (n * sxx - sx**2)
+    c0 = (sy - b * sx) / n
+    jump = y[-1] - c0
+    b = min(max_slope, max(-max_slope, b))
+    xe = np.arange(1, lmax - lcut + 1, dtype=np.float64)
+    return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + b * xe + jump * np.exp(-xe / blend_l))
+
+
 def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
     cls_lmax = cls.shape[0] - 1
     clpp_lmax = clpp.shape[0] - 1
@@ -159,8 +179,12 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
     if lmax > clpp_lmax:
         if clpp_lmax < 2:
             raise ValueError("clpp must include l>=2 to extrapolate with the high-L template")
-        clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4]
-        clpp_out[clpp_lmax + 1 :] = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
+        tail = _fit_phi_tail(clpp, clpp_lmax, lmax, template)
+        if tail is None:
+            # too few multipoles to fit: rescale to match clpp at clpp_lmax
+            clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4]
+            tail = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
+        clpp_out[clpp_lmax + 1 :] = tail
 
     return cls_out, clpp_out
 
