@@ -53,6 +53,12 @@
     ! fiducial high-accuracy high-L C_L used for making small cosmology-independent numerical corrections
     ! to lensing and C_L interpolation. Ideally close to models of interest, but dependence is weak.
     integer, parameter :: lmax_extrap_highl = 8000
+    ! Above lmax_extrap_highl the template is continued up to lmax_extrap_lensing, as needed for lensed C_l at
+    ! output L up to about lmax_extrap_highl (whose lensing power comes from the lensing potential at higher L):
+    ! [L(L+1)]^2 C_L^phi/2pi as a power law in L, and the unlensed C_l (negligible compared to the lensing
+    ! contribution at these L) decaying exponentially.
+    integer, parameter :: lmax_extrap_lensing = 20000
+    integer, parameter :: highl_phi_index_dl = 1000, highl_cl_slope_dl = 500
     real(dl), allocatable :: highL_CL_template(:, :)
 
     ! Gap between the lensed output margin (CP%lens_output_margin) and the
@@ -94,12 +100,12 @@
     use FileUtils
     use MpiUtils
     integer :: L
-    real(dl) :: array(7)
+    real(dl) :: array(7), cl_slope, phi_index
     type(TTextFile) :: F
     character(len=:), allocatable :: InLine
 
     if (.not. allocated(highL_CL_template)) then
-        allocate(highL_CL_template(1:lmax_extrap_highl, C_Temp:C_Phi))
+        allocate(highL_CL_template(1:lmax_extrap_lensing, C_Temp:C_Phi))
         highL_CL_template(1, :) = 0
 
         do while (F%ReadNextContentLine(highL_unlensed_cl_template, InLine))
@@ -111,20 +117,35 @@
         end do
         if (L < lmax_extrap_highl) &
             call MpiStop('CheckLoadedHighLTemplate: template file does not go up to lmax_extrap_highl')
+        ! Continue above lmax_extrap_highl using the slope in L of log(C_l^TT), and the power-law index of
+        ! [L(L+1)]^2 C_L^phi, over the last highl_cl_slope_dl and highl_phi_index_dl multipoles; the C_l always
+        ! decay, and the lensing potential falls at least as 1/L (python correlations._lensing_template matches)
+        associate(T => highL_CL_template, lt => lmax_extrap_highl)
+            cl_slope = -1._dl/highl_cl_slope_dl
+            if (T(lt, C_Temp) > 0 .and. T(lt - highl_cl_slope_dl, C_Temp) > 0) &
+                cl_slope = min(-1e-4_dl, log(T(lt, C_Temp)/T(lt - highl_cl_slope_dl, C_Temp))/highl_cl_slope_dl)
+            phi_index = -2._dl
+            if (T(lt, C_Phi) > 0 .and. T(lt - highl_phi_index_dl, C_Phi) > 0) phi_index = min(-1._dl, &
+                log(T(lt, C_Phi)/T(lt - highl_phi_index_dl, C_Phi))/log(real(lt, dl)/(lt - highl_phi_index_dl)))
+            do L = lt + 1, lmax_extrap_lensing
+                T(L, C_Temp:C_Cross) = T(lt, C_Temp:C_Cross)*exp(cl_slope*(L - lt))
+                T(L, C_Phi) = T(lt, C_Phi)*(real(L, dl)/lt)**phi_index
+            end do
+        end associate
     end if
 
     end subroutine CheckLoadedHighLTemplate
 
     pure real(dl) function HighLTemplateAt(l, ix)
     ! High-L template at a (non-integer) multipole, linearly interpolated and clamped
-    ! to the tabulated range. Exact template values at integer l.
+    ! to the (extended) tabulated range. Exact template values at integer l.
     real(dl), intent(in) :: l
     integer, intent(in) :: ix
     integer :: lo
     real(dl) :: frac
 
-    if (l >= lmax_extrap_highl) then
-        HighLTemplateAt = highL_CL_template(lmax_extrap_highl, ix)
+    if (l >= lmax_extrap_lensing) then
+        HighLTemplateAt = highL_CL_template(lmax_extrap_lensing, ix)
     else
         lo = max(1, int(l))
         frac = max(0._dl, l - lo)

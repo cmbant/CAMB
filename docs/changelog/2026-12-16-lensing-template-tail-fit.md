@@ -40,8 +40,9 @@
 - The template itself is not accurate above `L ~ 6000` (TT differs from a converged CAMB calculation of the same
   model by up to ~30%, EE by much more), and stops at `L = 8000`. Lensed spectra within ~1500 of `lmax` are
   therefore percent-level wrong for `lmax` above ~6000 (e.g. `lmax = 6500`: TT 3%, BB 6% against `lmax = 9500`,
-  which needs no template), and for closed models where `Max_l/scale` exceeds 8000. Fixing this needs a regenerated,
-  longer template.
+  which needs no template), and for closed models where `Max_l/scale` exceeds 8000. (Follow-up: this was mostly the
+  lensing potential cut at `L = 8000`, not the template's unlensed spectra; see
+  `2026-12-16-lensing-potential-above-template.md`.)
 - Lensing potential tail (found while checking the regenerated test references): lensed BB over the top ~600 output
   L was biased by up to `1.6e-2` with both the old and the new CMB tails (Planck-like models at `Max_l = 3000`,
   comparing against `Max_l = 5000` with the same `C_L^phiphi` below 3000). The cause is the `C_L^phiphi` tail above

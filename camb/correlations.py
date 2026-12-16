@@ -37,8 +37,20 @@ except ImportError:
 _gauss_legendre_cache: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 _lensing_template_cache = None
 
+# as Fortran config: multipole range of the high-L template data, and the range it is continued to (for the lensing
+# potential needed by lensed C_l at output L up to about _template_data_lmax)
+_template_data_lmax = 8000
+_template_lmax = 20000
+_template_phi_index_dl = 1000
+_template_cl_slope_dl = 500
+
 
 def _lensing_template():
+    """
+    High-L template TT, EE, BB, TE, PP (as Fortran CheckLoadedHighLTemplate): the data to L=_template_data_lmax,
+    continued to _template_lmax with [L(L+1)]^2 C_L^phi/2pi a power law in L and the unlensed C_l decaying
+    exponentially, with slopes from the last few hundred L of the data.
+    """
     global _lensing_template_cache
     if _lensing_template_cache is None:
         template = osp.join(osp.dirname(__file__), "HighLExtrapTemplate_lenspotentialCls.dat")
@@ -47,11 +59,25 @@ def _lensing_template():
                 osp.join(osp.dirname(__file__), "..", "fortran", "HighLExtrapTemplate_lenspotentialCls.dat")
             )
         data = np.loadtxt(template)
-        lmax = int(data[-1, 0])
-        template_cls = np.zeros((lmax + 1, 5))
+        data = data[data[:, 0] <= _template_data_lmax]
+        lt = _template_data_lmax
+        if int(data[-1, 0]) < lt:
+            raise ValueError(f"High-L lensing template must go to L={lt}")
+        template_cls = np.zeros((_template_lmax + 1, 5))
         ell = data[:, 0].astype(int)
         template_cls[ell, :4] = data[:, 1:5]
         template_cls[ell, 4] = data[:, 5]
+        tt_lo, tt_hi = template_cls[lt - _template_cl_slope_dl, 0], template_cls[lt, 0]
+        cl_slope = min(-1e-4, np.log(tt_hi / tt_lo) / _template_cl_slope_dl) if tt_lo > 0 and tt_hi > 0 else -0.002
+        phi_lo, phi_hi = template_cls[lt - _template_phi_index_dl, 4], template_cls[lt, 4]
+        phi_index = (
+            min(-1.0, np.log(phi_hi / phi_lo) / np.log(lt / (lt - _template_phi_index_dl)))
+            if phi_lo > 0 and phi_hi > 0
+            else -2.0
+        )
+        ell = np.arange(lt + 1, _template_lmax + 1)
+        template_cls[lt + 1 :, :4] = template_cls[lt, :4] * np.exp(cl_slope * (ell - lt))[:, None]
+        template_cls[lt + 1 :, 4] = template_cls[lt, 4] * (ell / lt) ** phi_index
         template_cls.flags.writeable = False
         _lensing_template_cache = template_cls
     return _lensing_template_cache
@@ -67,7 +93,7 @@ def _fit_template_tail(
     positive where it is fitted.
     """
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
-    if lcut - l0 < 100 or (lcut + max_shift + 1) / s >= template.shape[0] - 2:
+    if lcut - l0 < 100 or (lcut + max_shift + 1) / s >= _template_data_lmax - 1:
         return None
     ls = np.arange(l0, lcut + 1, dtype=np.float64)
     tt, ee, te = cls[l0 : lcut + 1, 0], cls[l0 : lcut + 1, 1], cls[l0 : lcut + 1, 3]
@@ -125,24 +151,26 @@ def _fit_template_tail(
     return tail
 
 
-def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_slope=3e-3):
+def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_index=10.0):
     """
     Lensing potential for lcut < L <= lmax from the high-L template, with log(clpp/template) fitted by a straight
-    line over the last (up to) fit_window multipoles below lcut, as Fortran FitPhiTail.
-    Returns None if lcut is too low to fit or the spectra are not positive.
+    line in log(L) over the last (up to) fit_window multipoles below lcut, as Fortran FitPhiTail.
+    Returns None if lcut is too low to fit or beyond the (extended) template, or the spectra are not positive.
     """
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
-    if lcut - l0 < 100 or np.any(clpp[l0 : lcut + 1] <= 0) or np.any(template[l0 : lmax + 1, 4] <= 0):
+    if lcut - l0 < 100 or lcut >= _template_lmax:
         return None
-    x = np.arange(l0 - lcut, 1, dtype=np.float64)
+    if np.any(clpp[l0 : lcut + 1] <= 0) or np.any(template[l0 : lmax + 1, 4] <= 0):
+        return None
+    x = np.log(np.arange(l0, lcut + 1, dtype=np.float64) / lcut)
     y = np.log(clpp[l0 : lcut + 1] / template[l0 : lcut + 1, 4])
     n, sx, sxx, sy, sxy = len(x), np.sum(x), np.sum(x**2), np.sum(y), np.sum(x * y)
     b = (n * sxy - sx * sy) / (n * sxx - sx**2)
     c0 = (sy - b * sx) / n
     jump = y[-1] - c0
-    b = min(max_slope, max(-max_slope, b))
+    b = min(max_index, max(-max_index, b))
     xe = np.arange(1, lmax - lcut + 1, dtype=np.float64)
-    return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + b * xe + jump * np.exp(-xe / blend_l))
+    return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + b * np.log1p(xe / lcut) + jump * np.exp(-xe / blend_l))
 
 
 def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):

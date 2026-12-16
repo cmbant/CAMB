@@ -1205,6 +1205,30 @@ class CambTest(unittest.TestCase):
             tail = correlations._fit_template_tail(unlensed, lcut, 7999, scale, correlations._lensing_template())
             self.assertTrue(np.all(np.isfinite(tail)))
 
+    def testLensingPotentialTailAboveTemplate(self):
+        # Lensed C_L at L ~ 5000-6500 depend on the lensing potential well above L = 8000 (where the template data
+        # ends; truncating it there gives errors of a few percent), so the template is continued above that
+        pars = def_set_params(H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9, ns=0.96, lmax=10000, lens_potential_accuracy=4)
+        data = camb.get_results(pars)
+        unlensed = data.get_unlensed_scalar_cls(10000)
+        clpp = data.get_lens_potential_cls(10000)[:, 0]
+        truth = correlations.lensed_cls(unlensed, clpp, lmax=10000, lmax_lensed=6500)
+        tailed = correlations.lensed_cls(
+            unlensed,
+            clpp[:7001],
+            lmax=10000,
+            lmax_lensed=6500,
+            use_lensing_template=True,
+            template_l_scale=data.lensing_template_l_scale(),
+        )
+        ell = np.arange(5000, 6501)
+        for i in range(3):
+            self.assertLess(np.max(np.abs(tailed[ell, i] / truth[ell, i] - 1)), 1.5e-3)
+        template = correlations._lensing_template()
+        self.assertEqual(template.shape[0], 20001)
+        self.assertTrue(np.all(template[8000:, [0, 4]] > 0))
+        self.assertTrue(np.all(np.diff(template[8000:, 4]) < 0))
+
     def testMatterPowerExtrapolation(self):
         # With fewer than two output points inside the computed k range there is no pair of output values to
         # extrapolate from, so the tail must follow the last two computed k values
