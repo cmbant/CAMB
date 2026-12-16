@@ -28,6 +28,12 @@
   - cut 3200, `L` 2000-3000: TT `2.8e-3 -> 7.6e-4`, EE `5.5e-3 -> 5.5e-4`, TE `2.6e-3 -> 1.8e-4`
   - Some individually small TT errors grow (e.g. `omch2` variants `1e-4 -> 4e-4`; fiducial `5e-6 -> 2e-5`), all well
     below the previous worst case.
+- Robustness: the template's EE is slightly negative for template `L` ~ 6987-7262 (an artefact of the template
+  file). Tails reaching there (lensing ranges up to `L` ~ 8000, e.g. boosted references at `lmax = 4000`) use a zero
+  template correlation coefficient where TT*EE <= 0, and the fit falls back to point matching if the template is
+  not positive over the fit window.
+- `camb_test_slow` EDE regression value for lensed BB at `L = 3000` (`lmax = 3000`, so `Max_l = 3200`) updated:
+  `0.0177716 -> 0.0177581`, against `0.0176903` with `Max_l = 5200` (error `4.6e-3 -> 3.8e-3`).
 - Tests: `camb_test` passes, including the Python vs Fortran lensing comparison (now with
   `template_l_scale=data.lensing_template_l_scale()`), and new `testLensingTemplateTailFit`
   (`ombh2 = 0.03`, cut 2700, checks the lensed spectra at `L` 2000-2500 against the untruncated result; fails with

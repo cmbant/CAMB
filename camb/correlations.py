@@ -63,7 +63,7 @@ def _fit_template_tail(
     """
     TT, EE, TE for lcut < L <= lmax from the high-L template at (L - shift)/s, fitted to cls over the last
     (up to) fit_window multipoles below lcut, as Fortran FitTemplateTail (see there for the method).
-    Returns None if lcut is too low to fit.
+    Returns None if lcut is too low to fit, or the template is not positive where it is fitted.
     """
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
     if lcut - l0 < 100:
@@ -73,6 +73,10 @@ def _fit_template_tail(
     if np.any(tt <= 0) or np.any(ee <= 0):
         return None
     template_ell = np.arange(template.shape[0])
+    lt_hi = min(template.shape[0] - 1, int((lcut + max_shift + 1) / s) + 1)
+    lt_lo = max(2, min(lt_hi, int((l0 - max_shift - 1) / s)))
+    if np.any(template[lt_lo : lt_hi + 1, :2] <= 0):
+        return None
 
     def tmpl(lt, ix):
         return np.interp(np.minimum(lt, template_ell[-1]), template_ell, template[:, ix])
@@ -105,7 +109,9 @@ def _fit_template_tail(
 
     def te_basis(lt):
         def r(lt):
-            return tmpl(lt, 3) / np.sqrt(tmpl(lt, 0) * tmpl(lt, 1))
+            # template correlation coefficient (zero where the template EE is not positive)
+            ttee = tmpl(lt, 0) * tmpl(lt, 1)
+            return np.clip(tmpl(lt, 3) / np.sqrt(np.where(ttee > 0, ttee, 1.0)), -1, 1) * (ttee > 0)
 
         return np.stack([r(lt), r(lt + 0.5 / s) - r(lt - 0.5 / s), np.ones_like(lt)], axis=-1)
 
@@ -114,7 +120,7 @@ def _fit_template_tail(
     coef = np.linalg.solve(basis.T @ basis, basis.T @ r_model)
     r_jump = r_model[-1] - basis[-1] @ coef
     r_pred = np.clip(te_basis((ell - ee_shift) / s) @ coef + r_jump * w, -0.99, 0.99)
-    tail[:, 2] = r_pred * np.sqrt(tail[:, 0] * tail[:, 1])
+    tail[:, 2] = r_pred * np.sqrt(np.maximum(0.0, tail[:, 0] * tail[:, 1]))
     return tail
 
 

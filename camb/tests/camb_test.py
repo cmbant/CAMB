@@ -1285,6 +1285,10 @@ class CambTest(unittest.TestCase):
         self.assertLess(np.max(np.abs(tailed[ell, 1] / truth[ell, 1] - 1)), 4e-4)
         te_err = np.abs(tailed[ell, 3] - truth[ell, 3]) / np.sqrt(truth[ell, 0] * truth[ell, 1])
         self.assertLess(np.max(te_err), 5e-4)
+        # The template EE is slightly negative at L ~ 7000-7300; tails reaching there must stay finite
+        for scale in (0.98, data.lensing_template_l_scale()):
+            tail = correlations._fit_template_tail(unlensed, lcut, 7999, scale, correlations._lensing_template())
+            self.assertTrue(np.all(np.isfinite(tail)))
 
     def testMatterPowerExtrapolation(self):
         # With fewer than two output points inside the computed k range there is no pair of output values to
