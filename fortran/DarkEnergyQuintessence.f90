@@ -494,14 +494,18 @@
     call this%ValsAta(1._dl, phi0, phidot0)
     H0_shift = 1 + (0.5_dl*phidot0**2 + this%V_early(phi0) + (this%frac_lambda0 - 1)*this%State%grhov) &
         /this%State%grhocrit
-    if (H0_shift > 0) H0_shift = sqrt(H0_shift) - 1
+    if (H0_shift > 0) then
+        H0_shift = sqrt(H0_shift) - 1
+    else if (H0_shift <= 0) then
+        H0_shift = -1 ! no positive H(z=0) (NaN is left to fail the check below)
+    end if
     if (.not. (abs(H0_shift) <= ede_H0_shift_error)) then
         write(msg, '(a, es10.2, a)') 'TEarlyQuintessence: the dark energy density today changes H(z=0) by', &
             H0_shift, ' relative to the input H0'
         call GlobalError(trim(msg), error_darkenergy)
         return
     else if (abs(H0_shift) > ede_H0_shift_warn .and. print_fortran_warnings) then
-        write(*, '(a, es10.2, a)') 'Warning: the early dark energy density today changes H(z=0) by', H0_shift, &
+        write(*, '(a, es10.2, a)') 'Warning: the dark energy density today changes H(z=0) by', H0_shift, &
             ' relative to the input H0'
     end if
 
