@@ -18,7 +18,6 @@ from ._config import (
     config,
     lensing_method_curv_corr,
     lensing_method_curv_corr_full,
-    lensing_method_curv_corr_full_fused,
     lensing_method_flat_corr,
     lensing_method_harmonic,
     lensing_method_optimized,
