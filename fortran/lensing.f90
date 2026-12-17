@@ -1645,11 +1645,12 @@
     ! For a spin-s field X, the spin-raised and lowered derivatives eth X and ethbar X have spins s+1 and s-1 and
     ! harmonic coefficients kappa^+_{l,s} X_lm and kappa^-_{l,s} X_lm, with kappa^+_{l,s} = sqrt(l(l+1)-s(s+1)) and
     ! kappa^-_{l,s} = -sqrt(l(l+1)-s(s-1)). Remapped by the deflection of X, their lensed cross-spectra with Y,
-    ! divided by kappa_L, give C^+_L and C^-_L, for X = T and the spin -2 polarization Q-iU. Then
-    ! C_par = (C^+ + C^-)/2 and C_perp = (C^+ - C^-)/2 are the full-sky versions of the Appendix C spectra of
-    ! 1101.2234 (C_perp with the sign of the printed Eq. C20 corrected, as in GetFlatSkyCGradsWithSpectrum).
-    ! The last two columns are the lensed spectra of eth T with eth T (trace) and with ethbar T (symmetric
-    ! trace-free part), divided by -L(L+1) and L(L+1) respectively, as in Appendix B of 1906.08760.
+    ! divided by kappa_L, give C^+_L and C^-_L, for X = T and the spin -2 polarization P^* = Q-iU (eth P^* has
+    ! spin -1, ethbar P^* spin -3). Then C_par = (C^+ + C^-)/2 and C_perp = (C^- - C^+)/2 are the full-sky versions
+    ! of the Appendix C spectra of 1101.2234 (C_perp with the sign of the printed Eq. C20 corrected, as in
+    ! GetFlatSkyCGradsWithSpectrum). The last two columns are the lensed spectra of eth T with eth T (trace) and
+    ! with ethbar T (symmetric trace-free part), divided by L(L+1) and -L(L+1) respectively, as in Appendix B of
+    ! 1906.08760.
     !
     ! Each lensed spectrum is a lensed spin correlation function chi_uv (u, v the spins of the two fields with
     ! the sign convention of CorrFuncFullSky) transformed with d^L_{uv}; the lensed-minus-unlensed part is
@@ -1714,7 +1715,7 @@
         allocate(lfacs(0:lmax_sum), source(nchannels, 0:lmax_sum), kappa_out(nchannels, 0:lmax_out))
         source = 0._dl
         do l = 0, lmax_sum
-            lfacs(l) = real(l*(l + 1), dl)
+            lfacs(l) = real(l, dl)*(l + 1)
         end do
         do l = lmin, lmax_sum
             source(1, l) = sqrt(lfacs(l))*CTT(l)
@@ -1766,10 +1767,10 @@
                 - log_gamma(a - b + 1._dl))/2)
             if (a == 0) rec_x(p, 0) = 1._dl
             do l = max(a, 1), lmax_sum - 1
-                fac = l*sqrt(real((l + 1)**2 - a**2, dl)*real((l + 1)**2 - b**2, dl))
+                fac = real(l, dl)*sqrt(real(l + 1 - a, dl)*(l + 1 + a)*real(l + 1 - b, dl)*(l + 1 + b))
                 rec_x(p, l) = (2*l + 1)*lfacs(l)/fac
                 rec_c(p, l) = -(2*l + 1)*a*b/fac
-                rec_b(p, l) = -(l + 1)*sqrt(real(l**2 - a**2, dl)*real(l**2 - b**2, dl))/fac
+                rec_b(p, l) = -(l + 1)*sqrt(real(l - a, dl)*(l + a)*real(l - b, dl)*(l + b))/fac
             end do
         end do
 
