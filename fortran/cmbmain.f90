@@ -1015,6 +1015,7 @@
 
     tau = taustart
     ind = 1
+    EV%tau_dense_limit = State%TimeSteps%points(State%TimeSteps%npoints)
 
     ! Begin timestep loop.
     itf = 1
@@ -1180,6 +1181,8 @@
     if (CP%Transfer%high_precision) atol = atol/100
 
     ind = 1
+    ! No dense output; set explicitly since EV may be an OpenMP private copy left over from a source calculation
+    EV%tau_dense_limit = 0
     call initial(EV, y, tau)
     if (global_error_flag /= 0) return
 
