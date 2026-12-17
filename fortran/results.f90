@@ -51,6 +51,8 @@
     integer, parameter :: redshift_arr_omp_min_n = 256
     ! Fiducial r_s(zdrag)/D_M from inifiles/planck_2018.ini, matching the high-l template cosmology.
     real(dl), parameter :: planck2018_drag_angle = 0.010392206684501_dl
+    ! Fiducial r_s(z_star)/D_A(z_star) (theta_star) for the same model
+    real(dl), parameter :: planck2018_thetastar = 0.010410832045136_dl
 
     type lSamples
         integer :: nl = 0
@@ -90,7 +92,7 @@
         real(dl) :: matter_verydom_tau
         real(dl) :: recombination_saha_tau
         ! sound horizon and recombination redshifts
-        real(dl) :: r_drag0, z_star, z_drag  !!JH for updated BAO likelihood.
+        real(dl) :: r_drag0 = 0, z_star = 0, z_drag = 0  !!JH for updated BAO likelihood.
         real(dl), dimension(:), allocatable :: step_redshift, rhos_fac, drhos_fac
         real(dl) :: tau_start_redshiftwindows, tau_end_redshiftwindows
         logical :: has_lensing_windows = .false.
@@ -277,6 +279,7 @@
     procedure :: CosmomcTheta => CAMBdata_CosmomcTheta
     procedure :: get_lmax_lensed => CAMBdata_get_lmax_lensed
     procedure :: get_zstar => CAMBdata_get_zstar
+    procedure :: lensing_template_l_scale => CAMBdata_lensing_template_l_scale
     procedure :: DarkEnergyStressEnergy => CAMBdata_DarkEnergyStressEnergy
     procedure :: SetParams => CAMBdata_SetParams
     procedure :: Free => CAMBdata_Free
@@ -398,6 +401,8 @@
 
     if (.not. calling_again) then
         this%ThermoData%HasThermoData = .false.
+        ! (lensing_template_l_scale uses z_star when set by the thermal history for these parameters)
+        this%ThermoData%z_star = 0
         if (this%CP%Num_Nu_massive /= sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates))) then
             if (sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates)) /= 0) &
                 call GlobalError('Num_Nu_Massive is not sum of Nu_mass_numbers', error_unsupported_params)
@@ -1017,6 +1022,23 @@
     CAMBdata_BAO_D_v = BAO_D_v_from_DA_H(z, this%AngularDiameterDistance(z), this%Hofz(z))
 
     end function CAMBdata_BAO_D_v
+
+    function CAMBdata_lensing_template_l_scale(this) result(scale)
+    ! Ratio of the acoustic angular scale theta_star of the fiducial model of the high-L lensing template to that of
+    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template. Uses z_star from the thermal history
+    ! (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
+    class(CAMBdata) :: this
+    real(dl) scale, zstar, rstar, DA
+
+    scale = this%scale
+    zstar = this%ThermoData%z_star
+    if (zstar > 0) then
+        rstar = this%sound_horizon(zstar)
+        DA = this%AngularDiameterDistance(zstar)*(1 + zstar)
+        if (rstar > 0 .and. DA > 0) scale = planck2018_thetastar/(rstar/DA)
+    end if
+
+    end function CAMBdata_lensing_template_l_scale
 
     function CAMBdata_get_zstar(this)
     class(CAMBdata) :: this
@@ -2501,7 +2523,7 @@
             horner%dopacity(4) = this%dddotmu(j2) + this%dddotmu(j2 + 1) + 2*(this%ddotmu(j2) - this%ddotmu(j2 + 1))
         end associate
     end do
-    if (CP%want_zstar .or. CP%WantDerivedParameters) &
+    if (CP%want_zstar .or. CP%WantDerivedParameters .or. CP%WantCls) &
         this%z_star = State%binary_search(noreion_optdepth, 1.d0, zstar_min, zstar_max, &
         1d-3/background_boost, 100._dl*z_scale, 4000._dl*z_scale)
     this%ScaleFactor(:) = this%ScaleFactor/taus ! a/tau for dynamic range

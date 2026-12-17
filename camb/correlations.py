@@ -63,6 +63,94 @@ def _lensing_template():
     return _lensing_template_cache
 
 
+def _fit_template_tail(
+    cls, lcut, lmax, s, template, fit_window=600, min_fit_l=200, max_shift=40, blend_l=150.0, max_slope=3e-3
+):
+    """
+    TT, EE, TE for lcut < L <= lmax from the high-L template at (L - shift)/s, fitted to cls over the last
+    (up to) fit_window multipoles below lcut, as Fortran FitTemplateTail (see there for the method).
+    Returns None if lcut is too low to fit, the fit window extends beyond the template, or the template is not
+    positive where it is fitted.
+    """
+    l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
+    if lcut - l0 < 100 or (lcut + max_shift + 1) / s >= template.shape[0] - 2:
+        return None
+    ls = np.arange(l0, lcut + 1, dtype=np.float64)
+    tt, ee, te = cls[l0 : lcut + 1, 0], cls[l0 : lcut + 1, 1], cls[l0 : lcut + 1, 3]
+    if np.any(tt <= 0) or np.any(ee <= 0):
+        return None
+    template_ell = np.arange(template.shape[0])
+    lt_hi = min(template.shape[0] - 1, int((lcut + max_shift + 1) / s) + 1)
+    lt_lo = max(2, min(lt_hi, int((l0 - max_shift - 1) / s)))
+    if np.any(template[lt_lo : lt_hi + 1, :2] <= 0):
+        return None
+
+    def tmpl(lt, ix):
+        return np.interp(np.minimum(lt, template_ell[-1]), template_ell, template[:, ix])
+
+    x = ls - lcut
+    n = len(x)
+    sx, sxx = np.sum(x), np.sum(x**2)
+
+    def log_ratio_fit(col, delta):
+        y = np.log(cls[l0 : lcut + 1, col] / tmpl((ls - delta) / s, col))
+        sy, sxy = np.sum(y), np.sum(x * y)
+        b = (n * sxy - sx * sy) / (n * sxx - sx**2)
+        c0 = (sy - b * sx) / n
+        return c0, b, np.sum((y - c0 - b * x) ** 2), y[-1] - c0
+
+    rss = [log_ratio_fit(1, float(i))[2] for i in range(-max_shift, max_shift + 1)]
+    ee_shift = float(np.argmin(rss) - max_shift)
+    if abs(ee_shift) < max_shift:
+        r = [log_ratio_fit(1, ee_shift + i)[2] for i in (-1, 0, 1)]
+        den = r[0] - 2 * r[1] + r[2]
+        if den > 0:
+            ee_shift += (r[0] - r[2]) / (2 * den)
+    ell = np.arange(lcut + 1, lmax + 1, dtype=np.float64)
+    w = np.exp(-(ell - lcut) / blend_l)
+    tail = np.empty((len(ell), 3))
+    for k, shift in ((0, 0.0), (1, ee_shift)):
+        c0, b, _, jump = log_ratio_fit(k, shift)
+        b = min(max_slope, max(-max_slope, b))
+        tail[:, k] = tmpl((ell - shift) / s, k) * np.exp(c0 + b * (ell - lcut) + jump * w)
+
+    def te_basis(lt):
+        def r(lt):
+            # template correlation coefficient (zero where the template EE is not positive)
+            ttee = tmpl(lt, 0) * tmpl(lt, 1)
+            return np.clip(tmpl(lt, 3) / np.sqrt(np.where(ttee > 0, ttee, 1.0)), -1, 1) * (ttee > 0)
+
+        return np.stack([r(lt), r(lt + 0.5 / s) - r(lt - 0.5 / s), np.ones_like(lt)], axis=-1)
+
+    basis = te_basis((ls - ee_shift) / s)
+    r_model = te / np.sqrt(tt * ee)
+    coef = np.linalg.solve(basis.T @ basis, basis.T @ r_model)
+    r_jump = r_model[-1] - basis[-1] @ coef
+    r_pred = np.clip(te_basis((ell - ee_shift) / s) @ coef + r_jump * w, -0.99, 0.99)
+    tail[:, 2] = r_pred * np.sqrt(np.maximum(0.0, tail[:, 0] * tail[:, 1]))
+    return tail
+
+
+def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_slope=3e-3):
+    """
+    Lensing potential for lcut < L <= lmax from the high-L template, with log(clpp/template) fitted by a straight
+    line over the last (up to) fit_window multipoles below lcut, as Fortran FitPhiTail.
+    Returns None if lcut is too low to fit or the spectra are not positive.
+    """
+    l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
+    if lcut - l0 < 100 or np.any(clpp[l0 : lcut + 1] <= 0) or np.any(template[l0 : lmax + 1, 4] <= 0):
+        return None
+    x = np.arange(l0 - lcut, 1, dtype=np.float64)
+    y = np.log(clpp[l0 : lcut + 1] / template[l0 : lcut + 1, 4])
+    n, sx, sxx, sy, sxy = len(x), np.sum(x), np.sum(x**2), np.sum(y), np.sum(x * y)
+    b = (n * sxy - sx * sy) / (n * sxx - sx**2)
+    c0 = (sy - b * sx) / n
+    jump = y[-1] - c0
+    b = min(max_slope, max(-max_slope, b))
+    xe = np.arange(1, lmax - lcut + 1, dtype=np.float64)
+    return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + b * xe + jump * np.exp(-xe / blend_l))
+
+
 def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
     cls_lmax = cls.shape[0] - 1
     clpp_lmax = clpp.shape[0] - 1
@@ -81,21 +169,40 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
     if lmax > cls_lmax:
         if cls_lmax < 2:
             raise ValueError("CMB cls must include l>=2 to extrapolate with the high-L template")
-        # TT, EE and TE are shifted in L by the acoustic peak-scale ratio (as Fortran PrepareLensedCLSpectra),
-        # and rescaled to match the supplied cls at cls_lmax
-        ell = np.arange(cls_lmax, lmax + 1) / template_l_scale
-        template_ell = np.arange(template.shape[0])
-        tail = np.stack([np.interp(ell, template_ell, template[:, ix]) for ix in (0, 1, 3)], axis=1)
-        tt_scale, ee_scale = cls_out[cls_lmax, :2] / tail[0, :2]
-        te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))
-        cls_out[cls_lmax + 1 :, [0, 1, 3]] = tail[1:] * [tt_scale, ee_scale, te_scale]
+        # TT, EE and TE template, with acoustic peaks at about L/template_l_scale, fitted to the supplied cls
+        # below cls_lmax (as Fortran PrepareLensedCLSpectra)
+        tail = _fit_template_tail(cls, cls_lmax, lmax, template_l_scale, template)
+        if tail is None:
+            # too few multipoles to fit, or template not usable for a fit: rescale to match the supplied cls at
+            # cls_lmax (as Fortran, using the TT template shape for EE where the template EE is inconsistent)
+            ell = np.arange(cls_lmax, lmax + 1) / template_l_scale
+            template_ell = np.arange(template.shape[0])
+            tail = np.stack([np.interp(ell, template_ell, template[:, ix]) for ix in (0, 1, 3)], axis=1)
+            tt, ee, te = cls_out[cls_lmax, 0], cls_out[cls_lmax, 1], cls_out[cls_lmax, 3]
+            tt_scale = tt / tail[0, 0]
+            if not tail[0, 1] / tail[0, 0] > 0.2 * ee / tt:
+                ee_scale = ee / tail[0, 0]
+                r_cut = np.clip(te / np.sqrt(max(tt * ee, np.finfo(float).tiny)), -0.99, 0.99)
+                tail = tail[1:]
+                tt_tail, ee_tail = tail[:, 0] * tt_scale, tail[:, 0] * ee_scale
+                decay = np.exp(-np.arange(1, lmax - cls_lmax + 1) / 150.0)
+                tail = np.stack([tt_tail, ee_tail, r_cut * decay * np.sqrt(tt_tail * ee_tail)], axis=1)
+            else:
+                ee_scale = ee / tail[0, 1]
+                te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))
+                tail = tail[1:] * [tt_scale, ee_scale, te_scale]
+        cls_out[cls_lmax + 1 :, [0, 1, 3]] = tail
         cls_out[cls_lmax + 1 :, 2] = template[cls_lmax + 1 : lmax + 1, 2]
 
     if lmax > clpp_lmax:
         if clpp_lmax < 2:
             raise ValueError("clpp must include l>=2 to extrapolate with the high-L template")
-        clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4]
-        clpp_out[clpp_lmax + 1 :] = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
+        tail = _fit_phi_tail(clpp, clpp_lmax, lmax, template)
+        if tail is None:
+            # too few multipoles to fit: rescale to match clpp at clpp_lmax
+            clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4]
+            tail = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
+        clpp_out[clpp_lmax + 1 :] = tail
 
     return cls_out, clpp_out
 
@@ -558,8 +665,10 @@ def lensed_cls(
     :param cache: if leggaus = True, set cache to save the x values and weights between calls (most of the time)
     :param use_lensing_template: if True, allow lmax above the input arrays by extrapolating TT, EE, TE and PP
         with the bundled high-L template scaled at the last supplied multipole
-    :param template_l_scale: if use_lensing_template, evaluate the TT, EE and TE template at L/template_l_scale,
-        aligning its acoustic peaks with the model's; use :attr:`~.results.CAMBdata.scale` to match the Fortran code
+    :param template_l_scale: if use_lensing_template, evaluate the TT, EE and TE template at about L/template_l_scale
+        (with the template then fitted to the supplied cls over the last few hundred L),
+        aligning its acoustic peaks with the model's; use :meth:`~.results.CAMBdata.lensing_template_l_scale`
+        to match the Fortran code
     :param low_l_ee_taper: smoothly taper the reionization-bump EE (l<20) out of the lensing kernel, matching
         the Fortran short-range convention; otherwise its low-L lensed BB is window-sensitive when theta_max is set
     :return: 2D array of cls[L, ix], with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.

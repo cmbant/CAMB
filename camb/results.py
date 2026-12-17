@@ -255,6 +255,7 @@ class CAMBdata(F2003Class):
         ("DarkEnergyStressEnergy", [numpy_1d, numpy_1d, numpy_1d, int_arg]),
         ("get_lmax_lensed", [], c_int),
         ("get_zstar", [d_arg], c_double),
+        ("lensing_template_l_scale", [], c_double),
         ("SetParams", [POINTER(CAMBparams), int_arg, int_arg, int_arg, int_arg]),
     )
 
@@ -2064,6 +2065,18 @@ class CAMBdata(F2003Class):
         :return: :math:`\theta_{\rm MC}`
         """
         return self.f_CosmomcTheta()
+
+    def lensing_template_l_scale(self):
+        r"""
+        Get the ratio of the acoustic angular scale :math:`\theta_*` of the Planck 2018 fiducial model used for the
+        high-L template that extends TT, EE and TE above max_l for lensing, to that of this model: multipole
+        :math:`L` in this model has the acoustic phase of about :math:`L/{\rm scale}` in the template. Pass this as `template_l_scale` to
+        :func:`~.correlations.lensed_cls` to match the Fortran lensing. Requires the thermal history (as calculated
+        for C_L); otherwise returns the drag-epoch ratio :attr:`scale`.
+
+        :return: acoustic scale ratio
+        """
+        return self.f_lensing_template_l_scale()
 
 
 CAMBdata_gettransfers = camblib.__handles_MOD_cambdata_gettransfers

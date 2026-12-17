@@ -80,11 +80,24 @@ tuning, validation, and implementation details.
 - Low-l EE tapering and high-L template extension behavior have been clarified
   and made more consistent between the Python and Fortran lensing paths.
 - The high-L template used to extend TT, EE and TE above `max_l` for lensing is
-  now shifted in L by the acoustic peak-scale ratio, so its tail is in phase with
-  the model. This removes ringing in lensed TE/EE over the top few hundred output
-  multipoles (up to ~2e-3) for models whose acoustic scale differs from Planck by
-  a few percent. `correlations.lensed_cls` has a matching `template_l_scale`
-  argument.
+  now scaled in L by the ratio of the model's acoustic scale theta_* to the
+  template's (`CAMBdata.lensing_template_l_scale()`), and fitted to the model over
+  the last ~600 multipoles below `max_l` (EE phase shift, log-linear amplitude and
+  damping slope, and TE through the TT-EE correlation coefficient) rather than
+  matched at the single point `max_l`. Over the top ~500 output multipoles this
+  reduces lensed-spectrum errors for models with acoustic scales a few percent from
+  Planck from up to ~4e-3 to below ~7e-4. `correlations.lensed_cls` has a matching
+  `template_l_scale` argument.
+- The lensing potential above `max_l` is likewise fitted (log-linear amplitude and
+  slope over the last ~600 multipoles) instead of matched to the template at
+  `max_l`. The template's high-L slope differs from linear-lensing models by
+  ~10-35% within 1500 multipoles, which biased lensed BB near the top output L by
+  ~1e-2 (fiducial, `max_l = 3000`); this is now ~1e-3.
+- The high-L template is only accurate to about `L = 6000` and stops at 8000:
+  lensed spectra within ~1500 of `lmax` are percent-level inaccurate for `lmax`
+  above ~6000. Requests near the template's negative-EE region no longer give
+  large EE errors, and an unrealistically large lensing potential above `max_l`
+  is an error rather than stopping the program.
 - **Sign change in 2.0.5:** the two transverse ("perp") columns returned by
   `get_lensed_gradient_cls`, `PP_perp` and `TP_perp` (columns 3 and 5, zero
   based), have had their overall sign flipped so that both follow the appendix C
