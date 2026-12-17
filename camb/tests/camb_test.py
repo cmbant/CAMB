@@ -1061,6 +1061,15 @@ class CambTest(unittest.TestCase):
         camb.set_feedback_level(0)
 
         PKnonlin = camb.get_matter_power_interpolator(pars, nonlinear=True)
+        # the CMB is not calculated, whether or not the parameters ask for it
+        pars_cls = pars.copy()
+        pars_cls.WantCls = not pars.WantCls
+        kh_test = np.logspace(-4.9, 1, 30)
+        np.testing.assert_allclose(
+            camb.get_matter_power_interpolator(pars_cls, nonlinear=True).P([0, 1], kh_test),
+            PKnonlin.P([0, 1], kh_test),
+            rtol=1e-10,
+        )
         pars.set_matter_power(
             redshifts=[0, 0.09, 0.15, 0.42, 0.76, 1.5, 2.3, 5.5, 8.9], silent=True, kmax=10, k_per_logint=5
         )
@@ -1069,6 +1078,25 @@ class CambTest(unittest.TestCase):
         kh, z, pk = results.get_nonlinear_matter_power_spectrum()
         pk_interp = PKnonlin.P(z, kh)
         self.assertTrue(np.sum((pk / pk_interp - 1) ** 2) < 0.005)
+        # the largest scales, which the transfer-only wavenumber sampling has to include
+        self.assertLess(kh[0], 1.1e-5)
+        np.testing.assert_allclose(pk_interp[:, kh < 2e-4], pk[:, kh < 2e-4], rtol=1e-3)
+        # a small kmax still has to give the non-linear correction enough range
+        PK_smallk = camb.get_matter_power_interpolator(pars, kmax=0.05, zs=[0, 1], nonlinear=True)
+        PK_bigk = camb.get_matter_power_interpolator(pars, kmax=1, zs=[0, 1], nonlinear=True)
+        np.testing.assert_allclose(
+            PK_smallk.P([0, 1], kh_test[kh_test < 0.05]), PK_bigk.P([0, 1], kh_test[kh_test < 0.05]), rtol=1e-6
+        )
+        # closed models, where only integer nu exist: compare with the sampling used when the CMB is calculated
+        pars_closed = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965, omk=-0.02)
+        pars_closed.set_matter_power(redshifts=[0, 1], kmax=0.5, silent=True)
+        PK_cmb, _, kh_cmb = camb.get_results(pars_closed).get_matter_power_interpolator(
+            nonlinear=False, return_z_k=True
+        )
+        PK_closed = camb.get_matter_power_interpolator(pars_closed, zs=[0, 1], kmax=0.5, nonlinear=False)
+        self.assertAlmostEqual(PK_closed.kmin, kh_cmb[0], delta=1e-8)
+        kh_test = np.logspace(np.log10(kh_cmb[0] * 1.001), -1, 200)
+        np.testing.assert_allclose(PK_closed.P([0, 1], kh_test), PK_cmb.P([0, 1], kh_test), rtol=2e-3)
         PKnonlin2 = results.get_matter_power_interpolator(nonlinear=True, extrap_kmax=500)
         pk_interp2 = PKnonlin2.P(z, kh)
         self.assertTrue(np.sum((pk_interp / pk_interp2 - 1) ** 2) < 0.005)

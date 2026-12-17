@@ -138,6 +138,22 @@ tuning, validation, and implementation details.
   rounding error. The halo-model tables also no longer compute the `sigma_V(100)`
   and `sigma_8(z)` integrals that the selected HMcode version does not use (about
   1% of the HMcode step, results unchanged).
+- `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
+  matter transfer functions, so a default call is over twice as fast. Results
+  change by up to about 5e-4 (3e-4 in flat models), within the default accuracy.
+  With `nonlinear=True`, the matter power is calculated to at least `kmax` = 1/Mpc, as
+  the non-linear correction needs it (the CMB wavenumbers used to provide this).
+  Transfer-only runs with `Transfer.high_precision` (as set by
+  `set_matter_power`) now keep the full photon hierarchy and accurate
+  polarization: the shortened hierarchy gave a P(k) bias of up to 1e-3 at
+  `k` about 0.02/Mpc that did not decrease with `AccuracyBoost`. When the CMB is not
+  calculated, the automatic transfer function wavenumber sampling now starts
+  at the same largest scale as the CMB calculation (`k` about 7e-6/Mpc rather
+  than 5e-5/Mpc), using a few extra sparsely sampled modes, and in closed
+  models includes all of the lowest modes (`nu` from 3 to 20), so outputs of
+  transfer-only runs gain a few low-`k` rows. A `Transfer.kmax` too small to
+  sample at least two modes (e.g. below the lowest closed-universe mode) now
+  gives an error rather than empty or out-of-bounds transfer data.
 
 ## Recombination, Reionization, And Backgrounds
 
