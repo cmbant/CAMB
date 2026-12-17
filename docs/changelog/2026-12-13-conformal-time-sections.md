@@ -7,13 +7,26 @@ integration in `a` over the whole range. For a range starting at `a=0` the numbe
 set by the structure at early times (matter-radiation equality, or early dark energy), so the whole
 range is sampled at that resolution. They now call `Integrate_a_sections`, which for `a1 < a2/4`
 integrates in up to 14 sections with `a` ratios of 4 (the last one from `a1` to about `1.5e-8 a2`).
-Narrower ranges, and negative `a1`, use a single Romberg integration as before.
+Narrower ranges, and negative `a1`, use a single Romberg integration as before (but with the
+tighter tolerance below).
 
 The tolerance for each section is 100 times smaller than requested. Sections only need a few
 steps, so this costs little, and it keeps the result at least as accurate as before: the old
 integral was much more accurate than the requested tolerance at late times, and the consistency
 check on transfer function output times in `CalcScalarSources` (which compares `tau0` to a sum of
 time differences to 5e-5 Mpc, about 4e-9) relies on that.
+
+Narrow ranges (`a1 >= a2/4`) use the same tighter tolerance, so that sums of integrals over
+adjacent ranges agree with integrals over the whole range: with the requested tolerance,
+`conformal_time_a1_a2(0.25, 1)` for an oscillating `n=1.5` early dark energy model was 2.4e-4 Mpc
+off (now below 1e-7 Mpc); results for standard models are unchanged.
+
+The tighter tolerance is not taken below `1e-12` (or the requested tolerance, if smaller):
+at `AccuracyBoost = 4` with `IntTolBoost = 4` the requested tolerance is about 3e-14, and 1% of it is
+below what rounding errors allow the Romberg iteration to reach, so every section ran to the
+maximum number of iterations (20 s for an early dark energy background, 0.1 s now). The Romberg
+integration also now stops at once if the integral is not finite (e.g. NaN input parameters),
+rather than running all its iterations.
 
 ## Results
 
@@ -45,3 +58,12 @@ massive neutrinos; less otherwise).
 `testBackground` now compares the conformal time (to 5e-11) and age (to 1e-8) with direct integrals.
 On the previous code the conformal time comparison fails by a factor of about three and the age by
 a factor of 2000.
+
+The sound horizon (`CAMBdata_sound_horizon`), `cosmomc_theta` and the damping scale `kD` also
+integrated from `a = 1e-8` or `1e-9` in one Romberg pass with uniform steps in `a`, so any feature at
+small `a` forced tiny steps over the whole range (found by an external review). They now use
+`Integrate_a_sections`. `sound_horizon(z = 0)` takes 0.02 ms rather than 0.53 ms for LCDM, 0.15 ms
+rather than 13.7 ms for early quintessence with `zc = 1e4`, and 0.6 ms rather than 450 ms for
+`zc = 1e6`; values change by at most 8e-7, within the 1e-6 integration tolerance (derived `kd` for
+`zc = 1e4`; 4e-8 or less otherwise). The sound horizons at `z_star` and `z_drag` used in every run were
+already fast (below 1 ms).
