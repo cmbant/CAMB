@@ -105,21 +105,24 @@ tuning, validation, and implementation details.
   effect on lensed spectra there. Requests near the template's negative-EE region
   no longer give large EE errors, and an unrealistically large lensing potential
   above `max_l` is an error rather than stopping the program.
-- **Sign change in 2.0.5:** the two transverse ("perp") columns returned by
+- `get_lensed_gradient_cls(..., full_sky=True)` calculates the lensed gradient
+  spectra on the full sky, with the curved-sky correlation-function method and
+  accuracy of the lensed power spectra (full angular range if `AccurateBB`). It
+  returns the same eight columns as the flat-sky calculation and is much faster
+  (similar to the lensed spectra; the flat-sky code takes a few seconds). The
+  flat-sky approximation has errors of a few 1e-3 in the spectra with an unlensed
+  part, and about 1% (more at low L) in the lensing-generated `B grad B`,
+  `PP_perp` and `TP_perp`. `correlations.lensed_gradient_cls` is a Python
+  reference implementation.
+- **Sign change in 2.0.6:** the two transverse ("perp") columns returned by
   `get_lensed_gradient_cls`, `PP_perp` and `TP_perp` (columns 3 and 5, zero
-  based), have had their overall sign flipped so that both follow the appendix C
+  based), have their overall sign flipped so that both follow the appendix C
   definitions of [1101.2234](https://arxiv.org/abs/1101.2234). The printed
   Eq. (C20) there has a sign typo: projecting Eq. (C13) on the transverse
-  direction gives an overall `-2pi`, not `+2pi`, matching Eq. (C22) which is
-  derived the same way. CAMB previously returned minus both corrected spectra.
-  The two perp spectra are consistent with each other before and after the
-  change, so only their common overall sign is affected; the other six columns
-  are bit-for-bit unchanged. Note that the overall sign of both is fixed by the
-  orientation convention (here the flat-sky `eps_12 = +1`), and the curved-sky
-  `(e_theta, e_phi)` basis is not the flat-sky `(e_x, e_y)`, so check handedness
-  before comparing with a curved-sky calculation. See
-  `docs/Lensed_gradient_spectra.tex` for the full derivation and the
-  correspondence with the Fortran implementation.
+  direction gives an overall `-2pi`, not `+2pi`, matching Eq. (C22), which is
+  derived the same way. CAMB previously returned minus both corrected spectra;
+  the other six columns are unchanged. The full-sky spectra use the same
+  conventions.
 
 ## Matter Power And Non-Linear Modelling
 

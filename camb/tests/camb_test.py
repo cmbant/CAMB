@@ -1255,6 +1255,51 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
 
+    def testLensedGradientCls(self):
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=2000, lens_potential_accuracy=1
+        )
+        data = camb.get_results(pars)
+        full = data.get_lensed_gradient_cls(1800, full_sky=True)
+        flat = data.get_lensed_gradient_cls(1800)
+        ell = np.arange(100, 1801)
+        # flat sky is accurate to a few 1e-3 where there is an unlensed part; about 1% for the lensing-only spectra
+        for i in (0, 1, 6, 7):
+            self.assertLess(np.max(np.abs(flat[ell, i] / full[ell, i] - 1)), 5e-3)
+        te_scale = np.sqrt(full[ell, 0] * full[ell, 1])
+        self.assertLess(np.max(np.abs(flat[ell, 4] - full[ell, 4]) / te_scale), 2e-3)
+        self.assertLess(np.max(np.abs(flat[ell, 2] / full[ell, 2] - 1)), 0.02)
+        # the transverse spectra have the same sign conventions; TP_perp crosses zero, so compare to TE scale
+        self.assertLess(np.max(np.abs(flat[ell, 3] / full[ell, 3] - 1)), 0.05)
+        self.assertLess(np.max(np.abs(flat[ell, 5] - full[ell, 5]) / te_scale), 3e-5)
+
+        # Python reference implementation, same inputs and high-L template extension as the Fortran
+        unlensed = data.get_unlensed_scalar_cls(data.Params.max_l)
+        clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
+        out_lmax = data.Params.max_l - data.Params.lens_output_margin
+        lens_lmax = min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400))))
+        python = correlations.lensed_gradient_cls(
+            unlensed,
+            clpp,
+            lmax=lens_lmax,
+            lmax_lensed=1800,
+            theta_max=np.pi / 32,
+            low_l_ee_taper=True,
+            use_lensing_template=True,
+            template_l_scale=data.lensing_template_l_scale(),
+        )
+        ell = np.arange(3, 1801)
+        scale = np.abs(full[ell, :]).copy()
+        scale[:, 2:4] = full[ell, 1:2]
+        scale[:, 4:6] = np.sqrt(full[ell, 0:1] * full[ell, 1:2])
+        self.assertLess(np.max(np.abs(python[ell, :] - full[ell, :]) / scale), 1e-9)
+
+        # no lensing: unlensed spectra and vanishing transverse spectra
+        nolens = data.get_lensed_gradient_cls(1800, clpp=np.zeros(data.Params.max_l + 1), full_sky=True)
+        cls = data.get_unlensed_scalar_cls(1800)
+        np.testing.assert_allclose(nolens[ell][:, [0, 1, 4, 6, 7]], cls[ell][:, [0, 1, 3, 0, 0]], rtol=1e-10)
+        self.assertEqual(np.max(np.abs(nolens[:, [2, 3, 5]])), 0)
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7
@@ -1383,6 +1428,7 @@ class CambTest(unittest.TestCase):
             # Two output points inside: continues the line through them, as before
             kh, _, pk = results.get_matter_power_spectrum(0.4 * kh_max, 6.4 * kh_max, 5, have_power_spectra=True)
             np.testing.assert_allclose(pk[:, 2:], pk[:, 1:-1] ** 2 / pk[:, :-2], rtol=1e-6)
+
     def testSave(self):
         pars = def_set_params(
             H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=[0.4, 31.5], kmax=0.1, silent=True
