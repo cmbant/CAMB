@@ -1664,16 +1664,19 @@
     integer, parameter :: channel_u(nchannels) = [1, -1, -3, -1, -3, -1, -3, 1, 1]
     integer, parameter :: channel_v(nchannels) = [0, 2, 2, -2, -2, 0, 0, 1, -1]
     real(dl) :: CGrads(ncorr, 0:lmax)
-    integer :: lmin, l, i, c, n, p, npairs, npoints, imin, thread_ix, lmax_sum, lmax_out, a, b
-    integer :: pair_a(max_pairs), pair_b(max_pairs), pair_ix(nchannels, -2:2)
+    integer, parameter :: nblock = 16 ! integration points processed together (vectorized)
+    integer :: lmin, l, i, j, c, n, p, k, s, ib, nblocks, npairs, npoints, imin, thread_ix, lmax_sum, lmax_out
+    integer :: a, b, amax, nout, p11, pm11
+    integer :: pair_a(max_pairs), pair_b(max_pairs), pair_ix(nchannels, -2:2), out_pair(nchannels)
     real(dl) :: pair_phase(nchannels, -2:2), pair_norm(max_pairs), phase
     real(dl) :: LensAccuracyBoost, sampling_factor, range_fac, theta_max, xmin, xtaper_start, apodize_theta_width
-    real(dl) :: x, weight, theta, taper, sin2, rsin2, cos_half, sin_half, pmm, pmmp1, pl, dpl, d11, dm11
-    real(dl) :: sigma2, Cg2, expsig, expl, facexp, aniso, aniso2, k0, k1, k2, dnew, fac
-    real(dl) :: chi(nchannels), corr(nchannels)
+    integer :: ix(-2:2)
+    real(dl) :: theta, taper, fac, corr(nchannels), w(-2:2)
+    real(dl), dimension(nblock) :: x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2
+    real(dl) :: chi(nblock, nchannels)
     real(dl), pointer :: xvals(:), weights(:)
     real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CTE(:), lfacs(:), source(:, :), kappa_out(:, :)
-    real(dl), allocatable :: rec_x(:, :), rec_c(:, :), rec_b(:, :), d_cur(:), d_prev(:), d_out(:, :)
+    real(dl), allocatable :: rec_x(:, :), rec_c(:, :), rec_b(:, :), d(:, :, :)
     real(dl), allocatable :: lens_contrib(:, :, :)
     type(TTimer) :: Timer
 
@@ -1774,108 +1777,151 @@
             end do
         end do
 
+        ! Distinct pairs needed for the back-transform with d^L_{uv} (the n = 0 terms)
+        nout = 0
+        do c = 1, nchannels
+            if (all(out_pair(1:nout) /= pair_ix(c, 0))) then
+                nout = nout + 1
+                out_pair(nout) = pair_ix(c, 0)
+            end if
+        end do
+        p11 = pair_ix(8, 0) ! d_{11}, used for sigma^2
+        pm11 = pair_ix(9, 0) ! d_{1,-1}, used for C_gl,2
+        amax = maxval(pair_a(1:npairs))
+        nblocks = (npoints - imin + nblock)/nblock
+
         thread_ix = 1
         !$ thread_ix = OMP_GET_MAX_THREADS()
-        allocate(lens_contrib(nchannels, 0:lmax_out, thread_ix), source=0._dl)
+        allocate(lens_contrib(0:lmax_out, nchannels, thread_ix), source=0._dl)
         if (DebugMsgs) call Timer%Start()
 
+        ! Integration points are processed in blocks of nblock so that the recurrences vectorize over points;
+        ! padding points at the end of the last block have zero weight.
         !$OMP PARALLEL DEFAULT(PRIVATE), &
-        !$OMP SHARED(lmin, lmax_sum, lmax_out, imin, npoints, xvals, weights, Cphil3, lfacs, source), &
-        !$OMP SHARED(npairs, pair_a, pair_b, pair_ix, pair_phase, pair_norm, rec_x, rec_c, rec_b, lens_contrib), &
-        !$OMP SHARED(theta_max, apodize_theta_width, xtaper_start)
+        !$OMP SHARED(lmin, lmax_sum, lmax_out, imin, npoints, nblocks, xvals, weights, Cphil3, lfacs, source), &
+        !$OMP SHARED(npairs, amax, pair_a, pair_b, pair_ix, pair_phase, pair_norm, rec_x, rec_c, rec_b), &
+        !$OMP SHARED(nout, out_pair, p11, pm11, lens_contrib, theta_max, apodize_theta_width, xtaper_start)
         thread_ix = 1
         !$ thread_ix = OMP_GET_THREAD_NUM() + 1
-        allocate(d_cur(npairs), d_prev(npairs), d_out(nchannels, 0:lmax_out))
-        !$OMP DO SCHEDULE(DYNAMIC, 8)
-        do i = imin, npoints
-            x = xvals(i)
-            weight = weights(i)
-            if (apodize_theta_width > 0._dl .and. x < xtaper_start) then
-                theta = acos(x)
-                taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
-                weight = weight*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
-            end if
+        ! d(:, p, mod(l, 2)) holds d^l_{ab}(x) for pair p, the other slot d^{l-1}_{ab}
+        allocate(d(nblock, npairs, 0:1))
+        !$OMP DO SCHEDULE(STATIC)
+        do ib = 1, nblocks
+            do j = 1, nblock
+                i = min(imin + (ib - 1)*nblock + j - 1, npoints)
+                x(j) = xvals(i)
+                weight(j) = weights(i)
+                if (imin + (ib - 1)*nblock + j - 1 > npoints) weight(j) = 0._dl
+                if (apodize_theta_width > 0._dl .and. x(j) < xtaper_start) then
+                    theta = acos(x(j))
+                    taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
+                    weight(j) = weight(j)*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
+                end if
+            end do
+            cos_half = sqrt((1._dl + x)/2)
+            sin_half = sqrt((1._dl - x)/2)
 
-            ! sigma^2 = C_gl(0) - C_gl(beta) and C_gl,2, from d^l_{11} and d^l_{-11}
-            sin2 = max(1e-30_dl, 1._dl - x**2)
-            rsin2 = 1._dl/sin2
+            ! sigma^2 = C_gl(0) - C_gl(beta) and C_gl,2, from d^l_{11} and d^l_{1,-1} (seeded at l = 1)
+            d = 0._dl
+            d(:, p11, 1) = (1._dl + x)/2
+            d(:, pm11, 1) = (1._dl - x)/2
             sigma2 = 0._dl
             Cg2 = 0._dl
-            pmm = 1._dl
-            pmmp1 = x
             do l = 1, lmax_sum
-                if (l == 1) then
-                    pl = x
-                    dpl = 1._dl
-                else
-                    pl = ((2*l - 1)*x*pmmp1 - (l - 1)*pmm)/l
-                    dpl = l*(pmmp1 - x*pl)*rsin2
-                    pmm = pmmp1
-                    pmmp1 = pl
+                s = mod(l, 2)
+                if (l > 1) then
+                    do j = 1, nblock
+                        d(j, p11, s) = (rec_x(p11, l - 1)*x(j) + rec_c(p11, l - 1))*d(j, p11, 1 - s) &
+                            + rec_b(p11, l - 1)*d(j, p11, s)
+                        d(j, pm11, s) = (rec_x(pm11, l - 1)*x(j) + rec_c(pm11, l - 1))*d(j, pm11, 1 - s) &
+                            + rec_b(pm11, l - 1)*d(j, pm11, s)
+                    end do
                 end if
                 if (l >= lmin) then
-                    d11 = (1._dl - x)*dpl/lfacs(l) + pl
-                    dm11 = (1._dl + x)*dpl/lfacs(l) - pl
-                    sigma2 = sigma2 + (1._dl - d11)*Cphil3(l)
-                    Cg2 = Cg2 + dm11*Cphil3(l)
+                    do j = 1, nblock
+                        sigma2(j) = sigma2(j) + (1._dl - d(j, p11, s))*Cphil3(l)
+                        Cg2(j) = Cg2(j) + d(j, pm11, s)*Cphil3(l)
+                    end do
                 end if
             end do
 
-            cos_half = sqrt((1._dl + x)/2)
-            sin_half = sqrt((1._dl - x)/2)
-            d_cur = 0._dl
-            d_prev = 0._dl
+            d = 0._dl
             chi = 0._dl
             expsig = exp(-sigma2)
             expl = 1._dl
             facexp = 1._dl ! exp(-l(l+1) sigma^2/2) by recurrence
             do l = 0, lmax_sum
-                do p = 1, npairs
-                    if (l == pair_a(p)) then
-                        d_prev(p) = 0._dl
-                        d_cur(p) = pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
-                    else if (l > pair_a(p)) then
-                        dnew = (rec_x(p, l - 1)*x + rec_c(p, l - 1))*d_cur(p) + rec_b(p, l - 1)*d_prev(p)
-                        d_prev(p) = d_cur(p)
-                        d_cur(p) = dnew
-                    end if
-                end do
+                s = mod(l, 2)
                 if (l > 0) then
+                    ! rec_* vanish for l <= a, so this keeps d^l_{ab} = 0 until it is seeded at l = a
+                    ! (explicit loops over j: array syntax with d on both sides is several times slower)
+                    do p = 1, npairs
+                        do j = 1, nblock
+                            d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
+                                + rec_b(p, l - 1)*d(j, p, s)
+                        end do
+                    end do
                     expl = expl*expsig
                     facexp = facexp*expl
                 end if
-                if (l <= lmax_out) then
-                    do c = 1, nchannels
-                        d_out(c, l) = pair_phase(c, 0)*d_cur(pair_ix(c, 0))
+                if (l <= amax) then
+                    do p = 1, npairs
+                        if (l == pair_a(p)) d(:, p, s) = pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
                     end do
                 end if
                 if (l >= lmin) then
-                    aniso = lfacs(l)*Cg2/2
-                    aniso2 = aniso**2
-                    k0 = facexp*(1._dl + aniso2/4) - 1._dl
-                    k1 = facexp*aniso/2
-                    k2 = facexp*aniso2/8
+                    do j = 1, nblock
+                        aniso(j) = lfacs(l)*Cg2(j)/2
+                        k0(j) = facexp(j)*(1._dl + aniso(j)**2/4) - 1._dl
+                        k1(j) = facexp(j)*aniso(j)/2
+                        k2(j) = facexp(j)*aniso(j)**2/8
+                    end do
                     do c = 1, nchannels
-                        chi(c) = chi(c) + source(c, l)*(k0*pair_phase(c, 0)*d_cur(pair_ix(c, 0)) &
-                            + k1*(pair_phase(c, -1)*d_cur(pair_ix(c, -1)) + pair_phase(c, 1)*d_cur(pair_ix(c, 1))) &
-                            + k2*(pair_phase(c, -2)*d_cur(pair_ix(c, -2)) + pair_phase(c, 2)*d_cur(pair_ix(c, 2))))
+                        w = source(c, l)*pair_phase(c, :)
+                        ix = pair_ix(c, :)
+                        do j = 1, nblock
+                            chi(j, c) = chi(j, c) + k0(j)*w(0)*d(j, ix(0), s) &
+                                + k1(j)*(w(-1)*d(j, ix(-1), s) + w(1)*d(j, ix(1), s)) &
+                                + k2(j)*(w(-2)*d(j, ix(-2), s) + w(2)*d(j, ix(2), s))
+                        end do
                     end do
                 end if
             end do
-            chi = chi*weight
-            do l = 1, lmax_out
-                lens_contrib(:, l, thread_ix) = lens_contrib(:, l, thread_ix) + chi*d_out(:, l)
+
+            ! Back-transform: recompute the d^L_{uv} needed (cheaper than storing them for all L)
+            do c = 1, nchannels
+                chi(:, c) = chi(:, c)*weight*pair_phase(c, 0)
+            end do
+            d = 0._dl
+            do l = 0, lmax_out
+                s = mod(l, 2)
+                do k = 1, nout
+                    p = out_pair(k)
+                    if (l > 0) then
+                        do j = 1, nblock
+                            d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
+                                + rec_b(p, l - 1)*d(j, p, s)
+                        end do
+                    end if
+                    if (l == pair_a(p)) d(:, p, s) = pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
+                end do
+                do c = 1, nchannels
+                    p = pair_ix(c, 0)
+                    fac = 0._dl
+                    !$OMP SIMD REDUCTION(+:fac)
+                    do j = 1, nblock
+                        fac = fac + chi(j, c)*d(j, p, s)
+                    end do
+                    lens_contrib(l, c, thread_ix) = lens_contrib(l, c, thread_ix) + fac
+                end do
             end do
         end do
         !$OMP END DO
-        deallocate(d_cur, d_prev, d_out)
+        deallocate(d)
         !$OMP END PARALLEL
 
         do l = max(1, lmin), lmax_out
-            corr = 0._dl
-            do thread_ix = 1, size(lens_contrib, 3)
-                corr = corr + lens_contrib(:, l, thread_ix)
-            end do
+            corr = sum(lens_contrib(l, :, :), dim=2)
             fac = lfacs(l)*const_twopi/OutputDenominator
             where (kappa_out(:, l) /= 0._dl)
                 corr = corr*fac/kappa_out(:, l)
