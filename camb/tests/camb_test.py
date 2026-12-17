@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import numpy as np
+from scipy.special import iv, jv
 
 try:
     import camb
@@ -1154,6 +1155,13 @@ class CambTest(unittest.TestCase):
         cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
         cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
         np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
+        cls_lensed_fused = data.get_lensed_cls_with_spectrum(
+            clpp, lmax=2500, lensing_method=camb.lensing_method_curv_corr_full_fused
+        )
+        fused_peak_error = np.max(np.abs(cls_lensed_fused - cls_lensed_full), axis=0) / np.max(
+            np.abs(cls_lensed_full), axis=0
+        )
+        self.assertTrue(np.all(fused_peak_error < 5e-7), fused_peak_error)
 
         pars = new_def_params()
         pars.set_cosmology(H0=67)
@@ -1281,6 +1289,907 @@ class CambTest(unittest.TestCase):
             # Two output points inside: continues the line through them, as before
             kh, _, pk = results.get_matter_power_spectrum(0.4 * kh_max, 6.4 * kh_max, 5, have_power_spectra=True)
             np.testing.assert_allclose(pk[:, 2:], pk[:, 1:-1] ** 2 / pk[:, :-2], rtol=1e-6)
+
+    def testGeneralizedLensingKernel(self):
+        """Check the local/common N=0 regressions and global first-response unlensed limit."""
+        lmax = 48
+        ell = np.arange(lmax + 1, dtype=np.float64)
+        envelope = np.exp(-((ell / 35) ** 2))
+        cls = np.zeros((lmax + 1, 4))
+        cls[:, 0] = envelope / (1 + ell / 20)
+        cls[:, 1] = 0.4 * envelope
+        cls[:, 2] = 0.03 * envelope
+        cls[:, 3] = 0.15 * envelope
+        cls[:2] = 0
+        clpp = np.zeros(lmax + 1)
+        clpp[2:] = 2e-5 * np.exp(-ell[2:] / 20)
+
+        xvals, weights = correlations._cached_gauss_legendre(73, cache=False)
+        _, expected = correlations.lensed_correlations(cls, clpp, xvals, weights, lmax=lmax)
+        transform_args = {
+            "clpp": clpp,
+            "xvals": xvals,
+            "weights": weights,
+            "lmax": lmax,
+            "deriv_x": (0, 0),
+            "deriv_y": (0, 0),
+        }
+        tt = correlations.local_lensed_derivative_spectrum(cls[:, 0], 0, 0, **transform_args)
+        pol_plus = correlations.local_lensed_derivative_spectrum(cls[:, 1] + cls[:, 2], 2, 2, **transform_args)
+        pol_minus = correlations.local_lensed_derivative_spectrum(cls[:, 1] - cls[:, 2], 2, -2, **transform_args)
+        te = correlations.local_lensed_derivative_spectrum(cls[:, 3], 2, 0, **transform_args)
+        actual = np.column_stack((tt, (pol_plus + pol_minus) / 2, (pol_plus - pol_minus) / 2, te))
+
+        np.testing.assert_allclose(actual[2:], expected[2:], rtol=1e-10, atol=1e-12)
+
+        common_tt = correlations.lensed_spin_response_cls(
+            cls[:, 0],
+            0,
+            0,
+            clpp,
+            xvals,
+            weights,
+            lmax=lmax,
+            include_n0=True,
+        )["N0"]
+        # The scalar common-damping table is exactly CAMB's legacy TT kernel. The legacy spin kernels
+        # also high-l approximate several subleading prefactors, so their finite-l TE
+        # and polarization outputs are deliberately covered by the local regression above instead.
+        np.testing.assert_allclose(common_tt[2:], expected[2:, 0], rtol=1e-8, atol=2e-12)
+
+        expected_gradient_cls = np.column_stack(
+            (cls[:, 0], cls[:, 1], cls[:, 2], np.zeros(lmax + 1), cls[:, 3], np.zeros(lmax + 1))
+        )
+        for backend in ("global", "local"):
+            gradient_cls = correlations.lensed_gradient_cls(
+                cls, np.zeros_like(clpp), lmax=lmax, cache=False, response_backend=backend
+            )
+            np.testing.assert_allclose(gradient_cls[3:], expected_gradient_cls[3:], rtol=1e-10, atol=1e-12)
+            np.testing.assert_array_equal(gradient_cls[2, 1:], 0)
+            self.assertTrue(np.all(np.isfinite(gradient_cls)))
+
+        # Keep the established local response as the default until the spherical response has independent
+        # nonzero-lensing polarization and finite-difference coverage.
+        default_grad = correlations.lensed_gradient_cls(cls, clpp, lmax=lmax, cache=False)
+        np.testing.assert_array_equal(
+            default_grad,
+            correlations.lensed_gradient_cls(cls, clpp, lmax=lmax, cache=False, response_backend="local"),
+        )
+
+        # The fused Fortran transform is algebraically the same full-sky source backend. This comparison
+        # exercises non-zero BB, both derivative helicities, and the transverse parity combinations.
+        fortran_grad = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            implementation="fortran",
+        )
+        python_grad = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            cache=False,
+        )
+        np.testing.assert_allclose(fortran_grad[:, :3], python_grad[:, :3], rtol=2e-11, atol=2e-13)
+        np.testing.assert_allclose(fortran_grad[:, 3:], python_grad[:, 3:], rtol=2e-9, atol=2e-13)
+        fortran_lc1 = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            implementation="fortran",
+            remapping_backend="bessel_1index",
+        )
+        python_lc1 = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            cache=False,
+            remapping_backend="bessel_1index",
+        )
+        np.testing.assert_allclose(fortran_lc1, python_lc1, rtol=5e-10, atol=2e-13)
+        fortran_lc2 = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            implementation="fortran",
+            remapping_backend="bessel_2index",
+        )
+        python_lc2 = correlations.lensed_gradient_cls(
+            cls,
+            clpp,
+            lmax=lmax,
+            sampling_factor=1.5,
+            cache=False,
+            remapping_backend="bessel_2index",
+        )
+        np.testing.assert_allclose(fortran_lc2, python_lc2, rtol=5e-10, atol=2e-13)
+        with self.assertRaisesRegex(ValueError, "requires response_backend"):
+            correlations.lensed_gradient_cls(cls, clpp, implementation="fortran", response_backend="common_hermite")
+
+        # The fused scalar N=2 path shares one recurrence pool across H0, H2, G0, and G2.
+        # Check every compiled remapping level against four independent generic-spin transforms.
+        for remapping_backend in ("quadratic_common", "bessel_1index", "bessel_2index"):
+            python_second = correlations.lensed_scalar_second_derivative_cls(
+                cls[:, 0],
+                clpp,
+                lmax=lmax,
+                sampling_factor=1.5,
+                cache=False,
+                remapping_backend=remapping_backend,
+            )
+            fortran_second = correlations.lensed_scalar_second_derivative_cls(
+                cls[:, 0],
+                clpp,
+                lmax=lmax,
+                sampling_factor=1.5,
+                remapping_backend=remapping_backend,
+                implementation="fortran",
+            )
+            np.testing.assert_allclose(fortran_second, python_second, rtol=5e-10, atol=2e-13)
+        with self.assertRaisesRegex(ValueError, "supports"):
+            correlations.lensed_scalar_second_derivative_cls(
+                cls[:, 0], clpp, implementation="fortran", remapping_backend="exact_rotation"
+            )
+
+        # C_gl(x) is free once sigma^2(x) is known, and C_gl(1) = 2R.
+        sigma2, Cg2, Cgl = correlations.lensing_correlations(clpp, xvals, lmax, return_cgl=True)
+        np.testing.assert_array_equal(correlations.lensing_correlations(clpp, xvals, lmax), (sigma2, Cg2))
+        np.testing.assert_allclose(Cgl + sigma2, Cgl[0] + sigma2[0], rtol=1e-13)
+        self.assertAlmostEqual(Cgl[0] + sigma2[0], 2 * correlations.lensing_R(clpp, lmax), places=15)
+
+        # Symmetrized derivative weights: N=1 must be the kappa factors and lambda^{2,0} = -(l(l+1)-s^2).
+        ell_weights = np.arange(lmax + 1, dtype=np.float64)
+        for spin in (-2, -1, 0, 1, 2):
+            np.testing.assert_allclose(
+                correlations._symmetrized_derivative_weight(lmax, spin, 1, 1),
+                correlations._kappa_plus(ell_weights, spin),
+                atol=1e-13,
+            )
+            np.testing.assert_allclose(
+                correlations._symmetrized_derivative_weight(lmax, spin, 1, -1),
+                correlations._kappa_minus(ell_weights, spin),
+                atol=1e-13,
+            )
+            mask = ell_weights >= abs(spin)
+            np.testing.assert_allclose(
+                correlations._symmetrized_derivative_weight(lmax, spin, 2, 0)[mask],
+                -(ell_weights * (ell_weights + 1) - spin**2)[mask],
+                atol=2e-12,
+            )
+
+    def testFullSkyResponseMath(self):
+        """Regression tests for common-damping response algebra and low-index Wigner recurrence."""
+        ell = 11.0
+        lam = ell * (ell + 1)
+        S = 2e-5
+        known_blocks = {
+            (0, 0): 1.0,
+            (2, 0): np.sqrt(lam * (lam - 2)) / 4,
+            (2, 2): 1.0,
+            (2, 1): -np.sqrt(lam - 2) / 2,
+            (3, 2): -np.sqrt(lam - 6) / 2,
+            (4, 2): np.sqrt((lam - 6) * (lam - 12)) / 4,
+        }
+        for (m, n), prefactor in known_blocks.items():
+            common = prefactor * np.exp(-lam * S / 4)
+            self.assertAlmostEqual(correlations._response_block(ell, S, m, n), common, places=13)
+            common_derivative = -lam / 4 * common
+            self.assertAlmostEqual(correlations._response_block(ell, S, m, n, 1), common_derivative, places=12)
+
+        # The scalar tables are generated from the two signed covariance paths at each retained
+        # Wick order, rather than copied from the compact equations below. Check their inventories
+        # and the exact-kappa STF contraction that differs from the legacy high-l specialization.
+        generated_counts = {
+            "N0": 6,
+            "R1_parallel": 12,
+            "R1_perp": 12,
+            "H0": 6,
+            "H2": 12,
+            "G0": 12,
+            "G2": 9,
+        }
+        for channel, expected_count in generated_counts.items():
+            terms = correlations._generate_scalar_cd_response_terms(channel)
+            self.assertEqual(len(terms), expected_count)
+            self.assertEqual(correlations._response_terms(0, 0, channel), terms)
+        h2_d11 = tuple(
+            term
+            for term in correlations._generate_scalar_cd_response_terms("H2")
+            if term.c_power == 1 and term.wigner_pair == (1, 1)
+        )
+        self.assertEqual(
+            h2_d11,
+            (
+                correlations._ResponseTerm(
+                    -1,
+                    1,
+                    correlations._ResponseBlock(2, 0, 1),
+                    correlations._ResponseBlock(0, 0),
+                    (1, 1),
+                ),
+            ),
+        )
+
+        # The independently printed compact equations reproduce every generated N=0, N=1, and N=2 table.
+        scalar_lmax = 12
+        source_ell = 9
+        scalar_xvals = np.array([np.cos(0.4)])
+        scalar_S = np.array([2e-5])
+        scalar_c = np.array([1.3e-5])
+        scalar_source = np.zeros(scalar_lmax + 1)
+        scalar_source[source_ell] = 1
+        scalar_pairs = (
+            (0, 0),
+            (1, -1),
+            (2, -2),
+            (1, 0),
+            (2, -1),
+            (3, -2),
+            (2, 0),
+            (1, 1),
+            (3, -1),
+            (4, -2),
+            (3, -3),
+        )
+        scalar_wigner = correlations._wigner_d_low_index(scalar_lmax, scalar_xvals, scalar_pairs)
+
+        def scalar_block(k, deriv=0):
+            return correlations._response_block(source_ell, scalar_S, k, 0, deriv)
+
+        B0, B1, B2, B3 = (scalar_block(k) for k in range(4))
+        dB0, dB1 = scalar_block(0, 1), scalar_block(1, 1)
+        compact_n0 = (
+            (B0**2 + scalar_c**2 * dB0**2) * scalar_wigner[0, 0][source_ell]
+            + 2 * scalar_c * B1**2 * scalar_wigner[1, -1][source_ell]
+            + scalar_c**2 * B2**2 * scalar_wigner[2, -2][source_ell]
+        )
+        compact_r1 = (
+            2 * (B0 * B1 + scalar_c * dB0 * B1 + scalar_c**2 * dB0 * dB1) * scalar_wigner[1, 0][source_ell]
+            + scalar_c * B2 * (2 * B1 + scalar_c * dB1) * scalar_wigner[2, -1][source_ell]
+            + scalar_c**2 * B2 * B3 * scalar_wigner[3, -2][source_ell]
+        )
+        response_exp = np.exp(-source_ell * (source_ell + 1) * scalar_S / 2)
+        eta = [(-1) ** k * abs(scalar_block(k) / np.sqrt(response_exp)) for k in range(5)]
+        source_lam = source_ell * (source_ell + 1)
+        compact = {
+            "N0": compact_n0,
+            "R1_parallel": compact_r1,
+            "H0": -source_lam / 2 * compact_n0,
+            "H2": response_exp
+            * (
+                eta[2] * (2 + 3 * scalar_c**2 * source_lam**2 / 16) * scalar_wigner[2, 0][source_ell]
+                + 2 * scalar_c * eta[1] ** 2 * eta[2] * scalar_wigner[1, 1][source_ell]
+                + 2 * scalar_c * eta[1] * eta[3] * scalar_wigner[3, -1][source_ell]
+                + scalar_c**2 * eta[2] * eta[4] * scalar_wigner[4, -2][source_ell]
+            ),
+            "G0": response_exp
+            * (
+                2 * eta[1] ** 2 * (1 + scalar_c**2 * source_lam**2 / 16) * scalar_wigner[1, 1][source_ell]
+                + scalar_c * source_lam * eta[2] * scalar_wigner[2, 0][source_ell]
+                + scalar_c**2 * source_lam / 2 * eta[1] * eta[3] * scalar_wigner[3, -1][source_ell]
+            ),
+            "G2": response_exp
+            * (
+                -(eta[1] ** 2) * (2 + 3 * scalar_c**2 * source_lam**2 / 16) * scalar_wigner[1, -1][source_ell]
+                - scalar_c * source_lam**2 / 8 * scalar_wigner[0, 0][source_ell]
+                - 2 * scalar_c * eta[2] ** 2 * scalar_wigner[2, -2][source_ell]
+                - scalar_c**2 * eta[3] ** 2 * scalar_wigner[3, -3][source_ell]
+            ),
+        }
+        scalar_actual = correlations._eval_response_term_tables(
+            scalar_lmax,
+            scalar_xvals,
+            scalar_S,
+            scalar_c,
+            scalar_source,
+            {channel: correlations._response_terms(0, 0, channel) for channel in compact},
+        )
+        scalar_prefactor = (2 * source_ell + 1) / (4 * np.pi)
+        for channel, expected_channel in compact.items():
+            np.testing.assert_allclose(
+                scalar_actual[channel], scalar_prefactor * expected_channel, rtol=2e-14, atol=1e-12
+            )
+        with self.assertRaisesRegex(ValueError, "only for scalar"):
+            correlations._response_terms(2, 2, "H0")
+
+        # The v22 common-mode identities independently fix the relative signs and normalizations of
+        # all four scalar N=2 channels. They remain valid mode by mode after multiplying by an
+        # arbitrary common damping E_l(S), provided the beta derivative does not act on that damping.
+        identity_beta = np.array([0.08, 0.4, 1.2, 2.4])
+        identity_x = np.cos(identity_beta)
+        identity_pairs = ((0, 0), (1, 0), (1, 1), (1, -1), (2, 0))
+        identity_wigner = correlations._wigner_d_low_index(scalar_lmax, identity_x, identity_pairs)
+        for identity_ell in range(2, scalar_lmax + 1):
+            identity_lam = identity_ell * (identity_ell + 1)
+            identity_mu = np.sqrt(identity_lam * (identity_lam - 2))
+            d00 = identity_wigner[0, 0][identity_ell]
+            d10 = identity_wigner[1, 0][identity_ell]
+            d11 = identity_wigner[1, 1][identity_ell]
+            d1m1 = identity_wigner[1, -1][identity_ell]
+            d20 = identity_wigner[2, 0][identity_ell]
+            d00_prime = np.sqrt(identity_lam) * d10
+            np.testing.assert_allclose(
+                identity_lam * (d11 - d00),
+                -np.tan(identity_beta / 2) * d00_prime,
+                rtol=2e-12,
+                atol=3e-13,
+            )
+            np.testing.assert_allclose(
+                identity_mu * d20,
+                identity_lam * (d00 - d11 + d1m1),
+                rtol=2e-12,
+                atol=3e-13,
+            )
+
+        lmax = 1000
+        xvals = np.array([-0.4, 0.37, 0.99999])
+        pairs = ((0, 0), (1, 1), (-1, 1), (2, 0), (2, 2), (2, -2))
+        actual = correlations._wigner_d_low_index(lmax, xvals, pairs)
+        for ix, x in enumerate(xvals):
+            (P, _), (d11, dm11), (d20, d22, d2m2) = correlations.legendre_funcs(lmax, x, (0, 1, 2))
+            np.testing.assert_allclose(actual[0, 0][:, ix], P, rtol=2e-10, atol=2e-12)
+            np.testing.assert_allclose(actual[1, 1][1:, ix], d11, rtol=2e-10, atol=1e-11)
+            np.testing.assert_allclose(actual[-1, 1][1:, ix], dm11, rtol=2e-10, atol=1e-11)
+            np.testing.assert_allclose(actual[2, 0][2:, ix], d20, rtol=2e-10, atol=1e-11)
+            np.testing.assert_allclose(actual[2, 2][2:, ix], d22, rtol=2e-10, atol=1e-11)
+            # legendre_funcs deliberately switches to a small-angle series for d2m2; its own
+            # truncation controls this comparison near x=1 rather than the recurrence accuracy.
+            np.testing.assert_allclose(actual[2, -2][2:, ix], d2m2, rtol=2e-8, atol=1e-9)
+
+        # Sparse values generated with the handoff's arbitrary-precision finite Wigner sum exercise
+        # the larger response indices independently of legendre_funcs.
+        high_precision_cases = (
+            (1000, 6, 2, 0.7, -0.016832598012581784),
+            (1000, 5, 5, 0.001, 0.764983165967311),
+            (250, 5, -1, 2.0, 0.04044586331212576),
+            (500, 2, -4, 0.1, -0.09060727353371062),
+            (60, 5, 5, 2.0, 0.10627229692955087),
+        )
+        reference_xvals = np.array(tuple(dict.fromkeys(np.cos(case[3]) for case in high_precision_cases)))
+        reference_pairs = tuple(dict.fromkeys((case[1], case[2]) for case in high_precision_cases))
+        reference = correlations._wigner_d_low_index(1000, reference_xvals, reference_pairs)
+        for case_l, m, n, beta, expected_wigner in high_precision_cases:
+            ix = np.flatnonzero(reference_xvals == np.cos(beta))[0]
+            self.assertAlmostEqual(
+                reference[m, n][case_l, ix], expected_wigner, delta=3e-12 + 3e-11 * abs(expected_wigner)
+            )
+
+        # The reduced N=0 spin-2 tables must reproduce the published CL05 xi+/- X-block formulas.
+        lmax = 12
+        source_ell = 9
+        xvals = np.array([np.cos(0.4)])
+        sigma2 = np.array([2e-5])
+        Cg2 = np.array([1.3e-5])
+        source_cl = np.zeros(lmax + 1)
+        source_cl[source_ell] = 1
+        wigner = correlations._wigner_d_low_index(
+            lmax, xvals, ((2, 2), (3, 1), (4, 0), (2, -2), (1, -1), (3, -3), (0, 0), (4, -4))
+        )
+
+        def xb(m, n, deriv=0):
+            return correlations._response_block(source_ell, sigma2, m, n, deriv)
+
+        c = Cg2
+        xi_plus = (
+            xb(2, 2) ** 2 * wigner[2, 2][source_ell]
+            + 2 * c * xb(3, 2) * xb(2, 1) * wigner[3, 1][source_ell]
+            + c**2 * (xb(2, 2, 1) ** 2 * wigner[2, 2][source_ell] + xb(4, 2) * xb(2, 0) * wigner[4, 0][source_ell])
+        )
+        xi_minus = (
+            xb(2, 2) ** 2 * wigner[2, -2][source_ell]
+            + c * (xb(2, 1) ** 2 * wigner[1, -1][source_ell] + xb(3, 2) ** 2 * wigner[3, -3][source_ell])
+            + c**2
+            / 2
+            * (
+                2 * xb(2, 2, 1) ** 2 * wigner[2, -2][source_ell]
+                + xb(2, 0) ** 2 * wigner[0, 0][source_ell]
+                + xb(4, 2) ** 2 * wigner[4, -4][source_ell]
+            )
+        )
+        prefactor = (2 * source_ell + 1) / (4 * np.pi)
+        actual_plus = correlations._eval_response_terms(
+            lmax, xvals, sigma2, Cg2, source_cl, correlations._response_terms(2, 2, "N0")
+        )
+        actual_minus = correlations._eval_response_terms(
+            lmax, xvals, sigma2, Cg2, source_cl, correlations._response_terms(2, -2, "N0")
+        )
+        np.testing.assert_allclose(actual_plus, prefactor * xi_plus, rtol=2e-14, atol=1e-14)
+        np.testing.assert_allclose(actual_minus, prefactor * xi_minus, rtol=2e-14, atol=1e-14)
+
+        # R1_perp is a real Cartesian endpoint response component (not a phase convention), and must
+        # vanish identically for scalar TT by parity (Sec. "Special cases": "parity forces the
+        # transverse response to vanish" for s=t=0).
+        clpp = np.zeros(lmax + 1)
+        clpp[2:] = 1e-9
+        cl_xy = np.zeros(lmax + 1)
+        cl_xy[source_ell] = 1
+        scalar_perp = correlations.lensed_response_correlations(
+            cl_xy, 0, 0, clpp, xvals, lmax, channels=("R1_perp",), sigma2=sigma2, Cg2=Cg2
+        )["R1_perp"]
+        self.assertEqual(scalar_perp.dtype, np.float64)
+        np.testing.assert_array_equal(scalar_perp, 0)
+        te_perp = correlations.lensed_response_correlations(
+            cl_xy, 2, 0, clpp, xvals, lmax, channels=("R1_perp",), sigma2=sigma2, Cg2=Cg2
+        )["R1_perp"]
+        self.assertEqual(te_perp.dtype, np.float64)
+        self.assertNotEqual(te_perp[0], 0)
+
+    def testCurvedSkyRemappingBackends(self):
+        """Check the full Bessel sums, exact rotations/scores, and complex-safe streaming transform."""
+        ell_in = 6
+        lmax = ell_in
+        xvals = np.array([-0.4, 0.2, 0.75])
+        sigma2 = np.array([2e-4, 1e-4, 5e-5])
+        Cg2 = np.array([3e-5, -2e-5, 1e-5])
+        Cgl = np.array([4e-5, 3e-5, 2e-5])
+        source = np.zeros(lmax + 1)
+        source[ell_in] = 1
+        prefactor = (2 * ell_in + 1) / (4 * np.pi)
+        for u, v in ((0, 0), (1, 0), (2, -1)):
+            one_index = correlations._stream_bessel_kernel_chi(
+                lmax, xvals, u, v, sigma2, Cg2, source, backend="bessel_1index"
+            )
+            two_index = correlations._stream_bessel_kernel_chi(
+                lmax, xvals, u, v, sigma2, Cg2, source, Cgl=Cgl, backend="bessel_2index"
+            )
+            expected_one = []
+            expected_two = []
+            for index, x in enumerate(xvals):
+                A = ell_in * (ell_in + 1) * Cg2[index] / 2
+                B = ell_in * (ell_in + 1) * Cgl[index] / 2
+                kernel_one = 0
+                kernel_two = 0
+                for nu in range(-lmax - 4, lmax + 5):
+                    a, b = u + nu, v - nu
+                    if max(abs(a), abs(b)) <= ell_in:
+                        row = correlations._wigner_d_grid(ell_in, np.array([x]), a, b)[ell_in, 0]
+                        kernel_one += iv(nu, A) * row
+                    for mu in range(-lmax - 4, lmax + 5):
+                        a, b = u + mu + nu, v + mu - nu
+                        if max(abs(a), abs(b)) <= ell_in:
+                            row = correlations._wigner_d_grid(ell_in, np.array([x]), a, b)[ell_in, 0]
+                            kernel_two += np.exp(-B) * iv(mu, B) * iv(nu, A) * row
+                damping = prefactor * np.exp(-ell_in * (ell_in + 1) * sigma2[index] / 2)
+                expected_one.append(damping * kernel_one)
+                expected_two.append(damping * kernel_two)
+            np.testing.assert_allclose(one_index, expected_one, rtol=2e-13, atol=2e-14)
+            np.testing.assert_allclose(two_index, expected_two, rtol=2e-13, atol=2e-14)
+
+        # Suppressing the LC2 common-mode Wigner-index shift makes its mu sum scalar. The resulting
+        # exp(-B) sum_mu I_mu(B)=1 is exactly the damping reduction used by LC1, for either sign of B.
+        for common_argument in (-0.3, 0.4):
+            mu = np.arange(-40, 41)
+            self.assertAlmostEqual(np.exp(-common_argument) * np.sum(iv(mu, common_argument)), 1.0, places=14)
+
+        # The level-three four-dimensional Smolyak rule has 49 merged common/difference nodes and
+        # integrates the Gaussian moments needed by the N=2 score exactly. A realistic-deflection
+        # finite-rotation calculation then agrees with a much larger product reference.
+        sparse_points, sparse_weights = correlations._standard_normal_smolyak_grid(3)
+        self.assertEqual(sparse_points.shape, (49, 4))
+        self.assertAlmostEqual(np.sum(sparse_weights), 1.0, places=14)
+        self.assertAlmostEqual(np.dot(sparse_weights, sparse_points[:, 0] ** 2), 1.0, places=14)
+        self.assertAlmostEqual(
+            np.dot(sparse_weights, sparse_points[:, 0] ** 2 * sparse_points[:, 1] ** 2), 1.0, places=14
+        )
+        with self.assertRaisesRegex(ValueError, "exact_sparse_level"):
+            correlations._standard_normal_smolyak_grid(0)
+
+        sparse_source = np.zeros(12)
+        sparse_source[3] = 1
+        sparse_source[8] = 0.3
+        sparse_mode_directions = np.array(
+            (
+                (
+                    (3e-8, 1e-8, 1.5e-8, 2.5e-8),
+                    (1e-8, 3e-8, 3e-8, 1e-8),
+                ),
+                (
+                    (0.5e-8, -0.4e-8, 0.3e-8, -0.2e-8),
+                    (-0.3e-8, 0.2e-8, -0.1e-8, 0.4e-8),
+                ),
+            )
+        )
+        sparse_common = {
+            "lmax": 11,
+            "xvals": np.array([0.35, 0.8]),
+            "u": 2,
+            "v": -1,
+            "source_cl": sparse_source,
+            "tau2": 3e-7,
+            "c_parallel": np.array([1e-7, 2.8e-7]),
+            "c_perp": np.array([-0.5e-7, 2.7e-7]),
+            "source_oversampling": 24,
+            "mean_response_order": 2,
+            "mode_covariance_directions": sparse_mode_directions,
+        }
+        product_reference = correlations._exact_rotation_correlation(cubature_order=9, **sparse_common)
+        sparse_reference = correlations._exact_rotation_correlation(
+            cubature_backend="smolyak", sparse_level=4, **sparse_common
+        )
+        np.testing.assert_allclose(sparse_reference["N0"], product_reference["N0"], rtol=2e-12, atol=2e-13)
+        np.testing.assert_allclose(
+            sparse_reference["mean_first"], product_reference["mean_first"], rtol=2e-10, atol=5e-12
+        )
+        np.testing.assert_allclose(
+            sparse_reference["mean_second"], product_reference["mean_second"], rtol=2e-9, atol=5e-9
+        )
+        np.testing.assert_allclose(
+            sparse_reference["covariance_jvp"], product_reference["covariance_jvp"], rtol=2e-8, atol=1e-15
+        )
+
+        # The production exact N=1 path batches all 14 physical helicity correlations. Check its
+        # source weights, repeated-pair handling, phases, and recombination against independent
+        # single-correlation calls.
+        gradient_lmax = 6
+        gradient_ell = np.arange(gradient_lmax + 1)
+        gradient_cls = np.zeros((gradient_lmax + 1, 4))
+        gradient_cls[2:, 0] = np.exp(-gradient_ell[2:] / 5)
+        gradient_cls[2:, 1] = 0.4 * np.exp(-gradient_ell[2:] / 4)
+        gradient_cls[2:, 2] = 0.02 * np.exp(-gradient_ell[2:] / 3)
+        gradient_cls[2:, 3] = 0.2 * np.exp(-gradient_ell[2:] / 4.5)
+        gradient_clpp = np.zeros(gradient_lmax + 1)
+        gradient_clpp[1:] = 2e-7 * np.exp(-gradient_ell[1:] / 5)
+        gradient_x, gradient_weights = np.polynomial.legendre.leggauss(int(1.4 * gradient_lmax) + 1)
+        gradient_sigma2, gradient_cg2, gradient_cgl = correlations.lensing_correlations(
+            gradient_clpp, gradient_x, gradient_lmax, return_cgl=True
+        )
+        exact_common = {
+            "clpp": gradient_clpp,
+            "xvals": gradient_x,
+            "weights": gradient_weights,
+            "lmax": gradient_lmax,
+            "deriv_y": (0, 0),
+            "sigma2": gradient_sigma2,
+            "Cg2": gradient_cg2,
+            "Cgl": gradient_cgl,
+            "remapping_backend": "exact_rotation",
+            "exact_cubature_backend": "smolyak",
+            "exact_sparse_level": 3,
+            "exact_source_oversampling": 16,
+        }
+
+        def unbatched_components(source_cl, source_spin, target_spin):
+            minus = correlations.local_lensed_derivative_spectrum(
+                source_cl, -source_spin, target_spin, deriv_x=(1, 1), **exact_common
+            )
+            plus = correlations.local_lensed_derivative_spectrum(
+                source_cl, -source_spin, target_spin, deriv_x=(1, -1), **exact_common
+            )
+            return (minus + plus) / 2, (minus - plus) / 2
+
+        unbatched_gradient = np.zeros((gradient_lmax + 1, 6))
+        unbatched_gradient[:, 0], _ = unbatched_components(gradient_cls[:, 0], 0, 0)
+        gradient_parallel = {}
+        gradient_perpendicular = {}
+        for source_spin in (2, -2):
+            for target_spin in (2, -2):
+                pp_source = gradient_cls[:, 1] - source_spin * target_spin / 4 * gradient_cls[:, 2]
+                gradient_parallel[source_spin, target_spin], gradient_perpendicular[source_spin, target_spin] = (
+                    unbatched_components(pp_source, source_spin, target_spin)
+                )
+        unbatched_gradient[:, 1] = 0.25 * sum(gradient_parallel.values())
+        unbatched_gradient[:, 2] = 0.25 * (
+            -gradient_parallel[2, 2] + gradient_parallel[2, -2] + gradient_parallel[-2, 2] - gradient_parallel[-2, -2]
+        )
+        unbatched_gradient[:, 3] = -0.5 * (gradient_perpendicular[2, 2] - gradient_perpendicular[-2, -2])
+        tp_parallel = {}
+        tp_perpendicular = {}
+        for source_spin in (2, -2):
+            tp_parallel[source_spin], tp_perpendicular[source_spin] = unbatched_components(
+                gradient_cls[:, 3], source_spin, 0
+            )
+        unbatched_gradient[:, 4] = 0.5 * (tp_parallel[2] + tp_parallel[-2])
+        unbatched_gradient[:, 5] = 0.5 * (-tp_perpendicular[2] + tp_perpendicular[-2])
+        unbatched_gradient[:3, 1:] = 0
+        batched_gradient = correlations.lensed_gradient_cls(
+            gradient_cls,
+            gradient_clpp,
+            lmax=gradient_lmax,
+            sampling_factor=1.4,
+            cache=False,
+            remapping_backend="exact_rotation",
+            exact_cubature_backend="smolyak",
+            exact_sparse_level=3,
+            exact_source_oversampling=16,
+        )
+        np.testing.assert_allclose(batched_gradient, unbatched_gradient, rtol=2e-8, atol=2e-12)
+
+        # The exact pullback interpolates a band-limited source correlation at cubature-dependent
+        # separations. Its default quintic/oversampled grid must be substantially below the physical
+        # LC2-to-exact effects in the small spin channels.
+        interpolation_lmax = 64
+        source_mode = np.zeros(interpolation_lmax + 1)
+        source_mode[3:] = np.exp(-np.arange(3, interpolation_lmax + 1) / 30) * np.sin(
+            np.arange(3, interpolation_lmax + 1)
+        )
+        _, source_interpolator = correlations._source_spin_interpolator(interpolation_lmax, source_mode, (3, -2), 16)
+        interpolation_angles = np.linspace(0.013, np.pi - 0.017, 173)
+        direct_source = correlations._source_spin_correlation(
+            interpolation_lmax, np.cos(interpolation_angles), source_mode, (3, -2)
+        )
+        interpolation_error = np.max(np.abs(source_interpolator(interpolation_angles) - direct_source))
+        self.assertLess(interpolation_error / np.max(np.abs(direct_source)), 1e-8)
+
+        # The exact finite-rotation kernel is an average of unitary Wigner matrices, hence a
+        # contraction. Build the complete ell=2 block from single-mode correlations as an
+        # implementation check independent of the final CMB projection.
+        exact_ell = 2
+        exact_source = np.zeros(exact_ell + 1)
+        exact_source[exact_ell] = 1
+        exact_prefactor = (2 * exact_ell + 1) / (4 * np.pi)
+        exact_block = np.empty((2 * exact_ell + 1, 2 * exact_ell + 1), dtype=np.complex128)
+        for row, u in enumerate(range(-exact_ell, exact_ell + 1)):
+            for column, v in enumerate(range(-exact_ell, exact_ell + 1)):
+                exact_block[row, column] = (
+                    correlations._exact_rotation_correlation(
+                        exact_ell,
+                        np.array([np.cos(0.7)]),
+                        u,
+                        v,
+                        exact_source,
+                        0.01,
+                        np.array([0.003]),
+                        np.array([-0.002]),
+                        cubature_order=7,
+                        source_oversampling=24,
+                    )[0]
+                    / exact_prefactor
+                )
+        self.assertLessEqual(np.max(np.abs(exact_block)), 1 + 2e-10)
+        self.assertLessEqual(np.linalg.svd(exact_block, compute_uv=False)[0], 1 + 2e-10)
+
+        # At coincidence the common modes remain finite while the difference modes collapse. The
+        # exact N=0 evaluator handles that reduced support without dividing by a null variance.
+        for u, v in ((0, 0), (2, 2), (1, 0)):
+            coincidence = (
+                correlations._exact_rotation_correlation(
+                    exact_ell,
+                    np.array([1.0]),
+                    u,
+                    v,
+                    exact_source,
+                    0.01,
+                    np.array([0.01]),
+                    np.array([0.01]),
+                    cubature_order=7,
+                    source_oversampling=24,
+                )[0]
+                / exact_prefactor
+            )
+            self.assertAlmostEqual(coincidence, float(u == v), delta=3e-11)
+
+        # Direct matrix phases, including the analytic Euler-pole limits.
+        def rz(angle):
+            cosine, sine = np.cos(angle), np.sin(angle)
+            return np.array(((cosine, -sine, 0), (sine, cosine, 0), (0, 0, 1)))
+
+        def ry(angle):
+            cosine, sine = np.cos(angle), np.sin(angle)
+            return np.array(((cosine, 0, sine), (0, 1, 0), (-sine, 0, cosine)))
+
+        rng = np.random.default_rng(1234)
+        for gamma in (0, 1e-7, 0.7, np.pi - 1e-7, np.pi):
+            zeta1, zeta2 = rng.uniform(-np.pi, np.pi, 2)
+            rotation = rz(zeta1) @ ry(gamma) @ rz(zeta2)
+            for u, v in ((0, 0), (2, 2), (2, -2), (-1, 1)):
+                if (gamma == 0 and u != v) or (gamma == np.pi and u != -v):
+                    continue
+                _, phase = correlations._relative_rotation_spin_phase(rotation[None], u, v)
+                self.assertAlmostEqual(phase[0], np.exp(-1j * (u * zeta1 + v * zeta2)), places=12)
+
+        # Complex spectra survive both streaming passes. Every backend is the identity at zero lensing.
+        lmax = 16
+        ell = np.arange(lmax + 1)
+        complex_cl = np.zeros(lmax + 1, dtype=np.complex128)
+        complex_cl[3:] = np.exp(-ell[3:] / 9) * (1 + 0.2j)
+        zero_pp = np.zeros(lmax + 1)
+        xvals, weights = np.polynomial.legendre.leggauss(2 * lmax + 1)
+        for backend in ("quadratic_common", "bessel_1index", "bessel_2index", "exact_rotation"):
+            actual = correlations.local_lensed_derivative_spectrum(
+                complex_cl,
+                2,
+                -1,
+                zero_pp,
+                xvals,
+                weights,
+                lmax=lmax,
+                deriv_x=(0, 0),
+                deriv_y=(0, 0),
+                remapping_backend=backend,
+            )
+            np.testing.assert_allclose(actual[3:], complex_cl[3:], rtol=2e-11, atol=2e-12)
+
+        second = correlations.lensed_scalar_second_derivative_cls(
+            complex_cl.real, zero_pp, lmax=lmax, sampling_factor=2, cache=False
+        )
+        expected_second = np.repeat(complex_cl.real[2:, None], 4, axis=1)
+        np.testing.assert_allclose(second[2:], expected_second, rtol=2e-11, atol=2e-12)
+
+        # In this module's standard D=Rz Ry Rz convention the fixed-index flat limit is J_(b-a),
+        # not J_(a-b). This sign matters whenever a-b is odd (notably the N=1 descendants).
+        beta = 0.01
+        d10 = correlations._wigner_d_grid(1000, np.array([np.cos(beta)]), 1, 0)[1000, 0]
+        self.assertAlmostEqual(d10, jv(-1, 1000.5 * beta), delta=2e-6)
+
+        # Exact Gaussian Hermite scores agree with deterministic endpoint-mean finite differences.
+        source = np.zeros(6)
+        source[3] = 1
+        delta_tau2 = 0.0012
+        delta_parallel = np.array([0.0004])
+        delta_perpendicular = np.array([-0.0003])
+        mode_covariance_direction = np.column_stack(
+            (
+                delta_tau2 + delta_parallel,
+                delta_tau2 - delta_parallel,
+                delta_tau2 + delta_perpendicular,
+                delta_tau2 - delta_perpendicular,
+            )
+        )
+        response = correlations._exact_rotation_correlation(
+            5,
+            np.array([0.35]),
+            0,
+            0,
+            source,
+            0.01,
+            np.array([0.003]),
+            np.array([-0.002]),
+            cubature_order=8,
+            source_oversampling=16,
+            mean_response_order=2,
+            mode_covariance_directions=mode_covariance_direction,
+        )
+        exact_channels = correlations._scalar_exact_mean_response_channels(response["mean_second"])
+        np.testing.assert_allclose(
+            exact_channels["H0_exact"],
+            (response["mean_second"][:, 0, 0] + response["mean_second"][:, 1, 1]) / 2,
+        )
+        np.testing.assert_allclose(
+            exact_channels["H2_exact"],
+            (response["mean_second"][:, 0, 0] - response["mean_second"][:, 1, 1]) / 2,
+        )
+        np.testing.assert_allclose(
+            exact_channels["G0_exact"],
+            (response["mean_second"][:, 0, 2] + response["mean_second"][:, 1, 3]) / 2,
+        )
+        np.testing.assert_allclose(
+            exact_channels["G2_exact"],
+            (response["mean_second"][:, 0, 2] - response["mean_second"][:, 1, 3]) / 2,
+        )
+        source_dl = np.zeros(6)
+        source_dl[3] = 3 * 4 / (2 * np.pi)
+        public_channels = correlations.exact_gaussian_scalar_response_correlations(
+            source_dl,
+            np.zeros(6),
+            np.array([0.35]),
+            lmax=5,
+            cubature_order=8,
+            source_oversampling=16,
+            sigma2=np.array([0.019]),
+            Cg2=np.array([-0.005]),
+            Cgl=np.array([0.001]),
+        )
+        np.testing.assert_allclose(public_channels["N0"], response["N0"])
+        for channel, value in exact_channels.items():
+            np.testing.assert_allclose(public_channels[channel], value)
+        with self.assertRaisesRegex(ValueError, "four endpoint Cartesian"):
+            correlations._scalar_exact_mean_response_channels(np.zeros((2, 3, 3)))
+        step = 3e-4
+        plus = np.array([step, 0, 0, 0])
+        minus = -plus
+
+        def shifted(shift):
+            return correlations._exact_rotation_correlation(
+                5,
+                np.array([0.35]),
+                0,
+                0,
+                source,
+                0.01,
+                np.array([0.003]),
+                np.array([-0.002]),
+                cubature_order=8,
+                source_oversampling=16,
+                mean_shift=shift,
+            )[0]
+
+        first_difference = (shifted(plus) - shifted(minus)) / (2 * step)
+        second_difference = (shifted(plus) - 2 * shifted(np.zeros(4)) + shifted(minus)) / step**2
+        self.assertAlmostEqual(first_difference, response["mean_first"][0, 0], delta=3e-6)
+        self.assertAlmostEqual(second_difference, response["mean_second"][0, 0, 0], delta=2e-4)
+
+        # Whitened Price weights give covariance JVPs without differentiating the finite-rotation
+        # geometry. Check an arbitrary physical common/difference direction against a centered
+        # covariance finite difference using the same product cubature.
+        covariance_step = 3e-3
+
+        def perturbed_covariance(sign):
+            return correlations._exact_rotation_correlation(
+                5,
+                np.array([0.35]),
+                0,
+                0,
+                source,
+                0.01 + sign * covariance_step * delta_tau2,
+                np.array([0.003]) + sign * covariance_step * delta_parallel,
+                np.array([-0.002]) + sign * covariance_step * delta_perpendicular,
+                cubature_order=8,
+                source_oversampling=16,
+            )[0]
+
+        covariance_difference = (perturbed_covariance(1) - perturbed_covariance(-1)) / (2 * covariance_step)
+        self.assertAlmostEqual(covariance_difference, response["covariance_jvp"][0, 0], delta=2e-9)
+
+        # The public lens-spectrum path maps an arbitrary D_L^{phi phi} direction into the same four
+        # diagonal covariance modes. This is the direct matrix-free lensing-band JVP interface.
+        base_clpp = np.zeros(6)
+        base_clpp[1:] = 2e-7 * np.exp(-np.arange(1, 6) / 4)
+        clpp_direction = np.zeros(6)
+        clpp_direction[1:] = base_clpp[1:] * np.linspace(-0.3, 0.5, 5)
+        public_common = {
+            "cl_xy": source_dl,
+            "s": 0,
+            "t": 0,
+            "xvals": np.array([-0.2, 0.4]),
+            "lmax": 5,
+            "response_order": 0,
+            "cubature_order": 8,
+            "source_oversampling": 16,
+        }
+        public_jvp = correlations.exact_gaussian_spin_response_correlations(
+            clpp=base_clpp, clpp_directions=clpp_direction, **public_common
+        )["covariance_jvp"][:, 0]
+        lensing_step = 1e-2
+        plus_clpp = correlations.exact_gaussian_spin_response_correlations(
+            clpp=base_clpp + lensing_step * clpp_direction, **public_common
+        )
+        minus_clpp = correlations.exact_gaussian_spin_response_correlations(
+            clpp=base_clpp - lensing_step * clpp_direction, **public_common
+        )
+        public_correlation_difference = (plus_clpp - minus_clpp) / (2 * lensing_step)
+        np.testing.assert_allclose(public_jvp, public_correlation_difference, atol=2e-12)
+
+        public_weights = np.array([0.8, 1.2])
+        spectrum_jvp = correlations.exact_gaussian_spin_covariance_jvp_cls(
+            clpp=base_clpp,
+            clpp_directions=np.array((clpp_direction, -0.4 * clpp_direction)),
+            weights=public_weights,
+            **{name: value for name, value in public_common.items() if name != "response_order"},
+        )
+        ell = np.arange(6)
+        expected_spectrum_jvp = correlations._wigner_d_transform(
+            5, public_common["xvals"], public_weights, public_correlation_difference, (0, 0)
+        ) * (ell * (ell + 1) / (2 * np.pi))
+        np.testing.assert_allclose(spectrum_jvp[:, 0], expected_spectrum_jvp, atol=2e-12)
+        np.testing.assert_allclose(spectrum_jvp[:, 1], -0.4 * spectrum_jvp[:, 0], atol=2e-12)
+        output_cotangent = np.linspace(-0.7, 0.9, 6)
+        spectrum_vjp = correlations.exact_gaussian_spin_covariance_vjp_cls(
+            clpp=base_clpp,
+            weights=public_weights,
+            output_cotangent=output_cotangent,
+            **{name: value for name, value in public_common.items() if name != "response_order"},
+        )
+        self.assertAlmostEqual(
+            np.dot(output_cotangent, spectrum_jvp[:, 0]), np.dot(spectrum_vjp, clpp_direction), delta=2e-12
+        )
+
+        with self.assertRaisesRegex(ValueError, "zero-variance Gaussian modes"):
+            correlations._exact_rotation_correlation(
+                5,
+                np.array([1.0]),
+                0,
+                0,
+                source,
+                0.01,
+                np.array([0.01]),
+                np.array([0.01]),
+                mode_covariance_directions=np.ones(4),
+            )
 
     def testSave(self):
         pars = def_set_params(

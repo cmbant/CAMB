@@ -1474,7 +1474,18 @@ class CAMBdata(F2003Class):
         :return: numpy array CL[0:lmax+1,0:8], where CL[:,i] are :math:`T\nabla T`, :math:`E\nabla E`,
                  :math:`B\nabla B`, :math:`PP_\perp`, :math:`T\nabla E`, :math:`TP_\perp`, :math:`(\nabla T)^2`,
                  :math:`\nabla T\nabla T` where the first six are as defined in appendix C
-                 of `1101.2234 <https://arxiv.org/abs/1101.2234>`_.
+                 of `1101.2234 <https://arxiv.org/abs/1101.2234>`_, and the last two are the trace and
+                 symmetric trace-free temperature-gradient spectra of appendix B of
+                 `1906.08760 <https://arxiv.org/abs/1906.08760>`_.
+
+                 The two transverse spectra :math:`PP_\perp` and :math:`TP_\perp` follow the appendix C
+                 definitions with the sign of the printed Eq. (C20) corrected (it should be
+                 :math:`-2\pi`, as in Eq. (C22), which is derived identically). Both had the opposite
+                 overall sign before CAMB 2.0.5; the other six columns are unchanged.
+                 Their common overall sign is fixed by the orientation convention (here the
+                 flat-sky :math:`\epsilon_{12}=+1`); the curved-sky :math:`(e_\theta,e_\phi)`
+                 basis is not the flat-sky :math:`(e_x,e_y)`, so check handedness before
+                 comparing with a curved-sky result.
         """
         assert self.Params.DoLensing
         lmax = self._lmax_setting(lmax)
@@ -1495,6 +1506,162 @@ class CAMBdata(F2003Class):
             config.check_global_error("get_lensed_gradient_cls")
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
+
+    def get_curved_lensed_gradient_cls(
+        self,
+        lmax=None,
+        CMB_unit=None,
+        raw_cl=False,
+        clpp=None,
+        remapping_backend="quadratic_common",
+        bessel_tolerance=1e-12,
+        bessel_max_order=32,
+    ):
+        r"""Get full-sky lensed source-gradient CMB power spectra.
+
+        This uses a fused Gauss--Legendre/Wigner-d transform in Fortran. The
+        ``"quadratic_common"`` backend retains :math:`C_{{\rm gl},2}` through second order;
+        ``"bessel_1index"`` evaluates the all-order one-index LC1 sum, and ``"bessel_2index"``
+        evaluates the printed two-index LC2 sum. Unlike :meth:`get_lensed_gradient_cls`, these backends do not use
+        flat-sky geometry, angular truncation, or multipole interpolation.
+
+        The LC2 option is a small-displacement reference rather than exact finite rotation. It retains the
+        finite-ell spin-support coincidence residual documented in the v30 numerical audit.
+
+        :param lmax: maximum output multipole
+        :param CMB_unit: scale dimensionless spectra, e.g. ``"muK"`` for :math:`\mu K^2`
+        :param raw_cl: return :math:`C_l` instead of :math:`l(l+1)C_l/(2\pi)`
+        :param clpp: optional custom :math:`[L(L+1)]^2C_L^{\phi\phi}/(2\pi)` spectrum
+        :param remapping_backend: ``"quadratic_common"`` (default), all-order ``"bessel_1index"`` (LC1),
+            or all-order ``"bessel_2index"`` (LC2)
+        :param bessel_tolerance: scaled Bessel tail tolerance for a Bessel backend
+        :param bessel_max_order: maximum Bessel order before reporting non-convergence
+        :return: ``CL[0:lmax+1, 0:6]`` containing :math:`T\nabla T`, :math:`E\nabla E`,
+            :math:`B\nabla B`, :math:`PP_\perp`, :math:`T\nabla E`, and :math:`TP_\perp`
+        """
+        assert self.Params.DoLensing
+        if remapping_backend not in ("quadratic_common", "bessel_1index", "bessel_2index"):
+            raise CAMBValueError("remapping_backend must be 'quadratic_common', 'bessel_1index', or 'bessel_2index'")
+        if bessel_tolerance <= 0:
+            raise CAMBValueError("bessel_tolerance must be positive")
+        if bessel_max_order < 0:
+            raise CAMBValueError("bessel_max_order must be non-negative")
+        lmax = self._lmax_setting(lmax)
+        result = np.empty((lmax + 1, 6))
+        lmax_arg = c_int(lmax)
+        tolerance_arg = c_double(bessel_tolerance)
+        max_order_arg = c_int(bessel_max_order)
+        if clpp is not None:
+            if clpp.shape[0] < self.Params.max_l + 1:
+                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            clpp = np.array(clpp, dtype=np.float64)
+            if remapping_backend == "quadratic_common":
+                get_curved_grads = lib_import("lensing", "", "getcurvedskycgradswithspectrum")
+                get_curved_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
+                get_curved_grads(byref(self), clpp, byref(lmax_arg), result)
+            else:
+                suffix = "lc1" if remapping_backend == "bessel_1index" else "lc2"
+                get_curved_grads = lib_import("lensing", "", f"getcurvedskycgradswithspectrum{suffix}")
+                get_curved_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, d_arg, int_arg, numpy_1d]
+                get_curved_grads(
+                    byref(self),
+                    clpp,
+                    byref(lmax_arg),
+                    byref(tolerance_arg),
+                    byref(max_order_arg),
+                    result,
+                )
+        else:
+            if remapping_backend == "quadratic_common":
+                get_curved_grads = lib_import("lensing", "", "getcurvedskycgrads")
+                get_curved_grads.argtypes = [POINTER(CAMBdata), int_arg, numpy_1d]
+                get_curved_grads(byref(self), byref(lmax_arg), result)
+            else:
+                suffix = "lc1" if remapping_backend == "bessel_1index" else "lc2"
+                get_curved_grads = lib_import("lensing", "", f"getcurvedskycgrads{suffix}")
+                get_curved_grads.argtypes = [POINTER(CAMBdata), int_arg, d_arg, int_arg, numpy_1d]
+                get_curved_grads(
+                    byref(self),
+                    byref(lmax_arg),
+                    byref(tolerance_arg),
+                    byref(max_order_arg),
+                    result,
+                )
+        self._scale_cls(result, CMB_unit, raw_cl)
+        return result
+
+    def get_curved_lensed_scalar_second_derivative_cls(
+        self,
+        lmax=None,
+        CMB_unit=None,
+        raw_cl=False,
+        clpp=None,
+        remapping_backend="quadratic_common",
+        bessel_tolerance=1e-12,
+        bessel_max_order=32,
+    ):
+        r"""Get the full-sky scalar :math:`N=2` source-descendant spectra.
+
+        The four columns are the allocation-resolved ``H0``, ``H2``, ``G0``, and ``G2`` spectra.
+        The fused Fortran calculation uses the same production source padding as CAMB lensing and
+        supports the quadratic common-damping, all-order LC1, and literal finite-support LC2 kernels.
+
+        :param lmax: maximum output multipole
+        :param CMB_unit: scale dimensionless spectra, e.g. ``"muK"`` for :math:`\mu K^2`
+        :param raw_cl: return :math:`C_l` instead of :math:`l(l+1)C_l/(2\pi)`
+        :param clpp: optional custom :math:`[L(L+1)]^2C_L^{\phi\phi}/(2\pi)` spectrum
+        :param remapping_backend: ``"quadratic_common"``, ``"bessel_1index"`` (LC1), or
+            ``"bessel_2index"`` (LC2)
+        :param bessel_tolerance: scaled Bessel tail tolerance for a Bessel backend
+        :param bessel_max_order: maximum Bessel order before reporting non-convergence
+        :return: ``CL[0:lmax+1, 0:4]`` containing ``H0``, ``H2``, ``G0``, and ``G2``
+        """
+        assert self.Params.DoLensing
+        if remapping_backend not in ("quadratic_common", "bessel_1index", "bessel_2index"):
+            raise CAMBValueError("remapping_backend must be 'quadratic_common', 'bessel_1index', or 'bessel_2index'")
+        if bessel_tolerance <= 0:
+            raise CAMBValueError("bessel_tolerance must be positive")
+        if bessel_max_order < 0:
+            raise CAMBValueError("bessel_max_order must be non-negative")
+        lmax = self._lmax_setting(lmax)
+        result = np.empty((lmax + 1, 4))
+        lmax_arg = c_int(lmax)
+        tolerance_arg = c_double(bessel_tolerance)
+        max_order_arg = c_int(bessel_max_order)
+        suffix = {"quadratic_common": "", "bessel_1index": "lc1", "bessel_2index": "lc2"}[remapping_backend]
+        spectrum_suffix = "withspectrum" if clpp is not None else ""
+        scalar_second = lib_import("lensing", "", f"getcurvedskyscalarsecond{spectrum_suffix}{suffix}")
+        if clpp is not None:
+            if clpp.shape[0] < self.Params.max_l + 1:
+                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            clpp = np.array(clpp, dtype=np.float64)
+            if remapping_backend == "quadratic_common":
+                scalar_second.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
+                scalar_second(byref(self), clpp, byref(lmax_arg), result)
+            else:
+                scalar_second.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, d_arg, int_arg, numpy_1d]
+                scalar_second(
+                    byref(self),
+                    clpp,
+                    byref(lmax_arg),
+                    byref(tolerance_arg),
+                    byref(max_order_arg),
+                    result,
+                )
+        elif remapping_backend == "quadratic_common":
+            scalar_second.argtypes = [POINTER(CAMBdata), int_arg, numpy_1d]
+            scalar_second(byref(self), byref(lmax_arg), result)
+        else:
+            scalar_second.argtypes = [POINTER(CAMBdata), int_arg, d_arg, int_arg, numpy_1d]
+            scalar_second(
+                byref(self),
+                byref(lmax_arg),
+                byref(tolerance_arg),
+                byref(max_order_arg),
+                result,
+            )
+        self._scale_cls(result, CMB_unit, raw_cl)
+        return result
 
     def get_lensed_cls_with_spectrum(self, clpp, lmax=None, CMB_unit=None, raw_cl=False, lensing_method=None):
         r"""

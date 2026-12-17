@@ -85,6 +85,21 @@ tuning, validation, and implementation details.
   multipoles (up to ~2e-3) for models whose acoustic scale differs from Planck by
   a few percent. `correlations.lensed_cls` has a matching `template_l_scale`
   argument.
+- **Sign change in 2.0.5:** the two transverse ("perp") columns returned by
+  `get_lensed_gradient_cls`, `PP_perp` and `TP_perp` (columns 3 and 5, zero
+  based), have had their overall sign flipped so that both follow the appendix C
+  definitions of [1101.2234](https://arxiv.org/abs/1101.2234). The printed
+  Eq. (C20) there has a sign typo: projecting Eq. (C13) on the transverse
+  direction gives an overall `-2pi`, not `+2pi`, matching Eq. (C22) which is
+  derived the same way. CAMB previously returned minus both corrected spectra.
+  The two perp spectra are consistent with each other before and after the
+  change, so only their common overall sign is affected; the other six columns
+  are bit-for-bit unchanged. Note that the overall sign of both is fixed by the
+  orientation convention (here the flat-sky `eps_12 = +1`), and the curved-sky
+  `(e_theta, e_phi)` basis is not the flat-sky `(e_x, e_y)`, so check handedness
+  before comparing with a curved-sky calculation. See
+  `docs/Lensed_gradient_spectra.tex` for the full derivation and the
+  correspondence with the Fortran implementation.
 
 ## Matter Power And Non-Linear Modelling
 
