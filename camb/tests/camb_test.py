@@ -304,6 +304,17 @@ class CambTest(unittest.TestCase):
             round_tripped_vector = camb.read_ini(vector_ini)
             self.assertTrue(round_tripped_vector.WantVectors)
 
+            reion_pars = pars.copy()
+            reion_pars.Reion.set_extra_params(max_zrei=60)
+            reion_ini = os.path.join(temp_dir, "reion_params.ini")
+            reion_pars.write_ini(reion_ini)
+            round_tripped_reion = camb.read_ini(reion_ini)
+            self.assertEqual(round_tripped_reion.Reion.max_redshift, 60)
+            reion_pars.Reion.Reionization = False
+            reion_pars.write_ini(reion_ini)
+            round_tripped_reion = camb.read_ini(reion_ini)
+            self.assertFalse(round_tripped_reion.Reion.Reionization)
+
             # original_filename should be the top-level file, not the last INCLUDEd one
             os.mkdir(os.path.join(temp_dir, "sub"))
             with open(os.path.join(temp_dir, "sub", "base.ini"), "w") as f:
@@ -408,6 +419,16 @@ class CambTest(unittest.TestCase):
             pars.copy().set_dark_energy_w_a(np.array([0.5, 0.1, 1.0]), np.array([-0.9, -0.9, -0.9]))
         with self.assertRaises(CAMBError):
             camb.get_background(pars, no_thermo=True).get_time_evolution(0.1, [100.0])
+        # spectra that were not calculated give errors rather than crashes
+        background = camb.get_background(pars)
+        for getter in (
+            background.calc_power_spectra,
+            background.get_unlensed_scalar_cls,
+            background.get_lens_potential_cls,
+            lambda: background.get_lensed_cls_with_spectrum(np.zeros(pars.max_l + 1)),
+        ):
+            with self.assertRaises(CAMBError):
+                getter()
         with self.assertRaises(CAMBError):
             data.get_time_evolution(-0.1, [100.0])
         with self.assertRaises(CAMBError):
@@ -931,6 +952,16 @@ class CambTest(unittest.TestCase):
         np.testing.assert_array_equal(camb.get_results(pars).get_matter_transfer_data().transfer_data, ref)
         self.assertEqual(camb.get_background(pars).get_derived_params()["zstar"], zstar)
 
+        # sigma8 from transfer-only results (not calculated until the power spectra are)
+        pars.SourceWindows = []
+        results = camb.get_results(pars)
+        transfers = camb.get_transfer_functions(pars)
+        self.assertEqual(transfers.get_sigma8()[0], results.get_sigma8()[0])
+        self.assertEqual(camb.get_transfer_functions(pars).get_fsigma8()[0], results.get_fsigma8()[0])
+        self.assertIsNone(camb.get_transfer_functions(pars).get_matter_transfer_data().sigma_8)
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars).get_sigmaR(8)
+
     def testCalcPowerSpectraOwnParams(self):
         # results.Params is a view of the Fortran parameters, which are reset between the tensor and scalar passes
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, r=0.1, lmax=600, silent=True)
@@ -1195,6 +1226,15 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[2:, 0:2], cls2[2:, 0:2], rtol=1e-4)
         np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
+
+    def testLensingCorrelationsLmax(self):
+        clpp = np.zeros(301)
+        clpp[1:201] = 1e-7
+        x = np.array([0.95, 0.99])
+        np.testing.assert_allclose(
+            correlations.lensing_correlations(clpp, x, lmax=200), correlations.lensing_correlations(clpp[:201], x)
+        )
+        self.assertAlmostEqual(correlations.lensing_R(clpp, lmax=200) / correlations.lensing_R(clpp), 1, places=14)
 
     def testLensingTemplateTailPhase(self):
         # Low omch2 moves the acoustic peaks by ~5% relative to the Planck 2018 high-L template. Unless the template
