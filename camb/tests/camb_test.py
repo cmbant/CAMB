@@ -968,6 +968,31 @@ class CambTest(unittest.TestCase):
         cl4 = data4.get_lensed_scalar_cls(1000)
         np.testing.assert_allclose(cl4, cl3, atol=1e-20, rtol=1e-5)
 
+    def testSubObjectViews(self):
+        import gc
+
+        # assigning a view of an existing allocatable (or a list including one) must copy it before Fortran
+        # frees the old value
+        pars = camb.CAMBparams()
+        pars.Recomb.set_params(recfast_approx_model=recombination.recfast_planck)
+        state = pars.Recomb.__getstate__()
+        pars.Recomb = pars.Recomb
+        self.assertEqual(pars.Recomb.__getstate__(), state)  # the allocator typically overwrites the first fields
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.3, sigma=0.04)]
+        pars.SourceWindows = list(pars.SourceWindows) + [sources.GaussianSourceWindow(redshift=1, sigma=0.1)]
+        self.assertEqual([w.redshift for w in pars.SourceWindows], [0.5, 1])
+        self.assertEqual(pars.SourceWindows[0].bias, 1.3)
+        # views of sub-objects keep their owner alive
+        pars = camb.CAMBparams()
+        pars.InitPower.set_params(As=2.1e-9, ns=0.97)
+        pars.z_outputs = [0.1, 0.2]
+        init_power, z_outputs = pars.InitPower, pars.z_outputs
+        del pars
+        gc.collect()
+        _ = [camb.set_params(As=1e-9, ns=0.9, H0=70, z_outputs=[5, 6]) for _ in range(5)]
+        self.assertEqual((init_power.As, init_power.ns), (2.1e-9, 0.97))
+        self.assertEqual(list(z_outputs), [0.1, 0.2])
+
     def testPowers(self):
         pars = new_def_params()
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.07, omk=0)
