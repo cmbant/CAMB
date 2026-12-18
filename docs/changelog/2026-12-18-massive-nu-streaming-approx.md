@@ -63,3 +63,10 @@ The neutrino transfer function itself changes visibly where the approximation is
 used, and is more accurate. The default 3-momentum hierarchy gives `delta_nu` 13-23%
 low for `k > 0.3/Mpc` (`mnu = 0.06`) compared to converged high-accuracy runs; the
 approximation is within about 3% for `0 <= z <= 20`.
+
+The approximation is not used with `MassiveNuMethod = Nu_int` or when
+`accurate_massive_neutrino_transfers` is set. Where it starts (in `k`) the neutrino
+transfer function steps by 1-3% relative to a converged hierarchy at `z <= 20` (more
+relative to the default hierarchy, which is less accurate there), and at high redshift
+(`z` of several hundred) the small oscillating early-time neutrino perturbation is not
+reproduced; the total matter changes by less than 1e-4.
