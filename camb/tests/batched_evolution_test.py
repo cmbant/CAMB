@@ -6,7 +6,7 @@ from ctypes import POINTER, byref, c_double, c_int
 import numpy as np
 
 import camb
-from camb.baseconfig import camblib
+from camb.baseconfig import CAMBError, camblib
 
 _test_derivs = camblib.__handles_MOD_cambdata_testbatchedderivs
 _test_derivs.restype = c_int
@@ -37,14 +37,34 @@ class BatchedEvolutionTest(unittest.TestCase):
     def tearDown(self):
         camb.config.batched_k_evolution = self.batched
 
+    @staticmethod
+    def _kernel_errors(data, q, taus):
+        # Returns (batchable, err_derivs, err_sources, regimes); raises CAMBError for invalid input or failed evolution
+        P = POINTER(c_double)
+        n = len(taus)
+        err_derivs, err_sources = np.zeros(n), np.zeros(n)
+        regimes = np.zeros((n, len(REGIMES)), dtype=np.int32)
+        batchable = c_int(0)
+        error = _test_derivs(
+            byref(data),
+            q.ctypes.data_as(P),
+            taus.ctypes.data_as(P),
+            byref(c_int(n)),
+            err_derivs.ctypes.data_as(P),
+            err_sources.ctypes.data_as(P),
+            regimes.ctypes.data_as(POINTER(c_int)),
+            byref(batchable),
+        )
+        if error:
+            camb.config.check_global_error("TestBatchedDerivs")
+        return bool(batchable.value), err_derivs, err_sources, regimes
+
     def test_kernel(self):
         # The scalar equations (equations_scalar.f90) are compiled for W = batch_width modes (derivs_batch) and
         # for W = 1 (derivs). Evolve batches of nearby modes and check the two give the same derivatives and sources
         # for each mode at many times, covering all approximation regimes
-        P = POINTER(c_double)
         width = _batch_width()
         taus = np.concatenate([np.geomspace(1, 300, 30), np.linspace(310, 13000, 30)])
-        n = len(taus)
         seen = np.zeros(len(REGIMES), dtype=bool)
         non_uniform = False
         tested = 0
@@ -53,19 +73,9 @@ class BatchedEvolutionTest(unittest.TestCase):
             data = camb.get_background(pars)
             for q0 in (0.0005, 0.003, 0.03, 0.1, 0.5, 1, 3):
                 q = q0 * (1 + 0.01 * np.arange(width))
-                err_derivs, err_sources = np.zeros(n), np.zeros(n)
-                regimes = np.zeros((n, len(REGIMES)), dtype=np.int32)
-                fail = _test_derivs(
-                    byref(data),
-                    q.ctypes.data_as(P),
-                    taus.ctypes.data_as(P),
-                    byref(c_int(n)),
-                    err_derivs.ctypes.data_as(P),
-                    err_sources.ctypes.data_as(P),
-                    regimes.ctypes.data_as(POINTER(c_int)),
-                )
-                if fail:
-                    continue  # modes not batchable together
+                batchable, err_derivs, err_sources, regimes = self._kernel_errors(data, q, taus)
+                if not batchable:
+                    continue  # modes that would not be evolved together
                 tested += 1
                 msg = f"mnu={mnu}, q={q0}"
                 self.assertLess(err_derivs.max(), 1e-13, msg)
@@ -75,6 +85,21 @@ class BatchedEvolutionTest(unittest.TestCase):
         self.assertGreater(tested, 15)
         self.assertTrue(np.all(seen), [r for r, s in zip(REGIMES, seen) if not s])
         self.assertTrue(non_uniform)
+
+    def test_kernel_errors(self):
+        # invalid input to the kernel test is an error, not an incompatible group of modes
+        width = _batch_width()
+        q = 0.1 * (1 + 0.01 * np.arange(width))
+        taus = np.geomspace(1, 300, 5)
+        data = camb.get_background(camb.set_params(lmax=2500, **_pars))
+        self.assertTrue(self._kernel_errors(data, q, taus)[0])
+        for bad_q, bad_taus in [(q, taus[::-1]), (q, taus[:0]), (q, taus * 1000), (-q[::-1], taus), (q[::-1], taus)]:
+            with self.assertRaises(CAMBError):
+                self._kernel_errors(data, bad_q.copy(), bad_taus.copy())
+        # models that are not evolved in batches
+        data = camb.get_background(camb.set_params(lmax=2500, w=-0.9, **_pars))
+        with self.assertRaises(CAMBError):
+            self._kernel_errors(data, q, taus)
 
     def _results(self, batched, pars):
         camb.config.batched_k_evolution = batched
