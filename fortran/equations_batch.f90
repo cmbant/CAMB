@@ -944,7 +944,7 @@
     integer m, it, ind
 
     allocate(B)
-    call TestBatchSetup(B, q, y, w, taustart)
+    call TestBatchSetup(B, q, taus, y, w, taustart)
     if (global_error_flag /= 0) return
     tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
     B%lane(:)%tau_dense_limit = taus(ntau)
@@ -997,7 +997,7 @@
     integer m, it, ind, neq
 
     allocate(B)
-    call TestBatchSetup(B, q, y, w, tau)
+    call TestBatchSetup(B, q, taus, y, w, tau)
     if (global_error_flag /= 0) return
     allocate(ylane(B%lane(1)%nvar), yprime_lane(B%lane(1)%nvar), yprime(batch_width, B%lane(1)%nvar), &
         yprime_full(B%lane(1)%nvar), yprime_view(B%lane(1)%nvar))
@@ -1038,14 +1038,18 @@
 
     end subroutine TestBatchedDerivs
 
-    subroutine TestBatchSetup(B, q, y, w, taustart)
+    subroutine TestBatchSetup(B, q, taus, y, w, taustart)
     type(TEvolutionBatch) B
-    real(dl), intent(in) :: q(batch_width)
+    real(dl), intent(in) :: q(batch_width), taus(:)
     real(dl), allocatable, intent(out) :: y(:, :), w(:, :)
     real(dl), intent(out) :: taustart
     integer m, key(batch_key_size), key1(batch_key_size)
     real(dl) cost
 
+    if (any(taus(2:) <= taus(:size(taus) - 1)) .or. taus(size(taus)) >= State%tau0) then
+        call GlobalError('Batched evolution test: taus must increase and be < tau0', error_unsupported_params)
+        return
+    end if
     taustart = huge(1._dl)
     do m = 1, batch_width
         call TestModeEV(B%lane(m), q(m), m)
