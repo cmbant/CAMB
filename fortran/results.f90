@@ -692,9 +692,47 @@
     real(dl), intent(in), optional :: in_tol
 
     atol = PresentDefault(base_tol/1000/exp(this%CP%Accuracy%AccuracyBoost*this%CP%Accuracy%IntTolBoost - 1), in_tol)
-    CAMBdata_DeltaTime = Integrate_Romberg(this, dtauda_obj, a1, a2, atol)
+    CAMBdata_DeltaTime = Integrate_a_sections(this, dtauda_obj, a1, a2, atol)
 
     end function CAMBdata_DeltaTime
+
+    function Integrate_a_sections(this, f, a1, a2, tol) result(res)
+    ! Romberg integration of f between scale factors a1 and a2 to relative accuracy tol.
+    ! A wide range is integrated in sections with equal ratios of a, so that structure at a << a2
+    ! (e.g. matter-radiation equality or early dark energy) does not need tiny steps in a everywhere.
+    ! The sections only need a few steps, so a tighter tolerance is used for them: the result is then at least
+    ! as accurate as integrating the whole range at once, where the late-time part is very over-sampled.
+    ! Narrow ranges use the same tighter tolerance, so that sums of integrals over adjacent ranges agree with
+    ! the integral over the whole range. The tolerance is not tightened below 1e-12 (or tol, if smaller), where
+    ! rounding errors would stop the Romberg iteration from converging.
+    class(CAMBdata) :: this
+    procedure(obj_function) :: f
+    real(dl), intent(in) :: a1, a2, tol
+    real(dl) res, a_low, a_high, a_min, a_max, section_tol
+    real(dl), parameter :: section = 0.25_dl, section_tol_fac = 0.01_dl
+    integer, parameter :: max_sections = 14 ! the last section is from a1 to 0.25**13 a2 ~ 1.5e-8 a2
+    integer i
+
+    section_tol = max(tol*section_tol_fac, min(tol, 1e-12_dl))
+    a_min = min(a1, a2)
+    a_max = max(a1, a2)
+    if (a_min >= 0 .and. a_min < a_max*section .and. a_max < huge(a_max)) then
+        res = 0
+        a_high = a_max
+        do i = 1, max_sections
+            a_low = a_high*section
+            if (a_low <= a_min .or. i == max_sections) a_low = a_min
+            res = res + Integrate_Romberg(this, f, a_low, a_high, section_tol)
+            if (a_low == a_min .or. global_error_flag /= 0) exit
+            a_high = a_low
+        end do
+        if (a1 > a2) res = -res
+    else
+        ! narrow range, or negative, infinite or NaN limits
+        res = Integrate_Romberg(this, f, a1, a2, section_tol)
+    end if
+
+    end function Integrate_a_sections
 
     subroutine CAMBdata_DeltaTimeArr(this, arr, a1, a2, n, tol)
     class(CAMBdata) :: this
@@ -759,7 +797,7 @@
     real(dl) CAMBdata_DeltaPhysicalTimeGyr, atol
 
     atol = PresentDefault(1d-4/exp(this%CP%Accuracy%AccuracyBoost - 1), in_tol)
-    CAMBdata_DeltaPhysicalTimeGyr = Integrate_Romberg(this, dtda, a1, a2, atol)*Mpc/c/Gyr
+    CAMBdata_DeltaPhysicalTimeGyr = Integrate_a_sections(this, dtda, a1, a2, atol)*Mpc/c/Gyr
 
     end function CAMBdata_DeltaPhysicalTimeGyr
 
@@ -920,7 +958,7 @@
     class(CAMBdata) :: this
     real(dl), intent(in) :: z
 
-    CAMBdata_sound_horizon = Integrate_Romberg(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
+    CAMBdata_sound_horizon = Integrate_a_sections(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
 
     end function CAMBdata_sound_horizon
 
@@ -1007,7 +1045,7 @@
 
     astar = 1/(1 + zstar)
     atol = 1e-6
-    rs = Integrate_Romberg(this, dsound_da_approx, 1d-8, astar, atol)
+    rs = Integrate_a_sections(this, dsound_da_approx, 1d-8, astar, atol)
     DA = this%AngularDiameterDistance(zstar)/astar
     CAMBdata_CosmomcTheta = rs/DA
 
@@ -2544,7 +2582,7 @@
             !$OMP SECTION
             ThermoDerivedParams(derived_rdrag) = rs
             ThermoDerivedParams(derived_kD) = &
-                sqrt(1.d0/(Integrate_Romberg(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1d-6)/6))
+                sqrt(1.d0/(Integrate_a_sections(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1e-6_dl)/6))
             !$OMP END PARALLEL SECTIONS
 
             ThermoDerivedParams(derived_zstar) = this%z_star
