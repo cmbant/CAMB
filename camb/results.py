@@ -460,7 +460,24 @@ class CAMBdata(F2003Class):
         if lmax is None:
             lmax = lmax_calc
         elif lmax > lmax_calc:
-            logger.warning("getting CMB power spectra to higher L than calculated, may be inaccurate/zeroed.")
+            if self.Params.DoLensing and not unlensed:
+                logger.warning(
+                    "Lensed CMB power spectra are only calculated to L=%d (max_l=%d less the lensing margin, "
+                    "see lens_output_margin); lensed scalar values at %d < L <= %d are returned as zero. "
+                    "Use set_for_lmax(lmax) to calculate them to higher L.",
+                    lmax_calc,
+                    self.Params.max_l,
+                    lmax_calc,
+                    lmax,
+                )
+            else:
+                logger.warning(
+                    "CMB power spectra are only calculated to L=%d (max_l); values at %d < L <= %d are "
+                    "returned as zero.",
+                    lmax_calc,
+                    lmax_calc,
+                    lmax,
+                )
         return lmax
 
     def save_cmb_power_spectra(self, filename, lmax=None, CMB_unit="muK"):

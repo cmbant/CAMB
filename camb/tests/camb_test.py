@@ -1306,6 +1306,13 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(nolens[ell][:, [0, 1, 4, 6, 7]], cls[ell][:, [0, 1, 3, 0, 0]], rtol=1e-10)
         self.assertEqual(np.max(np.abs(nolens[:, [2, 3, 5]])), 0)
 
+        # asking for more L than were lensed gives zeros above the lensed lmax, with a warning saying where
+        lmax_lensed = data.get_lensed_scalar_cls().shape[0] - 1
+        with self.assertLogs("camb.results", level="WARNING") as log:
+            lensed = data.get_lensed_scalar_cls(data.Params.max_l)
+        self.assertIn(f"only calculated to L={lmax_lensed}", log.output[0])
+        self.assertEqual(np.max(np.abs(lensed[lmax_lensed + 1 :])), 0)
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7
