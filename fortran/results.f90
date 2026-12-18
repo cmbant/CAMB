@@ -51,6 +51,8 @@
     integer, parameter :: redshift_arr_omp_min_n = 256
     ! Fiducial r_s(zdrag)/D_M from inifiles/planck_2018.ini, matching the high-l template cosmology.
     real(dl), parameter :: planck2018_drag_angle = 0.010392206684501_dl
+    ! Fiducial r_s(z_star)/D_A(z_star) (theta_star) for the same model
+    real(dl), parameter :: planck2018_thetastar = 0.010410832045136_dl
 
     type lSamples
         integer :: nl = 0
@@ -90,7 +92,7 @@
         real(dl) :: matter_verydom_tau
         real(dl) :: recombination_saha_tau
         ! sound horizon and recombination redshifts
-        real(dl) :: r_drag0, z_star, z_drag  !!JH for updated BAO likelihood.
+        real(dl) :: r_drag0 = 0, z_star = 0, z_drag = 0  !!JH for updated BAO likelihood.
         real(dl), dimension(:), allocatable :: step_redshift, rhos_fac, drhos_fac
         real(dl) :: tau_start_redshiftwindows, tau_end_redshiftwindows
         logical :: has_lensing_windows = .false.
@@ -277,6 +279,7 @@
     procedure :: CosmomcTheta => CAMBdata_CosmomcTheta
     procedure :: get_lmax_lensed => CAMBdata_get_lmax_lensed
     procedure :: get_zstar => CAMBdata_get_zstar
+    procedure :: lensing_template_l_scale => CAMBdata_lensing_template_l_scale
     procedure :: DarkEnergyStressEnergy => CAMBdata_DarkEnergyStressEnergy
     procedure :: SetParams => CAMBdata_SetParams
     procedure :: Free => CAMBdata_Free
@@ -386,7 +389,8 @@
     if (P%WantTransfer .and. .not. back_only) then
         this%CP%WantScalars = .true.
         if (.not. P%WantCls) then
-            this%CP%Accuracy%AccuratePolarization = .false.
+            ! High-precision P(k) needs accurate polarization (~3e-4 effect at k~0.1/Mpc)
+            if (.not. P%Transfer%high_precision) this%CP%Accuracy%AccuratePolarization = .false.
             ! Sources
             this%CP%Reion%Reionization = this%CP%transfer_21cm_cl
         end if
@@ -397,6 +401,8 @@
 
     if (.not. calling_again) then
         this%ThermoData%HasThermoData = .false.
+        ! (lensing_template_l_scale uses z_star when set by the thermal history for these parameters)
+        this%ThermoData%z_star = 0
         if (this%CP%Num_Nu_massive /= sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates))) then
             if (sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates)) /= 0) &
                 call GlobalError('Num_Nu_Massive is not sum of Nu_mass_numbers', error_unsupported_params)
@@ -679,6 +685,8 @@
     call Free_ClTransfer(this%CLdata%CTransVec)
     call Free_ClTransfer(this%CLdata%CTransTens)
     call this%MT%Free()
+    ! (not in MT%Free, which Transfer_Allocate calls before allocating num_q_trans points)
+    this%MT%num_q_trans = 0
     if (allocated(this%CAMB_PK)) deallocate(this%CAMB_PK)
 
     end subroutine CAMBdata_Free
@@ -690,9 +698,47 @@
     real(dl), intent(in), optional :: in_tol
 
     atol = PresentDefault(base_tol/1000/exp(this%CP%Accuracy%AccuracyBoost*this%CP%Accuracy%IntTolBoost - 1), in_tol)
-    CAMBdata_DeltaTime = Integrate_Romberg(this, dtauda_obj, a1, a2, atol)
+    CAMBdata_DeltaTime = Integrate_a_sections(this, dtauda_obj, a1, a2, atol)
 
     end function CAMBdata_DeltaTime
+
+    function Integrate_a_sections(this, f, a1, a2, tol) result(res)
+    ! Romberg integration of f between scale factors a1 and a2 to relative accuracy tol.
+    ! A wide range is integrated in sections with equal ratios of a, so that structure at a << a2
+    ! (e.g. matter-radiation equality or early dark energy) does not need tiny steps in a everywhere.
+    ! The sections only need a few steps, so a tighter tolerance is used for them: the result is then at least
+    ! as accurate as integrating the whole range at once, where the late-time part is very over-sampled.
+    ! Narrow ranges use the same tighter tolerance, so that sums of integrals over adjacent ranges agree with
+    ! the integral over the whole range. The tolerance is not tightened below 1e-12 (or tol, if smaller), where
+    ! rounding errors would stop the Romberg iteration from converging.
+    class(CAMBdata) :: this
+    procedure(obj_function) :: f
+    real(dl), intent(in) :: a1, a2, tol
+    real(dl) res, a_low, a_high, a_min, a_max, section_tol
+    real(dl), parameter :: section = 0.25_dl, section_tol_fac = 0.01_dl
+    integer, parameter :: max_sections = 14 ! the last section is from a1 to 0.25**13 a2 ~ 1.5e-8 a2
+    integer i
+
+    section_tol = max(tol*section_tol_fac, min(tol, 1e-12_dl))
+    a_min = min(a1, a2)
+    a_max = max(a1, a2)
+    if (a_min >= 0 .and. a_min < a_max*section .and. a_max < huge(a_max)) then
+        res = 0
+        a_high = a_max
+        do i = 1, max_sections
+            a_low = a_high*section
+            if (a_low <= a_min .or. i == max_sections) a_low = a_min
+            res = res + Integrate_Romberg(this, f, a_low, a_high, section_tol)
+            if (a_low == a_min .or. global_error_flag /= 0) exit
+            a_high = a_low
+        end do
+        if (a1 > a2) res = -res
+    else
+        ! narrow range, or negative, infinite or NaN limits
+        res = Integrate_Romberg(this, f, a1, a2, section_tol)
+    end if
+
+    end function Integrate_a_sections
 
     subroutine CAMBdata_DeltaTimeArr(this, arr, a1, a2, n, tol)
     class(CAMBdata) :: this
@@ -757,7 +803,7 @@
     real(dl) CAMBdata_DeltaPhysicalTimeGyr, atol
 
     atol = PresentDefault(1d-4/exp(this%CP%Accuracy%AccuracyBoost - 1), in_tol)
-    CAMBdata_DeltaPhysicalTimeGyr = Integrate_Romberg(this, dtda, a1, a2, atol)*Mpc/c/Gyr
+    CAMBdata_DeltaPhysicalTimeGyr = Integrate_a_sections(this, dtda, a1, a2, atol)*Mpc/c/Gyr
 
     end function CAMBdata_DeltaPhysicalTimeGyr
 
@@ -918,7 +964,7 @@
     class(CAMBdata) :: this
     real(dl), intent(in) :: z
 
-    CAMBdata_sound_horizon = Integrate_Romberg(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
+    CAMBdata_sound_horizon = Integrate_a_sections(this, dsound_da_exact, 1d-9, 1/(z + 1), 1e-6_dl)
 
     end function CAMBdata_sound_horizon
 
@@ -977,6 +1023,23 @@
 
     end function CAMBdata_BAO_D_v
 
+    function CAMBdata_lensing_template_l_scale(this) result(scale)
+    ! Ratio of the acoustic angular scale theta_star of the fiducial model of the high-L lensing template to that of
+    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template. Uses z_star from the thermal history
+    ! (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
+    class(CAMBdata) :: this
+    real(dl) scale, zstar, rstar, DA
+
+    scale = this%scale
+    zstar = this%ThermoData%z_star
+    if (zstar > 0) then
+        rstar = this%sound_horizon(zstar)
+        DA = this%AngularDiameterDistance(zstar)*(1 + zstar)
+        if (rstar > 0 .and. DA > 0) scale = planck2018_thetastar/(rstar/DA)
+    end if
+
+    end function CAMBdata_lensing_template_l_scale
+
     function CAMBdata_get_zstar(this)
     class(CAMBdata) :: this
     real(dl) CAMBdata_get_zstar
@@ -1005,7 +1068,7 @@
 
     astar = 1/(1 + zstar)
     atol = 1e-6
-    rs = Integrate_Romberg(this, dsound_da_approx, 1d-8, astar, atol)
+    rs = Integrate_a_sections(this, dsound_da_approx, 1d-8, astar, atol)
     DA = this%AngularDiameterDistance(zstar)/astar
     CAMBdata_CosmomcTheta = rs/DA
 
@@ -2460,7 +2523,7 @@
             horner%dopacity(4) = this%dddotmu(j2) + this%dddotmu(j2 + 1) + 2*(this%ddotmu(j2) - this%ddotmu(j2 + 1))
         end associate
     end do
-    if (CP%want_zstar .or. CP%WantDerivedParameters) &
+    if (CP%want_zstar .or. CP%WantDerivedParameters .or. CP%WantCls) &
         this%z_star = State%binary_search(noreion_optdepth, 1.d0, zstar_min, zstar_max, &
         1d-3/background_boost, 100._dl*z_scale, 4000._dl*z_scale)
     this%ScaleFactor(:) = this%ScaleFactor/taus ! a/tau for dynamic range
@@ -2542,7 +2605,7 @@
             !$OMP SECTION
             ThermoDerivedParams(derived_rdrag) = rs
             ThermoDerivedParams(derived_kD) = &
-                sqrt(1.d0/(Integrate_Romberg(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1d-6)/6))
+                sqrt(1.d0/(Integrate_a_sections(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1e-6_dl)/6))
             !$OMP END PARALLEL SECTIONS
 
             ThermoDerivedParams(derived_zstar) = this%z_star
@@ -3755,7 +3818,7 @@
             (PK%log_kh(PK%num_k) - PK%log_kh(PK%num_k - 1))
         outpower = PK%matpower(PK%num_k, itf) + dp*(logk - PK%log_kh(PK%num_k))
     else
-        llo = min(PresentDefault(i_last, index_cache), PK%num_k)
+        llo = min(max(1, PresentDefault(i_last, index_cache)), PK%num_k - 1)
         do while (PK%log_kh(llo) > logk)
             llo = llo - 1
         end do

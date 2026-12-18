@@ -149,6 +149,9 @@
             maximum_l = CP%Max_l
             maximum_qeta = CP%Max_eta_k
         end if
+    else
+        ! not used for the C_l, but sets the time sampling: do not depend on an earlier CMB run
+        maximum_qeta = 3000._dl
     end if
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%Start(starttime)
@@ -564,14 +567,20 @@
     end subroutine SourceToTransfers
 
     subroutine InitTransfer
-    integer nu, lastnu, ntodo, nq, q_ix, first_i
-    real(dl) dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk, boost
+    integer nu, lastnu, ntodo, nq, q_ix, first_i, nlow, nclosed
+    integer, parameter :: nu_closed_all = 20
+    real(dl) q_closed
+    real(dl) dlog_min, dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk, boost
     real(dl) amin, q_switch_lowk, q_switch_lowk1, q_switch_osc, q_switch_highk
     real(dl), dimension(:), allocatable :: q_transfer
     type(MatterTransferData), pointer :: MT
     real(dl) k_per_logint
 
     MT => State%MT
+    if (CP%Transfer%kmax < 1e-4_dl) then
+        call GlobalError('Transfer kmax must be at least 1e-4 /Mpc', error_unsupported_params)
+        return
+    end if
     if (CP%Transfer%k_per_logint == 0 .or. State%needs_good_pk_sampling) then
         ! Optimized spacing
         ! Large log spacing on superhorizon scales
@@ -608,14 +617,42 @@
 
         amin = 5e-5_dl
 
-        nq = int((log(CP%Transfer%kmax/amin))*max(d_osc, k_per_logint)) + 1
+        ! Also sample the largest scales used for the CMB, below amin. The spectra are very smooth there in flat
+        ! models, where one point per log interval is enough; they are not smooth near the curvature scale
+        dlog_min = dlog_lowk1
+        if (State%flat) dlog_min = max(1._dl, dlog_lowk1/3)
+        nlow = 0
+        nclosed = 0
+        if (State%closed) then
+            ! only integer nu = q*curvature_radius >= 3 exist: use all the lowest ones (repeats are removed below)
+            nclosed = max(0, int(min(real(nu_closed_all, dl), CP%Transfer%kmax*State%curvature_radius)) - 2)
+            nlow = nclosed
+            ! in nearly flat models, also sample between the highest of these and amin
+            q_closed = (nclosed + 2)/State%curvature_radius
+            if (nclosed > 0 .and. q_closed < amin) nlow = nclosed + max(0, ceiling(log(amin/q_closed)*dlog_min) - 1)
+        else if (qmin < amin) then
+            nlow = ceiling(log(amin/qmin)*dlog_min)
+        end if
+
+        ! The segments below each add at most one point more than their share of the log range
+        nq = int(log(max(CP%Transfer%kmax, amin)/amin)*max(d_osc, k_per_logint)) + 6 + nlow
         allocate(q_transfer(nq))
+
+        do q_ix = 1, nlow
+            if (q_ix <= nclosed) then
+                q_transfer(q_ix) = (q_ix + 2)/State%curvature_radius
+            else if (State%closed) then
+                q_transfer(q_ix) = q_closed*(amin/q_closed)**(real(q_ix - nclosed, dl)/(nlow - nclosed + 1))
+            else
+                q_transfer(q_ix) = amin*(qmin/amin)**(real(nlow - q_ix + 1, dl)/nlow)
+            end if
+        end do
 
         nq = int((log(q_switch_lowk1/amin))*dlog_lowk1) + 1
         do q_ix = 1, nq
-            q_transfer(q_ix) = amin*exp((q_ix - 1)/dlog_lowk1)
+            q_transfer(nlow + q_ix) = amin*exp((q_ix - 1)/dlog_lowk1)
         end do
-        MT%num_q_trans = nq
+        MT%num_q_trans = nlow + nq
 
         nq = int(log(q_switch_lowk/q_transfer(MT%num_q_trans))*dlog_lowk) + 1
         do q_ix = 1, nq
@@ -669,6 +706,14 @@
             end if
         end do
         MT%num_q_trans = ntodo
+    end if
+    if (.not. CP%WantCls .and. MT%num_q_trans < 2) then
+        ! e.g. kmax below the lowest closed-universe mode, or below 0.1/tau0 with fixed k_per_logint spacing
+        call GlobalError('Transfer kmax too small to sample the matter transfer functions', &
+            error_unsupported_params)
+        deallocate(q_transfer)
+        MT%num_q_trans = 0
+        return
     end if
 
     if (CP%WantCls) then
@@ -1015,6 +1060,7 @@
 
     tau = taustart
     ind = 1
+    EV%tau_dense_limit = State%TimeSteps%points(State%TimeSteps%npoints)
 
     ! Begin timestep loop.
     itf = 1
@@ -1180,6 +1226,8 @@
     if (CP%Transfer%high_precision) atol = atol/100
 
     ind = 1
+    ! No dense output; set explicitly since EV may be an OpenMP private copy left over from a source calculation
+    EV%tau_dense_limit = 0
     call initial(EV, y, tau)
     if (global_error_flag /= 0) return
 

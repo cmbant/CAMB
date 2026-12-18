@@ -24,7 +24,7 @@
     type, extends(TDarkEnergyModel) :: TAxionEffectiveFluid
         real(dl) :: w_n = 1._dl ! Effective equation of state when oscillating
         real(dl) :: fde_zc = 0._dl ! energy density fraction at a_c (not the same as peak dark energy fraction)
-        real(dl) :: zc ! transition redshift (scale factor a_c)
+        real(dl) :: zc = 0._dl ! transition redshift (scale factor a_c)
         real(dl) :: theta_i = const_pi/2 ! Initial value
         ! om is Omega of the early DE component today (assumed to be negligible compared to omega_lambda)
         ! omL is the lambda component of the total dark energy omega
@@ -77,16 +77,21 @@
     class(TCAMBdata), intent(in), target :: State
 
     call this%TDarkEnergyEqnOfState%Init(State)
+    if (global_error_flag /= 0) return
 
     if (this%is_cosmological_constant) then
         this%num_perturb_equations = 0
     else
         if (this%use_tabulated_w) then
-            if (any(this%equation_of_state%F < -1) .and. any(this%equation_of_state%F > -1)) &
-                error stop 'Fluid dark energy model does not allow w crossing -1'
-        else if (this%wa /= 0 .and. &
-            ((1 + this%w_lam < -1.e-6_dl) .or. 1 + this%w_lam + this%wa < -1.e-6_dl)) then
-            error stop 'Fluid dark energy model does not allow w crossing -1'
+            if (any(this%equation_of_state%F < -1) .and. any(this%equation_of_state%F > -1)) then
+                call GlobalError('Fluid dark energy model does not allow w crossing -1', error_darkenergy)
+                return
+            end if
+        else if (this%wa /= 0 .and. ((1 + this%w_lam < -1.e-6_dl .and. 1 + this%w_lam + this%wa > 1.e-6_dl) .or. &
+            (1 + this%w_lam > 1.e-6_dl .and. 1 + this%w_lam + this%wa < -1.e-6_dl))) then
+            ! w(a) = w + wa(1-a) is monotonic, so crosses -1 only if its values at a = 1 and a = 0 are either side
+            call GlobalError('Fluid dark energy model does not allow w crossing -1', error_darkenergy)
+            return
         end if
         this%num_perturb_equations = 2
     end if
@@ -191,6 +196,14 @@
 
     select type (State)
     class is (CAMBdata)
+        if (.not. (this%fde_zc >= 0 .and. this%fde_zc < 1 .and. this%zc > 0 .and. this%zc < huge(1._dl))) then
+            call GlobalError('AxionEffectiveFluid: need 0 <= fde_zc < 1 and finite zc > 0', error_darkenergy)
+            return
+        end if
+        if (.not. (this%w_n >= 0 .and. this%w_n <= 1)) then
+            call GlobalError('AxionEffectiveFluid: need 0 <= w_n <= 1', error_darkenergy)
+            return
+        end if
         this%is_cosmological_constant = this%fde_zc == 0
         this%pow = 3*(1 + this%w_n)
         this%a_c = 1/(1 + this%zc)
@@ -199,20 +212,35 @@
         this%om = 2*this%fde_zc/(1 - this%fde_zc)* &
             (State%grho_no_de(this%a_c)/this%a_c**4/State%grhocrit + State%Omega_de)/(1 + 1/this%acpow)
         this%omL = State%Omega_de - this%om ! Omega_de is total dark energy density today
+        if (this%is_cosmological_constant) then
+            ! no perturbation variables are allocated in this case
+            this%num_perturb_equations = 0
+            return
+        end if
         this%num_perturb_equations = 2
         if (this%w_n < 0.9999) then
             ! n <> infinity
+            if (.not. (this%theta_i > 0 .and. this%theta_i < const_pi)) then
+                call GlobalError('AxionEffectiveFluid: theta_i must be between zero and pi', error_darkenergy)
+                return
+            end if
             ! get (very) approximate result for sound speed parameter; arXiv:1806.10608 Eq 30
             ! (but mu may not exactly agree with what they used)
             n = nint((1 + this%w_n)/(1 - this%w_n))
+            if (.not. n >= 1) then
+                call GlobalError('AxionEffectiveFluid: w_n must give n = (1+w_n)/(1-w_n) >= 1', error_darkenergy)
+                return
+            end if
             ! Assume radiation domination, standard neutrino model; H0 factors cancel
             grho_rad = (kappa/c**2*4*sigma_boltz/c**3*State%CP%tcmb**4*Mpc**2 &
                 *(1 + default_nnu*7._dl/8*(4._dl/11)**(4._dl/3)))
             xc = this%a_c**2/2/sqrt(grho_rad/3)
             F = 7./8
             p = 1./2
-            mu = 1/xc*(1 - cos(this%theta_i))**((1 - n)/2.)*sqrt((1 - F)*(6*p + 2)*this%theta_i/n/sin(this%theta_i))
-            this%freq = mu*(1 - cos(this%theta_i))**((n - 1)/2.)* &
+            ! mu = 1/xc*(1 - cos(theta_i))**((1 - n)/2)*sqrt(...); the (1 - cos(theta_i)) powers cancel in freq,
+            ! and can overflow separately for large n
+            mu = 1/xc*sqrt((1 - F)*(6*p + 2)*this%theta_i/n/sin(this%theta_i))
+            this%freq = mu* &
                 sqrt(const_pi)*gamma((n + 1)/(2.*n))/gamma(1 + 0.5/n)*2.**(-(n**2 + 1)/(2.*n)) &
                 *3.**((1./n - 1)/2)*this%a_c**(-6./(n + 1) + 3) &
                 *(this%a_c**(6*n/(n + 1.)) + 1)**(0.5*(1./n - 1))

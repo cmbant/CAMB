@@ -15,6 +15,7 @@ A. Lewis December 2016
 import os.path as osp
 
 import numpy as np
+from scipy.special import gammaln
 
 try:
     from scipy.special import legendre_p_all
@@ -37,8 +38,20 @@ except ImportError:
 _gauss_legendre_cache: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 _lensing_template_cache = None
 
+# as Fortran config: multipole range of the high-L template data, and the range it is continued to (for the lensing
+# potential needed by lensed C_l at output L up to about _template_data_lmax)
+_template_data_lmax = 8000
+_template_lmax = 20000
+_template_phi_index_dl = 1000
+_template_cl_slope_dl = 500
+
 
 def _lensing_template():
+    """
+    High-L template TT, EE, BB, TE, PP (as Fortran CheckLoadedHighLTemplate): the data to L=_template_data_lmax,
+    continued to _template_lmax with [L(L+1)]^2 C_L^phi/2pi a power law in L and the unlensed C_l decaying
+    exponentially, with slopes from the last few hundred L of the data.
+    """
     global _lensing_template_cache
     if _lensing_template_cache is None:
         template = osp.join(osp.dirname(__file__), "HighLExtrapTemplate_lenspotentialCls.dat")
@@ -47,14 +60,118 @@ def _lensing_template():
                 osp.join(osp.dirname(__file__), "..", "fortran", "HighLExtrapTemplate_lenspotentialCls.dat")
             )
         data = np.loadtxt(template)
-        lmax = int(data[-1, 0])
-        template_cls = np.zeros((lmax + 1, 5))
+        data = data[data[:, 0] <= _template_data_lmax]
+        lt = _template_data_lmax
+        if int(data[-1, 0]) < lt:
+            raise ValueError(f"High-L lensing template must go to L={lt}")
+        template_cls = np.zeros((_template_lmax + 1, 5))
         ell = data[:, 0].astype(int)
         template_cls[ell, :4] = data[:, 1:5]
         template_cls[ell, 4] = data[:, 5]
+        tt_lo, tt_hi = template_cls[lt - _template_cl_slope_dl, 0], template_cls[lt, 0]
+        cl_slope = min(-1e-4, np.log(tt_hi / tt_lo) / _template_cl_slope_dl) if tt_lo > 0 and tt_hi > 0 else -0.002
+        phi_lo, phi_hi = template_cls[lt - _template_phi_index_dl, 4], template_cls[lt, 4]
+        phi_index = (
+            min(-1.0, np.log(phi_hi / phi_lo) / np.log(lt / (lt - _template_phi_index_dl)))
+            if phi_lo > 0 and phi_hi > 0
+            else -2.0
+        )
+        ell = np.arange(lt + 1, _template_lmax + 1)
+        template_cls[lt + 1 :, :4] = template_cls[lt, :4] * np.exp(cl_slope * (ell - lt))[:, None]
+        template_cls[lt + 1 :, 4] = template_cls[lt, 4] * (ell / lt) ** phi_index
         template_cls.flags.writeable = False
         _lensing_template_cache = template_cls
     return _lensing_template_cache
+
+
+def _fit_template_tail(
+    cls, lcut, lmax, s, template, fit_window=600, min_fit_l=200, max_shift=40, blend_l=150.0, max_slope=3e-3
+):
+    """
+    TT, EE, TE for lcut < L <= lmax from the high-L template at (L - shift)/s, fitted to cls over the last
+    (up to) fit_window multipoles below lcut, as Fortran FitTemplateTail (see there for the method).
+    Returns None if lcut is too low to fit, the fit window extends beyond the template, or the template is not
+    positive where it is fitted.
+    """
+    l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
+    if lcut - l0 < 100 or (lcut + max_shift + 1) / s >= _template_data_lmax - 1:
+        return None
+    ls = np.arange(l0, lcut + 1, dtype=np.float64)
+    tt, ee, te = cls[l0 : lcut + 1, 0], cls[l0 : lcut + 1, 1], cls[l0 : lcut + 1, 3]
+    if np.any(tt <= 0) or np.any(ee <= 0):
+        return None
+    template_ell = np.arange(template.shape[0])
+    lt_hi = min(template.shape[0] - 1, int((lcut + max_shift + 1) / s) + 1)
+    lt_lo = max(2, min(lt_hi, int((l0 - max_shift - 1) / s)))
+    if np.any(template[lt_lo : lt_hi + 1, :2] <= 0):
+        return None
+
+    def tmpl(lt, ix):
+        return np.interp(np.minimum(lt, template_ell[-1]), template_ell, template[:, ix])
+
+    x = ls - lcut
+    n = len(x)
+    sx, sxx = np.sum(x), np.sum(x**2)
+
+    def log_ratio_fit(col, delta):
+        y = np.log(cls[l0 : lcut + 1, col] / tmpl((ls - delta) / s, col))
+        sy, sxy = np.sum(y), np.sum(x * y)
+        b = (n * sxy - sx * sy) / (n * sxx - sx**2)
+        c0 = (sy - b * sx) / n
+        return c0, b, np.sum((y - c0 - b * x) ** 2), y[-1] - c0
+
+    rss = [log_ratio_fit(1, float(i))[2] for i in range(-max_shift, max_shift + 1)]
+    ee_shift = float(np.argmin(rss) - max_shift)
+    if abs(ee_shift) < max_shift:
+        r = [log_ratio_fit(1, ee_shift + i)[2] for i in (-1, 0, 1)]
+        den = r[0] - 2 * r[1] + r[2]
+        if den > 0:
+            ee_shift += (r[0] - r[2]) / (2 * den)
+    ell = np.arange(lcut + 1, lmax + 1, dtype=np.float64)
+    w = np.exp(-(ell - lcut) / blend_l)
+    tail = np.empty((len(ell), 3))
+    for k, shift in ((0, 0.0), (1, ee_shift)):
+        c0, b, _, jump = log_ratio_fit(k, shift)
+        b = min(max_slope, max(-max_slope, b))
+        tail[:, k] = tmpl((ell - shift) / s, k) * np.exp(c0 + b * (ell - lcut) + jump * w)
+
+    def te_basis(lt):
+        def r(lt):
+            # template correlation coefficient (zero where the template EE is not positive)
+            ttee = tmpl(lt, 0) * tmpl(lt, 1)
+            return np.clip(tmpl(lt, 3) / np.sqrt(np.where(ttee > 0, ttee, 1.0)), -1, 1) * (ttee > 0)
+
+        return np.stack([r(lt), r(lt + 0.5 / s) - r(lt - 0.5 / s), np.ones_like(lt)], axis=-1)
+
+    basis = te_basis((ls - ee_shift) / s)
+    r_model = te / np.sqrt(tt * ee)
+    coef = np.linalg.solve(basis.T @ basis, basis.T @ r_model)
+    r_jump = r_model[-1] - basis[-1] @ coef
+    r_pred = np.clip(te_basis((ell - ee_shift) / s) @ coef + r_jump * w, -0.99, 0.99)
+    tail[:, 2] = r_pred * np.sqrt(np.maximum(0.0, tail[:, 0] * tail[:, 1]))
+    return tail
+
+
+def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_index=3.0):
+    """
+    Lensing potential for lcut < L <= lmax from the high-L template, with log(clpp/template) fitted by a straight
+    line in log(L) over the last (up to) fit_window multipoles below lcut, as Fortran FitPhiTail.
+    Returns None if lcut is too low to fit or beyond the (extended) template, or the spectra are not positive.
+    """
+    l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
+    if lcut - l0 < 100 or lcut >= _template_lmax:
+        return None
+    if np.any(clpp[l0 : lcut + 1] <= 0) or np.any(template[l0 : lmax + 1, 4] <= 0):
+        return None
+    x = np.log(np.arange(l0, lcut + 1, dtype=np.float64) / lcut)
+    y = np.log(clpp[l0 : lcut + 1] / template[l0 : lcut + 1, 4])
+    n, sx, sxx, sy, sxy = len(x), np.sum(x), np.sum(x**2), np.sum(y), np.sum(x * y)
+    b = (n * sxy - sx * sy) / (n * sxx - sx**2)
+    c0 = (sy - b * sx) / n
+    jump = y[-1] - c0
+    b = min(max_index, max(-max_index, b))
+    xe = np.arange(1, lmax - lcut + 1, dtype=np.float64)
+    return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + b * np.log1p(xe / lcut) + jump * np.exp(-xe / blend_l))
 
 
 def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
@@ -75,21 +192,40 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
     if lmax > cls_lmax:
         if cls_lmax < 2:
             raise ValueError("CMB cls must include l>=2 to extrapolate with the high-L template")
-        # TT, EE and TE are shifted in L by the acoustic peak-scale ratio (as Fortran PrepareLensedCLSpectra),
-        # and rescaled to match the supplied cls at cls_lmax
-        ell = np.arange(cls_lmax, lmax + 1) / template_l_scale
-        template_ell = np.arange(template.shape[0])
-        tail = np.stack([np.interp(ell, template_ell, template[:, ix]) for ix in (0, 1, 3)], axis=1)
-        tt_scale, ee_scale = cls_out[cls_lmax, :2] / tail[0, :2]
-        te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))
-        cls_out[cls_lmax + 1 :, [0, 1, 3]] = tail[1:] * [tt_scale, ee_scale, te_scale]
+        # TT, EE and TE template, with acoustic peaks at about L/template_l_scale, fitted to the supplied cls
+        # below cls_lmax (as Fortran PrepareLensedCLSpectra)
+        tail = _fit_template_tail(cls, cls_lmax, lmax, template_l_scale, template)
+        if tail is None:
+            # too few multipoles to fit, or template not usable for a fit: rescale to match the supplied cls at
+            # cls_lmax (as Fortran, using the TT template shape for EE where the template EE is inconsistent)
+            ell = np.arange(cls_lmax, lmax + 1) / template_l_scale
+            template_ell = np.arange(template.shape[0])
+            tail = np.stack([np.interp(ell, template_ell, template[:, ix]) for ix in (0, 1, 3)], axis=1)
+            tt, ee, te = cls_out[cls_lmax, 0], cls_out[cls_lmax, 1], cls_out[cls_lmax, 3]
+            tt_scale = tt / tail[0, 0]
+            if not tail[0, 1] / tail[0, 0] > 0.2 * ee / tt:
+                ee_scale = ee / tail[0, 0]
+                r_cut = np.clip(te / np.sqrt(max(tt * ee, np.finfo(float).tiny)), -0.99, 0.99)
+                tail = tail[1:]
+                tt_tail, ee_tail = tail[:, 0] * tt_scale, tail[:, 0] * ee_scale
+                decay = np.exp(-np.arange(1, lmax - cls_lmax + 1) / 150.0)
+                tail = np.stack([tt_tail, ee_tail, r_cut * decay * np.sqrt(tt_tail * ee_tail)], axis=1)
+            else:
+                ee_scale = ee / tail[0, 1]
+                te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))
+                tail = tail[1:] * [tt_scale, ee_scale, te_scale]
+        cls_out[cls_lmax + 1 :, [0, 1, 3]] = tail
         cls_out[cls_lmax + 1 :, 2] = template[cls_lmax + 1 : lmax + 1, 2]
 
     if lmax > clpp_lmax:
         if clpp_lmax < 2:
             raise ValueError("clpp must include l>=2 to extrapolate with the high-L template")
-        clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4]
-        clpp_out[clpp_lmax + 1 :] = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
+        tail = _fit_phi_tail(clpp, clpp_lmax, lmax, template)
+        if tail is None:
+            # too few multipoles to fit: rescale to match clpp at clpp_lmax
+            clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4] if template[clpp_lmax, 4] > 0 else 0.0
+            tail = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
+        clpp_out[clpp_lmax + 1 :] = tail
 
     return cls_out, clpp_out
 
@@ -114,7 +250,7 @@ def _cached_gauss_legendre(npoints, cache=True):
 def _apodize_theta_width(theta_max, lmax, apodize_point_width):
     if theta_max is None or apodize_point_width <= 0:
         return 0.0
-    return min(theta_max, 4.8 * float(apodize_point_width) * np.pi / lmax)
+    return min(theta_max / 4, 4.8 * float(apodize_point_width) * np.pi / lmax)
 
 
 def _c2_apodized_weight(weight, theta, theta_max, apodize_theta_width):
@@ -299,8 +435,13 @@ def lensing_correlations(clpp, xvals, lmax=None):
     """
     if lmax is None:
         lmax = clpp.shape[0] - 1
+    elif lmax >= clpp.shape[0]:
+        raise ValueError("lmax must be less than the length of clpp")
+    xvals = np.asarray(xvals)
+    shape = xvals.shape
+    xvals = np.atleast_1d(xvals)
     ls = np.arange(1, lmax + 1, dtype=np.float64)
-    cldd = clpp[1:] / (ls * (ls + 1))
+    cldd = clpp[1 : lmax + 1] / (ls * (ls + 1))
     cphil3 = (2 * ls + 1) * cldd / 2  # (2*L+1)L(L+1)/4pi C_phi_phi
     sigmasq = np.zeros(xvals.shape)
     Cg2 = np.zeros(xvals.shape)
@@ -313,7 +454,7 @@ def lensing_correlations(clpp, xvals, lmax=None):
         d_m11 = fac2 * dP[1:] / llp1 - P[1:]
         sigmasq[i] = np.dot(1 - d_11, cphil3)
         Cg2[i] = np.dot(d_m11, cphil3)
-    return sigmasq, Cg2
+    return sigmasq.reshape(shape), Cg2.reshape(shape)
 
 
 def lensing_R(clpp, lmax=None):
@@ -326,8 +467,10 @@ def lensing_R(clpp, lmax=None):
     """
     if lmax is None:
         lmax = clpp.shape[0] - 1
+    elif lmax >= clpp.shape[0]:
+        raise ValueError("lmax must be less than the length of clpp")
     ls = np.arange(1, lmax + 1, dtype=np.float64)
-    cldd = clpp[1:] / (ls * (ls + 1))
+    cldd = clpp[1 : lmax + 1] / (ls * (ls + 1))
     cphil3 = (2 * ls + 1) * cldd / 4
     return np.sum(cphil3)
 
@@ -364,7 +507,7 @@ def lensed_correlations(
     :param delta: if true, calculate the difference between lensed and unlensed (default False)
     :param theta_max: maximum angle (in radians) to keep in the correlation functions
     :param apodize_point_width: scale factor for the fixed-angle C2 apodization at the truncation cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param low_l_ee_taper: smoothly taper the reionization-bump EE (l<20) out of the lensing kernel, matching
         the Fortran short-range convention; otherwise its low-L lensed BB is window-sensitive when theta_max is set
     :return: 2D array of corrs[i, ix], where ix=0,1,2,3 are T, Q+U, Q-U and cross;
@@ -533,13 +676,15 @@ def lensed_cls(
     :param delta_cls: if true, return the difference between lensed and unlensed (optional, default False)
     :param theta_max: maximum angle (in radians) to keep in the correlation functions; default: pi/32
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param leggaus: whether to use Gauss-Legendre integration (default True)
     :param cache: if leggaus = True, set cache to save the x values and weights between calls (most of the time)
     :param use_lensing_template: if True, allow lmax above the input arrays by extrapolating TT, EE, TE and PP
         with the bundled high-L template scaled at the last supplied multipole
-    :param template_l_scale: if use_lensing_template, evaluate the TT, EE and TE template at L/template_l_scale,
-        aligning its acoustic peaks with the model's; use :attr:`~.results.CAMBdata.scale` to match the Fortran code
+    :param template_l_scale: if use_lensing_template, evaluate the TT, EE and TE template at about L/template_l_scale
+        (with the template then fitted to the supplied cls over the last few hundred L),
+        aligning its acoustic peaks with the model's; use :meth:`~.results.CAMBdata.lensing_template_l_scale`
+        to match the Fortran code
     :param low_l_ee_taper: smoothly taper the reionization-bump EE (l<20) out of the lensing kernel, matching
         the Fortran short-range convention; otherwise its low-L lensed BB is window-sensitive when theta_max is set
     :return: 2D array of cls[L, ix], with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
@@ -582,6 +727,210 @@ def lensed_cls(
         return lensedcls
 
 
+def _canonical_wigner_indices(m, mp):
+    # d^l_{m mp} = phase * d^l_{a b} with a = max(|m|, |mp|), using
+    # d_{m mp} = (-1)^(m-mp) d_{mp m} = (-1)^(m-mp) d_{-m,-mp} = d_{-mp,-m}
+    sign = -1 if (m - mp) % 2 else 1
+    if abs(m) >= abs(mp):
+        return (m, mp, 1) if m >= 0 else (-m, -mp, sign)
+    return (mp, m, sign) if mp > 0 else (-mp, -m, 1)
+
+
+def _wigner_d_rows(pairs, x, lmax):
+    r"""
+    Generator over l = 0..lmax of arrays d[p, :] = :math:`d^l_{a_p b_p}(x)` for canonical pairs :math:`a_p\ge |b_p|`,
+    using the three-term recurrence in l from :math:`d^a_{ab}=(-1)^{a-b}\sqrt{(2a)!/((a+b)!(a-b)!)}\,
+    \cos(\beta/2)^{a+b}\sin(\beta/2)^{a-b}` (convention :math:`d^1_{10} = -\sin\beta/\sqrt{2}`).
+    """
+    a = np.array([p[0] for p in pairs])[:, np.newaxis]
+    b = np.array([p[1] for p in pairs])[:, np.newaxis]
+    cos_half, sin_half = np.sqrt((1 + x) / 2), np.sqrt((1 - x) / 2)
+    norm = (-1.0) ** (a - b) * np.exp((gammaln(2 * a + 1) - gammaln(a + b + 1) - gammaln(a - b + 1)) / 2)
+    seed = norm * cos_half ** (a + b) * sin_half ** (a - b)
+    d_prev = np.zeros((len(pairs), len(x)))
+    d = np.where(a == 0, seed, 0.0)
+    yield d
+    max_a = int(np.max(a)) if len(pairs) else 0
+    for l in range(lmax):
+        lp1 = l + 1
+        if l >= max_a and l > 0:
+            den = l * np.sqrt((lp1**2 - a**2) * (lp1**2 - b**2.0))
+            rec_x = (2 * l + 1) * l * lp1 / den
+            rec_c = -(2 * l + 1) * a * b / den
+            rec_b = -lp1 * np.sqrt((l**2 - a**2) * (l**2 - b**2.0)) / den
+            d_new = (rec_x * x + rec_c) * d + rec_b * d_prev
+        else:
+            d_new = np.zeros_like(d)
+            active = (a < lp1)[:, 0]
+            if np.any(active):
+                if l == 0:
+                    d_new[active] = x * d[active]
+                else:
+                    aa, bb = a[active], b[active]
+                    den = l * np.sqrt((lp1**2 - aa**2) * (lp1**2 - bb**2.0))
+                    rec_x = (2 * l + 1) * l * lp1 / den
+                    rec_c = -(2 * l + 1) * aa * bb / den
+                    rec_b = -lp1 * np.sqrt((l**2 - aa**2) * (l**2 - bb**2.0)) / den
+                    d_new[active] = (rec_x * x + rec_c) * d[active] + rec_b * d_prev[active]
+            seeding = (a == lp1)[:, 0]
+            if np.any(seeding):
+                d_new[seeding] = seed[seeding]
+        d_prev, d = d, d_new
+        yield d
+
+
+# Spins (u, v) of the derivative field and the undifferentiated field for the nine lensed gradient channels:
+# eth T with T, (eth, ethbar) of spin -2 polarization P^* = Q-iU with P (Q+iU, v=2) and P^* (v=-2),
+# (eth, ethbar) of P^* with T, and eth T with eth T and with ethbar T.
+_gradient_channel_spins = ((1, 0), (-1, 2), (-3, 2), (-1, -2), (-3, -2), (-1, 0), (-3, 0), (1, 1), (1, -1))
+
+
+def _gradient_channel_kappas(lfacs):
+    # derivative weights kappa_l giving the unlensed spectra kappa_l C_l of the nine channels (see lensed_gradient_cls):
+    # kappa^+_{l,0} = sqrt(l(l+1)), kappa^+_{l,-2} = sqrt(l(l+1)-2), kappa^-_{l,-2} = -sqrt(l(l+1)-6).
+    k_t = np.sqrt(lfacs)
+    k_plus = np.sqrt(np.maximum(0, lfacs - 2))
+    k_minus = -np.sqrt(np.maximum(0, lfacs - 6))
+    return np.array([k_t, k_plus, k_minus, k_plus, k_minus, k_plus, k_minus, lfacs, -lfacs])
+
+
+def lensed_gradient_cls(
+    cls,
+    clpp,
+    lmax=None,
+    lmax_lensed=None,
+    sampling_factor=1.4,
+    theta_max=None,
+    apodize_point_width=10,
+    cache=True,
+    use_lensing_template=False,
+    low_l_ee_taper=False,
+    template_l_scale=1.0,
+):
+    r"""
+    Get the full-sky lensed gradient power spectra, the curved-sky versions of the flat-sky spectra returned by
+    :meth:`.results.CAMBdata.get_lensed_gradient_cls` (with the same column order, sign conventions and
+    :math:`\ell(\ell+1)/2\pi` factors). Python reference implementation of the Fortran calculation used by
+    :meth:`.results.CAMBdata.get_lensed_gradient_cls` with ``full_sky=True``, with the same curved-sky
+    approximation as :func:`lensed_cls`: Gaussian deflections, isotropic deflection variance kept non-perturbatively,
+    :math:`C_{{\rm gl},2}` to second order.
+
+    For a spin-s field X, :math:`\eth X` and :math:`\bar\eth X` have harmonic coefficients
+    :math:`\kappa^\pm_{\ell s}X_{\ell m}` with :math:`\kappa^+_{\ell s}=\sqrt{\ell(\ell+1)-s(s+1)}` and
+    :math:`\kappa^-_{\ell s}=-\sqrt{\ell(\ell+1)-s(s-1)}`. Their lensed cross-spectra with Y (both lensed by the
+    same deflection), divided by :math:`\kappa_L`, give :math:`C^\pm_L`, and :math:`C^\parallel=(C^++C^-)/2`,
+    :math:`C^\perp=(C^--C^+)/2` for :math:`X=T` and the spin -2 polarization :math:`P^*=Q-iU` (with the sign of
+    Eq. C20 of `1101.2234 <https://arxiv.org/abs/1101.2234>`_ corrected). The last two columns are the lensed
+    spectra of :math:`\eth T` with :math:`\eth T` and with :math:`\bar\eth T` divided by L(L+1) and -L(L+1).
+    At L = 2 the spin -3 field :math:`\bar\eth P^*` has no modes (:math:`\kappa^-_{2,-2}=0`), so its spectra are
+    set equal to those of :math:`\eth P^*`: :math:`C^\parallel=C^+` and :math:`C^\perp=0` there (:math:`C^-_2`
+    only enters responses multiplied by :math:`\kappa^-_{2,-2}`). Polarization columns are zero at L < 2.
+
+    :param cls: 2D array of unlensed cls(L,ix), with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
+        cls should include :math:`\ell(\ell+1)/2\pi` factors.
+    :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
+    :param lmax: optional maximum L to use from the cls arrays
+    :param lmax_lensed: optional maximum L for the returned cl array (lmax_lensed <= lmax)
+    :param sampling_factor: Gauss-Legendre integration with npoints = int(sampling_factor*lmax)+1
+    :param theta_max: maximum angle (in radians) of the lensed-minus-unlensed correlation functions;
+        default None for the full range (the Fortran code uses pi/32 unless AccurateBB)
+    :param apodize_point_width: if theta_max is set, scale the C2 apodization around the cut (as :func:`lensed_cls`)
+    :param cache: save the Gauss-Legendre points and weights between calls
+    :param use_lensing_template: extend the inputs above their supplied maximum with the high-L template,
+        as :func:`lensed_cls`
+    :param low_l_ee_taper: taper the reionization-bump EE out of the lensing kernel, as :func:`lensed_cls`
+    :param template_l_scale: L scaling of the template, as :func:`lensed_cls`
+    :return: array cls[L, ix] with ix=0..7 :math:`T\nabla T`, :math:`E\nabla E`, :math:`B\nabla B`,
+        :math:`PP_\perp`, :math:`T\nabla E`, :math:`TP_\perp`, :math:`(\nabla T)^2`, :math:`\nabla T\nabla T`
+    """
+    if lmax is None:
+        lmax = cls.shape[0] - 1
+    cls = np.asarray(cls)[:, :4]
+    clpp = np.asarray(clpp)
+    if use_lensing_template:
+        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale)
+    elif lmax >= cls.shape[0] or lmax >= clpp.shape[0]:
+        raise ValueError("lmax is larger than the input arrays; set use_lensing_template=True to extrapolate")
+    lmax_out = lmax if lmax_lensed is None else lmax_lensed
+    if lmax_out > lmax:
+        raise ValueError("lmax_lensed must be <= lmax")
+    xvals, weights = _cached_gauss_legendre(int(sampling_factor * lmax) + 1, cache)
+    if theta_max is not None:
+        keep = xvals >= np.cos(theta_max)
+        xvals, weights = xvals[keep], weights[keep].copy()
+        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
+        for i, x in enumerate(xvals):
+            weights[i] = _c2_apodized_weight(weights[i], np.arccos(x), theta_max, apodize_theta_width)
+    sigma2, cg2 = lensing_correlations(clpp, xvals, lmax)
+
+    ls = np.arange(lmax + 1, dtype=np.float64)
+    lfacs = ls * (ls + 1)
+    # (2l+1)/4pi C_l from D_l
+    facs = np.zeros(lmax + 1)
+    facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
+    ee = cls[: lmax + 1, 1].copy()
+    if low_l_ee_taper:
+        ee[2:] *= _low_l_ee_taper(lmax)
+    pp = facs * np.array([cls[: lmax + 1, 0], ee - cls[: lmax + 1, 2], ee + cls[: lmax + 1, 2], cls[: lmax + 1, 3]])
+    source = _gradient_channel_kappas(lfacs) * pp[[0, 1, 1, 2, 2, 3, 3, 0, 0]]
+    source[1:7, :2] = 0
+
+    pairs = []
+    ix = np.zeros((len(_gradient_channel_spins), 5), dtype=int)
+    phase = np.zeros(ix.shape)
+    for c, (u, v) in enumerate(_gradient_channel_spins):
+        for n in range(-2, 3):
+            a, b, phase[c, n + 2] = _canonical_wigner_indices(u + n, v - n)
+            if (a, b) not in pairs:
+                pairs.append((a, b))
+            ix[c, n + 2] = pairs.index((a, b))
+
+    # lensed-minus-unlensed correlation functions chi[c, x], then their transforms with d^L_{uv}
+    chi = np.zeros((len(_gradient_channel_spins), len(xvals)))
+    expsig = np.exp(-sigma2)
+    expl = np.ones(len(xvals))
+    facexp = np.ones(len(xvals))
+    for l, d in enumerate(_wigner_d_rows(pairs, xvals, lmax)):
+        if l > 0:
+            expl *= expsig
+            facexp *= expl
+        dc = phase[:, :, np.newaxis] * d[ix]
+        aniso = lfacs[l] * cg2 / 2
+        kernel = (facexp * (1 + aniso**2 / 4) - 1) * dc[:, 2] + facexp * (
+            aniso / 2 * (dc[:, 1] + dc[:, 3]) + aniso**2 / 8 * (dc[:, 0] + dc[:, 4])
+        )
+        chi += source[:, l, np.newaxis] * kernel
+    chi *= weights * phase[:, 2, np.newaxis]
+    out_pairs = []
+    out_ix = np.empty(len(_gradient_channel_spins), dtype=int)
+    for c in range(len(_gradient_channel_spins)):
+        p = pairs[ix[c, 2]]
+        if p not in out_pairs:
+            out_pairs.append(p)
+        out_ix[c] = out_pairs.index(p)
+    corr = np.empty((lmax_out + 1, len(_gradient_channel_spins)))
+    for l, d in enumerate(_wigner_d_rows(out_pairs, xvals, lmax_out)):
+        corr[l] = np.sum(chi * d[out_ix], axis=1)
+    kappa = _gradient_channel_kappas(lfacs[: lmax_out + 1]).T
+    corr = np.divide(corr, kappa, out=np.zeros_like(corr), where=kappa != 0) * lfacs[: lmax_out + 1, np.newaxis]
+    if lmax_out >= 2:
+        corr[2, [2, 4, 6]] = corr[2, [1, 3, 5]]
+
+    res = np.zeros((lmax_out + 1, 8))
+    unlensed = cls[: lmax_out + 1]
+    res[:, 0] = corr[:, 0] + unlensed[:, 0]
+    res[:, 1] = (corr[:, 1:5].sum(axis=1)) / 4 + unlensed[:, 1]
+    res[:, 2] = (corr[:, 3] + corr[:, 4] - corr[:, 1] - corr[:, 2]) / 4 + unlensed[:, 2]
+    res[:, 3] = (corr[:, 2] - corr[:, 1]) / 2
+    res[:, 4] = (corr[:, 5] + corr[:, 6]) / 2 + unlensed[:, 3]
+    res[:, 5] = (corr[:, 6] - corr[:, 5]) / 2
+    res[:, 6] = corr[:, 7] + unlensed[:, 0]
+    res[:, 7] = corr[:, 8] + unlensed[:, 0]
+    res[0] = 0
+    res[: min(2, lmax_out + 1), 1:6] = 0
+    return res
+
+
 def lensed_cl_derivatives(cls, clpp, lmax=None, theta_max=np.pi / 32, apodize_point_width=10, sampling_factor=1.4):
     r"""
     Get derivative dcl of lensed :math:`D_\ell\equiv \ell(\ell+1)C_\ell/2\pi` with respect to :math:`\log(C^{\phi}_L)`.
@@ -597,7 +946,7 @@ def lensed_cl_derivatives(cls, clpp, lmax=None, theta_max=np.pi / 32, apodize_po
     :param lmax: optional maximum L to use from the cls arrays
     :param theta_max: maximum angle (in radians) to keep in the correlation functions
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are T, EE, BB, TE and result
                is :math:`d[D^{\rm ix}_\ell]/ d (\log C^{\phi}_L)`
@@ -753,7 +1102,7 @@ def lensed_cl_derivative_unlensed(clpp, lmax=None, theta_max=np.pi / 32, apodize
     :param lmax: optional maximum L to use from the clpp array
     :param theta_max: maximum angle (in radians) to keep in the correlation functions
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are TT, EE, BB, TE and result is
          :math:`d\left(\Delta D^{\rm ix}_\ell\right) / d D^{{\rm unlens},j}_L` where j[ix] are TT, EE, EE, TE

@@ -146,7 +146,7 @@ class CambSlowTest(unittest.TestCase):
                 [2495.755257027903, 15.806790607613841, 0.08778164147013787, -90.24965796847151],
                 [643.0331491240672, 12.44092350461682, 0.07388691749865438, 0.14644890169170868],
                 [130.51273192310643, 5.664825489133673, 0.03826361179618117, -3.4916061553207958],
-                [25.119348025453995, 0.8532249117931314, 0.017771645129931284, -1.4875535223366039],
+                [25.119348025453995, 0.8532249117931314, 0.017713511511509024, -1.4875535223366039],
             ]
         )
         np.testing.assert_allclose(cls[:, :3], expected_cls[:, :3], rtol=5e-4, atol=5e-8)
@@ -157,21 +157,23 @@ class CambSlowTest(unittest.TestCase):
         self.assertGreater(abs(np.log(dark_energy.f / initial_f)), 0.1)
         self.assertGreater(abs(np.log(dark_energy.m / initial_m)), 1.0)
         expected_dark_energy = {
-            "f": 0.07349231493298547,
-            "m": 2.1483074472631176e-54,
-            "zc": 9999.78625792854,
-            "fde_zc": 0.10000009623280172,
+            "f": 0.07349221972666477,
+            "m": 2.1483953997035872e-54,
         }
         for name, expected_value in expected_dark_energy.items():
             self.assertAlmostEqual(getattr(dark_energy, name), expected_value, delta=5e-5 * abs(expected_value))
+        # zc and fde_zc are inputs; the background table should peak there (zc to the table resolution)
+        fde = np.array(dark_energy.fde)
+        self.assertAlmostEqual(fde.max(), 0.1, delta=1e-5)
+        self.assertAlmostEqual(1 / dark_energy.sampled_a[np.argmax(fde)] - 1, 1e4, delta=50)
 
         derived = results.get_derived_params()
         expected_derived = {
-            "DAstar": 13.584692323897139,
-            "age": 13.254490156058628,
-            "rstar": 141.870718621703,
-            "thetastar": 1.0443425234750072,
-            "zstar": 1090.7421270560465,
+            "DAstar": 13.5847529925169,
+            "age": 13.254696944583115,
+            "rstar": 141.87138736227615,
+            "thetastar": 1.0443427822384799,
+            "zstar": 1090.734575366141,
         }
         for name, expected_value in expected_derived.items():
             self.assertAlmostEqual(derived[name], expected_value, delta=5e-5 * abs(expected_value))
