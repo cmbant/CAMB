@@ -68,6 +68,10 @@
     ! unlensed-spectrum convolution margin: convolution_margin = output_margin - lens_convolution_gap.
     integer, parameter :: lens_convolution_gap = 50
 
+    ! Unlensed scalar C_l are used right up to Max_l (there is no lensing output margin), where they need
+    ! accurately integrated k up to k*tau0 = Max_l + unlensed_etak_margin
+    real(dl), parameter :: unlensed_etak_margin = 2200._dl
+
     integer :: global_error_flag = 0
 
     character(len=1024) :: global_error_message = ''

@@ -1744,6 +1744,16 @@
             ! Always end exactly at max_l
             if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
             if (shift_penultimate) ls(lind - 1) = int(max_l + ls(lind - 2))/2
+            if (top < max_l .and. State%CP%WantScalars .and. .not. State%CP%DoLensing) then
+                ! Unlensed spectra are output right up to max_l, where the natural spline end condition is only
+                ! accurate for the oscillating C_l if the last intervals are short
+                step = max(nint(15*AScale), 2)
+                lind = lind - 1
+                do lvar = max_l - 2*step, max_l - step, step
+                    if (lvar > ls(lind) + step/2) call AddRange(lvar, lvar, 1)
+                end do
+                call AddRange(max_l, max_l, 1)
+            end if
         end if
     end associate
     this%nl = lind

@@ -136,6 +136,7 @@
         P = Params
         if (calc_bispectrum) P%Accuracy%lSampleBoost = max(P%Accuracy%lSampleBoost, 50._dl)
         P%Max_eta_k = max(min(P%Max_l, 3000)*2.5_dl, P%Max_eta_k)
+        if (.not. P%DoLensing) P%Max_eta_k = max(P%Max_l + unlensed_etak_margin, P%Max_eta_k)
         P%WantTensors = .false.
         P%WantVectors = .false.
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &

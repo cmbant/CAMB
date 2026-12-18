@@ -885,9 +885,9 @@
     ! dtau rec may be changed by Thermo_Init
 
     max_etak_tensor = initAccuracyBoost*maximum_qeta/10
-    max_etak_scalar = initAccuracyBoost*max(1700._dl, maximum_qeta)/20
-    if (maximum_qeta < 3500 .and. CP%Accuracy%AccuracyBoost < 2) max_etak_scalar = max_etak_scalar*1.5
-    ! tweak to get large scales right
+    ! Without lensing or other late-time sources, k*tau up to about 500 is still needed after recombination
+    ! to get the late-time ISW contribution to the large-scale temperature
+    max_etak_scalar = initAccuracyBoost*max(10000._dl, maximum_qeta)/20
     max_etak_vector = max_etak_scalar
 
     if (CP%WantCls) then
@@ -1657,6 +1657,8 @@
 
         if (qmax_int > k_max_0) then
             max_k_dk = max(3000, 2*maximum_l)/State%tau0
+            if (CP%WantScalars .and. .not. CP%DoLensing) &
+                max_k_dk = max(max_k_dk, (maximum_l + unlensed_etak_margin)/State%tau0)
 
             call ThisCT%q%Add_delta(k_max_0, min(qmax_int, max_k_dk), dk)
             if (qmax_int > max_k_dk) then

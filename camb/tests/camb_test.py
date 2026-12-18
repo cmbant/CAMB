@@ -1276,6 +1276,17 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             camb.get_results(pars)
 
+    def testUnlensedLmaxAccuracy(self):
+        # unlensed spectra are accurate right up to the requested lmax, and on large scales (late-time ISW)
+        for lmax in [600, 1500]:
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=lmax, DoLensing=False)
+            self.assertEqual(pars.max_l, lmax)
+            cls = camb.get_results(pars).get_unlensed_scalar_cls(lmax)[2:]
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=lmax + 600, max_eta_k=18000, DoLensing=False)
+            ref = camb.get_results(pars).get_unlensed_scalar_cls(lmax)[2:]
+            np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1.5e-3)
+            self.assertLess(np.max(np.abs(cls[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])), 1.5e-3)
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7
