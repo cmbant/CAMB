@@ -536,6 +536,19 @@
 
     end subroutine CAMBdata_GetMatterPower
 
+    logical function ClsAvailable(Data, scalar, lensed, tensor, scalar_array) result(OK)
+    ! Whether the requested CMB power spectra have been calculated (else a global error)
+    type(CAMBdata) :: Data
+    logical, intent(in) :: scalar, lensed, tensor, scalar_array
+
+    OK = .not. ((scalar .and. .not. allocated(Data%CLdata%Cl_scalar)) .or. &
+        (lensed .and. .not. allocated(Data%CLdata%Cl_lensed)) .or. &
+        (tensor .and. .not. allocated(Data%CLdata%Cl_tensor)) .or. &
+        (scalar_array .and. .not. allocated(Data%CLdata%Cl_Scalar_Array)))
+    if (.not. OK) call GlobalError('CMB power spectra have not been calculated', error_unsupported_params)
+
+    end function ClsAvailable
+
     subroutine CAMB_SetTotCls(Data, lmax, tot_scalar_cls)
     type(CAMBdata) Data
     integer, intent(in) :: lmax
@@ -543,6 +556,8 @@
     integer l
 
     tot_scalar_cls = 0
+    if (.not. ClsAvailable(Data, Data%CP%WantScalars .and. .not. Data%CP%DoLensing, &
+        Data%CP%WantScalars .and. Data%CP%DoLensing, Data%CP%WantTensors, .false.)) return
     do l = Data%CP%Min_l, lmax
         if (Data%CP%WantScalars .and. l <= Data%CP%Max_l) then
             if (Data%CP%DoLensing) then
@@ -568,6 +583,7 @@
     integer l
 
     unlensed_cls = 0
+    if (.not. ClsAvailable(Data, Data%CP%WantScalars, .false., Data%CP%WantTensors, .false.)) return
     do l = Data%CP%Min_l, lmax
         if (Data%CP%WantScalars .and. l <= Data%CP%Max_l) then
             unlensed_cls(1:2, l) = Data%CLdata%Cl_scalar(l, C_Temp:C_E)
@@ -590,6 +606,7 @@
     integer l
 
     cls = 0
+    if (.not. ClsAvailable(Data, Data%CP%WantScalars .and. Data%CP%DoLensing, .false., .false., .false.)) return
     if (Data%CP%WantScalars .and. Data%CP%DoLensing) then
         do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
             cls(1, l) = Data%CLdata%Cl_scalar(l, C_Phi)*(real(l + 1, dl)/l)**2/const_twopi
@@ -607,6 +624,7 @@
     integer lmx
 
     scalar_Cls = 0
+    if (.not. ClsAvailable(Data, Data%CP%WantScalars, .false., .false., .false.)) return
     if (Data%CP%WantScalars) then
         lmx = min(Data%CP%Max_l, lmax)
         scalar_Cls(1:2, Data%CP%Min_l:lmx) = &
@@ -623,6 +641,7 @@
     integer lmx
 
     lensed_Cls = 0
+    if (.not. ClsAvailable(Data, .false., Data%CP%WantScalars .and. Data%CP%DoLensing, .false., .false.)) return
     if (Data%CP%WantScalars .and. Data%CP%DoLensing) then
         lmx = min(lmax, Data%CLdata%lmax_lensed)
         lensed_Cls(1:4, Data%CP%Min_l:lmx) = &
@@ -638,6 +657,7 @@
     integer lmx
 
     tensor_Cls = 0
+    if (.not. ClsAvailable(Data, .false., .false., Data%CP%WantTensors, .false.)) return
     if (Data%CP%WantTensors) then
         lmx = min(lmax, Data%CP%Max_l_tensor)
         tensor_Cls(1:4, Data%CP%Min_l:lmx) = &
@@ -653,6 +673,7 @@
     integer l
 
     ScalarArray = 0
+    if (.not. ClsAvailable(Data, .false., .false., .false., Data%CP%WantScalars)) return
     if (Data%CP%WantScalars) then
         do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
             ScalarArray(1:n, 1:n, l) = Data%CLdata%Cl_Scalar_Array(l, 1:n, 1:n)
