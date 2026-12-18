@@ -143,7 +143,12 @@ tuning, validation, and implementation details.
   integrated in sections of fixed scale factor ratio. Conformal times from
   the big bang are about 20 times faster (60 or more with early dark energy)
   and at least as accurate as before; the age is more accurate, which
-  increases it by a fractional 2e-5. See
+  increases it by a fractional 2e-5. The sound horizon, `cosmomc_theta` and
+  damping-scale integrals use the same sections: `sound_horizon(z)` at low
+  redshift is about 25 times faster for LCDM and up to ~700 times with early
+  dark energy (450 to 0.6 ms for `zc = 1e6`). Very high `AccuracyBoost` with
+  `IntTolBoost` no longer asks for tolerances below rounding error, which made
+  background calculations very slow. See
   `docs/changelog/2026-12-13-conformal-time-sections.md`.
 - The default BBN consistency relation now uses the September 2024 PRIMAT
   helium and deuterium table, replacing the 2021 PRIMAT table. For typical
