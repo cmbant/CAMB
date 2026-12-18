@@ -125,11 +125,15 @@ through to the lensing convolution and the L-sampling logic.
 When convolving the unlensed `C_L` with the lensing potential, the
 unlensed `C_L` is extrapolated past `Max_l` using a fiducial high-L
 template up to
-`min(lmax_extrap_highl, output_lmax + lens_convolution_gap + extrap_margin)`,
+`min(lmax_extrap_lensing, output_lmax + lens_convolution_gap + extrap_margin)`,
 where `output_lmax = Max_l - lens_output_margin`,
 `extrap_margin = max(750, ceiling((0.45 * output_lmax + 400) * LensAccuracyBoost))`
-when `AccuracyTarget > 0`, and `lmax_extrap_highl = 8000` is a
-`parameter` constant in [`fortran/config.f90`](../fortran/config.f90).
+when `AccuracyTarget > 0`, and `lmax_extrap_lensing = 20000` is a
+`parameter` constant in [`fortran/config.f90`](../fortran/config.f90). The
+template data stop at `lmax_extrap_highl = 8000`; above that the template is
+continued (lensing potential as a power law, unlensed `C_L` decaying
+exponentially), since lensed `C_L` near `L ~ 6000-8000` need the lensing
+potential to `L ~ 10000-12000`.
 
 ## 4. Setting `l_max` from Python
 
@@ -255,7 +259,7 @@ length per `k`:
   has a sample to interpolate from there.
 - Inside lensing (`lensing.f90`), the per-method internal extrapolation
   upper bound is
-  `min(lmax_extrap_highl, output_lmax + lens_convolution_gap + extrap_margin)`
+  `min(lmax_extrap_lensing, output_lmax + lens_convolution_gap + extrap_margin)`
   (see §3).
 
 ## 7. Quick checklist

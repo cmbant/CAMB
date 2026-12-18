@@ -177,7 +177,7 @@
     end if
 
     lmax = output_lmax + lens_convolution_gap + extrap_margin
-    lmax = min(lmax_extrap_highl, lmax)
+    lmax = min(lmax_extrap_lensing, lmax)
     lmax = max(lmax, State%CP%Max_l)
 
     end function LensingExtrapLmax
@@ -327,7 +327,11 @@
             call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, fitted)
             call FitPhiTail(CPP, CP%Max_l, lmax, phi_tail, phi_fitted)
             l = CP%Max_l
-            fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
+            if (highL_CL_template(CP%Max_l, C_Phi) > 0) then
+                fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
+            else
+                fac = 0 ! (custom) template with no lensing potential at Max_l: no tail
+            end if
             if (.not. fitted) then
                 ! too few multipoles to fit, or the template is not usable for a fit: match amplitudes at CP%Max_l.
                 ! Where the template EE is not consistent with the model (it is inaccurate above L ~ 6000, and goes
@@ -378,7 +382,7 @@
             end if
         end if
         if (ALens_Fiducial > 0) then
-            do l = 2, min(lmax, lmax_extrap_highl)
+            do l = 2, min(lmax, lmax_extrap_lensing)
                 Cphil3(l) = LensingPhiWeight(l, flat_sky)*highL_CL_template(l, C_Phi)*ALens_Fiducial
             end do
         end if
@@ -388,30 +392,33 @@
 
     subroutine FitPhiTail(CPP, lcut, lmax, tail, fitted)
     ! Lensing potential above lcut from the high-L template, with log(CPP/template) fitted by a straight
-    ! line in l over the last (up to) 600 multipoles below lcut (slope clipped), and the residual at lcut
-    ! decaying over blend_l so the tail is continuous; as for TT and EE in FitTemplateTail.
-    ! fitted is false (tail not set) if lcut is too low to fit or the spectra are not positive.
+    ! line in log(l) (a power law in l; index clipped) over the last (up to) 600 multipoles below lcut, and the
+    ! residual at lcut decaying over blend_l so the tail is continuous. A power law rather than exponential
+    ! correction extrapolates well over the thousands of L above lcut (e.g. for linear lensing, which falls more
+    ! steeply than the non-linear template).
+    ! fitted is false (tail not set) if lcut is too low to fit or beyond the (extended) template, or the spectra
+    ! are not positive.
     ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
     integer, intent(in) :: lcut, lmax
     real(dl), intent(in) :: CPP(0:lcut)
     real(dl), intent(inout) :: tail(lcut + 1:)
     logical, intent(out) :: fitted
     integer, parameter :: fit_window = 600, min_fit_l = 200
-    real(dl), parameter :: blend_l = 150._dl, max_slope = 3e-3_dl
+    real(dl), parameter :: blend_l = 150._dl, max_index = 3._dl
     integer :: l0, l
     real(dl) :: x, y, sx, sxx, sy, sxy, n, b, c0, jump
 
     fitted = .false.
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
-    if (lcut - l0 < 100 .or. lcut > lmax_extrap_highl) return
-    if (any(CPP(l0:lcut) <= 0) .or. any(highL_CL_template(l0:min(lmax, lmax_extrap_highl), C_Phi) <= 0)) return
+    if (lcut - l0 < 100 .or. lcut >= lmax_extrap_lensing) return
+    if (any(CPP(l0:lcut) <= 0) .or. any(highL_CL_template(l0:min(lmax, lmax_extrap_lensing), C_Phi) <= 0)) return
     fitted = .true.
     sx = 0
     sxx = 0
     sy = 0
     sxy = 0
     do l = l0, lcut
-        x = l - lcut
+        x = log(real(l, dl)/lcut)
         y = log(CPP(l)/highL_CL_template(l, C_Phi))
         sx = sx + x
         sxx = sxx + x**2
@@ -422,10 +429,10 @@
     b = (n*sxy - sx*sy)/(n*sxx - sx**2)
     c0 = (sy - b*sx)/n
     jump = log(CPP(lcut)/highL_CL_template(lcut, C_Phi)) - c0
-    b = max(-max_slope, min(max_slope, b))
+    b = max(-max_index, min(max_index, b))
     do l = lcut + 1, ubound(tail, 1)
-        tail(l) = highL_CL_template(min(l, lmax_extrap_highl), C_Phi)* &
-            exp(c0 + b*(l - lcut) + jump*exp(-(l - lcut)/blend_l))
+        tail(l) = highL_CL_template(min(l, lmax_extrap_lensing), C_Phi)* &
+            exp(c0 + b*log(real(l, dl)/lcut) + jump*exp(-(l - lcut)/blend_l))
     end do
 
     end subroutine FitPhiTail

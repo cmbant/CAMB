@@ -5,6 +5,11 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+Together, the December 2026 changes (#227-#237) make a default lensed CMB run
+to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
+models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
+`kmax = 10` (single-thread timings).
+
 ## Accuracy Defaults And Diagnostics
 
 - CAMB now enables targeted accuracy improvements by default with the internal
@@ -88,16 +93,23 @@ tuning, validation, and implementation details.
   reduces lensed-spectrum errors for models with acoustic scales a few percent from
   Planck from up to ~4e-3 to below ~7e-4. `correlations.lensed_cls` has a matching
   `template_l_scale` argument.
-- The lensing potential above `max_l` is likewise fitted (log-linear amplitude and
-  slope over the last ~600 multipoles) instead of matched to the template at
-  `max_l`. The template's high-L slope differs from linear-lensing models by
+- The lensing potential above `max_l` is likewise fitted (amplitude and power-law
+  index relative to the template over the last ~600 multipoles) instead of matched
+  to the template at `max_l`. The template's high-L slope differs from linear-lensing models by
   ~10-35% within 1500 multipoles, which biased lensed BB near the top output L by
   ~1e-2 (fiducial, `max_l = 3000`); this is now ~1e-3.
-- The high-L template is only accurate to about `L = 6000` and stops at 8000:
-  lensed spectra within ~1500 of `lmax` are percent-level inaccurate for `lmax`
-  above ~6000. Requests near the template's negative-EE region no longer give
-  large EE errors, and an unrealistically large lensing potential above `max_l`
-  is an error rather than stopping the program.
+- Lensed spectra at high `lmax` depend on the lensing potential up to several
+  thousand L above `lmax`, but the lensing range was capped at the end of the
+  high-L template (`L = 8000`), giving lensed errors of ~1% at `lmax = 6000` and
+  ~20-30% at `lmax = 7500-8000`. The template is now continued to `L = 20000`
+  (lensing potential as a power law; unlensed spectra, negligible there, decaying)
+  and the cap raised accordingly: lensed errors for `lmax` 6000-10000 are now
+  ~1e-3 (essentially unchanged for `lmax` below ~5000). `correlations.lensed_cls` with
+  `use_lensing_template=True` can likewise extrapolate to `lmax` up to 20000.
+  The template's unlensed spectra are inaccurate above `L ~ 6000`, but have little
+  effect on lensed spectra there. Requests near the template's negative-EE region
+  no longer give large EE errors, and an unrealistically large lensing potential
+  above `max_l` is an error rather than stopping the program.
 
 ## Matter Power And Non-Linear Modelling
 
