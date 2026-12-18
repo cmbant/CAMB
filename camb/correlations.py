@@ -779,19 +779,149 @@ def _wigner_d_rows(pairs, x, lmax):
         yield d
 
 
-# Spins (u, v) of the derivative field and the undifferentiated field for the nine lensed gradient channels:
-# eth T with T, (eth, ethbar) of spin -2 polarization P^* = Q-iU with P (Q+iU, v=2) and P^* (v=-2),
-# (eth, ethbar) of P^* with T, and eth T with eth T and with ethbar T.
-_gradient_channel_spins = ((1, 0), (-1, 2), (-3, 2), (-1, -2), (-3, -2), (-1, 0), (-3, 0), (1, 1), (1, -1))
+def _derivative_weights(lfacs, s, sign):
+    # nu^+_{l,s} = sqrt(l(l+1) - s(s+1)) (eth) and nu^-_{l,s} = -sqrt(l(l+1) - s(s-1)) (ethbar), zero where l < |s+-1|
+    return sign * np.sqrt(np.maximum(0, lfacs - s * (s + sign)))
 
 
-def _gradient_channel_kappas(lfacs):
-    # derivative weights kappa_l giving the unlensed spectra kappa_l C_l of the nine channels (see lensed_gradient_cls):
-    # kappa^+_{l,0} = sqrt(l(l+1)), kappa^+_{l,-2} = sqrt(l(l+1)-2), kappa^-_{l,-2} = -sqrt(l(l+1)-6).
-    k_t = np.sqrt(lfacs)
-    k_plus = np.sqrt(np.maximum(0, lfacs - 2))
-    k_minus = -np.sqrt(np.maximum(0, lfacs - 6))
-    return np.array([k_t, k_plus, k_minus, k_plus, k_minus, k_plus, k_minus, lfacs, -lfacs])
+# Lensed spin channels: (u, v) spins of the two remapped fields V and W, the unlensed source spectrum
+# (0: TT, 1: EE-BB, 2: EE+BB, 3: TE as <(P^*)^* Y> for P^* = _{-2}P = E - iB), and the derivatives applied
+# to each leg as (s, sign) with sign +1 for eth, -1 for ethbar, 0 for none; nu^{(1)}_l nu^{(2)}_l C_l is the
+# unlensed spectrum <V^*_{lm} W_{lm}>.
+# Nine gradient channels: eth T with T, (eth, ethbar) of P^* with P (v=2) and P^* (v=-2), (eth, ethbar) of P^*
+# with T, and eth T with eth T and with ethbar T.
+_gradient_channels = (
+    ((1, 0), 0, (0, 1), (0, 0)),
+    ((-1, 2), 1, (-2, 1), (2, 0)),
+    ((-3, 2), 1, (-2, -1), (2, 0)),
+    ((-1, -2), 2, (-2, 1), (-2, 0)),
+    ((-3, -2), 2, (-2, -1), (-2, 0)),
+    ((-1, 0), 3, (-2, 1), (0, 0)),
+    ((-3, 0), 3, (-2, -1), (0, 0)),
+    ((1, 1), 0, (0, 1), (0, 1)),
+    ((1, -1), 0, (0, 1), (0, -1)),
+)
+
+# Twelve gradient-gradient channels, one derivative on each leg (see lensed_gradient_gradient_cls)
+_gradient_gradient_channels = (
+    ((1, 1), 0, (0, 1), (0, 1)),
+    ((1, -1), 0, (0, 1), (0, -1)),
+    ((-1, -1), 2, (-2, 1), (-2, 1)),
+    ((-3, -3), 2, (-2, -1), (-2, -1)),
+    ((-1, -3), 2, (-2, 1), (-2, -1)),
+    ((-1, 1), 1, (-2, 1), (2, -1)),
+    ((-1, 3), 1, (-2, 1), (2, 1)),
+    ((-3, 3), 1, (-2, -1), (2, 1)),
+    ((-1, -1), 3, (-2, 1), (0, -1)),
+    ((-1, 1), 3, (-2, 1), (0, 1)),
+    ((-3, -1), 3, (-2, -1), (0, -1)),
+    ((-3, 1), 3, (-2, -1), (0, 1)),
+)
+
+
+def _channel_weights(channels, lfacs):
+    # nu^{(1)}_l nu^{(2)}_l for each channel (one where a leg has no derivative)
+    w = np.ones((len(channels), len(lfacs)))
+    for c, (_, _, d1, d2) in enumerate(channels):
+        for s, sign in (d1, d2):
+            if sign:
+                w[c] *= _derivative_weights(lfacs, s, sign)
+    return w
+
+
+def _lensed_channel_cls(
+    channels,
+    cls,
+    clpp,
+    lmax,
+    lmax_lensed,
+    sampling_factor,
+    theta_max,
+    apodize_point_width,
+    cache,
+    use_lensing_template,
+    low_l_ee_taper,
+    template_l_scale,
+):
+    r"""
+    Lensed spectra :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle/(\nu^{(1)}_L\nu^{(2)}_L)` of the channels,
+    as :math:`D_L` (zero where the weight vanishes), and the unlensed source spectra :math:`D_L` of each channel.
+    Gaussian deflections, deflection variance kept non-perturbatively and :math:`C_{{\rm gl},2}` to second order.
+    """
+    if lmax is None:
+        lmax = cls.shape[0] - 1
+    cls = np.asarray(cls)[:, :4]
+    clpp = np.asarray(clpp)
+    if use_lensing_template:
+        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale)
+    elif lmax >= cls.shape[0] or lmax >= clpp.shape[0]:
+        raise ValueError("lmax is larger than the input arrays; set use_lensing_template=True to extrapolate")
+    lmax_out = lmax if lmax_lensed is None else lmax_lensed
+    if lmax_out > lmax:
+        raise ValueError("lmax_lensed must be <= lmax")
+    xvals, weights = _cached_gauss_legendre(int(sampling_factor * lmax) + 1, cache)
+    if theta_max is not None:
+        keep = xvals >= np.cos(theta_max)
+        xvals, weights = xvals[keep], weights[keep].copy()
+        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
+        for i, x in enumerate(xvals):
+            weights[i] = _c2_apodized_weight(weights[i], np.arccos(x), theta_max, apodize_theta_width)
+    sigma2, cg2 = lensing_correlations(clpp, xvals, lmax)
+
+    ls = np.arange(lmax + 1, dtype=np.float64)
+    lfacs = ls * (ls + 1)
+    # (2l+1)/4pi C_l from D_l
+    facs = np.zeros(lmax + 1)
+    facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
+    ee = cls[: lmax + 1, 1].copy()
+    if low_l_ee_taper:
+        ee[2:] *= _low_l_ee_taper(lmax)
+    spectra = np.array([cls[: lmax + 1, 0], ee - cls[: lmax + 1, 2], ee + cls[: lmax + 1, 2], cls[: lmax + 1, 3]])
+    spectra[1:, :2] = 0
+    kinds = [ch[1] for ch in channels]
+    source = _channel_weights(channels, lfacs) * facs * spectra[kinds]
+
+    pairs = []
+    ix = np.zeros((len(channels), 5), dtype=int)
+    phase = np.zeros(ix.shape)
+    for c, ((u, v), *_) in enumerate(channels):
+        for n in range(-2, 3):
+            a, b, phase[c, n + 2] = _canonical_wigner_indices(u + n, v - n)
+            if (a, b) not in pairs:
+                pairs.append((a, b))
+            ix[c, n + 2] = pairs.index((a, b))
+
+    # lensed-minus-unlensed correlation functions chi[c, x], then their transforms with d^L_{uv}
+    chi = np.zeros((len(channels), len(xvals)))
+    expsig = np.exp(-sigma2)
+    expl = np.ones(len(xvals))
+    facexp = np.ones(len(xvals))
+    for l, d in enumerate(_wigner_d_rows(pairs, xvals, lmax)):
+        if l > 0:
+            expl *= expsig
+            facexp *= expl
+        dc = phase[:, :, np.newaxis] * d[ix]
+        aniso = lfacs[l] * cg2 / 2
+        kernel = (facexp * (1 + aniso**2 / 4) - 1) * dc[:, 2] + facexp * (
+            aniso / 2 * (dc[:, 1] + dc[:, 3]) + aniso**2 / 8 * (dc[:, 0] + dc[:, 4])
+        )
+        chi += source[:, l, np.newaxis] * kernel
+    chi *= weights * phase[:, 2, np.newaxis]
+    out_pairs = []
+    out_ix = np.empty(len(channels), dtype=int)
+    for c in range(len(channels)):
+        p = pairs[ix[c, 2]]
+        if p not in out_pairs:
+            out_pairs.append(p)
+        out_ix[c] = out_pairs.index(p)
+    corr = np.empty((lmax_out + 1, len(channels)))
+    for l, d in enumerate(_wigner_d_rows(out_pairs, xvals, lmax_out)):
+        corr[l] = np.sum(chi * d[out_ix], axis=1)
+    kappa = _channel_weights(channels, lfacs[: lmax_out + 1]).T
+    corr = np.divide(corr, kappa, out=np.zeros_like(corr), where=kappa != 0) * lfacs[: lmax_out + 1, np.newaxis]
+    c = cls[: lmax_out + 1]
+    unlensed = np.array([c[:, 0], c[:, 1] - c[:, 2], c[:, 1] + c[:, 2], c[:, 3]])
+    return corr, unlensed[kinds].T
 
 
 def lensed_gradient_cls(
@@ -843,81 +973,26 @@ def lensed_gradient_cls(
     :return: array cls[L, ix] with ix=0..7 :math:`T\nabla T`, :math:`E\nabla E`, :math:`B\nabla B`,
         :math:`PP_\perp`, :math:`T\nabla E`, :math:`TP_\perp`, :math:`(\nabla T)^2`, :math:`\nabla T\nabla T`
     """
-    if lmax is None:
-        lmax = cls.shape[0] - 1
-    cls = np.asarray(cls)[:, :4]
-    clpp = np.asarray(clpp)
-    if use_lensing_template:
-        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale)
-    elif lmax >= cls.shape[0] or lmax >= clpp.shape[0]:
-        raise ValueError("lmax is larger than the input arrays; set use_lensing_template=True to extrapolate")
-    lmax_out = lmax if lmax_lensed is None else lmax_lensed
-    if lmax_out > lmax:
-        raise ValueError("lmax_lensed must be <= lmax")
-    xvals, weights = _cached_gauss_legendre(int(sampling_factor * lmax) + 1, cache)
-    if theta_max is not None:
-        keep = xvals >= np.cos(theta_max)
-        xvals, weights = xvals[keep], weights[keep].copy()
-        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
-        for i, x in enumerate(xvals):
-            weights[i] = _c2_apodized_weight(weights[i], np.arccos(x), theta_max, apodize_theta_width)
-    sigma2, cg2 = lensing_correlations(clpp, xvals, lmax)
-
-    ls = np.arange(lmax + 1, dtype=np.float64)
-    lfacs = ls * (ls + 1)
-    # (2l+1)/4pi C_l from D_l
-    facs = np.zeros(lmax + 1)
-    facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
-    ee = cls[: lmax + 1, 1].copy()
-    if low_l_ee_taper:
-        ee[2:] *= _low_l_ee_taper(lmax)
-    pp = facs * np.array([cls[: lmax + 1, 0], ee - cls[: lmax + 1, 2], ee + cls[: lmax + 1, 2], cls[: lmax + 1, 3]])
-    source = _gradient_channel_kappas(lfacs) * pp[[0, 1, 1, 2, 2, 3, 3, 0, 0]]
-    source[1:7, :2] = 0
-
-    pairs = []
-    ix = np.zeros((len(_gradient_channel_spins), 5), dtype=int)
-    phase = np.zeros(ix.shape)
-    for c, (u, v) in enumerate(_gradient_channel_spins):
-        for n in range(-2, 3):
-            a, b, phase[c, n + 2] = _canonical_wigner_indices(u + n, v - n)
-            if (a, b) not in pairs:
-                pairs.append((a, b))
-            ix[c, n + 2] = pairs.index((a, b))
-
-    # lensed-minus-unlensed correlation functions chi[c, x], then their transforms with d^L_{uv}
-    chi = np.zeros((len(_gradient_channel_spins), len(xvals)))
-    expsig = np.exp(-sigma2)
-    expl = np.ones(len(xvals))
-    facexp = np.ones(len(xvals))
-    for l, d in enumerate(_wigner_d_rows(pairs, xvals, lmax)):
-        if l > 0:
-            expl *= expsig
-            facexp *= expl
-        dc = phase[:, :, np.newaxis] * d[ix]
-        aniso = lfacs[l] * cg2 / 2
-        kernel = (facexp * (1 + aniso**2 / 4) - 1) * dc[:, 2] + facexp * (
-            aniso / 2 * (dc[:, 1] + dc[:, 3]) + aniso**2 / 8 * (dc[:, 0] + dc[:, 4])
-        )
-        chi += source[:, l, np.newaxis] * kernel
-    chi *= weights * phase[:, 2, np.newaxis]
-    out_pairs = []
-    out_ix = np.empty(len(_gradient_channel_spins), dtype=int)
-    for c in range(len(_gradient_channel_spins)):
-        p = pairs[ix[c, 2]]
-        if p not in out_pairs:
-            out_pairs.append(p)
-        out_ix[c] = out_pairs.index(p)
-    corr = np.empty((lmax_out + 1, len(_gradient_channel_spins)))
-    for l, d in enumerate(_wigner_d_rows(out_pairs, xvals, lmax_out)):
-        corr[l] = np.sum(chi * d[out_ix], axis=1)
-    kappa = _gradient_channel_kappas(lfacs[: lmax_out + 1]).T
-    corr = np.divide(corr, kappa, out=np.zeros_like(corr), where=kappa != 0) * lfacs[: lmax_out + 1, np.newaxis]
+    corr, _ = _lensed_channel_cls(
+        _gradient_channels,
+        cls,
+        clpp,
+        lmax,
+        lmax_lensed,
+        sampling_factor,
+        theta_max,
+        apodize_point_width,
+        cache,
+        use_lensing_template,
+        low_l_ee_taper,
+        template_l_scale,
+    )
+    lmax_out = corr.shape[0] - 1
     if lmax_out >= 2:
         corr[2, [2, 4, 6]] = corr[2, [1, 3, 5]]
 
     res = np.zeros((lmax_out + 1, 8))
-    unlensed = cls[: lmax_out + 1]
+    unlensed = np.asarray(cls)[: lmax_out + 1, :4]
     res[:, 0] = corr[:, 0] + unlensed[:, 0]
     res[:, 1] = (corr[:, 1:5].sum(axis=1)) / 4 + unlensed[:, 1]
     res[:, 2] = (corr[:, 3] + corr[:, 4] - corr[:, 1] - corr[:, 2]) / 4 + unlensed[:, 2]
@@ -928,6 +1003,93 @@ def lensed_gradient_cls(
     res[:, 7] = corr[:, 8] + unlensed[:, 0]
     res[0] = 0
     res[: min(2, lmax_out + 1), 1:6] = 0
+    return res
+
+
+def lensed_gradient_gradient_cls(
+    cls,
+    clpp,
+    lmax=None,
+    lmax_lensed=None,
+    sampling_factor=1.4,
+    theta_max=None,
+    apodize_point_width=10,
+    cache=True,
+    use_lensing_template=False,
+    low_l_ee_taper=False,
+    template_l_scale=1.0,
+):
+    r"""
+    Get the full-sky lensed gradient-gradient spectra, the lensed cross-spectra of the remapped gradients of
+    the unlensed fields on both legs, which give the non-perturbative second-order response of the lensed CMB
+    covariance to two lensing modes. Python reference implementation of
+    :meth:`.results.CAMBdata.get_lensed_gradient_gradient_cls` with ``full_sky=True`` (same columns, units and
+    curved-sky approximation as :func:`lensed_gradient_cls`).
+
+    For :math:`P^*=Q-iU` (spin -2, harmonic coefficients :math:`E-iB`), :math:`P=Q+iU` and :math:`T`, each column
+    is the lensed spectrum :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle` of the remapped derivative fields
+    :math:`V` and :math:`W` (spins u, v), divided by the product of their derivative weights
+    :math:`\kappa^\pm_{L,s}`, so that it equals the given unlensed spectrum without lensing:
+
+    ===  ==========  ======================================  ============
+    ix   (u, v)      V, W                                    unlensed
+    ===  ==========  ======================================  ============
+    0    (1, 1)      :math:`\eth T`, :math:`\eth T`          TT
+    1    (1, -1)     :math:`\eth T`, :math:`\bar\eth T`      TT
+    2    (-1, -1)    :math:`\eth P^*`, :math:`\eth P^*`      EE+BB
+    3    (-3, -3)    :math:`\bar\eth P^*`, :math:`\bar\eth P^*`  EE+BB
+    4    (-1, -3)    :math:`\eth P^*`, :math:`\bar\eth P^*`  EE+BB
+    5    (-1, 1)     :math:`\eth P^*`, :math:`\bar\eth P`    EE-BB
+    6    (-1, 3)     :math:`\eth P^*`, :math:`\eth P`        EE-BB
+    7    (-3, 3)     :math:`\bar\eth P^*`, :math:`\eth P`    EE-BB
+    8    (-1, -1)    :math:`\eth P^*`, :math:`\bar\eth T`    TE
+    9    (-1, 1)     :math:`\eth P^*`, :math:`\eth T`        TE
+    10   (-3, -1)    :math:`\bar\eth P^*`, :math:`\bar\eth T`  TE
+    11   (-3, 1)     :math:`\bar\eth P^*`, :math:`\eth T`    TE
+    ===  ==========  ======================================  ============
+
+    Columns 0 and 1 are the :math:`(\nabla T)^2` and :math:`\nabla T\nabla T` columns of
+    :func:`lensed_gradient_cls`. The other orderings of the derivatives and legs are equal to these by complex
+    conjugation and parity. In the flat-sky limit the spectrum of a channel depends only on v - u and on the
+    unlensed spectrum, so columns 2 and 3 become equal, as do columns 9 and 10. At L=2 the spin :math:`\pm3` fields
+    have no modes; their columns are set equal to those with the corresponding spin :math:`\pm1` field
+    (3 and 4 to 2, 6 and 7 to 5, 10 to 8 and 11 to 9). Polarization columns are zero at L < 2.
+
+    :param cls: 2D array of unlensed cls(L,ix), with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
+        cls should include :math:`\ell(\ell+1)/2\pi` factors.
+    :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
+    :param lmax: optional maximum L to use from the cls arrays
+    :param lmax_lensed: optional maximum L for the returned cl array (lmax_lensed <= lmax)
+    :param sampling_factor: Gauss-Legendre integration with npoints = int(sampling_factor*lmax)+1
+    :param theta_max: maximum angle (in radians) of the lensed-minus-unlensed correlation functions;
+        default None for the full range (the Fortran code uses pi/32 unless AccurateBB)
+    :param apodize_point_width: if theta_max is set, scale the C2 apodization around the cut (as :func:`lensed_cls`)
+    :param cache: save the Gauss-Legendre points and weights between calls
+    :param use_lensing_template: extend the inputs above their supplied maximum with the high-L template,
+        as :func:`lensed_cls`
+    :param low_l_ee_taper: taper the reionization-bump EE out of the lensing kernel, as :func:`lensed_cls`
+    :param template_l_scale: L scaling of the template, as :func:`lensed_cls`
+    :return: array cls[L, ix] with ix=0..11 the columns above, including :math:`\ell(\ell+1)/2\pi` factors
+    """
+    corr, unlensed = _lensed_channel_cls(
+        _gradient_gradient_channels,
+        cls,
+        clpp,
+        lmax,
+        lmax_lensed,
+        sampling_factor,
+        theta_max,
+        apodize_point_width,
+        cache,
+        use_lensing_template,
+        low_l_ee_taper,
+        template_l_scale,
+    )
+    res = corr + unlensed
+    if res.shape[0] > 2:
+        res[2, [3, 4, 6, 7, 10, 11]] = res[2, [2, 2, 5, 5, 8, 9]]
+    res[0] = 0
+    res[: min(2, res.shape[0]), 2:] = 0
     return res
 
 

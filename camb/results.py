@@ -1531,6 +1531,75 @@ class CAMBdata(F2003Class):
         self._scale_cls(res, CMB_unit, raw_cl)
         return res
 
+    def get_lensed_gradient_gradient_cls(self, lmax=None, CMB_unit=None, raw_cl=False, clpp=None, full_sky=False):
+        r"""
+        Get lensed gradient-gradient scalar CMB power spectra: the lensed cross-spectra of the remapped gradients of the
+        unlensed fields on both legs, which give the non-perturbative response of the lensed CMB covariance to two
+        lensing modes (the second-order analogue of :meth:`get_lensed_gradient_cls`). In the flat-sky limit they are
+        the angular harmonics of the lens-averaged Hessian of the unlensed correlation functions at the lensed
+        separation. Calculated with the same method, accuracy and l ranges as :meth:`get_lensed_gradient_cls`, on the
+        full sky or in the flat-sky approximation, keeping the anisotropic deflection correlation
+        :math:`C_{{\rm gl},2}` to second order. Lensed power spectra must be already calculated.
+
+        Each column is the lensed spectrum :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle` of spin-raised or lowered
+        derivatives V and W (spins u, v) of :math:`T`, :math:`P^*=Q-iU` (spin -2, harmonic coefficients
+        :math:`E-iB`) and :math:`P=Q+iU`, divided by their harmonic derivative weights
+        :math:`\pm\sqrt{L(L+1)-s(s\pm1)}`, so that without lensing it is the unlensed spectrum given:
+
+        ===  ==========  ==========================================  ============
+        ix   (u, v)      V, W                                        unlensed
+        ===  ==========  ==========================================  ============
+        0    (1, 1)      :math:`\eth T`, :math:`\eth T`              TT
+        1    (1, -1)     :math:`\eth T`, :math:`\bar\eth T`          TT
+        2    (-1, -1)    :math:`\eth P^*`, :math:`\eth P^*`          EE+BB
+        3    (-3, -3)    :math:`\bar\eth P^*`, :math:`\bar\eth P^*`  EE+BB
+        4    (-1, -3)    :math:`\eth P^*`, :math:`\bar\eth P^*`      EE+BB
+        5    (-1, 1)     :math:`\eth P^*`, :math:`\bar\eth P`        EE-BB
+        6    (-1, 3)     :math:`\eth P^*`, :math:`\eth P`            EE-BB
+        7    (-3, 3)     :math:`\bar\eth P^*`, :math:`\eth P`        EE-BB
+        8    (-1, -1)    :math:`\eth P^*`, :math:`\bar\eth T`        TE
+        9    (-1, 1)     :math:`\eth P^*`, :math:`\eth T`            TE
+        10   (-3, -1)    :math:`\bar\eth P^*`, :math:`\bar\eth T`    TE
+        11   (-3, 1)     :math:`\bar\eth P^*`, :math:`\eth T`        TE
+        ===  ==========  ==========================================  ============
+
+        Other orderings of the derivatives and legs are equal to these by complex conjugation and parity.
+        In the flat-sky limit a channel depends only on v - u and the unlensed spectrum, so columns 2 and 3 are equal,
+        as are columns 9 and 10. Columns 0 and 1 are the :math:`(\nabla T)^2` and :math:`\nabla T\nabla T`
+        columns of :meth:`get_lensed_gradient_cls` (on the flat sky those are only first order in
+        :math:`C_{{\rm gl},2}`, so they differ slightly). On the full sky the spin :math:`\pm3` fields have no
+        modes at L=2; their columns are set equal to those with the spin :math:`\pm1` field instead (3 and 4 to 2,
+        6 and 7 to 5, 10 to 8 and 11 to 9). Polarization columns are zero at L < 2.
+
+        :param lmax: lmax to output to
+        :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
+        :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
+        :param clpp: custom array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum
+             to use (zero based), rather than calculated spectrum from this model; e.g. the residual lensing
+             spectrum for partially delensed spectra (for a convergence spectrum this is :math:`2C_L^{\kappa\kappa}/\pi`)
+        :param full_sky: use the full-sky calculation rather than the flat-sky approximation
+        :return: numpy array CL[0:lmax+1,0:12] of the columns above
+        """
+        assert self.Params.DoLensing
+        lmax = self._lmax_setting(lmax)
+        res = np.empty((lmax + 1, 12))
+        opt = c_int(lmax)
+        sky = "getfullsky" if full_sky else "getflatsky"
+        if clpp is not None:
+            clpp = np.array(clpp, dtype=np.float64)
+            if clpp.shape[0] < self.Params.max_l + 1:
+                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            get_grads = lib_import("lensing", "", sky + "cgradgradswithspectrum")
+            get_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
+            get_grads(byref(self), clpp, byref(opt), res)
+        else:
+            get_grads = lib_import("lensing", "", sky + "cgradgrads")
+            get_grads.argtypes = [POINTER(CAMBdata), int_arg, numpy_1d]
+            get_grads(byref(self), byref(opt), res)
+        config.check_global_error("get_lensed_gradient_gradient_cls")
+        self._scale_cls(res, CMB_unit, raw_cl)
+        return res
+
     def get_lensed_cls_with_spectrum(self, clpp, lmax=None, CMB_unit=None, raw_cl=False, lensing_method=None):
         r"""
         Get lensed CMB power spectra using a correlation-function lensing method, using

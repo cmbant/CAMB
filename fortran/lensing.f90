@@ -67,8 +67,20 @@
 
     ! flat method stores
     real(dl), parameter :: dbessel = 0.05_dl
-    integer, parameter :: maxbessel = 9
+    integer, parameter :: maxbessel = 10
     real(dl), dimension(:, :), allocatable :: Bess, ddBess
+
+    ! Gradient-gradient channels (GetFullSkyCGradGrads): spins (u, v) of the remapped derivative fields V and W, and
+    ! the unlensed spectrum <V^*_lm W_lm>/(nu^(1)_l nu^(2)_l): 1 TT, 2 EE-BB, 3 EE+BB, 4 TE (fields T, P^* = Q-iU with
+    ! spin -2 and P = Q+iU with spin 2; the first leg is T for TT and P^* otherwise, the second T, P^*, P or T).
+    integer, parameter :: n_gradgrad = 12
+    integer, parameter :: gradgrad_u(n_gradgrad) = [1, 1, -1, -3, -1, -1, -1, -3, -1, -1, -3, -3]
+    integer, parameter :: gradgrad_v(n_gradgrad) = [1, -1, -1, -3, -3, 1, 3, 3, -1, 1, -1, 1]
+    integer, parameter :: gradgrad_kind(n_gradgrad) = [1, 1, 3, 3, 3, 2, 2, 2, 4, 4, 4, 4]
+    ! spin of the undifferentiated field on each leg, by kind
+    integer, parameter :: gradgrad_s1(4) = [0, -2, -2, -2], gradgrad_s2(4) = [0, 2, -2, 0]
+    ! at L = 2 the spin +-3 fields have no modes; their channels are set equal to these
+    integer, parameter :: gradgrad_l2(n_gradgrad) = [1, 2, 3, 3, 3, 6, 6, 6, 9, 10, 9, 10]
 
     ! Harmonic method stores
     integer :: lmax_donelnfa = 0
@@ -81,7 +93,8 @@
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
         ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
-        GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetFullSkyCGrads, GetFullSkyCGradsWithSpectrum
+        GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetFullSkyCGrads, GetFullSkyCGradsWithSpectrum, &
+        GetFlatSkyCGradGrads, GetFlatSkyCGradGradsWithSpectrum, GetFullSkyCGradGrads, GetFullSkyCGradGradsWithSpectrum
 
     contains
 
@@ -1793,6 +1806,256 @@
     end associate
 
     end subroutine GetFullSkyCGradsWithSpectrum
+
+    pure real(dl) function SpinDerivativeWeight(lfac, s, u) result(w)
+    ! Harmonic weight of the derivative taking spin s to spin u = s +- 1, for lfac = l(l+1):
+    ! nu^+_{l,s} = sqrt(l(l+1) - s(s+1)) (eth) and nu^-_{l,s} = -sqrt(l(l+1) - s(s-1)) (ethbar)
+    real(dl), intent(in) :: lfac
+    integer, intent(in) :: s, u
+
+    w = (u - s)*sqrt(max(0._dl, lfac - s*u))
+
+    end function SpinDerivativeWeight
+
+    pure real(dl) function GradGradWeight(c, lfac) result(w)
+    ! nu^(1)_l nu^(2)_l of gradient-gradient channel c
+    integer, intent(in) :: c
+    real(dl), intent(in) :: lfac
+
+    w = SpinDerivativeWeight(lfac, gradgrad_s1(gradgrad_kind(c)), gradgrad_u(c)) &
+        *SpinDerivativeWeight(lfac, gradgrad_s2(gradgrad_kind(c)), gradgrad_v(c))
+
+    end function GradGradWeight
+
+    subroutine GradGradOutput(CL, l, corr, full_sky, CGG)
+    ! Add the unlensed spectra to the lensed-minus-unlensed channel spectra corr (D_l units) at l; on the full sky
+    ! at l = 2 replace the channels of the spin +-3 fields, which have no modes; zero polarization at l < 2
+    type(TCLdata), intent(in) :: CL
+    integer, intent(in) :: l
+    logical, intent(in) :: full_sky
+    real(dl), intent(in) :: corr(n_gradgrad)
+    real(dl), intent(out) :: CGG(n_gradgrad)
+    real(dl) :: unlensed(4)
+    integer :: c
+
+    unlensed = [CL%Cl_scalar(l, C_Temp), CL%Cl_scalar(l, C_E), CL%Cl_scalar(l, C_E), CL%Cl_scalar(l, C_Cross)]
+    do c = 1, n_gradgrad
+        if (l == 2 .and. full_sky) then
+            CGG(c) = corr(gradgrad_l2(c)) + unlensed(gradgrad_kind(c))
+        else
+            CGG(c) = corr(c) + unlensed(gradgrad_kind(c))
+        end if
+    end do
+    if (l < 2) CGG(3:) = 0
+
+    end subroutine GradGradOutput
+
+    subroutine GetFullSkyCGradGrads(State, lmax, CGG)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax
+    real(dl) :: CGG(n_gradgrad, 0:lmax)
+    real(dl) CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetFullSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
+
+    end subroutine GetFullSkyCGradGrads
+
+    subroutine GetFullSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
+    ! Full-sky lensed gradient-gradient spectra: lensed cross-spectra <V^*_LM W_LM> of the remapped spin-raised and
+    ! lowered derivatives V and W of the unlensed fields on both legs (channels in gradgrad_u, gradgrad_v), divided
+    ! by the product nu^(1)_L nu^(2)_L of their harmonic derivative weights so that each is the unlensed TT, EE-BB,
+    ! EE+BB or TE spectrum without lensing. They give the non-perturbative response of the lensed covariance to
+    ! two lens modes; channels 1 and 2 are the last two columns of GetFullSkyCGradsWithSpectrum.
+    ! Same curved-sky method and accuracy as GetFullSkyCGradsWithSpectrum.
+    type(CAMBdata), target :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
+    integer, intent(in) :: lmax
+    real(dl) :: CGG(n_gradgrad, 0:lmax)
+    integer :: lmin, l, c, lmax_sum, lmax_out
+    real(dl) :: fac, spec(4), corr(n_gradgrad), weight(n_gradgrad)
+    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CTE(:), source(:, :), transforms(:, :)
+
+    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
+
+    associate(CP => State%CP, CL => State%CLdata)
+
+        lmin = CP%Min_l
+        CGG = 0
+        lmax_sum = LensingExtrapLmax(State)
+        lmax_out = min(CL%lmax_lensed, lmax)
+        allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, .not. CP%Accuracy%AccurateBB, .false., &
+            CPP, Cphil3, CTT, CEE, CTE)
+        if (global_error_flag /= 0) return
+
+        allocate(source(n_gradgrad, 0:lmax_sum), transforms(0:lmax_out, n_gradgrad))
+        source = 0._dl
+        do l = lmin, lmax_sum
+            spec = [CTT(l), CEE(l), CEE(l), CTE(l)]
+            do c = 1, n_gradgrad
+                source(c, l) = GradGradWeight(c, real(l, dl)*(l + 1))*spec(gradgrad_kind(c))
+            end do
+        end do
+        call LensedSpinCorrelationTransforms(State, n_gradgrad, gradgrad_u, gradgrad_v, source, Cphil3, lmin, &
+            lmax_sum, lmax_out, transforms)
+
+        do l = max(1, lmin), lmax_out
+            fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
+            do c = 1, n_gradgrad
+                weight(c) = GradGradWeight(c, real(l, dl)*(l + 1))
+                if (weight(c) /= 0._dl) then
+                    corr(c) = transforms(l, c)*fac/weight(c)
+                else
+                    corr(c) = 0._dl
+                end if
+            end do
+            call GradGradOutput(CL, l, corr, .true., CGG(:, l))
+        end do
+
+    end associate
+
+    end subroutine GetFullSkyCGradGradsWithSpectrum
+
+    subroutine GetFlatSkyCGradGrads(State, lmax, CGG)
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmax
+    real(dl) :: CGG(n_gradgrad, 0:lmax)
+    real(dl) CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetFlatSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
+
+    end subroutine GetFlatSkyCGradGrads
+
+    subroutine GetFlatSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
+    ! Flat-sky lensed gradient-gradient spectra, the flat-sky limit of GetFullSkyCGradGradsWithSpectrum (same
+    ! columns). There d^l_{ab}(beta) -> J_{b-a}(l beta) and the derivative weights -> +-l, so each channel is
+    ! the lensed spectrum of l^2 C_l with Bessel functions of order M = v - u, divided by L^2:
+    !   xi(theta) = int l dl/2pi l^2 C_l [(e^{-l^2 sigma^2/2}(1 + A^2/4) - 1) J_M
+    !               + e^{-l^2 sigma^2/2}(A/2 (J_{M-2} + J_{M+2}) + A^2/8 (J_{M-4} + J_{M+4}))](l theta),
+    !   with A = l^2 C_gl,2(theta)/2, and C_L = 2pi int theta dtheta xi(theta) J_M(L theta)/L^2 + unlensed,
+    ! keeping sigma^2 non-perturbatively and C_gl,2 to second order. Channels with the same M and unlensed
+    ! spectrum (3 and 4, 10 and 11) are equal.
+    type(CAMBdata), target :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
+    integer, intent(in) :: lmax
+    real(dl) :: CGG(n_gradgrad, 0:lmax)
+    integer :: l, i, c, n, ix, b_lo, npoints, lmax_sum, lmax_out, thread_ix, lmin
+    integer :: border(n_gradgrad, -2:2)
+    real(dl) :: bsign(n_gradgrad, -2:2)
+    real(dl) :: theta, dtheta, sigmasq, Cgl2, fac, fac1, fac2, a0, b0, dbessfac, expsig, aniso, k0, k1, k2
+    real(dl) :: LensAccuracyBoost, spec(4), corr(n_gradgrad), jb(-2:2)
+    real(dl), allocatable :: Bessel(:, :), Cphil3(:), CTT(:), CEE(:), CTE(:), source(:, :), lens_contrib(:, :, :)
+    type(TTimer) :: Timer
+
+    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
+
+    associate(CP => State%CP, CL => State%CLdata)
+
+        lmin = CP%Min_l
+        CGG = 0
+        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
+        lmax_sum = LensingExtrapLmax(State)
+        lmax_out = min(CL%lmax_lensed, lmax)
+        allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
+        if (global_error_flag /= 0) return
+
+        ! orders |M - 2n| and signs of J_{M-2n} = (-1)^(M-2n) J_{|M-2n|} for negative order
+        do c = 1, n_gradgrad
+            do n = -2, 2
+                border(c, n) = abs(gradgrad_v(c) - gradgrad_u(c) - 2*n)
+                bsign(c, n) = 1._dl
+                if (gradgrad_v(c) - gradgrad_u(c) - 2*n < 0 .and. mod(border(c, n), 2) == 1) bsign(c, n) = -1._dl
+            end do
+        end do
+        if (maxval(border) > maxbessel) call MpiStop('GetFlatSkyCGradGrads: maxbessel too small')
+
+        allocate(source(n_gradgrad, lmin:lmax_sum))
+        do l = lmin, lmax_sum
+            spec = [CTT(l), CEE(l), CEE(l), CTE(l)]*real(l, dl)**2
+            source(:, l) = spec(gradgrad_kind)
+        end do
+
+        npoints = nint(CP%Max_l*4*LensAccuracyBoost)
+        dtheta = const_pi/npoints
+        call GetBessels(npoints*dtheta*lmax_sum)
+        dbessfac = dbessel**2/6
+        if (DebugMsgs) call Timer%Start()
+
+        thread_ix = 1
+        !$ thread_ix = OMP_GET_MAX_THREADS()
+        allocate(lens_contrib(n_gradgrad, lmin:lmax_out, thread_ix), source=0._dl)
+
+        !$OMP PARALLEL DEFAULT(NONE), &
+        !$OMP PRIVATE(i, l, c, n, ix, theta, sigmasq, Cgl2, fac, fac1, fac2, a0, b0, b_lo, expsig, aniso), &
+        !$OMP PRIVATE(k0, k1, k2, corr, jb, Bessel, thread_ix), &
+        !$OMP SHARED(npoints, dtheta, lmin, lmax_sum, lmax_out, dbessfac, Bess, ddBess, Cphil3, source), &
+        !$OMP SHARED(border, bsign, lens_contrib)
+        thread_ix = 1
+        !$ thread_ix = OMP_GET_THREAD_NUM() + 1
+        allocate(Bessel(0:maxbessel, lmin:lmax_sum))
+        !$OMP DO SCHEDULE(STATIC)
+        do i = 1, npoints - 1
+            theta = i*dtheta
+            sigmasq = 0
+            Cgl2 = 0
+            fac = theta/dbessel
+            do l = lmin, lmax_sum
+                ! Interpolate the Bessel functions, and compute sigma^2 and C_{gl,2}
+                b0 = l*fac
+                b_lo = int(b0) + 1
+                a0 = b_lo - b0
+                b0 = 1._dl - a0
+                fac1 = a0*b0*dbessfac
+                fac2 = fac1*(a0 - 2)
+                fac1 = fac1*(b0 - 2)
+                do ix = 0, maxbessel
+                    Bessel(ix, l) = a0*Bess(b_lo, ix) + b0*Bess(b_lo + 1, ix) &
+                        + fac1*ddBess(b_lo, ix) + fac2*ddBess(b_lo + 1, ix)
+                end do
+                sigmasq = sigmasq + (1 - Bessel(0, l))*Cphil3(l)
+                Cgl2 = Cgl2 + Bessel(2, l)*Cphil3(l)
+            end do
+
+            ! lensed-minus-unlensed correlation functions (times theta)
+            corr = 0
+            do l = lmin, lmax_sum
+                expsig = exp(-sigmasq*l**2*0.5_dl)
+                aniso = Cgl2*l**2*0.5_dl
+                k0 = expsig*(1 + aniso**2/4) - 1
+                k1 = expsig*aniso/2
+                k2 = expsig*aniso**2/8
+                do c = 1, n_gradgrad
+                    do n = -2, 2
+                        jb(n) = bsign(c, n)*Bessel(border(c, n), l)
+                    end do
+                    corr(c) = corr(c) + source(c, l)*(k0*jb(0) + k1*(jb(-1) + jb(1)) + k2*(jb(-2) + jb(2)))
+                end do
+            end do
+            corr = corr*theta
+
+            do l = lmin, lmax_out
+                do c = 1, n_gradgrad
+                    lens_contrib(c, l, thread_ix) = lens_contrib(c, l, thread_ix) + &
+                        corr(c)*bsign(c, 0)*Bessel(border(c, 0), l)
+                end do
+            end do
+        end do
+        !$OMP END DO
+        deallocate(Bessel)
+        !$OMP END PARALLEL
+
+        do l = max(1, lmin), lmax_out
+            corr = sum(lens_contrib(:, l, :), dim=2)*real(l + 1, dl)/l*const_twopi/OutputDenominator*dtheta
+            call GradGradOutput(CL, l, corr, .false., CGG(:, l))
+        end do
+
+        if (DebugMsgs) call Timer%WriteTime('Time for GetFlatSkyCGradGrads')
+    end associate
+
+    end subroutine GetFlatSkyCGradGradsWithSpectrum
 
     subroutine BadHarmonic(State)
     use MathUtils
