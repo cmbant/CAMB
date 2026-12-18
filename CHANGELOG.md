@@ -108,6 +108,13 @@ tuning, validation, and implementation details.
   evaluation, at accuracy costs many orders of magnitude below HMcode's own
   uncertainty. See
   `docs/changelog/2026-08-04-hmcode-wiggle-reuse-batched-nonlinear.md`.
+- The HMcode `sigma(R)` and `sigma_V(R)` integrands now use an integer exponent
+  for their change of integration variable, replacing a library `pow` call per
+  evaluation by multiplications. The HMcode step is about 30% faster (a few
+  percent of a typical non-linear `get_results` call), with results unchanged to
+  rounding error. The halo-model tables also no longer compute the `sigma_V(100)`
+  and `sigma_8(z)` integrals that the selected HMcode version does not use (about
+  1% of the HMcode step, results unchanged).
 
 ## Recombination, Reionization, And Backgrounds
 

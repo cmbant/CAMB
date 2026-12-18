@@ -226,16 +226,16 @@
     ! AM: Jul 19: Upgraded acc_sigma from 1e-3 to 3e-4
     ! AM: Sep 20: Upgraded acc_sigma from 3e-4 to 1e-4 to fix problems for some cosmologies
     real(dl), parameter :: acc_sigma_integration = 1e-4 ! Relative accuracy of numerical integration
-    real(dl), parameter :: alpha_sigma_integration = 3. ! Exponent to speed up integration
+    integer, parameter :: alpha_sigma_integration = 3 ! Integer exponent to speed up integration
 
     ! HMcode numerical parameters for sigmaV(R) integration
     ! AM: Jul 19: Upgraded acc_sigmaV from 1e-3 to 1e-4
     real(dl), parameter :: acc_sigmaV_integration = 1e-4 ! Relative accuracy of numerical integration
-    real(dl), parameter :: alpha_sigmaV_integration = 3. ! Exponent to speed up integration
+    integer, parameter :: alpha_sigmaV_integration = 3 ! Integer exponent to speed up integration
 
     ! HMcode numerical parameters for neff(R) integration
     real(dl), parameter :: acc_neff_integration = 1e-4 ! Relative accuracy of numerical integration
-    real(dl), parameter :: alpha_neff_integration = 2. ! Exponent to speed up integration
+    integer, parameter :: alpha_neff_integration = 2 ! Integer exponent to speed up integration
 
     ! HMcode numerical parameters for cold transfer function approximation
     ! AM: Sep 20: Care here, before EdS_Tcold_growth=.TRUE.
@@ -1292,14 +1292,19 @@
     mmax = 1e18
     nm = 256
 
-    ! Find value of sigma_v, sig8, etc.
+    ! Find value of sigma_v, sig8, etc. Only those used by this HMcode version are computed:
+    ! sigv100 for imead=1, sig8z for imead=1,2 and sig8z_cold for imead=3,4,5 (which share these
+    ! tables in the feedback response model). sigv is used by imead=1,2,3.
     lut%sigv = sigmaV(0.d0, z, 0, cosm)
     if (HM_verbose) write(*, *) 'HALOMOD: sigv [Mpc/h]:', lut%sigv
-    if (global_error_flag == 0) lut%sigv100 = sigmaV(100.d0, z, 0, cosm)
+    lut%sigv100 = 0
+    lut%sig8z = 0
+    lut%sig8z_cold = 0
+    if (global_error_flag == 0 .and. lut%imead == 1) lut%sigv100 = sigmaV(100.d0, z, 0, cosm)
     if (HM_verbose) write(*, *) 'HALOMOD: sigv100 [Mpc/h]:', lut%sigv100
     if (global_error_flag == 0) then
-        lut%sig8z = sigma_integral(8.d0, z, 0, cosm)
-        lut%sig8z_cold = sigma_integral(8.d0, z, 1, cosm)
+        if (lut%imead == 1 .or. lut%imead == 2) lut%sig8z = sigma_integral(8.d0, z, 0, cosm)
+        if (lut%imead >= 3) lut%sig8z_cold = sigma_integral(8.d0, z, 1, cosm)
     end if
     if (HM_verbose) then
         write(*, *) 'HALOMOD: sig8(z):', lut%sig8z
@@ -2139,7 +2144,7 @@
     integer, intent(in) :: itype
     type(HM_cosmology), intent(in) :: cosm
     real(dl) :: k, kR, w_hat
-    real(dl), parameter :: alpha = alpha_sigma_integration
+    integer, parameter :: alpha = alpha_sigma_integration
 
     if (t <= 0. .or. t >= 1.) then
         ! t = 0 corresponds to k = infintiy when W(kR) = 0.
@@ -2445,7 +2450,7 @@
     integer, intent(in) :: itype
     type(HM_cosmology), intent(in) :: cosm
     real(dl) :: k, kR, w_hat
-    real(dl), parameter :: alpha = alpha_sigmaV_integration ! Speeds up integral for large 'R'
+    integer, parameter :: alpha = alpha_sigmaV_integration ! Speeds up integral for large 'R'
 
     if (t <= 0._dl .or. t >= 1._dl) then
         sigmaV_integrand = 0
@@ -2472,7 +2477,7 @@
     integer, intent(in) :: itype
     type(HM_cosmology), intent(in) :: cosm
     real(dl) :: k, kR, w_hat, w_hat_deriv
-    real(dl), parameter :: alpha = alpha_neff_integration ! Speeds up integral for large 'R'
+    integer, parameter :: alpha = alpha_neff_integration ! Speeds up integral for large 'R'
 
     if (t <= 0. .or. t >= 1.) then
         neff_integrand = 0.
