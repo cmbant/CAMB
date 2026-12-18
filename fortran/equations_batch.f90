@@ -37,7 +37,7 @@
     ! Number of integers in the key returned by ScalarBatchKey
     integer, parameter, public :: batch_key_size = 10 + 5*max_nu
     ! Number of regime flags returned by TestBatchedDerivs
-    integer, parameter, public :: test_num_regimes = 9
+    integer, parameter, public :: test_num_regimes = 10
 
     type, public :: TEvolutionBatch
         ! Number of distinct modes; lanes nmodes+1:batch_width repeat the last mode (results discarded)
@@ -48,6 +48,10 @@
         logical :: uniform = .false.
         ! Next switch times of each mode (GetScalarSwitchTimes)
         type(TScalarSwitchTimes) :: sw(batch_width)
+        ! Modes using the tight coupling equations. While only some modes have ended tight coupling, the others
+        ! are given the variables without tight coupling (EV%TightCoupling false, see PromoteTight) so
+        ! derivs_batch can still be used
+        logical :: tight(batch_width) = .true.
         real(dl) :: k(batch_width), k2(batch_width), k_min, k_max
         ! Hierarchy coefficients EV%denlk etc. of each mode, mode index first
         real(dl) :: denlk(batch_width, max_l_evolve), denlk2(batch_width, max_l_evolve), &
@@ -70,10 +74,13 @@
 
     function BatchedEvolutionSupported() result(OK)
     ! Whether the current model can use batched evolution: derivs_batch only implements the equations for
-    ! flat models with a cosmological constant and no evolved recombination or 21cm perturbations
+    ! flat models with a cosmological constant and no evolved recombination or 21cm perturbations.
+    ! (Tensor and vector Cls are computed in separate passes with WantScalars false, so they are never batched; the
+    ! scalar pass of a run with tensors is batched like any other scalar run.)
     logical OK
 
-    OK = batched_k_evolution .and. CP%WantScalars .and. State%flat .and. &
+    OK = batched_k_evolution .and. CP%WantScalars .and. &
+        State%flat .and. &
         CP%DarkEnergy%is_cosmological_constant .and. CP%DarkEnergy%num_perturb_equations == 0 .and. &
         .not. (CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts)
 
@@ -193,18 +200,21 @@
     end do
     B%k_min = minval(B%k)
     B%k_max = maxval(B%k)
-    call UpdateBatch(B)
+    call UpdateBatch(B, y)
 
     end subroutine InitialBatch
 
-    subroutine UpdateBatch(B)
+    subroutine UpdateBatch(B, y)
     ! After a change of variables or approximation: whether the modes are uniform, next switch times, and
     ! batch copies of massive neutrino approximation values
     type(TEvolutionBatch) B
+    real(dl) y(batch_width, B%lane(1)%nvar)
     integer m, neig
     logical same
 
     neig = CP%Nu_mass_eigenstates
+    B%tight = B%lane(:)%TightSwitchoffTime < State%tau0 + 1
+    if (any(B%lane(:)%TightCoupling) .and. .not. all(B%lane(:)%TightCoupling)) call PromoteTight(B, y)
     B%uniform = .true.
     associate(EV => B%lane(1))
         do m = 2, batch_width
@@ -242,18 +252,65 @@
 
     end subroutine UpdateBatch
 
+    subroutine PromoteTight(B, y)
+    ! Give modes still tightly coupled the variables without tight coupling (zero above the photon dipole), as
+    ! used by the modes that have ended tight coupling. They keep using the tight coupling equations (B%tight)
+    ! until their own switch time, when ApplyScalarSwitch sets the higher photon moments as usual.
+    type(TEvolutionBatch) B
+    real(dl) y(batch_width, B%lane(1)%nvar)
+    real(dl) ylane(B%lane(1)%nvar), yout(B%lane(1)%nvar)
+    type(EvolutionVars) EVout
+    integer m
+
+    do m = 1, batch_width
+        if (B%lane(m)%TightCoupling) then
+            EVout = B%lane(m)
+            EVout%TightCoupling = .false.
+            call SetupScalarArrayIndices(EVout)
+            ylane = y(m, :)
+            call CopyScalarVariableArray(ylane, yout, B%lane(m), EVout)
+            y(m, :) = yout
+            B%lane(m) = EVout
+        end if
+    end do
+
+    end subroutine PromoteTight
+
+    subroutine LaneView(B, y, m, EV, ylane)
+    ! The state of mode m with the variables used when evolved alone (see PromoteTight)
+    type(TEvolutionBatch) B
+    real(dl), intent(in) :: y(batch_width, B%lane(1)%nvar)
+    integer, intent(in) :: m
+    type(EvolutionVars), intent(out) :: EV
+    real(dl), intent(out) :: ylane(B%lane(1)%nvar)
+    real(dl) yfull(B%lane(1)%nvar)
+
+    EV = B%lane(m)
+    yfull = y(m, :)
+    if (B%tight(m) .and. .not. EV%TightCoupling) then
+        EV%TightCoupling = .true.
+        call SetupScalarArrayIndices(EV)
+        call CopyScalarVariableArray(yfull, ylane, B%lane(m), EV)
+    else
+        ylane = yfull
+    end if
+
+    end subroutine LaneView
+
     subroutine ScalEvBatch(B, y, tau, tauend, tol1, ind, rk_settings, w, tau_limit)
     type(TEvolutionBatch) B
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
     real(dl) w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar), tol1, tau, tauend
     integer ind
     real(dl), intent(in), optional :: tau_limit
-    integer m
 
-    ! Settings depend on the mode only through the key and tight coupling (no dense output if any mode is
+    ! Settings depend on the mode only through the key, and tight coupling (no dense output if any mode is
     ! tightly coupled)
-    m = maxloc(merge(1, 0, B%lane(:)%TightCoupling), 1)
-    call SetScalarRKSettings(B%lane(m), tau, ind, rk_settings, tau_limit)
+    if (any(B%tight)) then
+        call SetScalarRKSettings(B%lane(1), tau, ind, rk_settings)
+    else
+        call SetScalarRKSettings(B%lane(1), tau, ind, rk_settings, tau_limit)
+    end if
     call RungeKuttaDP45(B, batch_width*maxval(B%lane(:)%ScalEqsToPropagate), derivs_batch, tau, y, tauend, tol1, &
         ind, rk_settings, batch_width*B%lane(1)%nvar, w)
     if (ind == -3) call ScalarEvolutionError
@@ -289,7 +346,7 @@
             end if
         end do
         deallocate(ylane)
-        call UpdateBatch(B)
+        call UpdateBatch(B, y)
         ! Equations or variables changed, so any saved first-stage derivative is stale
         rk_settings%first_derivative_valid = .false.
         rk_settings%dense_valid = .false.
@@ -310,16 +367,27 @@
     integer, intent(in) :: neq
     real(dl), intent(in) :: tau, ay(batch_width, neq)
     real(dl), intent(out) :: ayprime(batch_width, neq)
-    real(dl) ylane(B%lane(1)%nvar), yprime(B%lane(1)%nvar)
+    real(dl) yfull(batch_width, B%lane(1)%nvar), ylane(B%lane(1)%nvar), yprime(B%lane(1)%nvar), &
+        yprime_full(B%lane(1)%nvar)
+    type(EvolutionVars) EV
     integer m, n
 
-    ylane = 0
+    yfull = 0
+    yfull(:, 1:neq) = ay
+    yprime = 0
     do m = 1, batch_width
-        n = B%lane(m)%ScalEqsToPropagate
-        ylane(1:n) = ay(m, 1:n)
-        call derivs(B%lane(m), n, tau, ylane, yprime)
-        ayprime(m, 1:n) = yprime(1:n)
-        ayprime(m, n + 1:neq) = 0
+        if (B%tight(m) .and. .not. B%lane(m)%TightCoupling) then
+            call LaneView(B, yfull, m, EV, ylane)
+            call derivs(EV, EV%ScalEqsToPropagate, tau, ylane, yprime)
+            B%lane(m)%pig = EV%pig
+            B%lane(m)%pigdot = EV%pigdot
+            call CopyScalarVariableArray(yprime, yprime_full, EV, B%lane(m))
+        else
+            n = B%lane(m)%ScalEqsToPropagate
+            call derivs(B%lane(m), n, tau, yfull(m, :), yprime_full)
+            yprime_full(n + 1:) = 0
+        end if
+        ayprime(m, :) = yprime_full(1:neq)
     end do
 
     end subroutine derivs_lanes
@@ -332,6 +400,7 @@
     real(dl), intent(in) :: tau
     real(dl), target :: sources(:, :)
     real(dl), allocatable :: ylane(:)
+    type(EvolutionVars) EV
     integer m
 
     if (B%uniform .and. size(sources, 2) <= 3 .and. num_custom_sources == 0) then
@@ -344,8 +413,8 @@
         ! Anything else (redshift windows, custom sources, modes with different variables) mode by mode
         allocate(ylane(B%lane(1)%nvar))
         do m = 1, B%nmodes
-            ylane = y(m, :)
-            call output(B%lane(m), ylane, j, tau, sources(m, :), num_custom_sources)
+            call LaneView(B, y, m, EV, ylane)
+            call output(EV, ylane, j, tau, sources(m, :), num_custom_sources)
         end do
     end if
 
@@ -359,11 +428,12 @@
     real, intent(inout) :: TransferData(:, :, :)
     integer, intent(in) :: itf
     real(dl) ylane(B%lane(1)%nvar)
+    type(EvolutionVars) EV
     integer m
 
     do m = 1, B%nmodes
-        ylane = y(m, :)
-        call outtransf(B%lane(m), ylane, tau, TransferData(:, B%lane(m)%q_ix, itf))
+        call LaneView(B, y, m, EV, ylane)
+        call outtransf(EV, ylane, tau, TransferData(:, B%lane(m)%q_ix, itf))
     end do
 
     end subroutine OutTransfBatch
@@ -391,7 +461,8 @@
     real(dl), dimension(W) :: delta_p_b, slip, dgs, sigmadot, qgdot, pigdot, vbdot, polter, E2, clxrdot, qrdot
     real(dl), dimension(W) :: pirdot, dgrho_nu_stream, octg, octgdot, dgpi, dgpi_diff, pidot_sum, pinu, pinudot
     real(dl), dimension(W) :: diff_rhopi, phi, phidot, polterdot, polterddot, ISW, monopole_source, doppler
-    real(dl), dimension(W) :: quadrupole_source, psi2, psi2dot
+    real(dl), dimension(W) :: quadrupole_source, psi2, psi2dot, pig_tc, pigdot_tc, vbdot_tc
+    logical tight(W), any_tight, mixed
     real(dl) E(W, 2:3), Edot(W, 2:3)
     real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, lenswindow, tau0, ang_dist
 
@@ -405,9 +476,14 @@
 
         k = B%k
         k2 = B%k2
+        ! Modes using the tight coupling equations. If mixed, all have the variables without tight coupling,
+        ! those of tight modes above the photon dipole being unused (see PromoteTight).
+        tight = B%tight
+        any_tight = any(tight)
+        mixed = any_tight .and. .not. EV%TightCoupling
 
         ! Get background scale factor, sound speed and ionisation fraction.
-        if (EV%TightCoupling) then
+        if (any_tight) then
             call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
         else
             call EV%ThermoData%Values(tau, a, cs2, opacity)
@@ -548,33 +624,42 @@
 
         delta_p_b = cs2*clxb
 
-        if (EV%TightCoupling) then
+        if (any_tight) then
             gpres = gpres_noDE + w_dark_energy_t*grhov_t
             adotdota = (adotoa*adotoa - gpres)/2
 
-            pig = 32._dl/45/opacity*k*(sigma + vb)
+            pig_tc = 32._dl/45/opacity*k*(sigma + vb)
 
             slip = -(2*adotoa/(1 + pb43) + dopacity/opacity)*(vb - 3._dl/4*qg) &
                 + (-adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxbdot - clxgdot/4))/(opacity*(1 + pb43))
 
+            pigdot_tc = 0
             if (second_order_tightcoupling) then
-                dgs = grhog_t*pig + grhor_t*pir
+                dgs = grhog_t*pig_tc + grhor_t*pir
                 sigmadot = -2*adotoa*sigma - dgs/k + etak
-                qgdot = k*(clxg/4._dl - pig/2._dl) + opacity*slip
-                pig = 32._dl/45/opacity*k*(sigma + 3._dl*qg/4._dl)*(1 + (dopacity*11._dl/6._dl/opacity**2)) &
+                qgdot = k*(clxg/4._dl - pig_tc/2._dl) + opacity*slip
+                pig_tc = 32._dl/45/opacity*k*(sigma + 3._dl*qg/4._dl)*(1 + (dopacity*11._dl/6._dl/opacity**2)) &
                     + (32._dl/45._dl/opacity**2)*k*(sigmadot + 3._dl*qgdot/4._dl)*(-11._dl/6._dl)
-                pigdot = -(32._dl/45._dl)*(dopacity/opacity**2)*k*(sigma + 3._dl*qg/4._dl)*(1 + &
+                pigdot_tc = -(32._dl/45._dl)*(dopacity/opacity**2)*k*(sigma + 3._dl*qg/4._dl)*(1 + &
                     dopacity*11._dl/6._dl/opacity**2) &
                     + (32._dl/45._dl/opacity)*k*(sigmadot + 3._dl*qgdot/4._dl)*(1 + (11._dl/6._dl) &
                     *(dopacity/opacity**2))
-                B%lane(:)%pigdot = pigdot
+                B%lane(:)%pigdot = pigdot_tc
             end if
 
-            vbdot = (-adotoa*vb + cs2*k*clxb + k/4*pb43*(clxg - 2*EV%Kf(1)*pig))/(1 + pb43)
-            vbdot = vbdot + pb43/(1 + pb43)*slip
-            B%lane(:)%pig = pig
+            vbdot_tc = (-adotoa*vb + cs2*k*clxb + k/4*pb43*(clxg - 2*EV%Kf(1)*pig_tc))/(1 + pb43)
+            vbdot_tc = vbdot_tc + pb43/(1 + pb43)*slip
+            B%lane(:)%pig = pig_tc
+        end if
+        if (EV%TightCoupling) then
+            pig = pig_tc
+            vbdot = vbdot_tc
         else
             vbdot = -adotoa*vb + k*delta_p_b - photbar*opacity*(4._dl/3*vb - qg)
+            if (mixed) then
+                pig = merge(pig_tc, pig, tight)
+                vbdot = merge(vbdot_tc, vbdot, tight)
+            end if
         end if
 
         ayprime(:, ix_vb) = vbdot
@@ -611,6 +696,18 @@
                 ix = EV%polind + EV%lmaxgpol
                 ayprime(:, ix) = -opacity*ay(:, ix) + &
                     k*EV%poltruncfac*ay(:, ix - 1) - (EV%lmaxgpol + 3)*cothxor*ay(:, ix)
+                if (mixed) then
+                    ! tightly coupled modes: photon variables above the dipole unused
+                    do ix = EV%g_ix + 2, EV%g_ix + EV%lmaxg
+                        ayprime(:, ix) = merge(0._dl, ayprime(:, ix), tight)
+                    end do
+                    do ix = EV%polind + 2, EV%polind + EV%lmaxgpol
+                        ayprime(:, ix) = merge(0._dl, ayprime(:, ix), tight)
+                    end do
+                    pigdot = merge(pigdot_tc, pigdot, tight)
+                end if
+            else
+                pigdot = pigdot_tc
             end if
         end if
 
@@ -723,6 +820,14 @@
                 else
                     octg = ay(:, EV%g_ix + 3)
                     octgdot = ayprime(:, EV%g_ix + 3)
+                    if (mixed) then
+                        octg = merge((3._dl/7._dl)*pig*(k/opacity), octg, tight)
+                        E(:, 2) = merge(pig/4 + pigdot*(1._dl/opacity)*(-5._dl/8._dl), E(:, 2), tight)
+                        E(:, 3) = merge((3._dl/7._dl)*(k/opacity)*E(:, 2), E(:, 3), tight)
+                        Edot(:, 2) = merge((pigdot/4._dl)*(1 + (5._dl/2._dl)*(dopacity/opacity**2)), &
+                            Edot(:, 2), tight)
+                        Edot(:, 3) = merge(0._dl, Edot(:, 3), tight)
+                    end if
                 end if
             end if
 
@@ -884,15 +989,18 @@
     integer, intent(out) :: regimes(test_num_regimes, ntau)
     type(TEvolutionBatch), allocatable :: B
     type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:)
+    real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:), yprime_full(:), &
+        yprime_view(:)
     real(dl) tau, src_lane(3)
     real(dl), target :: src(batch_width, 3)
+    type(EvolutionVars) EV
     integer m, it, ind, neq
 
     allocate(B)
     call TestBatchSetup(B, q, y, w, tau)
     if (global_error_flag /= 0) return
-    allocate(ylane(B%lane(1)%nvar), yprime_lane(B%lane(1)%nvar), yprime(batch_width, B%lane(1)%nvar))
+    allocate(ylane(B%lane(1)%nvar), yprime_lane(B%lane(1)%nvar), yprime(batch_width, B%lane(1)%nvar), &
+        yprime_full(B%lane(1)%nvar), yprime_view(B%lane(1)%nvar))
     B%lane(:)%tau_dense_limit = 0
     ind = 1
     do it = 1, ntau
@@ -908,20 +1016,23 @@
         err_derivs(it) = 0
         err_sources(it) = 0
         do m = 1, batch_width
-            ylane = y(m, :)
+            ! derivatives of the mode evolved alone, and the batched ones in its variables
+            call LaneView(B, y, m, EV, ylane)
             yprime_lane = 0
-            neq = B%lane(m)%ScalEqsToPropagate
-            call derivs(B%lane(m), neq, tau, ylane, yprime_lane)
+            neq = EV%ScalEqsToPropagate
+            call derivs(EV, neq, tau, ylane, yprime_lane)
+            yprime_full = yprime(m, :)
+            call CopyScalarVariableArray(yprime_full, yprime_view, B%lane(m), EV)
             err_derivs(it) = max(err_derivs(it), &
-                maxval(abs(yprime(m, 1:neq) - yprime_lane(1:neq)))/maxval(abs(yprime_lane(1:neq))))
-            call output(B%lane(m), ylane, 1, tau, src_lane, 0)
+                maxval(abs(yprime_view(1:neq) - yprime_lane(1:neq)))/maxval(abs(yprime_lane(1:neq))))
+            call output(EV, ylane, 1, tau, src_lane, 0)
             err_sources(it) = max(err_sources(it), maxval(abs(src(m, :) - src_lane))/maxval(abs(src_lane)))
         end do
-        associate(EV => B%lane(1))
-            regimes(:, it) = merge(1, 0, [B%uniform, EV%TightCoupling, EV%high_ktau_neutrino_approx, &
-                EV%no_nu_multpoles, EV%no_phot_multpoles, EV%nu_streaming_approx, &
-                any(EV%MassiveNuApprox(1:CP%Nu_mass_eigenstates)), EV%has_nu_relativistic, &
-                all(EV%nu_nonrelativistic(1:CP%Nu_mass_eigenstates))])
+        associate(EV1 => B%lane(1))
+            regimes(:, it) = merge(1, 0, [B%uniform, any(B%tight), any(B%tight) .and. .not. EV1%TightCoupling, &
+                EV1%high_ktau_neutrino_approx, EV1%no_nu_multpoles, EV1%no_phot_multpoles, &
+                EV1%nu_streaming_approx, any(EV1%MassiveNuApprox(1:CP%Nu_mass_eigenstates)), &
+                EV1%has_nu_relativistic, all(EV1%nu_nonrelativistic(1:CP%Nu_mass_eigenstates))])
         end associate
     end do
 
