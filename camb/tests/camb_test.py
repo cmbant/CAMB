@@ -1287,6 +1287,19 @@ class CambTest(unittest.TestCase):
             np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1.5e-3)
             self.assertLess(np.max(np.abs(cls[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])), 1.5e-3)
 
+    def testLowAccuracyHierarchies(self):
+        # short hierarchies at low lAccuracyBoost keep at least the multipoles the equations use
+        # (previously read out of bounds)
+        ref = camb.get_results(camb.set_params(H0=67, lmax=400, lens_potential_accuracy=0, r=0.1)).get_total_cls(400)
+        for lAccuracyBoost in [0.1, 0.4]:
+            pars = camb.set_params(H0=67, lmax=400, lAccuracyBoost=lAccuracyBoost, lens_potential_accuracy=0, r=0.1)
+            cls = camb.get_results(pars).get_total_cls(400)
+            np.testing.assert_allclose(cls[30:, 0], ref[30:, 0], rtol=0.05)
+            pars = camb.set_params(
+                H0=67, mnu=0.3, WantCls=False, lAccuracyBoost=lAccuracyBoost, redshifts=[0.0], kmax=2
+            )
+            self.assertAlmostEqual(camb.get_results(pars).get_sigma8_0(), 0.743, delta=0.03)
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7

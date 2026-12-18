@@ -854,7 +854,8 @@
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
-            EV%lmaxnu_tau(nu_i) = min(EV%lmaxnu, EV%lmaxnu_tau(nu_i))
+            ! The equations need at least the quadrupole
+            EV%lmaxnu_tau(nu_i) = max(2, min(EV%lmaxnu, EV%lmaxnu_tau(nu_i)))
 
             EV%nu_ix(nu_i) = neq + 1
             if (EV%MassiveNuApprox(nu_i)) then
@@ -1070,7 +1071,7 @@
         if (EV%NuMethod == Nu_best) EV%NuMethod = Nu_trunc
         ! l_max for massive neutrinos
         if (CP%Transfer%high_precision) then
-            EV%lmaxnu = nint(25*l_accuracy_boost)
+            EV%lmaxnu = max(3, nint(25*l_accuracy_boost))
             do nu_i = 1, CP%Nu_mass_eigenstates
                 nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
                     nu_tau_nonrelativistic_physical(nu_i))
@@ -1146,8 +1147,8 @@
         ! Short photon hierarchy for transfer-only runs; with high_precision keep the full hierarchy, since the
         ! truncation gives a ~1e-3 bias in P(k) at k~0.02/Mpc that does not decrease with AccuracyBoost
         if (EV%TransferOnly .and. .not. CP%Transfer%high_precision) then
-            EV%lmaxgpol = min(EV%lmaxgpol, nint(5*l_accuracy_boost))
-            EV%lmaxg = min(EV%lmaxg, nint(6*l_accuracy_boost))
+            EV%lmaxgpol = min(EV%lmaxgpol, max(2, nint(5*l_accuracy_boost)))
+            EV%lmaxg = min(EV%lmaxg, max(2, nint(6*l_accuracy_boost)))
         end if
         if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision .and. &
             EV%q > 0.03_dl .and. EV%q < 0.2_dl) then
@@ -1210,7 +1211,7 @@
         EV%lmaxpolt = max(3, nint(4*CP%Accuracy%lAccuracyBoost))
         ! if (EV%q < 1e-3) EV%lmaxpolt=EV%lmaxpolt+1
         if (DoTensorNeutrinos) then
-            EV%lmaxnrt = nint(6*CP%Accuracy%lAccuracyBoost)
+            EV%lmaxnrt = max(2, nint(6*CP%Accuracy%lAccuracyBoost))
             EV%lmaxnut = EV%lmaxnrt
         else
             EV%lmaxnut = 0
@@ -1235,7 +1236,7 @@
 
         EV%nvarv = (EV%lmaxv) + (EV%lmaxpolv - 1)*2 + 3
 
-        EV%lmaxnrv = nint(30*CP%Accuracy%lAccuracyBoost)
+        EV%lmaxnrv = max(3, nint(30*CP%Accuracy%lAccuracyBoost))
 
         EV%nvarv = EV%nvarv + EV%lmaxnrv
         if (CP%Num_Nu_massive /= 0) then
