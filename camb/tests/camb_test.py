@@ -1687,6 +1687,31 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
 
+    def testLineReionization(self):
+        # 21cm polarization from scattering at reionization (the line multipole derivatives were previously
+        # offset by one from where they are stored and read, and wrote past the end of the state)
+        results = []
+        for late_truncation in [True, False]:
+            pars = camb.set_params(
+                H0=67.5,
+                lmax=60,
+                max_eta_k=2000,
+                DoLensing=False,
+                lens_potential_accuracy=0,
+                Want_cl_2D_array=True,
+                DoLateRadTruncation=late_truncation,
+            )
+            pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.001)]
+            pars.Accuracy.AccurateReionization = False
+            pars.SourceTerms.line_reionization = True
+            pars.SourceTerms.limber_windows = False
+            results.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60))
+        np.testing.assert_allclose(
+            results[0]["ExE"][[2, 10, 30, 60]], [2.846e-11, 3.389e-11, 7.430e-11, 5.890e-11], rtol=2e-3
+        )
+        for key in ["ExE", "W1xW1", "TxT"]:
+            np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)
+
     def test_memory(self):
         if platform.system() != "Windows":
             import gc

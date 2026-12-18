@@ -365,7 +365,8 @@
             max(15/EV%k_buf*switchBoost, &
             min(State%taurend, EV%ThermoData%matter_verydom_tau))
 
-        if (.not. EV%no_phot_multpoles) then
+        ! The 21cm line multipole equations use the photon multipoles
+        if (.not. EV%no_phot_multpoles .and. .not. (CP%Do21cm .and. CP%SourceTerms%line_reionization)) then
             latePhotSwitchBoost = switchBoost
             ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
             if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) &
