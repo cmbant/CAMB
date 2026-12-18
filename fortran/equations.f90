@@ -111,6 +111,12 @@
         ! True when using non-relativistic approximation
         logical MassiveNuApprox(max_nu)
         real(dl) MassiveNuApproxTime(max_nu)
+        ! True when the massive neutrino hierarchies are replaced by the free-streaming approximation
+        ! (the massive analogue of no_nu_multpoles), valid on scales far below the free-streaming scale
+        logical nu_streaming_approx
+        real(dl) NuStreamingTime
+        ! Density and heat flux of each eigenstate in the streaming approximation, set in derivs
+        real(dl) clxnu_stream(max_nu), qnu_stream(max_nu)
 
         ! True when truncating at l=2,3 when k*tau>>1 (see arXiv:1104.2933)
         logical high_ktau_neutrino_approx
@@ -192,6 +198,17 @@
 
     real(dl), parameter :: ep0 = 1.0d-2
     integer, parameter :: lmaxnu_high_ktau = 4 ! Jan2015, increased from 3 to fix mpk for mnu~6eV
+
+    ! Massive neutrino free-streaming approximation: used for k > nu_stream_kfac*max(mass)/tau0 (mass in units
+    ! of the neutrino temperature), from k*tau > nu_stream_ktau after the massless hierarchy is dropped
+    real(dl) :: nu_stream_kfac = 15._dl, nu_stream_ktau = 100._dl, nu_stream_lag = 1.45_dl
+    real(dl), parameter :: nu_stream_mass_ref = 600._dl
+    ! Table of int dq sqrt(q^2+am^2) f(q) / (pi^2/12 + am*ln2) against ln(am), for the static density response
+    integer, parameter :: nu_stream_ntab = 400
+    real(dl), parameter :: nu_stream_lnam_min = -5._dl, nu_stream_lnam_max = 12._dl
+    real(dl), parameter :: nu_stream_dlnam = (nu_stream_lnam_max - nu_stream_lnam_min)/(nu_stream_ntab - 1)
+    real(dl) :: nu_stream_tab(nu_stream_ntab)
+    logical :: nu_stream_tab_done = .false.
     ! High-precision transfer functions for non-negligible massive neutrinos need
     ! extra hierarchy depth only near the non-relativistic free-streaming turnover.
     real(dl), parameter :: massive_nu_transfer_l_boost_mass = 600._dl
@@ -285,6 +302,7 @@
     real(dl) cs2, opacity, dopacity, octg_init
     real(dl) tau_switch_ktau, tau_switch_nu_massless, tau_switch_nu_massive, next_switch
     real(dl) tau_switch_no_nu_multpoles, tau_switch_no_phot_multpoles, tau_switch_nu_nonrel
+    real(dl) tau_switch_nu_streaming
     real(dl) noSwitch, smallTime, switchBoost, latePhotSwitchBoost
     ! Sources
     real(dl) tau_switch_saha, Delta_TM, xe, a, tau_switch_evolve_TM
@@ -301,6 +319,7 @@
     tau_switch_nu_massless = noSwitch
     tau_switch_nu_nonrel = noSwitch
     tau_switch_nu_massive = noSwitch
+    tau_switch_nu_streaming = noSwitch
 
     ! Sources
     tau_switch_saha = noSwitch
@@ -314,7 +333,9 @@
         tau_switch_ktau = max(20, EV%lmaxnr - 4)/EV%k_buf
     end if
 
-    if (CP%Num_Nu_massive /= 0) then
+    if (CP%Num_Nu_massive /= 0 .and. .not. EV%nu_streaming_approx) then
+        ! Streaming approximation once the massless neutrino hierarchy has been dropped
+        if (EV%no_nu_multpoles) tau_switch_nu_streaming = EV%NuStreamingTime
         do nu_i = 1, CP%Nu_mass_eigenstates
             if (EV%nq(nu_i) /= State%NuPerturbations%nqmax) then
                 tau_switch_nu_massless = min(tau_switch_nu_massless, nu_tau_notmassless(next_nu_nq(EV%nq(nu_i)), nu_i))
@@ -344,7 +365,7 @@
 
     next_switch = min(tau_switch_ktau, tau_switch_nu_massless, EV%TightSwitchoffTime, tau_switch_nu_massive, &
         tau_switch_no_nu_multpoles, tau_switch_no_phot_multpoles, tau_switch_nu_nonrel, noSwitch, &
-        tau_switch_saha, tau_switch_evolve_TM)
+        tau_switch_saha, tau_switch_evolve_TM, tau_switch_nu_streaming)
 
     if (next_switch < tauend) then
         if (next_switch > tau + smallTime) then
@@ -429,6 +450,14 @@
                     exit
                 end if
             end do
+        else if (next_switch == tau_switch_nu_streaming) then
+            ! Replace the massive neutrino hierarchies by the free-streaming approximation
+            ind = 1
+            EVout%nu_streaming_approx = .true.
+            call SetupScalarArrayIndices(EVout)
+            call CopyScalarVariableArray(y, yout, EV, EVout)
+            y = yout
+            EV = EVout
         else if (next_switch == tau_switch_no_nu_multpoles) then
             ! Turn off neutrino hierarchies at late time where slow and not needed.
             ind = 1
@@ -598,6 +627,7 @@
     end do
 
     if (CP%Nu_mass_eigenstates > 0) then
+        call nu_stream_init_table()
         associate(nqmax => State%NuPerturbations%nqmax, nu_q => State%NuPerturbations%nu_q)
             if (allocated(nu_tau_notmassless)) deallocate(nu_tau_notmassless)
             allocate(nu_tau_notmassless(nqmax, max_nu))
@@ -623,6 +653,52 @@
     end if
 
     end subroutine GaugeInterface_Init
+
+    subroutine nu_stream_init_table
+    use constants, only: const_pi
+    ! Tabulate int_0^inf dq sqrt(q^2 + am^2)/(exp(q)+1), scaled by its limits pi^2/12 (am -> 0) + am*ln2 (large am)
+    integer i, j
+    integer, parameter :: nq = 4000
+    real(dl), parameter :: qmax = 45._dl
+    real(dl) am, q, wt, sm, dq
+
+    if (nu_stream_tab_done) return
+    dq = qmax/nq
+    do i = 1, nu_stream_ntab
+        am = exp(nu_stream_lnam_min + (i - 1)*nu_stream_dlnam)
+        sm = 0
+        do j = 0, nq ! Simpson
+            q = j*dq
+            wt = merge(1._dl, merge(4._dl, 2._dl, mod(j, 2) == 1), j == 0 .or. j == nq)
+            sm = sm + wt*sqrt(q*q + am*am)/(exp(q) + 1)
+        end do
+        nu_stream_tab(i) = sm*dq/3/(const_pi**2/12 + am*log(2._dl))
+    end do
+    nu_stream_tab_done = .true.
+
+    end subroutine nu_stream_init_table
+
+    function nu_stream_response(am, rhonu) result(R)
+    ! Static density response R of thermal neutrinos to a potential, delta = -R psi, for mass/T = am;
+    ! rhonu is the density in units of the massless density (as from ThermalNuBackground%rho_P)
+    use constants, only: const_pi
+    real(dl), intent(in) :: am, rhonu
+    real(dl) R, x, f
+    integer i
+    real(dl), parameter :: rho_massless = 7._dl/120*const_pi**4
+
+    x = (log(am) - nu_stream_lnam_min)/nu_stream_dlnam + 1
+    if (x <= 1) then
+        f = nu_stream_tab(1)
+    else if (x >= nu_stream_ntab) then
+        f = nu_stream_tab(nu_stream_ntab)
+    else
+        i = int(x)
+        f = nu_stream_tab(i) + (x - i)*(nu_stream_tab(i + 1) - nu_stream_tab(i))
+    end if
+    R = 4 + am**2*f*(const_pi**2/12 + am*log(2._dl))/(rho_massless*rhonu)
+
+    end function nu_stream_response
 
     subroutine SetupScalarArrayIndices(EV, max_num_eqns)
     ! Set up array indices after the lmax have been decided
@@ -696,7 +772,13 @@
     end if
 
     ! Massive neutrinos
-    if (CP%Num_Nu_massive /= 0) then
+    if (CP%Num_Nu_massive /= 0 .and. EV%nu_streaming_approx) then
+        ! No massive neutrino variables are evolved
+        EV%has_nu_relativistic = .false.
+        EV%lmaxnu_pert = 0
+        EV%nu_ix(1:CP%Nu_mass_eigenstates) = neq + 1
+        maxeq = maxeq + CP%Nu_mass_eigenstates*State%NuPerturbations%nqmax*(EV%lmaxnu + 1) + EV%lmaxnu + 1
+    else if (CP%Num_Nu_massive /= 0) then
         EV%has_nu_relativistic = any(EV%nq(1:CP%Nu_mass_eigenstates) /= State%NuPerturbations%nqmax)
         if (EV%has_nu_relativistic) then
             EV%lmaxnu_pert = EV%lmaxnu
@@ -780,7 +862,7 @@
         yout(EVOut%r_ix:EVOut%r_ix + lmax) = y(EV%r_ix:EV%r_ix + lmax)
     end if
 
-    if (CP%Num_Nu_massive /= 0) then
+    if (CP%Num_Nu_massive /= 0 .and. .not. EVOut%nu_streaming_approx) then
         do nu_i = 1, CP%Nu_mass_eigenstates
             ix_off = EV%nu_ix(nu_i)
             ix_off2 = EVOut%nu_ix(nu_i)
@@ -963,6 +1045,7 @@
     end if
 
     EV%high_ktau_neutrino_approx = .false.
+    EV%nu_streaming_approx = .false.
     if (CP%WantScalars) then
         EV%TightCoupling = .true.
         EV%no_phot_multpoles = .false.
@@ -1181,7 +1264,12 @@
         ! Get density and pressure as ratio to massless neutrinos.
         call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
 
-        if (EV%MassiveNuApprox(nu_i)) then
+        if (EV%nu_streaming_approx) then
+            clxnu = EV%clxnu_stream(nu_i)
+            qnu = EV%qnu_stream(nu_i)
+            pinu = 0
+            pinudot = 0
+        else if (EV%MassiveNuApprox(nu_i)) then
             clxnu = y(EV%nu_ix(nu_i))
             ! dpnu = y(EV%iq0 + 1 + off_ix)
             qnu = y(EV%nu_ix(nu_i) + 2)
@@ -1418,7 +1506,11 @@
         ! Get density and pressure as ratio to massless neutrinos.
         call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
 
-        if (EV%MassiveNuApprox(nu_i)) then
+        if (EV%nu_streaming_approx) then
+            ! Perturbations are added in derivs, where the potential is known
+            clxnu = 0
+            qnu = 0
+        else if (EV%MassiveNuApprox(nu_i)) then
             clxnu = y(EV%nu_ix(nu_i))
             qnu = y(EV%nu_ix(nu_i) + 2)
         else
@@ -1941,7 +2033,7 @@
     real(dl) Rp15, tau, x, x2, x3, om, omtau, &
         Rc, Rb, Rv, Rg, grhonu, chi
     real(dl) k, k2
-    real(dl) a, a2, iqg, rhomass, a_massive, ep, nu_l_accuracy_boost
+    real(dl) a, a2, iqg, rhomass, a_massive, ep, nu_l_accuracy_boost, switch_boost, nu_mass
     integer l, i, nu_i, j, ind
     integer, parameter :: i_clxg = 1, i_clxr = 2, i_clxc = 3, i_clxb = 4, &
         i_qg = 5, i_qr = 6, i_vb = 7, i_pir = 8, i_eta = 9, i_aj3r = 10, i_clxde = 11, i_vde = 12
@@ -2131,6 +2223,16 @@
     end if
 
     if (CP%Num_Nu_massive == 0) return
+
+    ! Far below the free-streaming scale the neutrino perturbations just follow the potential
+    EV%NuStreamingTime = State%tau0 + 1
+    if (CP%DoLateRadTruncation) then
+        switch_boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
+        ! Larger masses contribute more to the total density, so need a relatively higher threshold
+        nu_mass = maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))
+        if (k*State%tau0 > nu_stream_kfac*switch_boost*nu_mass*sqrt(max(1._dl, nu_mass/nu_stream_mass_ref))) &
+            EV%NuStreamingTime = nu_stream_ktau*switch_boost/k
+    end if
 
     do nu_i = 1, CP%Nu_mass_eigenstates
         nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
@@ -2340,6 +2442,7 @@
     integer l, i, ind, ind2, off_ix, ix
     real(dl) dgs, sigmadot, dz
     real(dl) dgpi, dgrho_matter, grho_matter, clxnu, gpres_nu
+    real(dl) dgrho_nu_stream, rhonu_t, pnu_t, grhonu_i, resp
     ! non-flat vars
     real(dl) cothxor ! 1/tau in flat case
     real(dl) xe, Trad, Delta_TM, Tmat, Delta_TCMB
@@ -2411,6 +2514,29 @@
     else
         adotoa = sqrt((grho + State%grhok)/3._dl)
         cothxor = 1._dl/State%tanfunc(tau/State%curvature_radius)/State%curvature_radius
+    end if
+
+    if (EV%nu_streaming_approx) then
+        ! Massive neutrino analogue of the RSA approximation below. Far inside the free-streaming scale the
+        ! distribution is the static response to the potential, psi = -dgrho/(2 k^2) from the other matter:
+        ! in the Newtonian gauge delta = -R psi with no heat flux, where R = int dq q eps^3 (-df/dq)/(rho a^4)
+        ! is 4 when relativistic and ~ (am)^2 ln2/1.803 when non-relativistic. Transforming to the
+        ! synchronous gauge adds 3*adotoa*(1+w)*z/k to delta and gives a heat flux -(1+w)*z.
+        z = (0.5_dl*dgrho_matter/k + etak)/adotoa
+        dgrho_nu_stream = 0
+        do nu_i = 1, State%CP%Nu_mass_eigenstates
+            call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu_t, pnu_t)
+            resp = nu_stream_response(a*State%nu_masses(nu_i), rhonu_t)
+            ! The slowest neutrinos lag the static response: first-order correction in k_fs/k,
+            ! where (k_fs/k)^2 = resp*(grhob_t+grhoc_t)/(2 k^2) is the static delta_nu/delta_cb
+            resp = resp/(1 + nu_stream_lag*sqrt(resp*(grhob_t + grhoc_t)/(2*k2)))**2
+            EV%clxnu_stream(nu_i) = resp*dgrho_matter/(2*k2) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
+            EV%qnu_stream(nu_i) = -(1 + wnu_arr(nu_i))*z
+            grhonu_i = State%grhormass(nu_i)/a2*rhonu_t
+            dgrho_nu_stream = dgrho_nu_stream + grhonu_i*EV%clxnu_stream(nu_i)
+            dgq = dgq + grhonu_i*EV%qnu_stream(nu_i)
+        end do
+        dgrho_matter = dgrho_matter + dgrho_nu_stream
     end if
 
     dgrho = dgrho_matter
@@ -2756,7 +2882,7 @@
     end if
 
     ! Massive neutrino equations of motion.
-    if (State%CP%Num_Nu_massive > 0) then
+    if (State%CP%Num_Nu_massive > 0 .and. .not. EV%nu_streaming_approx) then
         !DIR$ LOOP COUNT MIN(1), AVG(1)
         do nu_i = 1, State%CP%Nu_mass_eigenstates
             if (EV%MassiveNuApprox(nu_i)) then
