@@ -1687,6 +1687,25 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
 
+    def testNonlinearWindowsWithoutLensing(self):
+        # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off
+        # (previously crashed)
+        cls = {}
+        for lensing in [False, True]:
+            pars = camb.CAMBparams()
+            pars.set_cosmology(H0=67.5)
+            pars.DoLensing = lensing
+            pars.set_for_lmax(400, lens_potential_accuracy=1)
+            pars.Want_cl_2D_array = True
+            pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.06)]
+            self.assertEqual(pars.NonLinear, model.NonLinear_lens)
+            self.assertFalse(pars.WantTransfer)
+            cls[lensing] = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400)["W1xW1"][2:]
+        np.testing.assert_allclose(cls[False], cls[True], rtol=1e-3)
+        pars.NonLinear = model.NonLinear_none
+        linear = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400)["W1xW1"][2:]
+        self.assertAlmostEqual(cls[False][-1] / linear[-1], 1.36, delta=0.03)
+
     def testLineReionization(self):
         # 21cm polarization from scattering at reionization (the line multipole derivatives were previously
         # offset by one from where they are stored and read, and wrote past the end of the state)

@@ -140,9 +140,7 @@
         P%WantTensors = .false.
         P%WantVectors = .false.
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &
-            (P%DoLensing .or. OutData%num_redshiftwindows > 0)) then
-            P%WantTransfer = .true.
-        end if
+            P%WantLateTimeSources()) P%WantTransfer = .true.
         call OutData%SetParams(P)
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then

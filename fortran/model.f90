@@ -204,6 +204,7 @@
     procedure :: PrimordialPower => CAMBparams_PrimordialPower
     procedure :: SetCustomSourcesFunc => CAMBParams_SetCustomSourcesFunc
     procedure :: N_eff => CAMBparams_N_eff
+    procedure :: WantLateTimeSources => CAMBparams_WantLateTimeSources
     end type CAMBParams
 
     contains
@@ -496,6 +497,19 @@
     end if
 
     end subroutine CAMBParams_SetCustomSourcesFunc
+
+    function CAMBparams_WantLateTimeSources(this) result(res)
+    ! Whether late-time scalar sources (CMB lensing, source windows or custom sources) are calculated.
+    ! With NonLinear_lens or NonLinear_both these get the non-linear scaling, which needs the transfer functions.
+    class(CAMBParams), intent(in) :: this
+    logical res
+
+    res = this%DoLensing .or. this%CustomSources%num_custom_sources > 0
+    ! Source windows are only used for scalar C_l
+    if (allocated(this%SourceWindows) .and. this%WantScalars .and. this%WantCls) &
+        res = res .or. size(this%SourceWindows) > 0
+
+    end function CAMBparams_WantLateTimeSources
 
     function CAMBparams_PrimordialPower(this, k, powers, n, i) result(err)
     class(CAMBParams) :: this

@@ -139,7 +139,7 @@
     real(dl) starttime
     type(ClTransferData), pointer :: ThisCT
 
-    WantLateTime = CP%DoLensing .or. State%num_redshiftwindows > 0 .or. CP%CustomSources%num_custom_sources > 0
+    WantLateTime = CP%WantLateTimeSources()
 
     if (CP%WantCls) then
         if (CP%WantTensors .and. CP%WantScalars) call MpiStop('CMBMAIN cannot generate tensors and scalars')
@@ -1511,6 +1511,10 @@
     real(dl) ho, a0, b0, ascale
     integer tf_lo, tf_hi
 
+    if (.not. allocated(State%MT%TransferData)) then
+        call GlobalError('Non-linear sources need the matter transfer functions', error_unsupported_params)
+        return
+    end if
     ! Recalculate rather than use any cached ratios, since the transfer functions have just changed
     if (allocated(State%CAMB_PK)) deallocate(State%CAMB_PK)
     call Transfer_CacheNonLinRatios(State)

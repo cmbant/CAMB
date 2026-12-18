@@ -1142,7 +1142,7 @@
 
         if ((Params%NonLinear == NonLinear_Lens .or. &
             Params%NonLinear == NonLinear_both) .and. &
-            (Params%DoLensing .or. this%num_redshiftwindows > 0)) then
+            Params%WantLateTimeSources()) then
 
             if (Params%Do21cm) then
 
