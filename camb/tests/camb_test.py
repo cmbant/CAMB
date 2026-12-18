@@ -1,3 +1,4 @@
+import itertools
 import os
 import pickle
 import platform
@@ -581,6 +582,23 @@ class CambTest(unittest.TestCase):
         d = data.conformal_time_a1_a2(0, 0.5) + data.conformal_time_a1_a2(0.5, 1)
         self.assertAlmostEqual(d, data.conformal_time_a1_a2(0, 1))
         self.assertAlmostEqual(d, sum(data.conformal_time_a1_a2([0, 0.5], [0.5, 1])))
+
+        # conformal time and age against direct integration in log a (radiation domination before the start)
+        from scipy.integrate import quad
+
+        def dtau_dlna(log_a):
+            return 1 / (np.exp(log_a) * data.h_of_z(np.exp(-log_a) - 1))
+
+        def dt_dlna(log_a):
+            return 1 / data.h_of_z(np.exp(-log_a) - 1)
+
+        edges = np.linspace(np.log(1e-10), 0, 201)
+        sections = list(itertools.pairwise(edges))
+        tau = dtau_dlna(edges[0]) + sum(quad(dtau_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
+        np.testing.assert_allclose(data.conformal_time_a1_a2(0, 1), tau, rtol=5e-11)
+        np.testing.assert_allclose(data.conformal_time(0), tau, rtol=5e-11)
+        age = dt_dlna(edges[0]) / 2 + sum(quad(dt_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
+        np.testing.assert_allclose(data.physical_time(0), age * constants.Mpc / constants.c / constants.Gyr, rtol=1e-8)
 
     def testNuMassRoundTrip(self):
         def physical_mass_sum(pars, data, eigenstates=None):
@@ -1349,6 +1367,19 @@ class CambTest(unittest.TestCase):
         a = np.logspace(-5, 0, 200)
         with self.assertLogs("camb.dark_energy", level="WARNING"):
             dark_energy.DarkEnergyFluid().set_w_a_table(a, -1 + 1e-7 + 0.5 * (0.5 - a) ** 2)
+        # phantom models that only touch w=-1 are allowed; crossing and non-finite inputs are errors
+        dark_energy.DarkEnergyFluid().set_params(w=-1.0, wa=-0.1)
+        with self.assertRaises(CAMBError):
+            dark_energy.DarkEnergyFluid().set_params(w=-0.9, wa=-0.3)
+        for de in [dark_energy.DarkEnergyFluid(), dark_energy.DarkEnergyPPF()]:
+            de.wa = np.nan
+            pars.DarkEnergy = de
+            with self.assertRaises(CAMBError):
+                camb.get_background(pars)
+        pars.DarkEnergy = dark_energy.AxionEffectiveFluid()
+        pars.DarkEnergy.set_params(w_n=2, fde_zc=0.1, zc=3000)
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars)
 
     def testInitialPower(self):
         pars = new_def_params()
@@ -1506,8 +1537,146 @@ class CambTest(unittest.TestCase):
             fde_zc=0.1,
         )
         camb.get_background(pars)
+        pars.set_for_lmax(2500)
+        pars.set_matter_power(kmax=1)
         results = camb.get_results(pars)
         self.assertAlmostEqual(results.get_derived_params()["thetastar"], 1.044341764253, delta=1e-5)
+
+        # requested zc and fde_zc are inputs that are not changed; f and m are solved for in the results
+        ede = results.Params.DarkEnergy
+        self.assertEqual((pars.DarkEnergy.zc, pars.DarkEnergy.fde_zc), (1e4, 0.1))
+        self.assertEqual((pars.DarkEnergy.f, pars.DarkEnergy.m), (0.05, 8e-53))
+        self.assertGreater(abs(np.log(ede.m / pars.DarkEnergy.m)), 1.0)
+        fde = np.array(ede.fde)
+        sampled_a = np.array(ede.sampled_a)
+        self.assertAlmostEqual(fde.max(), 0.1, delta=1e-5)
+        self.assertAlmostEqual(1 / sampled_a[np.argmax(fde)] - 1, 1e4, delta=100)
+        self.assertLess(fde[-1], 1e-6)
+        self.assertTrue(np.all((fde >= 0) & (fde <= 0.1)))
+        # solved parameters reproduce the requested peak when used directly
+        direct = camb.get_background(
+            def_set_params(
+                ombh2=0.022,
+                omch2=0.122,
+                H0=results.Params.H0,
+                dark_energy_model="EarlyQuintessence",
+                m=ede.m,
+                f=ede.f,
+                n=n,
+                theta_i=3.1,
+                use_zc=False,
+            ),
+            no_thermo=True,
+        )
+        self.assertAlmostEqual(direct.Params.DarkEnergy.zc, 1e4, delta=0.01)
+        self.assertAlmostEqual(direct.Params.DarkEnergy.fde_zc, 0.1, delta=1e-6)
+        # density is relative to the total dark energy density today
+        rho, w = results.get_dark_energy_rho_w(1.0)
+        self.assertAlmostEqual(rho, 1, delta=1e-6)
+        self.assertAlmostEqual(w, -1, delta=1e-6)
+        rho, w = results.get_dark_energy_rho_w(1 / (1 + 1e4))
+        self.assertAlmostEqual(rho * results.grhov / (3 * results.h_of_z(1e4) ** 2), 0.1, delta=1e-5)
+
+        # late-time approximation for the field perturbations
+        cls = results.get_total_cls(2500, CMB_unit="muK")
+        pk = results.get_matter_power_spectrum(maxkh=1, npoints=50)[2]
+        pars_exact = pars.copy()
+        pars_exact.DarkEnergy.late_perturbation_tol = 0
+        results_exact = camb.get_results(pars_exact)
+        cls_exact = results_exact.get_total_cls(2500, CMB_unit="muK")
+        np.testing.assert_allclose(cls[2:, :2], cls_exact[2:, :2], rtol=1e-6)
+        np.testing.assert_allclose(
+            (cls[2:, 3] - cls_exact[2:, 3]) / np.sqrt(cls_exact[2:, 0] * cls_exact[2:, 1]), 0, atol=1e-6
+        )
+        np.testing.assert_allclose(pk, results_exact.get_matter_power_spectrum(maxkh=1, npoints=50)[2], rtol=3e-6)
+
+        # ini file round trip, including non-default settings and parameters solved for
+        ini_names = ["n", "f", "m", "theta_i", "frac_lambda0", "use_zc", "zc", "fde_zc", "astart", "integrate_tol"]
+        ini_names += ["npoints", "min_steps_per_osc", "late_perturbation_tol", "DebugLevel"]
+        pars_settings = pars.copy()
+        pars_settings.DarkEnergy.astart = 1e-6
+        pars_settings.DarkEnergy.npoints = 4000
+        pars_settings.DarkEnergy.min_steps_per_osc = 12
+        pars_settings.DarkEnergy.integrate_tol = 1e-7
+        pars_settings.DarkEnergy.late_perturbation_tol = 2e-6
+        for test_pars in [pars, pars_settings, direct.Params]:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                ini_file = os.path.join(tmp_dir, "early_quintessence.ini")
+                test_pars.write_ini(ini_file)
+                ini_pars = camb.read_ini(ini_file)
+            self.assertIsInstance(ini_pars.DarkEnergy, dark_energy.EarlyQuintessence)
+            for name in ini_names:
+                self.assertEqual(getattr(ini_pars.DarkEnergy, name), getattr(test_pars.DarkEnergy, name), name)
+
+        # solution does not depend on the starting values, and works for large fractions
+        for start in [{"m": 1e-40}, {"f": 100.0}, {"m": 1e-70, "f": 1e-4}]:
+            solved = camb.get_background(
+                def_set_params(
+                    ombh2=0.022,
+                    omch2=0.122,
+                    H0=results.Params.H0,
+                    dark_energy_model="EarlyQuintessence",
+                    n=n,
+                    theta_i=3.1,
+                    zc=1e4,
+                    fde_zc=0.1,
+                    **start,
+                ),
+                no_thermo=True,
+            ).Params.DarkEnergy
+            self.assertAlmostEqual(solved.f / ede.f, 1, delta=1e-5)
+            self.assertAlmostEqual(solved.m / ede.m, 1, delta=1e-5)
+        high_fde = camb.get_background(
+            def_set_params(H0=67, dark_energy_model="EarlyQuintessence", n=n, zc=3000, fde_zc=0.99, theta_i=3.1),
+            no_thermo=True,
+        )
+        self.assertAlmostEqual(np.max(high_fde.Params.DarkEnergy.fde), 0.99, delta=1e-5)
+
+        # low critical redshifts
+        low_z = camb.get_background(
+            def_set_params(H0=67, dark_energy_model="EarlyQuintessence", n=n, zc=10, fde_zc=0.03, theta_i=2.0),
+            no_thermo=True,
+        )
+        fde = np.array(low_z.Params.DarkEnergy.fde)
+        self.assertAlmostEqual(fde.max(), 0.03, delta=1e-5)
+        self.assertAlmostEqual(low_z.get_dark_energy_rho_w(1.0)[0], 1, delta=1e-3)
+
+        # early dark energy left today breaks the input H0; more than 1% is an error
+        ede_args = {
+            "H0": 70,
+            "dark_energy_model": "EarlyQuintessence",
+            "n": 1,
+            "zc": 1000,
+            "fde_zc": 0.1,
+            "theta_i": 3.1,
+        }
+        with self.assertRaises(CAMBError):
+            camb.get_background(def_set_params(**ede_args), no_thermo=True)
+        # unless compensated by frac_lambda0
+        pars = def_set_params(**ede_args)
+        pars.DarkEnergy.frac_lambda0 = 0.96
+        self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).hubble_parameter(0), 70, delta=0.03)
+
+        # invalid parameters give errors
+        for bad in [{"theta_i": 0.0}, {"fde_zc": 0.0}, {"fde_zc": 1.0}, {"zc": -1.0}, {"n": 0.5}]:
+            with self.assertRaises(CAMBError):
+                args = {"n": n, "zc": 1e4, "fde_zc": 0.05, "theta_i": 0.5}
+                args.update(bad)
+                camb.get_background(
+                    def_set_params(H0=67, dark_energy_model="EarlyQuintessence", **args), no_thermo=True
+                )
+
+        # no early dark energy is the same as a cosmological constant (previously corrupted memory)
+        base_args = {"ombh2": 0.022, "omch2": 0.122, "H0": 67, "lmax": 1000}
+        lcdm_cls = camb.get_results(def_set_params(**base_args)).get_total_cls(1000)
+        axion_pars = def_set_params(dark_energy_model="AxionEffectiveFluid", w_n=0.5, fde_zc=0, zc=5000, **base_args)
+        np.testing.assert_allclose(camb.get_results(axion_pars).get_total_cls(1000), lcdm_cls, rtol=1e-10, atol=1e-30)
+        with self.assertRaises(CAMBError):
+            camb.get_background(
+                def_set_params(
+                    dark_energy_model="AxionEffectiveFluid", w_n=0.5, fde_zc=0.05, zc=5000, theta_i=0, **base_args
+                )
+            )
 
         # zc before the start of the background integration cannot be solved for (previously hung or crashed)
         with self.assertRaises(CAMBError):

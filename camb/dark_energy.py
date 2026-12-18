@@ -3,6 +3,7 @@ from ctypes import POINTER, byref, c_bool, c_double, c_int
 
 from .baseconfig import (
     AllocatableArrayDouble,
+    AllocatableArrayInt,
     CAMBError,
     CAMBValueError,
     F2003Class,
@@ -74,8 +75,13 @@ class DarkEnergyEqnOfState(DarkEnergyModel):
         self.validate_params()
 
     def validate_params(self):
-        if not self.use_tabulated_w and self.wa + self.w > 0:
-            raise CAMBError("dark energy model has w + wa > 0, giving w>0 at high redshift")
+        if not self.use_tabulated_w:
+            if not (np.isfinite(self.w) and np.isfinite(self.wa)):
+                raise CAMBError("dark energy w and wa must be finite")
+            if self.wa + self.w > 0:
+                raise CAMBError("dark energy model has w + wa > 0, giving w>0 at high redshift")
+        if not (0 <= self.cs2 < np.inf):
+            raise CAMBError("dark energy cs2 must be finite and non-negative")
 
     def set_w_a_table(self, a, w) -> "DarkEnergyEqnOfState":
         """
@@ -91,6 +97,8 @@ class DarkEnergyEqnOfState(DarkEnergyModel):
         if len(a) != len(w):
             raise CAMBValueError("Dark energy w(a) table non-equal sized arrays")
         check_strictly_increasing("Dark energy w(a) table a", a, positive=True)
+        if not np.all(np.isfinite(w)):
+            raise CAMBValueError("Dark energy w(a) table must be finite")
         if not np.isclose(a[-1], 1):
             raise CAMBValueError("Dark energy w(a) arrays must end at a=1")
 
@@ -128,7 +136,9 @@ class DarkEnergyFluid(DarkEnergyEqnOfState):
 
     def validate_params(self) -> None:
         super().validate_params()
-        if not self.use_tabulated_w and self.wa and (self.w < -1 - 1e-6 or 1 + self.w + self.wa < -1e-6):
+        # w(a) = w + wa(1-a) is monotonic, so only crosses -1 if its values at a=1 and a=0 are either side
+        w0, w_early = 1 + self.w, 1 + self.w + self.wa
+        if not self.use_tabulated_w and ((w0 < -1e-6 and w_early > 1e-6) or (w_early < -1e-6 and w0 > 1e-6)):
             raise CAMBError("fluid dark energy model does not support w crossing -1")
 
     def set_w_a_table(self, a, w) -> "DarkEnergyEqnOfState":
@@ -220,12 +230,10 @@ class Quintessence(DarkEnergyModel):
         ("sampled_a", AllocatableArrayDouble),
         ("phi_a", AllocatableArrayDouble),
         ("phidot_a", AllocatableArrayDouble),
-        ("__npoints_linear", c_int),
-        ("__npoints_log", c_int),
+        ("__nbins", c_int),
         ("__dloga", c_double),
-        ("__da", c_double),
         ("__log_astart", c_double),
-        ("__max_a_log", c_double),
+        ("__bin_start", AllocatableArrayInt),
         ("__ddphi_a", AllocatableArrayDouble),
         ("__ddphidot_a", AllocatableArrayDouble),
         ("__state", f_pointer),
@@ -257,22 +265,48 @@ class EarlyQuintessence(Quintessence):
             "mass parameter in reduced Planck mass units; only used for initial search value when use_zc is True",
         ),
         ("theta_i", c_double, "phi/f initial field value"),
-        ("frac_lambda0", c_double, "fraction of dark energy in cosmological constant today (approximated as 1)"),
+        (
+            "frac_lambda0",
+            c_double,
+            (
+                "fraction of the dark energy density today in the cosmological constant "
+                "(set below 1 to compensate early dark energy remaining today, so H(z=0) matches H0)"
+            ),
+        ),
         ("use_zc", c_bool, "solve for f, m to get specific critical redshift zc and fde_zc"),
-        ("zc", c_double, "redshift of peak fractional early dark energy density"),
-        ("fde_zc", c_double, "fraction of early dark energy density to total at peak"),
-        ("npoints", c_int, "number of points for background integration spacing"),
-        ("min_steps_per_osc", c_int, "minimum number of steps per background oscillation scale"),
+        ("zc", c_double, "redshift of peak fractional early dark energy density (output if use_zc is False)"),
+        ("fde_zc", c_double, "fraction of early dark energy density to total at peak (output if use_zc is False)"),
+        ("npoints", c_int, "baseline number of log-spaced points in scale factor for the background field table"),
+        ("min_steps_per_osc", c_int, "minimum number of table steps between turning points of the oscillating field"),
         (
             "fde",
             AllocatableArrayDouble,
             "after initialized, the calculated background early dark energy fractions at sampled_a",
         ),
-        ("__ddfde", AllocatableArrayDouble),
+        (
+            "late_perturbation_tol",
+            c_double,
+            (
+                "in matter domination, stop evolving the field perturbations once the estimated fractional error "
+                "from using their sub-horizon solution is below this (divided by AccuracyBoost); zero to always evolve"
+            ),
+        ),
     )
     _fortran_class_name_ = "TEarlyQuintessence"
 
-    def set_params(self, n, f=0.05, m=5e-54, theta_i=0.0, use_zc=True, zc=None, fde_zc=None):
+    def set_params(self, n, f=0.05, m=5e-54, theta_i=3.1, use_zc=True, zc=None, fde_zc=None):
+        r"""
+        Set the parameters of the potential and initial field value.
+
+        :param n: power index for the potential (:math:`n\ge 1`). Note that perturbations can grow resonantly
+                  for :math:`n` significantly less than 3, in which case linear results are not reliable.
+        :param f: :math:`f/M_{\rm pl}`; only the starting value for the search if use_zc is True
+        :param m: mass parameter in reduced Planck mass units; only the starting value for the search if use_zc is True
+        :param theta_i: initial field value :math:`\phi/f` (must be non-zero for there to be any early dark energy)
+        :param use_zc: solve for f and m to give the required zc and fde_zc
+        :param zc: redshift of the first peak of the early dark energy density fraction (if use_zc)
+        :param fde_zc: peak early dark energy density as fraction of the total (if use_zc)
+        """
         self.n = n
         self.f = f
         self.m = m
@@ -283,6 +317,35 @@ class EarlyQuintessence(Quintessence):
                 raise ValueError("must set zc and fde_zc if using 'use_zc'")
             self.zc = zc
             self.fde_zc = fde_zc
+        self.validate_params()
+
+    def validate_params(self) -> None:
+        # (written so that NaN values fail)
+        if not self.n >= 1:
+            raise CAMBError("EarlyQuintessence requires n >= 1")
+        if not (self.f > 0 and self.m > 0):
+            raise CAMBError("EarlyQuintessence requires f > 0 and m > 0")
+        if not np.isfinite(self.frac_lambda0):
+            raise CAMBError("EarlyQuintessence frac_lambda0 must be finite")
+        if self.use_zc:
+            if not self.zc > 0:
+                raise CAMBError("EarlyQuintessence zc must be positive")
+            if not 0 < self.fde_zc < 1:
+                raise CAMBError("EarlyQuintessence fde_zc must be between 0 and 1")
+            if not abs(self.theta_i) > 0:
+                raise CAMBError("EarlyQuintessence theta_i must be non-zero")
+
+    # only the parameters are pickled, not the computed background tables (which can have >1e5 points)
+    _pickle_exclude = ("sampled_a", "phi_a", "phidot_a", "fde")
+
+    def __getstate__(self) -> dict:
+        return super(Quintessence, self).__getstate__()
+
+    def write_ini(self, state) -> None:
+        state.set("dark_energy_model", "EarlyQuintessence")
+        names = ["n", "f", "m", "theta_i", "frac_lambda0", "use_zc", "zc", "fde_zc", "astart", "integrate_tol"]
+        names += ["npoints", "min_steps_per_osc", "late_perturbation_tol", "DebugLevel"]
+        state.write_fields(self, names=names, rename={name: "EarlyQuintessence_" + name for name in names})
 
 
 # short names for models that support w/wa
