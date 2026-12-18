@@ -2036,7 +2036,10 @@
 
     ! Far below the free-streaming scale the neutrino perturbations just follow the potential
     EV%NuStreamingTime = State%tau0 + 1
-    if (CP%DoLateRadTruncation) then
+    ! Not used when the hierarchy is explicitly asked for, or accurate neutrino transfers are wanted
+    ! (the neutrino transfer function is discontinuous in k at the percent level where the approximation starts)
+    if (CP%DoLateRadTruncation .and. CP%MassiveNuMethod /= Nu_int .and. &
+        .not. (CP%WantTransfer .and. CP%Transfer%accurate_massive_neutrinos)) then
         switch_boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
         ! Larger masses contribute more to the total density, so need a relatively higher threshold
         nu_mass = maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))
