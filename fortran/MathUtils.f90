@@ -701,6 +701,11 @@
             g(j) = g0
             g0 = g1
         end do
+        if (.not. abs(g0) < huge(g0)) then
+            ! NaN or infinite integrand: no point refining
+            if (print_fortran_warnings) write(*, *) 'Warning: Integrate_Romberg: integral is not finite'
+            exit
+        end if
         if (abstol) then
             error = abs(gmax - g0)
         else
