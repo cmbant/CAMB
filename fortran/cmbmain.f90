@@ -1691,7 +1691,7 @@
     integer :: i, j
     integer :: klo, khi, lo, hi, mid
     integer :: ntime, nsrc, npoints
-    integer :: step
+    integer :: step, last
 
     real(dl) :: q, tau, qtau, xf
     real(dl) :: ho, ho2o6
@@ -1711,6 +1711,7 @@
     nsrc = size(IV%Source_q, 2)
 
     step = 2
+    last = 1
     IV%SourceSteps = step
 
     if (ntime >= 2) then
@@ -1796,13 +1797,14 @@
 
         if ((ignore_etak .or. qtau < max_etak) .and. xf > eps_xf) then
             step = i
+            last = i
         else
             exit
         end if
     end do
 
     do j = 1, nsrc
-        do i = 2, step
+        do i = 2, last
             IV%Source_q(i, j) = a0*ScaledSrcT(i, j, klo) + b0*ScaledSrcT(i, j, khi) + &
                 (a03*ddScaledSrcT(i, j, klo) + b03*ddScaledSrcT(i, j, khi))*ho2o6
         end do
@@ -2138,7 +2140,9 @@
     real(dl) :: BessIntBoost, BessIntBoostL, source_window_tail_lmax
     logical :: has_narrow_source_window
 
-    if (CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0) then
+    ! Tensors and vectors only have the three standard sources
+    if (.not. CP%WantScalars .or. &
+        CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0) then
         call DoFlatStandardIntegration(IV, ThisCT, llmax)
         return
     end if

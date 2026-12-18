@@ -32,12 +32,6 @@ the first call; `lmax = 6000`: 2.6s to 1.0s), with results changed by up to 1e-4
 
 `InterpolateSources` also reads transposed copies of the source arrays with unit stride.
 
-Separately, `camb.set_params(lmax=..., DoLensing=False)` set `DoLensing` after
-`set_for_lmax`, so unlensed runs got the lensed `max_l` margin and the large lensing
-`max_eta_k` (and took about 8x longer than setting `pars.DoLensing = False` first).
-`DoLensing` is now applied first, and `set_for_lmax` uses `lens_potential_accuracy = 0`
-by default when `DoLensing` is false.
-
 ## What was not changed
 
 - The lensing potential still uses Limber only for `L > 400*sqrt(AccuracyBoost*LimberBoost)`.
