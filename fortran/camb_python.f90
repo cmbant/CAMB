@@ -413,23 +413,6 @@
 
     end function CAMBdata_TestBatchedDerivs
 
-    function CAMBdata_TestBatchedEvolution(Data, q, taus, ntau, src_batch, src_scalar) result(error)
-    ! Testing: CMB sources at taus for batch_width modes q evolved as a batch and one by one
-    use GaugeInterface, only: SetActiveState
-    use GaugeInterfaceBatch, only: TestBatchedEvolution, batch_width
-    type(CAMBdata), target :: Data
-    integer, intent(in) :: ntau
-    real(dl), intent(in) :: q(batch_width), taus(ntau)
-    real(dl), intent(out) :: src_batch(batch_width, 3, ntau), src_scalar(batch_width, 3, ntau)
-    integer error
-
-    global_error_flag = 0
-    call SetActiveState(Data)
-    call TestBatchedEvolution(q, taus, ntau, src_batch, src_scalar)
-    error = global_error_flag
-
-    end function CAMBdata_TestBatchedEvolution
-
     function CAMB_BatchWidth() result(width)
     use GaugeInterfaceBatch, only: batch_width
     integer width

@@ -67,8 +67,7 @@
     end type TEvolutionBatch
 
     public BatchedEvolutionSupported, ScalarBatchKey, MakeScalarBatches, InitialBatch, &
-        GaugeInterface_EvolveScalBatch, OutputBatch, OutTransfBatch, derivs_batch, TestBatchedDerivs, &
-        TestBatchedEvolution
+        GaugeInterface_EvolveScalBatch, OutputBatch, OutTransfBatch, derivs_batch, TestBatchedDerivs
 
     contains
 
@@ -443,7 +442,6 @@
     ! This follows derivs line by line for the supported case (flat, cosmological constant, no evolved
     ! recombination or 21cm variables). Quantities named as in derivs are arrays over the modes when they
     ! depend on k, scalars when they only depend on tau. The variable layout is that of B%lane(1).
-    use constants, only: barssc0
     type(TEvolutionBatch) B
     integer n
     real(dl) tau
@@ -927,55 +925,6 @@
     end associate
 
     end subroutine derivs_batch
-
-    subroutine TestBatchedEvolution(q, taus, ntau, src_batch, src_scalar)
-    ! Testing: evolve the modes q(1:batch_width) (increasing, with equal ScalarBatchKey keys) as a batch and one
-    ! by one as in CalcScalarSources, returning the CMB sources at each of taus.
-    real(dl), intent(in) :: q(batch_width)
-    integer, intent(in) :: ntau
-    real(dl), intent(in) :: taus(ntau)
-    real(dl), intent(out) :: src_batch(batch_width, 3, ntau), src_scalar(batch_width, 3, ntau)
-    type(TEvolutionBatch), allocatable :: B
-    type(EvolutionVars) EV
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl), allocatable :: y(:, :), w(:, :), ylane(:), wlane(:, :)
-    real(dl) tau, tol1, taustart
-    real(dl), target :: src(batch_width, 3)
-    integer m, it, ind
-
-    allocate(B)
-    call TestBatchSetup(B, q, taus, y, w, taustart)
-    if (global_error_flag /= 0) return
-    tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-    B%lane(:)%tau_dense_limit = taus(ntau)
-    tau = taustart
-    ind = 1
-    do it = 1, ntau
-        call GaugeInterface_EvolveScalBatch(B, tau, y, taus(it), tol1, ind, rk_settings, w)
-        if (global_error_flag /= 0) return
-        call OutputBatch(B, y, 1, tau, src, 0)
-        src_batch(:, :, it) = src
-    end do
-
-    do m = 1, batch_width
-        call TestModeEV(EV, q(m), m)
-        call GetNumEqns(EV)
-        allocate(ylane(EV%nvar), wlane(EV%nvar, 9))
-        ylane = 0
-        wlane = 0
-        tau = TestTauStart(q(m))
-        call initial(EV, ylane, tau)
-        EV%tau_dense_limit = taus(ntau)
-        ind = 1
-        do it = 1, ntau
-            call GaugeInterface_EvolveScal(EV, tau, ylane, taus(it), tol1, ind, rk_settings, wlane)
-            if (global_error_flag /= 0) return
-            call output(EV, ylane, 1, tau, src_scalar(m, :, it), 0)
-        end do
-        deallocate(ylane, wlane)
-    end do
-
-    end subroutine TestBatchedEvolution
 
     subroutine TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes)
     ! Testing: check derivs_batch against derivs (and the batched sources against output) for the modes

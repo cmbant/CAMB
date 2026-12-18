@@ -45,7 +45,6 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   tolerance. A default run needs 16% fewer derivative evaluations (a few
   percent of run time); spectra change by about 1e-6. See
   `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
-
 - Massive-neutrino perturbations far inside the free-streaming scale are now
   set algebraically from the potential at late times, instead of evolving their
   momentum hierarchies (with `DoLateRadTruncation`, for `k > 0.4/Mpc` at
@@ -55,6 +54,15 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   more accurate (within about 3% of converged results, where the default
   3-momentum hierarchy was 13-23% low). See
   `docs/changelog/2026-12-18-massive-nu-streaming-approx.md`.
+- For flat models with a cosmological constant the scalar perturbations of
+  groups of four adjacent `k` modes are now evolved together so that the
+  equations vectorize over modes. The perturbation evolution is about twice as
+  fast for CMB runs (1.7 times with matter power to `kmax = 10`, 1.2 times for
+  transfer functions only), with spectra changed by under 5e-5. Other models
+  use the single-mode code as before. Set `camb.config.batched_k_evolution =
+  False` to turn it off; anyone modifying the scalar equations should read the
+  note in `docs/source/modifying_code.rst`. See
+  `docs/changelog/2026-12-18-batched-k-evolution.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 

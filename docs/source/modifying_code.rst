@@ -97,6 +97,14 @@ though you may also need more complicated changes to consistently map input para
 More generally, you will need to modify the equations at both the background and the perturbation level, usually in `equations.f90`.
 The `CAMB notes <https://cosmologist.info/notes/CAMB.pdf>`_ provide some guidance on conventions and variable definitions.
 
+For flat models with a cosmological constant, the scalar perturbations of groups of adjacent `k` modes are by default evolved
+together so that the equations vectorize, using a second copy of the scalar equations (`derivs_batch` in `equations_batch.f90`).
+If you change the standard-model equations in `derivs` or `output` in `equations.f90`, make the same change in `derivs_batch`,
+or set `camb.config.batched_k_evolution = False` (`batched_k_evolution = F` in an `.ini` file) to use only the code in
+`equations.f90`. The unit test `camb.tests.batched_evolution_test` fails if the two sets of equations differ.
+Models that the batched code does not support (non-flat, other dark energy models, 21cm) always use `equations.f90`;
+if you add a new model option that changes the scalar equations, make sure that `BatchedEvolutionSupported` returns false for it.
+
 Code updates, testing, and gotchas
 ----------------------------------
 
