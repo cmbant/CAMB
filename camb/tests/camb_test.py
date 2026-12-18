@@ -1194,7 +1194,13 @@ class CambTest(unittest.TestCase):
             clpp, lmax=2500, lensing_method=camb.lensing_method_curv_corr
         )
         cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_curv[2:, :], rtol=1e-7)
+        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
+        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1 agrees to ~1e-4
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1e-2)
+        te_scale = np.sqrt(cls_lensed_curv[2:, 0] * cls_lensed_curv[2:, 1])
+        self.assertLess(np.max(np.abs(cls_lensed_optimized[2:, 3] - cls_lensed_curv[2:, 3]) / te_scale), 1e-3)
         self.assertEqual(camb.config.lensing_method, original_method)
 
         corr, xvals, weights = correlations.gauss_legendre_correlation(cls["lensed_scalar"])

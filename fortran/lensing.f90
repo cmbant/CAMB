@@ -6,8 +6,8 @@
     ! lensing_method = 3: using inaccurate full sky harmonic method of astro-ph/0001303
     ! lensing_method = 4: using full Gauss-Legendre curved-sky integration following
     !                  the structure of camb.correlations.lensed_cls
-    ! lensing_method = 5: optimized May 2026 default; use method 1 when AccurateBB = F
-    !                  and method 4 when AccurateBB=T
+    ! lensing_method = 5: default; currently the same as method 4 (method 4 is faster and more accurate
+    !                  than method 1 also when AccurateBB = F, since its vectorized Wigner recurrences)
 
     ! The flat sky result is accurate to about 0.1% in TT, and 0.4% in EE and is
     ! about a factor of two faster than lensing_method=1.
@@ -100,13 +100,7 @@
     type(CAMBParams), intent(in) :: CP
 
     method = lensing_method
-    if (method == lensing_method_optimized) then
-        if (CP%Accuracy%AccurateBB) then
-            method = lensing_method_curv_corr_full
-        else
-            method = lensing_method_curv_corr
-        end if
-    end if
+    if (method == lensing_method_optimized) method = lensing_method_curv_corr_full
 
     end function effective_lensing_method
 
@@ -1477,7 +1471,8 @@
             end do
             ! C2 taper over a fixed angular width. This damps short-range ringing
             ! without tying the window shape to the local Gauss-Legendre point spacing.
-            apodize_theta_width = min(theta_max, 48._dl*const_pi/lmax_sum)
+            ! At most a quarter of the range, else low-lmax BB is biased by the window.
+            apodize_theta_width = min(theta_max/4, 48._dl*const_pi/lmax_sum)
             xtaper_start = cos(theta_max - apodize_theta_width)
         else
             imin = 1

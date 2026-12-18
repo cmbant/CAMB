@@ -250,7 +250,7 @@ def _cached_gauss_legendre(npoints, cache=True):
 def _apodize_theta_width(theta_max, lmax, apodize_point_width):
     if theta_max is None or apodize_point_width <= 0:
         return 0.0
-    return min(theta_max, 4.8 * float(apodize_point_width) * np.pi / lmax)
+    return min(theta_max / 4, 4.8 * float(apodize_point_width) * np.pi / lmax)
 
 
 def _c2_apodized_weight(weight, theta, theta_max, apodize_theta_width):
@@ -507,7 +507,7 @@ def lensed_correlations(
     :param delta: if true, calculate the difference between lensed and unlensed (default False)
     :param theta_max: maximum angle (in radians) to keep in the correlation functions
     :param apodize_point_width: scale factor for the fixed-angle C2 apodization at the truncation cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param low_l_ee_taper: smoothly taper the reionization-bump EE (l<20) out of the lensing kernel, matching
         the Fortran short-range convention; otherwise its low-L lensed BB is window-sensitive when theta_max is set
     :return: 2D array of corrs[i, ix], where ix=0,1,2,3 are T, Q+U, Q-U and cross;
@@ -676,7 +676,7 @@ def lensed_cls(
     :param delta_cls: if true, return the difference between lensed and unlensed (optional, default False)
     :param theta_max: maximum angle (in radians) to keep in the correlation functions; default: pi/32
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param leggaus: whether to use Gauss-Legendre integration (default True)
     :param cache: if leggaus = True, set cache to save the x values and weights between calls (most of the time)
     :param use_lensing_template: if True, allow lmax above the input arrays by extrapolating TT, EE, TE and PP
@@ -945,7 +945,7 @@ def lensed_cl_derivatives(cls, clpp, lmax=None, theta_max=np.pi / 32, apodize_po
     :param lmax: optional maximum L to use from the cls arrays
     :param theta_max: maximum angle (in radians) to keep in the correlation functions
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are T, EE, BB, TE and result
                is :math:`d[D^{\rm ix}_\ell]/ d (\log C^{\phi}_L)`
@@ -1101,7 +1101,7 @@ def lensed_cl_derivative_unlensed(clpp, lmax=None, theta_max=np.pi / 32, apodize
     :param lmax: optional maximum L to use from the clpp array
     :param theta_max: maximum angle (in radians) to keep in the correlation functions
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
-        the default corresponds to a transition width of about 48*pi/lmax
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are TT, EE, BB, TE and result is
          :math:`d\left(\Delta D^{\rm ix}_\ell\right) / d D^{{\rm unlens},j}_L` where j[ix] are TT, EE, EE, TE
