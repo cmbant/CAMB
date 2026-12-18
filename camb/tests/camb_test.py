@@ -1,3 +1,4 @@
+import itertools
 import os
 import pickle
 import platform
@@ -303,6 +304,17 @@ class CambTest(unittest.TestCase):
             round_tripped_vector = camb.read_ini(vector_ini)
             self.assertTrue(round_tripped_vector.WantVectors)
 
+            reion_pars = pars.copy()
+            reion_pars.Reion.set_extra_params(max_zrei=60)
+            reion_ini = os.path.join(temp_dir, "reion_params.ini")
+            reion_pars.write_ini(reion_ini)
+            round_tripped_reion = camb.read_ini(reion_ini)
+            self.assertEqual(round_tripped_reion.Reion.max_redshift, 60)
+            reion_pars.Reion.Reionization = False
+            reion_pars.write_ini(reion_ini)
+            round_tripped_reion = camb.read_ini(reion_ini)
+            self.assertFalse(round_tripped_reion.Reion.Reionization)
+
             # original_filename should be the top-level file, not the last INCLUDEd one
             os.mkdir(os.path.join(temp_dir, "sub"))
             with open(os.path.join(temp_dir, "sub", "base.ini"), "w") as f:
@@ -407,6 +419,16 @@ class CambTest(unittest.TestCase):
             pars.copy().set_dark_energy_w_a(np.array([0.5, 0.1, 1.0]), np.array([-0.9, -0.9, -0.9]))
         with self.assertRaises(CAMBError):
             camb.get_background(pars, no_thermo=True).get_time_evolution(0.1, [100.0])
+        # spectra that were not calculated give errors rather than crashes
+        background = camb.get_background(pars)
+        for getter in (
+            background.calc_power_spectra,
+            background.get_unlensed_scalar_cls,
+            background.get_lens_potential_cls,
+            lambda: background.get_lensed_cls_with_spectrum(np.zeros(pars.max_l + 1)),
+        ):
+            with self.assertRaises(CAMBError):
+                getter()
         with self.assertRaises(CAMBError):
             data.get_time_evolution(-0.1, [100.0])
         with self.assertRaises(CAMBError):
@@ -581,6 +603,23 @@ class CambTest(unittest.TestCase):
         d = data.conformal_time_a1_a2(0, 0.5) + data.conformal_time_a1_a2(0.5, 1)
         self.assertAlmostEqual(d, data.conformal_time_a1_a2(0, 1))
         self.assertAlmostEqual(d, sum(data.conformal_time_a1_a2([0, 0.5], [0.5, 1])))
+
+        # conformal time and age against direct integration in log a (radiation domination before the start)
+        from scipy.integrate import quad
+
+        def dtau_dlna(log_a):
+            return 1 / (np.exp(log_a) * data.h_of_z(np.exp(-log_a) - 1))
+
+        def dt_dlna(log_a):
+            return 1 / data.h_of_z(np.exp(-log_a) - 1)
+
+        edges = np.linspace(np.log(1e-10), 0, 201)
+        sections = list(itertools.pairwise(edges))
+        tau = dtau_dlna(edges[0]) + sum(quad(dtau_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
+        np.testing.assert_allclose(data.conformal_time_a1_a2(0, 1), tau, rtol=5e-11)
+        np.testing.assert_allclose(data.conformal_time(0), tau, rtol=5e-11)
+        age = dt_dlna(edges[0]) / 2 + sum(quad(dt_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
+        np.testing.assert_allclose(data.physical_time(0), age * constants.Mpc / constants.c / constants.Gyr, rtol=1e-8)
 
     def testNuMassRoundTrip(self):
         def physical_mass_sum(pars, data, eigenstates=None):
@@ -913,6 +952,16 @@ class CambTest(unittest.TestCase):
         np.testing.assert_array_equal(camb.get_results(pars).get_matter_transfer_data().transfer_data, ref)
         self.assertEqual(camb.get_background(pars).get_derived_params()["zstar"], zstar)
 
+        # sigma8 from transfer-only results (not calculated until the power spectra are)
+        pars.SourceWindows = []
+        results = camb.get_results(pars)
+        transfers = camb.get_transfer_functions(pars)
+        self.assertEqual(transfers.get_sigma8()[0], results.get_sigma8()[0])
+        self.assertEqual(camb.get_transfer_functions(pars).get_fsigma8()[0], results.get_fsigma8()[0])
+        self.assertIsNone(camb.get_transfer_functions(pars).get_matter_transfer_data().sigma_8)
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars).get_sigmaR(8)
+
     def testCalcPowerSpectraOwnParams(self):
         # results.Params is a view of the Fortran parameters, which are reset between the tensor and scalar passes
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, r=0.1, lmax=600, silent=True)
@@ -949,6 +998,31 @@ class CambTest(unittest.TestCase):
         data4 = camb.get_results(pars2)
         cl4 = data4.get_lensed_scalar_cls(1000)
         np.testing.assert_allclose(cl4, cl3, atol=1e-20, rtol=1e-5)
+
+    def testSubObjectViews(self):
+        import gc
+
+        # assigning a view of an existing allocatable (or a list including one) must copy it before Fortran
+        # frees the old value
+        pars = camb.CAMBparams()
+        pars.Recomb.set_params(recfast_approx_model=recombination.recfast_planck)
+        state = pars.Recomb.__getstate__()
+        pars.Recomb = pars.Recomb
+        self.assertEqual(pars.Recomb.__getstate__(), state)  # the allocator typically overwrites the first fields
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.3, sigma=0.04)]
+        pars.SourceWindows = list(pars.SourceWindows) + [sources.GaussianSourceWindow(redshift=1, sigma=0.1)]
+        self.assertEqual([w.redshift for w in pars.SourceWindows], [0.5, 1])
+        self.assertEqual(pars.SourceWindows[0].bias, 1.3)
+        # views of sub-objects keep their owner alive
+        pars = camb.CAMBparams()
+        pars.InitPower.set_params(As=2.1e-9, ns=0.97)
+        pars.z_outputs = [0.1, 0.2]
+        init_power, z_outputs = pars.InitPower, pars.z_outputs
+        del pars
+        gc.collect()
+        _ = [camb.set_params(As=1e-9, ns=0.9, H0=70, z_outputs=[5, 6]) for _ in range(5)]
+        self.assertEqual((init_power.As, init_power.ns), (2.1e-9, 0.97))
+        self.assertEqual(list(z_outputs), [0.1, 0.2])
 
     def testPowers(self):
         pars = new_def_params()
@@ -1153,6 +1227,15 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
 
+    def testLensingCorrelationsLmax(self):
+        clpp = np.zeros(301)
+        clpp[1:201] = 1e-7
+        x = np.array([0.95, 0.99])
+        np.testing.assert_allclose(
+            correlations.lensing_correlations(clpp, x, lmax=200), correlations.lensing_correlations(clpp[:201], x)
+        )
+        self.assertAlmostEqual(correlations.lensing_R(clpp, lmax=200) / correlations.lensing_R(clpp), 1, places=14)
+
     def testLensingTemplateTailPhase(self):
         # Low omch2 moves the acoustic peaks by ~5% relative to the Planck 2018 high-L template. Unless the template
         # is shifted by the peak-scale ratio, the TE tail above max_l jumps and the short-range lensing correlation
@@ -1324,6 +1407,19 @@ class CambTest(unittest.TestCase):
         a = np.logspace(-5, 0, 200)
         with self.assertLogs("camb.dark_energy", level="WARNING"):
             dark_energy.DarkEnergyFluid().set_w_a_table(a, -1 + 1e-7 + 0.5 * (0.5 - a) ** 2)
+        # phantom models that only touch w=-1 are allowed; crossing and non-finite inputs are errors
+        dark_energy.DarkEnergyFluid().set_params(w=-1.0, wa=-0.1)
+        with self.assertRaises(CAMBError):
+            dark_energy.DarkEnergyFluid().set_params(w=-0.9, wa=-0.3)
+        for de in [dark_energy.DarkEnergyFluid(), dark_energy.DarkEnergyPPF()]:
+            de.wa = np.nan
+            pars.DarkEnergy = de
+            with self.assertRaises(CAMBError):
+                camb.get_background(pars)
+        pars.DarkEnergy = dark_energy.AxionEffectiveFluid()
+        pars.DarkEnergy.set_params(w_n=2, fde_zc=0.1, zc=3000)
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars)
 
     def testInitialPower(self):
         pars = new_def_params()
@@ -1481,8 +1577,146 @@ class CambTest(unittest.TestCase):
             fde_zc=0.1,
         )
         camb.get_background(pars)
+        pars.set_for_lmax(2500)
+        pars.set_matter_power(kmax=1)
         results = camb.get_results(pars)
         self.assertAlmostEqual(results.get_derived_params()["thetastar"], 1.044341764253, delta=1e-5)
+
+        # requested zc and fde_zc are inputs that are not changed; f and m are solved for in the results
+        ede = results.Params.DarkEnergy
+        self.assertEqual((pars.DarkEnergy.zc, pars.DarkEnergy.fde_zc), (1e4, 0.1))
+        self.assertEqual((pars.DarkEnergy.f, pars.DarkEnergy.m), (0.05, 8e-53))
+        self.assertGreater(abs(np.log(ede.m / pars.DarkEnergy.m)), 1.0)
+        fde = np.array(ede.fde)
+        sampled_a = np.array(ede.sampled_a)
+        self.assertAlmostEqual(fde.max(), 0.1, delta=1e-5)
+        self.assertAlmostEqual(1 / sampled_a[np.argmax(fde)] - 1, 1e4, delta=100)
+        self.assertLess(fde[-1], 1e-6)
+        self.assertTrue(np.all((fde >= 0) & (fde <= 0.1)))
+        # solved parameters reproduce the requested peak when used directly
+        direct = camb.get_background(
+            def_set_params(
+                ombh2=0.022,
+                omch2=0.122,
+                H0=results.Params.H0,
+                dark_energy_model="EarlyQuintessence",
+                m=ede.m,
+                f=ede.f,
+                n=n,
+                theta_i=3.1,
+                use_zc=False,
+            ),
+            no_thermo=True,
+        )
+        self.assertAlmostEqual(direct.Params.DarkEnergy.zc, 1e4, delta=0.01)
+        self.assertAlmostEqual(direct.Params.DarkEnergy.fde_zc, 0.1, delta=1e-6)
+        # density is relative to the total dark energy density today
+        rho, w = results.get_dark_energy_rho_w(1.0)
+        self.assertAlmostEqual(rho, 1, delta=1e-6)
+        self.assertAlmostEqual(w, -1, delta=1e-6)
+        rho, w = results.get_dark_energy_rho_w(1 / (1 + 1e4))
+        self.assertAlmostEqual(rho * results.grhov / (3 * results.h_of_z(1e4) ** 2), 0.1, delta=1e-5)
+
+        # late-time approximation for the field perturbations
+        cls = results.get_total_cls(2500, CMB_unit="muK")
+        pk = results.get_matter_power_spectrum(maxkh=1, npoints=50)[2]
+        pars_exact = pars.copy()
+        pars_exact.DarkEnergy.late_perturbation_tol = 0
+        results_exact = camb.get_results(pars_exact)
+        cls_exact = results_exact.get_total_cls(2500, CMB_unit="muK")
+        np.testing.assert_allclose(cls[2:, :2], cls_exact[2:, :2], rtol=1e-6)
+        np.testing.assert_allclose(
+            (cls[2:, 3] - cls_exact[2:, 3]) / np.sqrt(cls_exact[2:, 0] * cls_exact[2:, 1]), 0, atol=1e-6
+        )
+        np.testing.assert_allclose(pk, results_exact.get_matter_power_spectrum(maxkh=1, npoints=50)[2], rtol=3e-6)
+
+        # ini file round trip, including non-default settings and parameters solved for
+        ini_names = ["n", "f", "m", "theta_i", "frac_lambda0", "use_zc", "zc", "fde_zc", "astart", "integrate_tol"]
+        ini_names += ["npoints", "min_steps_per_osc", "late_perturbation_tol", "DebugLevel"]
+        pars_settings = pars.copy()
+        pars_settings.DarkEnergy.astart = 1e-6
+        pars_settings.DarkEnergy.npoints = 4000
+        pars_settings.DarkEnergy.min_steps_per_osc = 12
+        pars_settings.DarkEnergy.integrate_tol = 1e-7
+        pars_settings.DarkEnergy.late_perturbation_tol = 2e-6
+        for test_pars in [pars, pars_settings, direct.Params]:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                ini_file = os.path.join(tmp_dir, "early_quintessence.ini")
+                test_pars.write_ini(ini_file)
+                ini_pars = camb.read_ini(ini_file)
+            self.assertIsInstance(ini_pars.DarkEnergy, dark_energy.EarlyQuintessence)
+            for name in ini_names:
+                self.assertEqual(getattr(ini_pars.DarkEnergy, name), getattr(test_pars.DarkEnergy, name), name)
+
+        # solution does not depend on the starting values, and works for large fractions
+        for start in [{"m": 1e-40}, {"f": 100.0}, {"m": 1e-70, "f": 1e-4}]:
+            solved = camb.get_background(
+                def_set_params(
+                    ombh2=0.022,
+                    omch2=0.122,
+                    H0=results.Params.H0,
+                    dark_energy_model="EarlyQuintessence",
+                    n=n,
+                    theta_i=3.1,
+                    zc=1e4,
+                    fde_zc=0.1,
+                    **start,
+                ),
+                no_thermo=True,
+            ).Params.DarkEnergy
+            self.assertAlmostEqual(solved.f / ede.f, 1, delta=1e-5)
+            self.assertAlmostEqual(solved.m / ede.m, 1, delta=1e-5)
+        high_fde = camb.get_background(
+            def_set_params(H0=67, dark_energy_model="EarlyQuintessence", n=n, zc=3000, fde_zc=0.99, theta_i=3.1),
+            no_thermo=True,
+        )
+        self.assertAlmostEqual(np.max(high_fde.Params.DarkEnergy.fde), 0.99, delta=1e-5)
+
+        # low critical redshifts
+        low_z = camb.get_background(
+            def_set_params(H0=67, dark_energy_model="EarlyQuintessence", n=n, zc=10, fde_zc=0.03, theta_i=2.0),
+            no_thermo=True,
+        )
+        fde = np.array(low_z.Params.DarkEnergy.fde)
+        self.assertAlmostEqual(fde.max(), 0.03, delta=1e-5)
+        self.assertAlmostEqual(low_z.get_dark_energy_rho_w(1.0)[0], 1, delta=1e-3)
+
+        # early dark energy left today breaks the input H0; more than 1% is an error
+        ede_args = {
+            "H0": 70,
+            "dark_energy_model": "EarlyQuintessence",
+            "n": 1,
+            "zc": 1000,
+            "fde_zc": 0.1,
+            "theta_i": 3.1,
+        }
+        with self.assertRaises(CAMBError):
+            camb.get_background(def_set_params(**ede_args), no_thermo=True)
+        # unless compensated by frac_lambda0
+        pars = def_set_params(**ede_args)
+        pars.DarkEnergy.frac_lambda0 = 0.96
+        self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).hubble_parameter(0), 70, delta=0.03)
+
+        # invalid parameters give errors
+        for bad in [{"theta_i": 0.0}, {"fde_zc": 0.0}, {"fde_zc": 1.0}, {"zc": -1.0}, {"n": 0.5}]:
+            with self.assertRaises(CAMBError):
+                args = {"n": n, "zc": 1e4, "fde_zc": 0.05, "theta_i": 0.5}
+                args.update(bad)
+                camb.get_background(
+                    def_set_params(H0=67, dark_energy_model="EarlyQuintessence", **args), no_thermo=True
+                )
+
+        # no early dark energy is the same as a cosmological constant (previously corrupted memory)
+        base_args = {"ombh2": 0.022, "omch2": 0.122, "H0": 67, "lmax": 1000}
+        lcdm_cls = camb.get_results(def_set_params(**base_args)).get_total_cls(1000)
+        axion_pars = def_set_params(dark_energy_model="AxionEffectiveFluid", w_n=0.5, fde_zc=0, zc=5000, **base_args)
+        np.testing.assert_allclose(camb.get_results(axion_pars).get_total_cls(1000), lcdm_cls, rtol=1e-10, atol=1e-30)
+        with self.assertRaises(CAMBError):
+            camb.get_background(
+                def_set_params(
+                    dark_energy_model="AxionEffectiveFluid", w_n=0.5, fde_zc=0.05, zc=5000, theta_i=0, **base_args
+                )
+            )
 
         # zc before the start of the background integration cannot be solved for (previously hung or crashed)
         with self.assertRaises(CAMBError):

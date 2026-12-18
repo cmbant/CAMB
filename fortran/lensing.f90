@@ -148,8 +148,14 @@
     type(TCLdata) :: CLout
     integer :: l, method
 
+    lmax_lensed = 0
+    if (.not. allocated(State%CLdata%Cl_scalar)) then
+        call GlobalError('CMB power spectra have not been calculated', error_unsupported_params)
+        return
+    end if
     method = effective_lensing_method(State%CP)
     call CorrFuncFullSkyWithSpectrum(State, CLout, CPP, method == lensing_method_curv_corr_full)
+    if (global_error_flag /= 0) return
     lmax_lensed = CLout%lmax_lensed
 
     do l = State%CP%Min_l, lmax_lensed
