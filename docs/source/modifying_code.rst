@@ -94,7 +94,7 @@ For quintessence models with a different potential, you will need to modify the 
 See :class:`~camb.dark_energy.Quintessence` and the `DarkEnergyQuintessence.f90` Fortran source. This may be a simple change,
 though you may also need more complicated changes to consistently map input parameters into initial conditions for the evolution.
 
-More generally, you will need to modify the equations at both the background and the perturbation level, usually in `equations.f90`.
+More generally, you will need to modify the equations at both the background and the perturbation level, usually in `equations.f90` and `equations_scalar.f90`.
 The `CAMB notes <https://cosmologist.info/notes/CAMB.pdf>`_ provide some guidance on conventions and variable definitions.
 
 The scalar perturbation equations (time derivatives, line-of-sight sources and transfer outputs) are in

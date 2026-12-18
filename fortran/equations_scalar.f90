@@ -695,6 +695,7 @@
             end if
             gpres = gpres_noDE + w_dark_energy_t*grhov_t
             diff_rhopi = pidot_sum - (4*dgpi + dgpi_diff)*adotoa
+            ! dark energy classes with is_cosmological_constant set are assumed to have no anisotropic stress term
             if (.not. cosmological_constant) then
                 do m = 1, W
                     diff_rhopi(m) = diff_rhopi(m) + &

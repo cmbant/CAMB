@@ -107,7 +107,7 @@
 
         ! Initial values for massive neutrino v*3 variables calculated when switching
         ! to non-relativistic approx
-        real(dl) G11(max_nu), G30(max_nu)
+        real(dl) :: G11(max_nu) = 0._dl, G30(max_nu) = 0._dl
         ! True when using non-relativistic approximation
         logical MassiveNuApprox(max_nu)
         real(dl) MassiveNuApproxTime(max_nu)
