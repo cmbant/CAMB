@@ -175,6 +175,7 @@
         else
             this%redshift = Ini%Read_Double('re_redshift')
         end if
+        call Ini%Read('max_zrei', this%max_redshift)
 
         call Ini%Read('re_ionization_frac', this%fraction)
         call Ini%Read('include_helium_fullreion', this%include_helium_fullreion)

@@ -300,9 +300,23 @@
 
     subroutine TDarkEnergyEqnOfState_Init(this, State)
     use classes
+    use config, only: GlobalError, error_darkenergy
     class(TDarkEnergyEqnOfState), intent(inout) :: this
     class(TCAMBdata), intent(in), target :: State
 
+    if (this%use_tabulated_w) then
+        if (.not. all(abs(this%equation_of_state%F) < huge(1._dl))) then
+            call GlobalError('Dark energy w(a) table must be finite', error_darkenergy)
+            return
+        end if
+    else if (.not. (abs(this%w_lam) < huge(1._dl) .and. abs(this%wa) < huge(1._dl))) then
+        call GlobalError('Dark energy w and wa must be finite', error_darkenergy)
+        return
+    end if
+    if (.not. (this%cs2_lam >= 0 .and. this%cs2_lam < huge(1._dl))) then
+        call GlobalError('Dark energy cs2 must be finite and non-negative', error_darkenergy)
+        return
+    end if
     this%is_cosmological_constant = .not. this%use_tabulated_w .and. &
         abs(this%w_lam + 1._dl) < 1.e-6_dl .and. this%wa == 0._dl
 

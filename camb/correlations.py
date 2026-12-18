@@ -434,8 +434,13 @@ def lensing_correlations(clpp, xvals, lmax=None):
     """
     if lmax is None:
         lmax = clpp.shape[0] - 1
+    elif lmax >= clpp.shape[0]:
+        raise ValueError("lmax must be less than the length of clpp")
+    xvals = np.asarray(xvals)
+    shape = xvals.shape
+    xvals = np.atleast_1d(xvals)
     ls = np.arange(1, lmax + 1, dtype=np.float64)
-    cldd = clpp[1:] / (ls * (ls + 1))
+    cldd = clpp[1 : lmax + 1] / (ls * (ls + 1))
     cphil3 = (2 * ls + 1) * cldd / 2  # (2*L+1)L(L+1)/4pi C_phi_phi
     sigmasq = np.zeros(xvals.shape)
     Cg2 = np.zeros(xvals.shape)
@@ -448,7 +453,7 @@ def lensing_correlations(clpp, xvals, lmax=None):
         d_m11 = fac2 * dP[1:] / llp1 - P[1:]
         sigmasq[i] = np.dot(1 - d_11, cphil3)
         Cg2[i] = np.dot(d_m11, cphil3)
-    return sigmasq, Cg2
+    return sigmasq.reshape(shape), Cg2.reshape(shape)
 
 
 def lensing_R(clpp, lmax=None):
@@ -461,8 +466,10 @@ def lensing_R(clpp, lmax=None):
     """
     if lmax is None:
         lmax = clpp.shape[0] - 1
+    elif lmax >= clpp.shape[0]:
+        raise ValueError("lmax must be less than the length of clpp")
     ls = np.arange(1, lmax + 1, dtype=np.float64)
-    cldd = clpp[1:] / (ls * (ls + 1))
+    cldd = clpp[1 : lmax + 1] / (ls * (ls + 1))
     cphil3 = (2 * ls + 1) * cldd / 4
     return np.sum(cphil3)
 

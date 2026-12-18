@@ -32,6 +32,14 @@ tuning, validation, and implementation details.
 - `lens_output_margin` is now a first-class Python and `.ini` parameter. It
   consistently controls how far above the requested lensed output range CAMB
   calculates internally, including the Fortran lensing convolution support.
+- The scalar perturbation evolution now uses dense output from the
+  Dormand-Prince integrator: where the tolerance allows steps much longer than
+  the spacing of the source output times, a step runs on for up to two more
+  intervals and the outputs inside it are interpolated rather than each ending
+  a step. This is only done where the step's error estimate is well inside the
+  tolerance. A default run needs 16% fewer derivative evaluations (a few
+  percent of run time); spectra change by about 1e-6. See
+  `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 
@@ -128,9 +136,71 @@ tuning, validation, and implementation details.
   evaluation, at accuracy costs many orders of magnitude below HMcode's own
   uncertainty. See
   `docs/changelog/2026-08-04-hmcode-wiggle-reuse-batched-nonlinear.md`.
+- The HMcode `sigma(R)` and `sigma_V(R)` integrands now use an integer exponent
+  for their change of integration variable, replacing a library `pow` call per
+  evaluation by multiplications. The HMcode step is about 30% faster (a few
+  percent of a typical non-linear `get_results` call), with results unchanged to
+  rounding error. The halo-model tables also no longer compute the `sigma_V(100)`
+  and `sigma_8(z)` integrals that the selected HMcode version does not use (about
+  1% of the HMcode step, results unchanged).
+- `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
+  matter transfer functions, so a default call is over twice as fast. Results
+  change by up to about 5e-4 (3e-4 in flat models), within the default accuracy.
+  With `nonlinear=True`, the matter power is calculated to at least `kmax` = 1/Mpc, as
+  the non-linear correction needs it (the CMB wavenumbers used to provide this).
+  Transfer-only runs with `Transfer.high_precision` (as set by
+  `set_matter_power`) now keep the full photon hierarchy and accurate
+  polarization: the shortened hierarchy gave a P(k) bias of up to 1e-3 at
+  `k` about 0.02/Mpc that did not decrease with `AccuracyBoost`. When the CMB is not
+  calculated, the automatic transfer function wavenumber sampling now starts
+  at the same largest scale as the CMB calculation (`k` about 7e-6/Mpc rather
+  than 5e-5/Mpc), using a few extra sparsely sampled modes, and in closed
+  models includes all of the lowest modes (`nu` from 3 to 20), so outputs of
+  transfer-only runs gain a few low-`k` rows. A `Transfer.kmax` too small to
+  sample at least two modes (e.g. below the lowest closed-universe mode) now
+  gives an error rather than empty or out-of-bounds transfer data.
 
 ## Recombination, Reionization, And Backgrounds
 
+- The `EarlyQuintessence` early dark energy model has been reviewed, fixed and
+  sped up. The background table now uses a fixed number of steps in log scale
+  factor that are refined only where the field oscillates (5000 points instead
+  of about 140000 for a typical model, and for `n >= 3` hardly growing with
+  `zc`), the
+  solution for `f` and `m` giving a requested `zc` and `fde_zc` is a
+  two-dimensional Newton iteration on the same integration that builds the
+  table (so the result has the requested first peak, typically using 8
+  background evolutions), and the field perturbations use their sub-horizon solution at
+  late times instead of evolving the rapid oscillations (new
+  `late_perturbation_tol`). Background set-up is more than ten times faster
+  and full CMB+matter power calculations about 40% faster, with results
+  unchanged at the 1e-5 level. Fixes: `zc` and `fde_zc` are no longer
+  overwritten when `use_zc` is set; `fde` was wrong at late times (and its
+  first element was uninitialized); `get_dark_energy_rho_w` returned unscaled
+  densities; critical redshifts below a few hundred failed; invalid
+  parameters now give errors rather than long failing searches or stopping
+  the program; `.ini` files can now set the model parameters
+  (`EarlyQuintessence_*`). The Python default `theta_i` is now 3.1 rather
+  than the unusable 0. `AxionEffectiveFluid` with `fde_zc = 0` no longer
+  corrupts memory. Early dark energy left today raises `H(z=0)` above the
+  input `H0` (as does `frac_lambda0` other than 1, which can be used to
+  compensate); there is now a warning when the change is above 1e-4 and an
+  error above 1e-2 (for example `n=1`, `zc=1000`). Non-finite `w`, `wa`, `cs2`
+  or tabulated `w`, and `AxionEffectiveFluid` `w_n` outside [0, 1], now give
+  errors rather than long hangs and crashes, and phantom fluid models that
+  touch `w=-1` are no longer rejected. See
+  `docs/changelog/2026-12-13-early-dark-energy-review.md`.
+- Conformal time and age integrals over wide ranges of scale factor are now
+  integrated in sections of fixed scale factor ratio. Conformal times from
+  the big bang are about 20 times faster (60 or more with early dark energy)
+  and at least as accurate as before; the age is more accurate, which
+  increases it by a fractional 2e-5. The sound horizon, `cosmomc_theta` and
+  damping-scale integrals use the same sections: `sound_horizon(z)` at low
+  redshift is about 25 times faster for LCDM and up to ~700 times with early
+  dark energy (450 to 0.6 ms for `zc = 1e6`). Very high `AccuracyBoost` with
+  `IntTolBoost` no longer asks for tolerances below rounding error, which made
+  background calculations very slow. See
+  `docs/changelog/2026-12-13-conformal-time-sections.md`.
 - The default BBN consistency relation now uses the September 2024 PRIMAT
   helium and deuterium table, replacing the 2021 PRIMAT table. For typical
   Planck-like models this lowers the default helium mass fraction by about
@@ -186,10 +256,28 @@ tuning, validation, and implementation details.
   like `Weyl`. They differ from the Weyl potential by the anisotropic stress,
   and can be used as `var1`/`var2` in matter power spectra. Transfer function
   output files have two extra columns.
+- `CAMBdata.get_sigma8()` and `get_fsigma8()` now work on results from
+  `camb.get_transfer_functions` (calculating the power spectra first) rather
+  than returning uninitialized values, and the sigma and matter-transfer
+  getters raise an error instead of crashing when no transfer functions were
+  calculated (e.g. after `camb.get_background`). The same applies to
+  `calc_power_spectra`, `power_spectra_from_transfer` and the CMB power
+  spectrum getters (including unlensed and lensing potential spectra from
+  transfer-only runs), and `get_lensed_cls_with_spectrum` and
+  `get_lensed_gradient_cls` now raise errors from the lensing calculation
+  rather than returning zeros (and `get_lensed_cls_with_spectrum` raises an
+  error rather than crashing when the CMB spectra were not calculated).
+  `correlations.lensing_correlations` and `lensing_R` accept `lmax` below the
+  length of the input spectrum. `max_zrei` is now read from `.ini` files, and
+  parameters with `Reion.Reionization=False` can be written with `write_ini`.
 - Extrapolating the matter power spectrum beyond the computed k range no longer
   reads out of bounds (returning garbage) when fewer than two requested points
   lie inside the computed range; it then extrapolates from the last two
   computed k values.
+- Python sub-objects read from a parent (`pars.InitPower`, `pars.SourceWindows`,
+  `pars.z_outputs`, ...) are views of the parent's memory. They now keep the
+  parent alive (so `camb.set_params(...).InitPower` no longer reads freed
+  memory), and assigning a view back to a member copies it first.
 - Documentation now includes pages for the bispectrum wrapper, SP(k), nonlinear
   models, check-accuracy workflow, and math utilities.
 - CAMB now targets Python 3.10+ and uses the ruff/pre-commit toolchain for

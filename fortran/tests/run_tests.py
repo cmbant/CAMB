@@ -11,7 +11,7 @@ REPO_ROOT = os.path.abspath(os.path.join(FORTRAN_DIR, ".."))
 DEFAULT_WORK_DIR = os.path.join(FORTRAN_DIR, "testfiles")
 DEFAULT_BASE_SETTINGS = os.path.join(REPO_ROOT, "inifiles", "params.ini")
 DEFAULT_REFERENCE_REPO = "https://github.com/cmbant/CAMB_test_outputs.git"
-DEFAULT_REFERENCE_BRANCH = "v2"
+DEFAULT_REFERENCE_BRANCH = "2.0.6"
 
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
@@ -69,7 +69,7 @@ def build_parser():
         "--reference_branch",
         "--reference-branch",
         default=DEFAULT_REFERENCE_BRANCH,
-        help="branch to clone from the reference output repository",
+        help="branch or tag to clone from the reference output repository",
     )
     return parser
 

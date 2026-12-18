@@ -466,7 +466,8 @@ def get_matter_power_interpolator(
        it does not provide a separately calibrated nonlinear model for each
        pair of transfer variables.
 
-    This function recalculates results from scratch with the given parameters.
+    This function recalculates results from scratch with the given parameters, calculating only the matter transfer
+    functions (not the CMB).
     If you already have a :class:`~.results.CAMBdata` result object, you should instead
     use :meth:`~.results.CAMBdata.get_matter_power_interpolator`
     (call :meth:`.model.CAMBparams.set_matter_power` as needed to set up the required ranges for the matter power
@@ -477,7 +478,7 @@ def get_matter_power_interpolator(
     :param zmax: maximum z (use larger than you want for good interpolation)
     :param nz_step: number of log steps to sample in z (default 100; max allowed 226)
     :param zs: instead of zmin, zmax, and nz_step, can specify an explicit array of z values to spline from
-    :param kmax: maximum k
+    :param kmax: maximum k in :math:`{\rm Mpc}^{-1}` (with ``nonlinear=True`` the power is calculated to at least 1)
     :param nonlinear: include non-linear correction from halo model
     :param var1: variable i (index, or name of variable; default delta_tot)
     :param var2: variable j (index, or name of variable; default delta_tot)
@@ -497,8 +498,13 @@ def get_matter_power_interpolator(
 
     if zs is None:
         zs = zmin + np.exp(np.log(zmax - zmin + 1) * np.linspace(0, 1, nz_step)) - 1
-    pars.set_matter_power(redshifts=zs, kmax=kmax, k_per_logint=k_per_logint, silent=True)
+    # the non-linear correction needs the power to smaller scales than a small kmax (without a CMB calculation
+    # to provide them)
+    kmax_calc = max(kmax, 1.0) if nonlinear else kmax
+    pars.set_matter_power(redshifts=zs, kmax=kmax_calc, k_per_logint=k_per_logint, silent=True)
     pars.NonLinear = model.NonLinear_none
+    # only the matter transfer functions are needed: calculating the CMB as well would take most of the time
+    pars.WantCls = False
     results = get_results(pars)
 
     return results.get_matter_power_interpolator(

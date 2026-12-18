@@ -140,13 +140,13 @@ class CambSlowTest(unittest.TestCase):
 
         expected_cls = np.array(
             [
-                [1104.8428258612453, 0.031140354379518148, 1.7530056084010762e-06, 2.521738556950359],
-                [1076.1534132202387, 0.02247526929810628, 0.00027627960706897017, 1.8899344615722558],
-                [5777.393503170297, 0.7152341210465719, 0.01366510306073773, -13.433213018230875],
-                [2495.755257027903, 15.806790607613841, 0.08778164147013787, -90.24965796847151],
-                [643.0331491240672, 12.44092350461682, 0.07388691749865438, 0.14644890169170868],
-                [130.51273192310643, 5.664825489133673, 0.03826361179618117, -3.4916061553207958],
-                [25.119348025453995, 0.8532249117931314, 0.017713511511509024, -1.4875535223366039],
+                [1105.0003564166254, 0.03114040688404157, 1.7529608427678411e-06, 2.524233214197053],
+                [1076.1510392744822, 0.022474466154370026, 0.0002762723959557097, 1.8898859809004185],
+                [5777.4038508831745, 0.7151854264648411, 0.013664734302598392, -13.432394786917794],
+                [2495.9207000755637, 15.806243784666147, 0.08778468766672884, -90.24618929638453],
+                [643.1390374109183, 12.44285603731135, 0.0738921237951612, 0.14894693186815827],
+                [130.5500501500392, 5.66655864109091, 0.03825209793252041, -3.4924153658658854],
+                [25.121919237643993, 0.8529625457449121, 0.017713498947370714, -1.488046841184273],
             ]
         )
         np.testing.assert_allclose(cls[:, :3], expected_cls[:, :3], rtol=5e-4, atol=5e-8)
@@ -157,21 +157,23 @@ class CambSlowTest(unittest.TestCase):
         self.assertGreater(abs(np.log(dark_energy.f / initial_f)), 0.1)
         self.assertGreater(abs(np.log(dark_energy.m / initial_m)), 1.0)
         expected_dark_energy = {
-            "f": 0.07349231493298547,
-            "m": 2.1483074472631176e-54,
-            "zc": 9999.78625792854,
-            "fde_zc": 0.10000009623280172,
+            "f": 0.07349221972666477,
+            "m": 2.1483953997035872e-54,
         }
         for name, expected_value in expected_dark_energy.items():
             self.assertAlmostEqual(getattr(dark_energy, name), expected_value, delta=5e-5 * abs(expected_value))
+        # zc and fde_zc are inputs; the background table should peak there (zc to the table resolution)
+        fde = np.array(dark_energy.fde)
+        self.assertAlmostEqual(fde.max(), 0.1, delta=1e-5)
+        self.assertAlmostEqual(1 / dark_energy.sampled_a[np.argmax(fde)] - 1, 1e4, delta=50)
 
         derived = results.get_derived_params()
         expected_derived = {
-            "DAstar": 13.584692323897139,
-            "age": 13.254490156058628,
-            "rstar": 141.870718621703,
-            "thetastar": 1.0443425234750072,
-            "zstar": 1090.7421270560465,
+            "DAstar": 13.5847529925169,
+            "age": 13.254696944583115,
+            "rstar": 141.87138736227615,
+            "thetastar": 1.0443427822384799,
+            "zstar": 1090.734575366141,
         }
         for name, expected_value in expected_derived.items():
             self.assertAlmostEqual(derived[name], expected_value, delta=5e-5 * abs(expected_value))

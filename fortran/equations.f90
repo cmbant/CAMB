@@ -51,6 +51,10 @@
 
     logical, parameter :: second_order_tightcoupling = .true.
 
+    ! Scalar evolution steps may run this many output intervals beyond the requested output time, with outputs
+    ! inside the step interpolated; zero to step exactly to every output time
+    real(dl), parameter :: dense_output_intervals = 2._dl
+
     real(dl) :: Magnetic = 0._dl
     ! Vector mode anisotropic stress in units of rho_gamma
     real(dl) :: vec_sig0 = 1._dl
@@ -65,6 +69,9 @@
 
     type EvolutionVars
         real(dl) q, q2
+        ! If non-zero, scalar evolution steps may run past the requested output time, up to this time,
+        ! with the output interpolated (dense output)
+        real(dl) :: tau_dense_limit = 0._dl
         real(dl) k_buf, k2_buf ! set in initial
         logical :: is_cosmological_constant
 
@@ -209,11 +216,13 @@
 
     end subroutine SetActiveState
 
-    subroutine GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w)
+    subroutine GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w, tau_limit)
     type(EvolutionVars) EV
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
     real(dl) w(EV%nvar, 9), y(EV%nvar), tol1, tau, tauend
     integer ind
+    ! Time the integrator may step to beyond tauend, the result at tauend then being interpolated
+    real(dl), intent(in), optional :: tau_limit
 
     if (ind == 1) then
         ! ind = 1 makes RungeKuttaDP45 reset every setting to its default (max_step_size=20), discarding the
@@ -227,6 +236,9 @@
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if
     rk_settings%reuse_first_derivative = .true.
+    ! Tight coupling sets EV%pig, EV%pigdot in derivs for use at the switch, so must end on a derivs call
+    rk_settings%dense_output = present(tau_limit) .and. .not. EV%TightCoupling
+    if (rk_settings%dense_output) rk_settings%dense_limit = tau_limit
 
     call RungeKuttaDP45(EV, EV%ScalEqsToPropagate, derivs, tau, y, tauend, tol1, ind, rk_settings, EV%nvar, w)
     if (ind == -3) then
@@ -459,11 +471,19 @@
 
         ! Equations or variable layout changed, so any saved first-stage derivative is stale
         rk_settings%first_derivative_valid = .false.
+        rk_settings%dense_valid = .false.
         call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
         return
     end if
 
-    call GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w)
+    if (EV%tau_dense_limit > tauend) then
+        ! Output times are often much closer together than the steps the tolerance allows, so let a step run
+        ! on past tauend (but not past the next switch) and interpolate the outputs that fall inside it
+        call GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w, &
+            min(next_switch, EV%tau_dense_limit, tauend + dense_output_intervals*(tauend - tau)))
+    else
+        call GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w)
+    end if
 
     end subroutine GaugeInterface_EvolveScal
 
@@ -989,7 +1009,9 @@
             end if
         end if
 
-        if (EV%TransferOnly) then
+        ! Short photon hierarchy for transfer-only runs; with high_precision keep the full hierarchy, since the
+        ! truncation gives a ~1e-3 bias in P(k) at k~0.02/Mpc that does not decrease with AccuracyBoost
+        if (EV%TransferOnly .and. .not. CP%Transfer%high_precision) then
             EV%lmaxgpol = min(EV%lmaxgpol, nint(5*l_accuracy_boost))
             EV%lmaxg = min(EV%lmaxg, nint(6*l_accuracy_boost))
         end if
