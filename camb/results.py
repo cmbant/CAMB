@@ -1490,7 +1490,8 @@ class CAMBdata(F2003Class):
                  :math:`-2\pi`, as in Eq. (C22), which is derived identically). Both had the opposite
                  overall sign before CAMB 2.0.6; the other six columns are unchanged.
                  The full-sky spectra use the same conventions (in the flat-sky limit, with
-                 :math:`\epsilon_{12}=+1`).
+                 :math:`\epsilon_{12}=+1`). At L=2, where the spin -3 derivative of the polarization has no
+                 modes, their transverse spectra are zero and the others use only the spin -1 derivative.
         """
         assert self.Params.DoLensing
         lmax = self._lmax_setting(lmax)

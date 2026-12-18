@@ -1655,7 +1655,9 @@
     ! Each lensed spectrum is a lensed spin correlation function chi_uv (u, v the spins of the two fields with
     ! the sign convention of CorrFuncFullSky) transformed with d^L_{uv}; the lensed-minus-unlensed part is
     ! integrated by Gauss-Legendre quadrature, over small angles only (with a taper) unless AccurateBB.
-    ! Polarization columns are zero at L <= 2, where some kappa^-_L vanish.
+    ! At L = 2 the spin -3 field ethbar P^* has no modes (kappa^-_2 = 0 for s = -2), so its channels are set
+    ! equal to those of eth P^*: C_par = C^+ and C_perp = 0 there (C^- always enters responses times kappa^-_2).
+    ! Polarization columns are zero at L < 2.
     type(CAMBdata), target :: State
     real(dl), intent(in) :: CPP(0:State%CP%Max_l)
     integer, intent(in) :: lmax
@@ -1866,7 +1868,8 @@
                 end if
                 if (l <= amax) then
                     do p = 1, npairs
-                        if (l == pair_a(p)) d(:, p, s) = pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
+                        if (l == pair_a(p)) d(:, p, s) = &
+                            pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
                     end do
                 end if
                 if (l >= lmin) then
@@ -1931,7 +1934,8 @@
             CGrads(1, l) = corr(1) + CL%Cl_scalar(l, C_Temp)
             CGrads(7, l) = corr(8) + CL%Cl_scalar(l, C_Temp)
             CGrads(8, l) = corr(9) + CL%Cl_scalar(l, C_Temp)
-            if (l > 2) then
+            if (l == 2) corr([3, 5, 7]) = corr([2, 4, 6])
+            if (l >= 2) then
                 CGrads(2, l) = (corr(2) + corr(3) + corr(4) + corr(5))/4 + CL%Cl_scalar(l, C_E)
                 CGrads(3, l) = (corr(4) + corr(5) - corr(2) - corr(3))/4
                 CGrads(4, l) = (corr(3) - corr(2))/2

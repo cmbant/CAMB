@@ -1273,6 +1273,12 @@ class CambTest(unittest.TestCase):
         self.assertLess(np.max(np.abs(flat[ell, 3] / full[ell, 3] - 1)), 0.05)
         self.assertLess(np.max(np.abs(flat[ell, 5] - full[ell, 5]) / te_scale), 3e-5)
 
+        # L=2: no spin -3 modes, so the transverse spectra vanish; the others are close to flat sky
+        self.assertEqual(full[2, 3], 0)
+        self.assertEqual(full[2, 5], 0)
+        self.assertAlmostEqual(full[2, 1] / flat[2, 1], 1, delta=1e-3)
+        self.assertAlmostEqual(full[2, 4] / flat[2, 4], 1, delta=1e-3)
+
         # Python reference implementation, same inputs and high-L template extension as the Fortran
         unlensed = data.get_unlensed_scalar_cls(data.Params.max_l)
         clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
@@ -1288,7 +1294,7 @@ class CambTest(unittest.TestCase):
             use_lensing_template=True,
             template_l_scale=data.lensing_template_l_scale(),
         )
-        ell = np.arange(3, 1801)
+        ell = np.arange(2, 1801)
         scale = np.abs(full[ell, :]).copy()
         scale[:, 2:4] = full[ell, 1:2]
         scale[:, 4:6] = np.sqrt(full[ell, 0:1] * full[ell, 1:2])

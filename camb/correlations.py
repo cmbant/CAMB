@@ -822,7 +822,9 @@ def lensed_gradient_cls(
     :math:`C^\perp=(C^--C^+)/2` for :math:`X=T` and the spin -2 polarization :math:`P^*=Q-iU` (with the sign of
     Eq. C20 of `1101.2234 <https://arxiv.org/abs/1101.2234>`_ corrected). The last two columns are the lensed
     spectra of :math:`\eth T` with :math:`\eth T` and with :math:`\bar\eth T` divided by L(L+1) and -L(L+1).
-    Polarization columns are zero at L <= 2, where some :math:`\kappa^-_L` vanish.
+    At L = 2 the spin -3 field :math:`\bar\eth P^*` has no modes (:math:`\kappa^-_{2,-2}=0`), so its spectra are
+    set equal to those of :math:`\eth P^*`: :math:`C^\parallel=C^+` and :math:`C^\perp=0` there (:math:`C^-_2`
+    only enters responses multiplied by :math:`\kappa^-_{2,-2}`). Polarization columns are zero at L < 2.
 
     :param cls: 2D array of unlensed cls(L,ix), with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
         cls should include :math:`\ell(\ell+1)/2\pi` factors.
@@ -911,6 +913,8 @@ def lensed_gradient_cls(
         corr[l] = np.sum(chi * d[out_ix], axis=1)
     kappa = _gradient_channel_kappas(lfacs[: lmax_out + 1]).T
     corr = np.divide(corr, kappa, out=np.zeros_like(corr), where=kappa != 0) * lfacs[: lmax_out + 1, np.newaxis]
+    if lmax_out >= 2:
+        corr[2, [2, 4, 6]] = corr[2, [1, 3, 5]]
 
     res = np.zeros((lmax_out + 1, 8))
     unlensed = cls[: lmax_out + 1]
@@ -922,7 +926,6 @@ def lensed_gradient_cls(
     res[:, 5] = (corr[:, 6] - corr[:, 5]) / 2
     res[:, 6] = corr[:, 7] + unlensed[:, 0]
     res[:, 7] = corr[:, 8] + unlensed[:, 0]
-    res[: min(3, lmax_out + 1), 1:6] = 0
     res[:2] = 0
     return res
 
