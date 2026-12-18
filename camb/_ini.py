@@ -203,6 +203,10 @@ def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
         expected.lens_output_margin = defaults.lens_output_margin
     if not expected.WantScalars:
         expected.DoLensing = False  # only read for scalars
+    if not expected.Reion.Reionization:
+        # other reionization parameters are only read when Reionization is True
+        expected.Reion = type(expected.Reion)()
+        expected.Reion.Reionization = False
     if not expected.WantTensors and isinstance(expected.InitPower, InitialPowerLaw):
         # tensor parameters only read for tensors
         expected.InitPower.r = 0
