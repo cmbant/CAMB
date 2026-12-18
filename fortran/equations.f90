@@ -163,6 +163,14 @@
 
     end type EvolutionVars
 
+    ! Times of the next switches between approximations in the scalar evolution (see GetScalarSwitchTimes)
+    type TScalarSwitchTimes
+        real(dl) :: next ! the earliest of them
+        real(dl) :: noSwitch ! value for no switch before today
+        real(dl) :: ktau, nu_massless, nu_massive, nu_nonrel, nu_streaming
+        real(dl) :: no_nu_multpoles, no_phot_multpoles, saha, evolve_TM
+    end type TScalarSwitchTimes
+
     abstract interface
     subroutine TSource_func(sources, tau, a, adotoa, grho, gpres, w_lam, cs2_lam, &
         grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, &
@@ -233,12 +241,13 @@
 
     end subroutine SetActiveState
 
-    subroutine GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w, tau_limit)
+    subroutine SetScalarRKSettings(EV, tau, ind, rk_settings, tau_limit)
+    ! Step size limit and FSAL/dense output settings for evolving the scalar equations (also used for batches
+    ! of modes, equations_batch.f90)
     type(EvolutionVars) EV
+    real(dl), intent(in) :: tau
+    integer, intent(inout) :: ind
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), tol1, tau, tauend
-    integer ind
-    ! Time the integrator may step to beyond tauend, the result at tauend then being interpolated
     real(dl), intent(in), optional :: tau_limit
 
     if (ind == 1) then
@@ -257,14 +266,27 @@
     rk_settings%dense_output = present(tau_limit) .and. .not. EV%TightCoupling
     if (rk_settings%dense_output) rk_settings%dense_limit = tau_limit
 
+    end subroutine SetScalarRKSettings
+
+    subroutine ScalarEvolutionError
+    call GlobalError('RungeKuttaDP45 error -3: the subroutine was unable  to  satisfy  the  error ' &
+        // 'requirement  with a particular step-size that is less than or * ' &
+        // 'equal to hmin, which may mean that tol is too small' &
+        // '--- but most likely you''ve messed up the y array indexing; ' &
+        // 'compiling with bounds checking may (or may not) help find the problem.', error_evolution)
+    end subroutine ScalarEvolutionError
+
+    subroutine GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w, tau_limit)
+    type(EvolutionVars) EV
+    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
+    real(dl) w(EV%nvar, 9), y(EV%nvar), tol1, tau, tauend
+    integer ind
+    ! Time the integrator may step to beyond tauend, the result at tauend then being interpolated
+    real(dl), intent(in), optional :: tau_limit
+
+    call SetScalarRKSettings(EV, tau, ind, rk_settings, tau_limit)
     call RungeKuttaDP45(EV, EV%ScalEqsToPropagate, derivs, tau, y, tauend, tol1, ind, rk_settings, EV%nvar, w)
-    if (ind == -3) then
-        call GlobalError('RungeKuttaDP45 error -3: the subroutine was unable  to  satisfy  the  error ' &
-            // 'requirement  with a particular step-size that is less than or * ' &
-            // 'equal to hmin, which may mean that tol is too small' &
-            // '--- but most likely you''ve messed up the y array indexing; ' &
-            // 'compiling with bounds checking may (or may not) help find the problem.', error_evolution)
-    end if
+    if (ind == -3) call ScalarEvolutionError
 
     end subroutine GaugeInterface_ScalEv
 
@@ -293,63 +315,53 @@
 
     end function next_nu_nq
 
-    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
-    use Recombination, only: CB1
-    type(EvolutionVars) EV, EVout
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), yout(EV%nvar), tol1, tau, tauend
-    integer ind, nu_i
-    real(dl) cs2, opacity, dopacity, octg_init
-    real(dl) tau_switch_ktau, tau_switch_nu_massless, tau_switch_nu_massive, next_switch
-    real(dl) tau_switch_no_nu_multpoles, tau_switch_no_phot_multpoles, tau_switch_nu_nonrel
-    real(dl) tau_switch_nu_streaming
-    real(dl) noSwitch, smallTime, switchBoost, latePhotSwitchBoost
-    ! Sources
-    real(dl) tau_switch_saha, Delta_TM, xe, a, tau_switch_evolve_TM
+    subroutine GetScalarSwitchTimes(EV, sw)
+    ! Times of the next changes of approximation or variables for the scalar equations (sw%next the first)
+    type(EvolutionVars) EV
+    type(TScalarSwitchTimes), intent(out) :: sw
+    integer nu_i
+    real(dl) switchBoost, latePhotSwitchBoost
 
-    noSwitch = State%tau0 + 1
-    smallTime = min(tau, 1/EV%k_buf)/100
+    sw%noSwitch = State%tau0 + 1
     switchBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
 
-    tau_switch_ktau = noSwitch
-    tau_switch_no_nu_multpoles = noSwitch
-    tau_switch_no_phot_multpoles = noSwitch
+    sw%ktau = sw%noSwitch
+    sw%no_nu_multpoles = sw%noSwitch
+    sw%no_phot_multpoles = sw%noSwitch
 
     ! Massive neutrino switches
-    tau_switch_nu_massless = noSwitch
-    tau_switch_nu_nonrel = noSwitch
-    tau_switch_nu_massive = noSwitch
-    tau_switch_nu_streaming = noSwitch
+    sw%nu_massless = sw%noSwitch
+    sw%nu_nonrel = sw%noSwitch
+    sw%nu_massive = sw%noSwitch
+    sw%nu_streaming = sw%noSwitch
 
     ! Sources
-    tau_switch_saha = noSwitch
-    if (CP%Evolve_delta_xe .and. EV%saha) tau_switch_saha = EV%ThermoData%recombination_saha_tau
-    tau_switch_evolve_TM = noSwitch
-    if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) tau_switch_evolve_TM = EV%ThermoData%recombination_Tgas_tau
-
-    ! Evolve equations from tau to tauend, performing switches in equations if necessary.
+    sw%saha = sw%noSwitch
+    if (CP%Evolve_delta_xe .and. EV%saha) sw%saha = EV%ThermoData%recombination_saha_tau
+    sw%evolve_TM = sw%noSwitch
+    if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) sw%evolve_TM = EV%ThermoData%recombination_Tgas_tau
 
     if (.not. EV%high_ktau_neutrino_approx .and. .not. EV%no_nu_multpoles) then
-        tau_switch_ktau = max(20, EV%lmaxnr - 4)/EV%k_buf
+        sw%ktau = max(20, EV%lmaxnr - 4)/EV%k_buf
     end if
 
     if (CP%Num_Nu_massive /= 0 .and. .not. EV%nu_streaming_approx) then
         ! Streaming approximation once the massless neutrino hierarchy has been dropped
-        if (EV%no_nu_multpoles) tau_switch_nu_streaming = EV%NuStreamingTime
+        if (EV%no_nu_multpoles) sw%nu_streaming = EV%NuStreamingTime
         do nu_i = 1, CP%Nu_mass_eigenstates
             if (EV%nq(nu_i) /= State%NuPerturbations%nqmax) then
-                tau_switch_nu_massless = min(tau_switch_nu_massless, nu_tau_notmassless(next_nu_nq(EV%nq(nu_i)), nu_i))
+                sw%nu_massless = min(sw%nu_massless, nu_tau_notmassless(next_nu_nq(EV%nq(nu_i)), nu_i))
             else if (.not. EV%nu_nonrelativistic(nu_i)) then
-                tau_switch_nu_nonrel = min(nu_tau_nonrelativistic(nu_i), tau_switch_nu_nonrel)
+                sw%nu_nonrel = min(nu_tau_nonrelativistic(nu_i), sw%nu_nonrel)
             else if (EV%NuMethod == Nu_trunc .and. .not. EV%MassiveNuApprox(nu_i)) then
-                tau_switch_nu_massive = min(tau_switch_nu_massive, EV%MassiveNuApproxTime(nu_i))
+                sw%nu_massive = min(sw%nu_massive, EV%MassiveNuApproxTime(nu_i))
             end if
         end do
     end if
 
     if (CP%DoLateRadTruncation) then
         if (.not. EV%no_nu_multpoles) & !!.and. .not. EV%has_nu_relativistic .and. tau_switch_nu_massless ==noSwitch)  &
-            tau_switch_no_nu_multpoles = &
+            sw%no_nu_multpoles = &
             max(15/EV%k_buf*switchBoost, &
             min(State%taurend, EV%ThermoData%matter_verydom_tau))
 
@@ -359,13 +371,171 @@
             if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) &
                 latePhotSwitchBoost = max(latePhotSwitchBoost, 2._dl)
             if (.not. CP%WantCls .or. EV%k_buf > 0.03*latePhotSwitchBoost) &
-                tau_switch_no_phot_multpoles = max(15/EV%k_buf, State%taurend)*latePhotSwitchBoost
+                sw%no_phot_multpoles = max(15/EV%k_buf, State%taurend)*latePhotSwitchBoost
         end if
     end if
 
-    next_switch = min(tau_switch_ktau, tau_switch_nu_massless, EV%TightSwitchoffTime, tau_switch_nu_massive, &
-        tau_switch_no_nu_multpoles, tau_switch_no_phot_multpoles, tau_switch_nu_nonrel, noSwitch, &
-        tau_switch_saha, tau_switch_evolve_TM, tau_switch_nu_streaming)
+    sw%next = min(sw%ktau, sw%nu_massless, EV%TightSwitchoffTime, sw%nu_massive, &
+        sw%no_nu_multpoles, sw%no_phot_multpoles, sw%nu_nonrel, sw%noSwitch, &
+        sw%saha, sw%evolve_TM, sw%nu_streaming)
+
+    end subroutine GetScalarSwitchTimes
+
+    subroutine ApplyScalarSwitch(EV, y, tau, sw, ind)
+    ! Change the approximation or variables at tau = sw%next, as found by GetScalarSwitchTimes
+    use Recombination, only: CB1
+    type(EvolutionVars) EV
+    real(dl) y(EV%nvar)
+    real(dl), intent(in) :: tau
+    type(TScalarSwitchTimes), intent(in) :: sw
+    integer, intent(inout) :: ind
+    type(EvolutionVars) EVout
+    real(dl) yout(EV%nvar)
+    integer nu_i
+    real(dl) cs2, opacity, dopacity, octg_init, next_switch
+    real(dl) Delta_TM, xe, a
+
+    next_switch = sw%next
+    EVout = EV
+
+    if (next_switch == EV%TightSwitchoffTime) then
+        ! TightCoupling
+        EVout%TightCoupling = .false.
+        EVout%TightSwitchoffTime = sw%noSwitch
+        call SetupScalarArrayIndices(EVout)
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+        EV = EVout
+        y = yout
+        ind = 1
+        ! Set up variables with their tight coupling values
+        y(EV%g_ix + 2) = EV%pig
+        call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
+
+        if (second_order_tightcoupling) then
+            ! Francis-Yan Cyr-Racine November 2010
+
+            ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
+            if (EV%lmaxg > 2) y(EV%g_ix + 3) = (3._dl/7._dl)*y(EV%g_ix + 2)*(EV%k_buf/opacity)* &
+                (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*EV%pigdot*(EV%k_buf/opacity**2)*(-1._dl)
+
+            y(EV%polind + 2) = EV%pig/4 + EV%pigdot*(1._dl/opacity)*(-5._dl/8._dl - &
+                (25._dl/16._dl)*dopacity/opacity**2) + &
+                EV%pig*(EV%k_buf/opacity)**2*(-5._dl/56._dl)
+            if (EV%lmaxgpol > 2) y(EV%polind + 3) = (3._dl/7._dl)*(EV%k_buf/opacity)*y(EV%polind + 2)* &
+                (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*(EV%k_buf/opacity**2)*((EV%pigdot/4._dl)* &
+                (1._dl + (5._dl/2._dl)*dopacity/opacity**2))*(-1._dl)
+        else
+            octg_init = 3._dl/7*EV%pig*EV%k_buf/opacity
+            if (EV%lmaxg > 2) y(EV%g_ix + 3) = octg_init
+            y(EV%polind + 2) = EV%pig/4
+            if (EV%lmaxgpol > 2) y(EV%polind + 3) = octg_init/4
+        end if
+    else if (next_switch == sw%ktau) then
+        ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
+        EVout%high_ktau_neutrino_approx = .true.
+        EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
+        call SetupScalarArrayIndices(EVout)
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+        y = yout
+        EV = EVout
+    else if (next_switch == sw%nu_massless) then
+        ! Mass starts to become important, start evolving next momentum mode
+        do nu_i = 1, CP%Nu_mass_eigenstates
+            if (EV%nq(nu_i) /= State%NuPerturbations%nqmax) then
+                if (next_switch == nu_tau_notmassless(next_nu_nq(EV%nq(nu_i)), nu_i)) then
+                    EVout%nq(nu_i) = next_nu_nq(EV%nq(nu_i))
+                    call SetupScalarArrayIndices(EVout)
+                    call CopyScalarVariableArray(y, yout, EV, EVout)
+                    EV = EVout
+                    y = yout
+                    exit
+                end if
+            end if
+        end do
+    else if (next_switch == sw%nu_nonrel) then
+        ! Neutrino becomes non-relativistic, don't need high L
+        do nu_i = 1, CP%Nu_mass_eigenstates
+            if (.not. EV%nu_nonrelativistic(nu_i) .and. next_switch == nu_tau_nonrelativistic(nu_i)) then
+                EVout%nu_nonrelativistic(nu_i) = .true.
+                call SetupScalarArrayIndices(EVout)
+                call CopyScalarVariableArray(y, yout, EV, EVout)
+                EV = EVout
+                y = yout
+                exit
+            end if
+        end do
+    else if (next_switch == sw%nu_massive) then
+        ! Very non-relativistic neutrinos, switch to truncated velocity-weight hierarchy
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        do nu_i = 1, CP%Nu_mass_eigenstates
+            if (.not. EV%MassiveNuApprox(nu_i) .and. next_switch == EV%MassiveNuApproxTime(nu_i)) then
+                call SwitchToMassiveNuApprox(EV, a, y, nu_i)
+                exit
+            end if
+        end do
+    else if (next_switch == sw%nu_streaming) then
+        ! Replace the massive neutrino hierarchies by the free-streaming approximation
+        ind = 1
+        EVout%nu_streaming_approx = .true.
+        call SetupScalarArrayIndices(EVout)
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+        y = yout
+        EV = EVout
+    else if (next_switch == sw%no_nu_multpoles) then
+        ! Turn off neutrino hierarchies at late time where slow and not needed.
+        ind = 1
+        EVout%no_nu_multpoles = .true.
+        EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
+        call SetupScalarArrayIndices(EVout)
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+        y = yout
+        EV = EVout
+    else if (next_switch == sw%no_phot_multpoles) then
+        ! Turn off photon hierarchies at late time where slow and not needed.
+        ind = 1
+        EVout%no_phot_multpoles = .true.
+        call SetupScalarArrayIndices(EVout)
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+        y = yout
+        EV = EVout
+    else if (next_switch == sw%saha) then
+        ! Sources
+        ind = 1
+        EVout%saha = .false.
+        call SetupScalarArrayIndices(EVout)
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        y = yout
+        EV = EVout
+        Delta_TM = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
+        xe = CP%Recomb%x_e(a)
+        y(EV%xe_ix) = (1 - xe)/(2 - xe)*(-y(ix_clxb) + (3./2 + CB1/(CP%TCMB/a))*Delta_TM)
+    else if (next_switch == sw%evolve_TM) then
+        ! Sources
+        ind = 1
+        EVout%evolve_TM = .true.
+        call SetupScalarArrayIndices(EVout)
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+        y = yout
+        EV = EVout
+        y(EV%Tg_ix) = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
+    end if
+
+    end subroutine ApplyScalarSwitch
+
+    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
+    type(EvolutionVars) EV
+    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
+    real(dl) w(EV%nvar, 9), y(EV%nvar), tol1, tau, tauend
+    integer ind
+    real(dl) next_switch, smallTime
+    type(TScalarSwitchTimes) sw
+
+    smallTime = min(tau, 1/EV%k_buf)/100
+
+    ! Evolve equations from tau to tauend, performing switches in equations if necessary.
+    call GetScalarSwitchTimes(EV, sw)
+    next_switch = sw%next
 
     if (next_switch < tauend) then
         if (next_switch > tau + smallTime) then
@@ -373,130 +543,7 @@
             if (global_error_flag /= 0) return
         end if
 
-        EVout = EV
-
-        if (next_switch == EV%TightSwitchoffTime) then
-            ! TightCoupling
-            EVout%TightCoupling = .false.
-            EVout%TightSwitchoffTime = noSwitch
-            call SetupScalarArrayIndices(EVout)
-            call CopyScalarVariableArray(y, yout, EV, EVout)
-            EV = EVout
-            y = yout
-            ind = 1
-            ! Set up variables with their tight coupling values
-            y(EV%g_ix + 2) = EV%pig
-            call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
-
-            if (second_order_tightcoupling) then
-                ! Francis-Yan Cyr-Racine November 2010
-
-                ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
-                if (EV%lmaxg > 2) y(EV%g_ix + 3) = (3._dl/7._dl)*y(EV%g_ix + 2)*(EV%k_buf/opacity)* &
-                    (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*EV%pigdot*(EV%k_buf/opacity**2)*(-1._dl)
-
-                y(EV%polind + 2) = EV%pig/4 + EV%pigdot*(1._dl/opacity)*(-5._dl/8._dl - &
-                    (25._dl/16._dl)*dopacity/opacity**2) + &
-                    EV%pig*(EV%k_buf/opacity)**2*(-5._dl/56._dl)
-                if (EV%lmaxgpol > 2) y(EV%polind + 3) = (3._dl/7._dl)*(EV%k_buf/opacity)*y(EV%polind + 2)* &
-                    (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*(EV%k_buf/opacity**2)*((EV%pigdot/4._dl)* &
-                    (1._dl + (5._dl/2._dl)*dopacity/opacity**2))*(-1._dl)
-            else
-                octg_init = 3._dl/7*EV%pig*EV%k_buf/opacity
-                if (EV%lmaxg > 2) y(EV%g_ix + 3) = octg_init
-                y(EV%polind + 2) = EV%pig/4
-                if (EV%lmaxgpol > 2) y(EV%polind + 3) = octg_init/4
-            end if
-        else if (next_switch == tau_switch_ktau) then
-            ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
-            EVout%high_ktau_neutrino_approx = .true.
-            EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-            call SetupScalarArrayIndices(EVout)
-            call CopyScalarVariableArray(y, yout, EV, EVout)
-            y = yout
-            EV = EVout
-        else if (next_switch == tau_switch_nu_massless) then
-            ! Mass starts to become important, start evolving next momentum mode
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                if (EV%nq(nu_i) /= State%NuPerturbations%nqmax) then
-                    if (next_switch == nu_tau_notmassless(next_nu_nq(EV%nq(nu_i)), nu_i)) then
-                        EVout%nq(nu_i) = next_nu_nq(EV%nq(nu_i))
-                        call SetupScalarArrayIndices(EVout)
-                        call CopyScalarVariableArray(y, yout, EV, EVout)
-                        EV = EVout
-                        y = yout
-                        exit
-                    end if
-                end if
-            end do
-        else if (next_switch == tau_switch_nu_nonrel) then
-            ! Neutrino becomes non-relativistic, don't need high L
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                if (.not. EV%nu_nonrelativistic(nu_i) .and. next_switch == nu_tau_nonrelativistic(nu_i)) then
-                    EVout%nu_nonrelativistic(nu_i) = .true.
-                    call SetupScalarArrayIndices(EVout)
-                    call CopyScalarVariableArray(y, yout, EV, EVout)
-                    EV = EVout
-                    y = yout
-                    exit
-                end if
-            end do
-        else if (next_switch == tau_switch_nu_massive) then
-            ! Very non-relativistic neutrinos, switch to truncated velocity-weight hierarchy
-            call EV%ThermoData%Values(tau, a, cs2, opacity)
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                if (.not. EV%MassiveNuApprox(nu_i) .and. next_switch == EV%MassiveNuApproxTime(nu_i)) then
-                    call SwitchToMassiveNuApprox(EV, a, y, nu_i)
-                    exit
-                end if
-            end do
-        else if (next_switch == tau_switch_nu_streaming) then
-            ! Replace the massive neutrino hierarchies by the free-streaming approximation
-            ind = 1
-            EVout%nu_streaming_approx = .true.
-            call SetupScalarArrayIndices(EVout)
-            call CopyScalarVariableArray(y, yout, EV, EVout)
-            y = yout
-            EV = EVout
-        else if (next_switch == tau_switch_no_nu_multpoles) then
-            ! Turn off neutrino hierarchies at late time where slow and not needed.
-            ind = 1
-            EVout%no_nu_multpoles = .true.
-            EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-            call SetupScalarArrayIndices(EVout)
-            call CopyScalarVariableArray(y, yout, EV, EVout)
-            y = yout
-            EV = EVout
-        else if (next_switch == tau_switch_no_phot_multpoles) then
-            ! Turn off photon hierarchies at late time where slow and not needed.
-            ind = 1
-            EVout%no_phot_multpoles = .true.
-            call SetupScalarArrayIndices(EVout)
-            call CopyScalarVariableArray(y, yout, EV, EVout)
-            y = yout
-            EV = EVout
-        else if (next_switch == tau_switch_saha) then
-            ! Sources
-            ind = 1
-            EVout%saha = .false.
-            call SetupScalarArrayIndices(EVout)
-            call CopyScalarVariableArray(y, yout, EV, EVout)
-            call EV%ThermoData%Values(tau, a, cs2, opacity)
-            y = yout
-            EV = EVout
-            Delta_TM = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
-            xe = CP%Recomb%x_e(a)
-            y(EV%xe_ix) = (1 - xe)/(2 - xe)*(-y(ix_clxb) + (3./2 + CB1/(CP%TCMB/a))*Delta_TM)
-        else if (next_switch == tau_switch_evolve_TM) then
-            ! Sources
-            ind = 1
-            EVout%evolve_TM = .true.
-            call SetupScalarArrayIndices(EVout)
-            call CopyScalarVariableArray(y, yout, EV, EVout)
-            y = yout
-            EV = EVout
-            y(EV%Tg_ix) = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
-        end if
+        call ApplyScalarSwitch(EV, y, tau, sw, ind)
 
         ! Equations or variable layout changed, so any saved first-stage derivative is stale
         rk_settings%first_derivative_valid = .false.

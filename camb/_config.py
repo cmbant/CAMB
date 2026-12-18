@@ -28,6 +28,9 @@ class _config:
 
     enable_olver_source_integration = import_property(c_bool, "config", "enable_olver_source_integration")
 
+    # evolve groups of neighbouring scalar k modes together, vectorizing over modes (False to evolve one at a time)
+    batched_k_evolution = import_property(c_bool, "config", "batched_k_evolution")
+
     # print additional timing and progress (when FeedbackLevel>0)
     DebugMsgs = import_property(c_bool, "config", "DebugMsgs")
 
