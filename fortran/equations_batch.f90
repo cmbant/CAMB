@@ -236,6 +236,7 @@
                     if (.not. EV%TightCoupling) same = same .and. EV2%polind == EV%polind
                 end if
                 if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
+                if (same .and. CP%Num_Nu_massive /= 0) same = all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig))
                 if (same .and. CP%Num_Nu_massive /= 0 .and. .not. EV%nu_streaming_approx) then
                     same = (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
                         all(EV2%nq(1:neig) == EV%nq(1:neig)) .and. &
