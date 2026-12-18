@@ -335,7 +335,7 @@
     do
         next_switch = minval(B%sw(:)%next)
         if (next_switch >= tauend) exit
-        ! as in GaugeInterface_EvolveScal, using the k of the mode(s) switching
+        ! like GaugeInterface_EvolveScal (but from the current time), using the k of the mode(s) switching
         smallTime = maxval(min(tau, 1/B%k)/100, mask=B%sw(:)%next == next_switch)
         if (next_switch > tau + smallTime) then
             call ScalEvBatch(B, y, tau, next_switch, tol1, ind, rk_settings, w)

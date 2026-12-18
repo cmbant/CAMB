@@ -107,7 +107,7 @@
 
         ! Initial values for massive neutrino v*3 variables calculated when switching
         ! to non-relativistic approx
-        real(dl) G11(max_nu), G30(max_nu)
+        real(dl) :: G11(max_nu) = 0._dl, G30(max_nu) = 0._dl
         ! True when using non-relativistic approximation
         logical MassiveNuApprox(max_nu)
         real(dl) MassiveNuApproxTime(max_nu)
@@ -2036,7 +2036,10 @@
 
     ! Far below the free-streaming scale the neutrino perturbations just follow the potential
     EV%NuStreamingTime = State%tau0 + 1
-    if (CP%DoLateRadTruncation) then
+    ! Not used when the hierarchy is explicitly asked for, or accurate neutrino transfers are wanted
+    ! (the neutrino transfer function is discontinuous in k at the percent level where the approximation starts)
+    if (CP%DoLateRadTruncation .and. CP%MassiveNuMethod /= Nu_int .and. &
+        .not. (CP%WantTransfer .and. CP%Transfer%accurate_massive_neutrinos)) then
         switch_boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
         ! Larger masses contribute more to the total density, so need a relatively higher threshold
         nu_mass = maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))
