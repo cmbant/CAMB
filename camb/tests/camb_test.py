@@ -1255,6 +1255,27 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
 
+    def testSmallLmax(self):
+        # the multipole sampling must stay within max_l and end on it exactly once (previously wrote out of bounds)
+        for lmax, lSampleBoost in [(2, 1), (5, 1), (10, 1), (10, 2), (32, 1), (40, 2), (150, 1)]:
+            pars = camb.CAMBparams()
+            pars.set_cosmology(H0=67)
+            pars.DoLensing = False
+            pars.set_for_lmax(lmax, lens_potential_accuracy=0)
+            pars.set_accuracy(lSampleBoost=lSampleBoost)
+            data = camb.get_transfer_functions(pars)
+            ls = data.get_cmb_transfer_data().L
+            self.assertEqual(ls[0], 2)
+            self.assertEqual(ls[-1], lmax)
+            self.assertTrue(np.all(np.diff(ls) > 0))
+            data.calc_power_spectra()
+            cls = data.get_unlensed_scalar_cls()
+            self.assertEqual(cls.shape[0], lmax + 1)
+            self.assertTrue(np.all(cls[2:, :2] > 0))
+        pars.max_l = 1
+        with self.assertRaises(CAMBError):
+            camb.get_results(pars)
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7
