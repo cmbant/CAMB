@@ -780,7 +780,8 @@ def _wigner_d_rows(pairs, x, lmax):
 
 
 def _derivative_weights(lfacs, s, sign):
-    # nu^+_{l,s} = sqrt(l(l+1) - s(s+1)) (eth) and nu^-_{l,s} = -sqrt(l(l+1) - s(s-1)) (ethbar), zero where l < |s+-1|
+    # nu^+_{l,s} = sqrt(l(l+1) - s(s+1)) (eth) and nu^-_{l,s} = -sqrt(l(l+1) - s(s-1)) (ethbar),
+    # zero where l < max(|s|, |s+-1|)
     return sign * np.sqrt(np.maximum(0, lfacs - s * (s + sign)))
 
 
@@ -919,9 +920,7 @@ def _lensed_channel_cls(
         corr[l] = np.sum(chi * d[out_ix], axis=1)
     kappa = _channel_weights(channels, lfacs[: lmax_out + 1]).T
     corr = np.divide(corr, kappa, out=np.zeros_like(corr), where=kappa != 0) * lfacs[: lmax_out + 1, np.newaxis]
-    c = cls[: lmax_out + 1]
-    unlensed = np.array([c[:, 0], c[:, 1] - c[:, 2], c[:, 1] + c[:, 2], c[:, 3]])
-    return corr, unlensed[kinds].T
+    return corr, cls[: lmax_out + 1]
 
 
 def lensed_gradient_cls(
@@ -973,7 +972,7 @@ def lensed_gradient_cls(
     :return: array cls[L, ix] with ix=0..7 :math:`T\nabla T`, :math:`E\nabla E`, :math:`B\nabla B`,
         :math:`PP_\perp`, :math:`T\nabla E`, :math:`TP_\perp`, :math:`(\nabla T)^2`, :math:`\nabla T\nabla T`
     """
-    corr, _ = _lensed_channel_cls(
+    corr, unlensed = _lensed_channel_cls(
         _gradient_channels,
         cls,
         clpp,
@@ -992,7 +991,6 @@ def lensed_gradient_cls(
         corr[2, [2, 4, 6]] = corr[2, [1, 3, 5]]
 
     res = np.zeros((lmax_out + 1, 8))
-    unlensed = np.asarray(cls)[: lmax_out + 1, :4]
     res[:, 0] = corr[:, 0] + unlensed[:, 0]
     res[:, 1] = (corr[:, 1:5].sum(axis=1)) / 4 + unlensed[:, 1]
     res[:, 2] = (corr[:, 3] + corr[:, 4] - corr[:, 1] - corr[:, 2]) / 4 + unlensed[:, 2]
@@ -1029,7 +1027,8 @@ def lensed_gradient_gradient_cls(
     For :math:`P^*=Q-iU` (spin -2, harmonic coefficients :math:`E-iB`), :math:`P=Q+iU` and :math:`T`, each column
     is the lensed spectrum :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle` of the remapped derivative fields
     :math:`V` and :math:`W` (spins u, v), divided by the product of their derivative weights
-    :math:`\kappa^\pm_{L,s}`, so that it equals the given unlensed spectrum without lensing:
+    :math:`\kappa^\pm_{L,s}` (:math:`\pm\sqrt{L(L+1)-s(s\pm1)}` for :math:`\eth` and :math:`\bar\eth` of a spin-s
+    field), so that it equals the given unlensed spectrum without lensing:
 
     ===  ==========  ======================================  ============
     ix   (u, v)      V, W                                    unlensed
@@ -1050,7 +1049,7 @@ def lensed_gradient_gradient_cls(
 
     Columns 0 and 1 are the :math:`(\nabla T)^2` and :math:`\nabla T\nabla T` columns of
     :func:`lensed_gradient_cls`. The other orderings of the derivatives and legs are equal to these by complex
-    conjugation and parity. In the flat-sky limit the spectrum of a channel depends only on v - u and on the
+    conjugation and parity. In the flat-sky limit the spectrum of a channel depends only on :math:`|v-u|` and on the
     unlensed spectrum, so columns 2 and 3 become equal, as do columns 9 and 10. At L=2 the spin :math:`\pm3` fields
     have no modes; their columns are set equal to those with the corresponding spin :math:`\pm1` field
     (3 and 4 to 2, 6 and 7 to 5, 10 to 8 and 11 to 9). Polarization columns are zero at L < 2.
@@ -1071,7 +1070,7 @@ def lensed_gradient_gradient_cls(
     :param template_l_scale: L scaling of the template, as :func:`lensed_cls`
     :return: array cls[L, ix] with ix=0..11 the columns above, including :math:`\ell(\ell+1)/2\pi` factors
     """
-    corr, unlensed = _lensed_channel_cls(
+    corr, c = _lensed_channel_cls(
         _gradient_gradient_channels,
         cls,
         clpp,
@@ -1085,7 +1084,8 @@ def lensed_gradient_gradient_cls(
         low_l_ee_taper,
         template_l_scale,
     )
-    res = corr + unlensed
+    unlensed = np.array([c[:, 0], c[:, 1] - c[:, 2], c[:, 1] + c[:, 2], c[:, 3]])
+    res = corr + unlensed[[ch[1] for ch in _gradient_gradient_channels]].T
     if res.shape[0] > 2:
         res[2, [3, 4, 6, 7, 10, 11]] = res[2, [2, 2, 5, 5, 8, 9]]
     res[0] = 0

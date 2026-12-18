@@ -1360,8 +1360,8 @@ class CambTest(unittest.TestCase):
         ell = np.arange(100, 1801)
         self.assertLess(np.max(np.abs(flat[ell] - full[ell]) / scale(full)[ell]), 5e-3)
         # on the flat sky the channels depend only on v - u and the unlensed spectrum
-        np.testing.assert_allclose(flat[:, 3], flat[:, 2], rtol=1e-12)
-        np.testing.assert_allclose(flat[:, 10], flat[:, 9], rtol=1e-10)  # also at L=2 (no substitution on the flat sky)
+        np.testing.assert_array_equal(flat[:, 3], flat[:, 2])
+        np.testing.assert_array_equal(flat[:, 10], flat[:, 9])  # also at L=2 (no substitution on the flat sky)
         # L=2: spin +-3 channels replaced by the spin +-1 ones
         np.testing.assert_array_equal(full[2, [3, 4, 6, 7, 10, 11]], full[2, [2, 2, 5, 5, 8, 9]])
         self.assertEqual(np.max(np.abs(full[:2, 2:])), 0)
@@ -1391,6 +1391,16 @@ class CambTest(unittest.TestCase):
         for sky in (True, False):
             nolens = data.get_lensed_gradient_gradient_cls(1800, clpp=zero, full_sky=sky)
             np.testing.assert_allclose(nolens[ell], expected[ell], rtol=1e-10)
+        # no lensing with unlensed BB, Python: EE+BB and EE-BB columns
+        cls = cls[:301].copy()
+        cls[2:, 2] = 0.1 * cls[2:, 1]
+        nolens = correlations.lensed_gradient_gradient_cls(cls, np.zeros(301))
+        ebp, ebm = cls[:, 1] + cls[:, 2], cls[:, 1] - cls[:, 2]
+        expected = np.hstack([cls[:, [0, 0]], np.repeat(ebp[:, None], 3, 1), np.repeat(ebm[:, None], 3, 1)])
+        np.testing.assert_allclose(nolens[2:, :8], expected[2:], rtol=1e-10)
+        # extrapolated inputs: the unlensed spectra added back are the extended ones
+        lensed = correlations.lensed_gradient_cls(cls, clpp[:301], lmax=400, use_lensing_template=True)
+        self.assertEqual(lensed.shape, (401, 8))
 
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)

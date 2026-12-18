@@ -72,7 +72,7 @@
 
     ! Gradient-gradient channels (GetFullSkyCGradGrads): spins (u, v) of the remapped derivative fields V and W, and
     ! the unlensed spectrum <V^*_lm W_lm>/(nu^(1)_l nu^(2)_l): 1 TT, 2 EE-BB, 3 EE+BB, 4 TE (fields T, P^* = Q-iU with
-    ! spin -2 and P = Q+iU with spin 2; the first leg is T for TT and P^* otherwise, the second T, P^*, P or T).
+    ! spin -2 and P = Q+iU with spin 2; the first leg is T for TT and P^* otherwise, the second T, P, P^* or T by kind).
     integer, parameter :: n_gradgrad = 12
     integer, parameter :: gradgrad_u(n_gradgrad) = [1, 1, -1, -3, -1, -1, -1, -3, -1, -1, -3, -3]
     integer, parameter :: gradgrad_v(n_gradgrad) = [1, -1, -1, -3, -3, 1, 3, 3, -1, 1, -1, 1]
@@ -2011,7 +2011,7 @@
                 fac1 = a0*b0*dbessfac
                 fac2 = fac1*(a0 - 2)
                 fac1 = fac1*(b0 - 2)
-                do ix = 0, maxbessel
+                do ix = 0, maxbessel, 2  ! v - u is even for all channels, so only even orders are needed
                     Bessel(ix, l) = a0*Bess(b_lo, ix) + b0*Bess(b_lo + 1, ix) &
                         + fac1*ddBess(b_lo, ix) + fac2*ddBess(b_lo + 1, ix)
                 end do

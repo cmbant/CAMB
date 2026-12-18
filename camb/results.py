@@ -1564,19 +1564,23 @@ class CAMBdata(F2003Class):
         ===  ==========  ==========================================  ============
 
         Other orderings of the derivatives and legs are equal to these by complex conjugation and parity.
-        In the flat-sky limit a channel depends only on v - u and the unlensed spectrum, so columns 2 and 3 are equal,
-        as are columns 9 and 10. Columns 0 and 1 are the :math:`(\nabla T)^2` and :math:`\nabla T\nabla T`
+        In the flat-sky limit a channel depends only on :math:`|v-u|` and the unlensed spectrum, so columns 2 and 3
+        are equal, as are columns 9 and 10. Columns 0 and 1 are the :math:`(\nabla T)^2` and :math:`\nabla T\nabla T`
         columns of :meth:`get_lensed_gradient_cls` (on the flat sky those are only first order in
         :math:`C_{{\rm gl},2}`, so they differ slightly). On the full sky the spin :math:`\pm3` fields have no
         modes at L=2; their columns are set equal to those with the spin :math:`\pm1` field instead (3 and 4 to 2,
         6 and 7 to 5, 10 to 8 and 11 to 9). Polarization columns are zero at L < 2.
+        The source of the polarization columns is weighted by :math:`\ell^3 C_\ell^{EE}`, which peaks near
+        :math:`\ell\sim1600`, so they need a calculation with max_l of at least about 2000 (for about
+        :math:`10^{-3}` accuracy at L < 1500; at max_l = 1000 the errors are about 2%).
 
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
         :param clpp: custom array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum
              to use (zero based), rather than calculated spectrum from this model; e.g. the residual lensing
-             spectrum for partially delensed spectra (for a convergence spectrum this is :math:`2C_L^{\kappa\kappa}/\pi`)
+             spectrum for partially delensed spectra (in terms of a convergence spectrum,
+             :math:`2C_L^{\kappa\kappa}/\pi`)
         :param full_sky: use the full-sky calculation rather than the flat-sky approximation
         :return: numpy array CL[0:lmax+1,0:12] of the columns above
         """

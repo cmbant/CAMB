@@ -19,7 +19,7 @@ harmonic derivative weights so that it is the unlensed TT, EE+BB, EE-BB or TE sp
   full-sky gradient spectra. Python reference: `correlations.lensed_gradient_gradient_cls`
   (`lensed_gradient_cls` now shares its channel code).
 - Flat sky (`GetFlatSkyCGradGrads`): the flat-sky limit, d^l_{ab}(beta) -> J_{b-a}(l beta), with
-  C_gl,2 to second order. Channels with the same v - u and unlensed spectrum coincide (columns 2 and 3,
+  C_gl,2 to second order. Channels with the same |v - u| and unlensed spectrum coincide (columns 2 and 3,
   9 and 10). The flat-sky temperature columns of `get_lensed_gradient_cls` are first order in C_gl,2,
   so they differ from columns 0 and 1 by up to 8e-4. `maxbessel` is now 10.
 - On the full sky the spin +-3 fields have no modes at L=2; their columns are set equal to those with
