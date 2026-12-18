@@ -386,7 +386,8 @@
     if (P%WantTransfer .and. .not. back_only) then
         this%CP%WantScalars = .true.
         if (.not. P%WantCls) then
-            this%CP%Accuracy%AccuratePolarization = .false.
+            ! High-precision P(k) needs accurate polarization (~3e-4 effect at k~0.1/Mpc)
+            if (.not. P%Transfer%high_precision) this%CP%Accuracy%AccuratePolarization = .false.
             ! Sources
             this%CP%Reion%Reionization = this%CP%transfer_21cm_cl
         end if
@@ -3795,7 +3796,7 @@
             (PK%log_kh(PK%num_k) - PK%log_kh(PK%num_k - 1))
         outpower = PK%matpower(PK%num_k, itf) + dp*(logk - PK%log_kh(PK%num_k))
     else
-        llo = min(PresentDefault(i_last, index_cache), PK%num_k)
+        llo = min(max(1, PresentDefault(i_last, index_cache)), PK%num_k - 1)
         do while (PK%log_kh(llo) > logk)
             llo = llo - 1
         end do
