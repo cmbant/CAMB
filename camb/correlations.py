@@ -846,7 +846,8 @@ def _lensed_channel_cls(
 ):
     r"""
     Lensed spectra :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle/(\nu^{(1)}_L\nu^{(2)}_L)` of the channels,
-    as :math:`D_L` (zero where the weight vanishes), and the unlensed source spectra :math:`D_L` of each channel.
+    as :math:`D_L` (zero where the weight vanishes), and the untapered (extrapolated if requested) unlensed
+    cls[: lmax_out + 1] (TT, EE, BB, TE).
     Gaussian deflections, deflection variance kept non-perturbatively and :math:`C_{{\rm gl},2}` to second order.
     """
     if lmax is None:
