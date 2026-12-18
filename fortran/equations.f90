@@ -370,8 +370,12 @@
             ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
             if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) &
                 latePhotSwitchBoost = max(latePhotSwitchBoost, 2._dl)
+            ! Not before the end of recombination (taurend) even if the boost is less than one, and only once
+            ! tight coupling has ended (the tight coupling switch needs the photon variables)
             if (.not. CP%WantCls .or. EV%k_buf > 0.03*latePhotSwitchBoost) &
-                sw%no_phot_multpoles = max(15/EV%k_buf, State%taurend)*latePhotSwitchBoost
+                sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
+                State%taurend*max(1._dl, latePhotSwitchBoost))
+            if (EV%TightCoupling) sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
         end if
     end if
 

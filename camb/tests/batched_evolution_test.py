@@ -94,6 +94,18 @@ class BatchedEvolutionTest(unittest.TestCase):
         pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=4, npoints=100)[2] for r in res]
         np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4)
 
+    def test_low_accuracy(self):
+        # Very low accuracy settings must still give sensible results with and without batching (the photon
+        # hierarchy must not be dropped before tight coupling and recombination have ended)
+        for accuracy in ({"AccuracyBoost": 0.3}, {"TimeSwitchBoost": 0.2}):
+            pars = camb.set_params(mnu=0.06, lmax=1500, **_pars)
+            for name, value in accuracy.items():
+                setattr(pars.Accuracy, name, value)
+            cls = [self._results(b, pars).get_unlensed_scalar_cls(CMB_unit="muK")[2:1500, 0] for b in (False, True)]
+            for cl in cls:
+                self.assertTrue(np.all(np.isfinite(cl)) and np.all(cl > 0), accuracy)
+            np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3, err_msg=str(accuracy))
+
     def test_fallback(self):
         # Models not supported by the batched code must give identical results
         for extra in ({"omk": -0.01}, {"dark_energy_model": "ppf", "w": -0.9, "wa": 0.1}):

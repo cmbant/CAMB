@@ -24,8 +24,10 @@ files), default true. Setting it false uses the single-mode code for everything.
   batches do not support is constant-false and removed for `W > 1`. At `W = 1` the
   arrays have one element and the code compiles to the same scalar code as before
   (the single-mode evolution speed is unchanged, and results change only through
-  different fused multiply-add contraction by the compiler, by under 1e-7 for
-  standard models). While the modes of a batch end
+  different fused multiply-add contraction by the compiler: about 1e-7 for standard
+  models and up to 2e-5 for early dark energy, the same size as the change from
+  disabling contraction in the previous code; with `-ffp-contract=off` results are
+  bit-identical). While the modes of a batch end
   tight coupling at different times, the few merges between tight coupling and full
   equations are guarded by a flag that is constant false for `W = 1`.
   `camb/tests/batched_evolution_test.py` checks that the `W = 4` and `W = 1`
@@ -46,6 +48,14 @@ files), default true. Setting it false uses the single-mode code for everything.
   perturbations use the single-mode code as before, with identical results.
   Non-standard sources (windows, custom sources) use the batched evolution with the
   single-mode `output`.
+
+## Fixes
+
+- With `AccuracyBoost` or `TimeSwitchBoost` well below one, the photon hierarchy
+  could be dropped before tight coupling or recombination had ended, giving negative
+  or garbage `TT` (and a crash with batching). The no-photon-multipoles switch is now
+  never before the end of recombination or of tight coupling. Results for boosts of
+  one or more are unchanged.
 
 ## Validation
 
