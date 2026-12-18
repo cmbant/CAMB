@@ -80,19 +80,39 @@ class BatchedEvolutionTest(unittest.TestCase):
         camb.config.batched_k_evolution = batched
         return camb.get_results(pars)
 
+    def _compare_cmb(self, res, lmax, rtol=1e-4):
+        cls = [r.get_lensed_scalar_cls(CMB_unit="muK")[2:lmax] for r in res]
+        for i, name in enumerate(["TT", "EE"]):
+            np.testing.assert_allclose(cls[1][:, i], cls[0][:, i], rtol=rtol, err_msg=name)
+        te_err = np.abs(cls[1][:, 3] - cls[0][:, 3]) / np.sqrt(cls[0][:, 0] * cls[0][:, 1])
+        self.assertLess(te_err.max(), rtol)
+        pp = [r.get_lens_potential_cls()[2:lmax, 0] for r in res]
+        np.testing.assert_allclose(pp[1], pp[0], rtol=rtol)
+
     def test_results(self):
+        # CMB only, default accuracy
         pars = camb.set_params(mnu=0.06, lmax=2500, **_pars)
+        self._compare_cmb([self._results(b, pars) for b in (False, True)], 2500)
+        # CMB and matter power
         pars.set_matter_power(redshifts=[0, 1], kmax=5)
         res = [self._results(b, pars) for b in (False, True)]
-        cls = [r.get_lensed_scalar_cls(CMB_unit="muK")[2:2500] for r in res]
-        for i, name in enumerate(["TT", "EE"]):
-            np.testing.assert_allclose(cls[1][:, i], cls[0][:, i], rtol=1e-4, err_msg=name)
-        te_err = np.abs(cls[1][:, 3] - cls[0][:, 3]) / np.sqrt(cls[0][:, 0] * cls[0][:, 1])
-        self.assertLess(te_err.max(), 1e-4)
-        pp = [r.get_lens_potential_cls()[2:2500, 0] for r in res]
-        np.testing.assert_allclose(pp[1], pp[0], rtol=1e-4)
+        self._compare_cmb(res, 2500)
         pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=4, npoints=100)[2] for r in res]
         np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4)
+
+    def test_transfer_no_late_rad_truncation(self):
+        # Photon and massless neutrino hierarchies evolved to the end: all transfer functions at low k (where
+        # none crosses zero) should agree to well within the accuracy of the calculation
+        pars = camb.set_params(mnu=0.06, lmax=2000, **_pars)
+        pars.DoLateRadTruncation = False
+        pars.set_matter_power(redshifts=[0, 2], kmax=5)
+        trans = [self._results(b, pars).get_matter_transfer_data() for b in (False, True)]
+        low_k = trans[0].q < 0.01
+        for i, name in enumerate(camb.model.transfer_names):
+            single, batched = (t.transfer_data[i, low_k] for t in trans)
+            # v_b - v_c is a small difference of nearly equal velocities on large scales
+            atol = 1e-5 * np.max(np.abs(single)) if name == "v_baryon_cdm" else 0
+            np.testing.assert_allclose(batched, single, rtol=1e-5, atol=atol, err_msg=name)
 
     def test_low_accuracy(self):
         # Very low accuracy settings must still give sensible results with and without batching (the photon
