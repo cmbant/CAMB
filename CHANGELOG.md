@@ -32,6 +32,14 @@ tuning, validation, and implementation details.
 - `lens_output_margin` is now a first-class Python and `.ini` parameter. It
   consistently controls how far above the requested lensed output range CAMB
   calculates internally, including the Fortran lensing convolution support.
+- The scalar perturbation evolution now uses dense output from the
+  Dormand-Prince integrator: where the tolerance allows steps much longer than
+  the spacing of the source output times, a step runs on for up to two more
+  intervals and the outputs inside it are interpolated rather than each ending
+  a step. This is only done where the step's error estimate is well inside the
+  tolerance. A default run needs 16% fewer derivative evaluations (a few
+  percent of run time); spectra change by about 1e-6. See
+  `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 
