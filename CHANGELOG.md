@@ -59,9 +59,11 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   equations vectorize over modes. The perturbation evolution is about twice as
   fast for CMB runs (1.7 times with matter power to `kmax = 10`, 1.2 times for
   transfer functions only), with spectra changed by under 5e-5. Other models
-  use the single-mode code as before. Set `camb.config.batched_k_evolution =
-  False` to turn it off; anyone modifying the scalar equations should read the
-  note in `docs/source/modifying_code.rst`. See
+  use the single-mode code as before. The scalar equations are now in
+  `fortran/equations_scalar.f90`, a single source compiled for one mode and for
+  a batch of modes; anyone modifying the scalar equations should read the note
+  in `docs/source/modifying_code.rst`. Set `camb.config.batched_k_evolution =
+  False` to turn batching off. See
   `docs/changelog/2026-12-18-batched-k-evolution.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions

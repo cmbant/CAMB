@@ -97,13 +97,20 @@ though you may also need more complicated changes to consistently map input para
 More generally, you will need to modify the equations at both the background and the perturbation level, usually in `equations.f90`.
 The `CAMB notes <https://cosmologist.info/notes/CAMB.pdf>`_ provide some guidance on conventions and variable definitions.
 
-For flat models with a cosmological constant, the scalar perturbations of groups of adjacent `k` modes are by default evolved
-together so that the equations vectorize, using a second copy of the scalar equations (`derivs_batch` in `equations_batch.f90`).
-If you change the standard-model equations in `derivs` or `output` in `equations.f90`, make the same change in `derivs_batch`,
-or set `camb.config.batched_k_evolution = False` (`batched_k_evolution = F` in an `.ini` file) to use only the code in
-`equations.f90`. The unit test `camb.tests.batched_evolution_test` fails if the two sets of equations differ.
-Models that the batched code does not support (non-flat, other dark energy models, 21cm) always use `equations.f90`;
-if you add a new model option that changes the scalar equations, make sure that `BatchedEvolutionSupported` returns false for it.
+The scalar perturbation equations (time derivatives, line-of-sight sources and transfer outputs) are in
+`equations_scalar.f90`, which is not compiled on its own but included twice: in `derivs` (`equations.f90`) for a single
+`k` mode, and in `derivs_batch` (`equations_batch.f90`) for a group of adjacent modes. For flat models with a cosmological
+constant, the scalar perturbations of groups of four adjacent modes are by default evolved together this way so that the
+equations vectorize. The equations are written for `W` modes, where the including routine defines `W` (1 or the batch width):
+quantities that depend on `k` are arrays over the modes, with the mode index first (e.g. `ay(:, ix_clxc)`, `k(:)`), and
+quantities that depend only on time are scalars. A change to the equations made there applies to both, following this
+convention. Calls to model routines that take scalar arguments (e.g. dark energy) are made in loops over the modes;
+code for models that batches do not support only needs to be correct for `W = 1` (see the comments at the top of the file).
+Models that the batched code does not support (non-flat, other dark energy models, 21cm) always evolve single modes;
+if you add a new model option that changes the scalar equations, make sure that `BatchedEvolutionSupported` returns false for
+it (or that the batched equations support it). The unit test `camb.tests.batched_evolution_test` checks that the batched and
+single-mode compilations give the same derivatives and results. Set `camb.config.batched_k_evolution = False`
+(`batched_k_evolution = F` in an `.ini` file) to evolve all modes singly.
 
 Code updates, testing, and gotchas
 ----------------------------------

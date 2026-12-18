@@ -14,9 +14,10 @@
     ! are calculated mode by mode by derivs (as single-mode evolution, but in lockstep). ScalarBatchKey groups
     ! modes with the same equations at the start, so the modes are usually uniform and derivs_batch is used.
     !
-    ! derivs_batch duplicates the physics of derivs (equations.f90), which remains the reference: it covers only
-    ! the standard case (flat, cosmological constant, no extra source equations; see BatchedEvolutionSupported),
-    ! other models use the scalar code. Any change to derivs for this case must be made here too:
+    ! derivs_batch and the single-mode derivs (equations.f90) use the same source for the equations,
+    ! equations_scalar.f90, included with the number of modes W = batch_width and W = 1 respectively. Batches are
+    ! only used for the standard case (flat, cosmological constant, no extra source equations; see
+    ! BatchedEvolutionSupported), so the code for other models is only compiled for W = 1.
     ! camb/tests/batched_evolution_test.py checks the two agree on states from real evolutions in each regime.
     use precision
     use config
@@ -55,9 +56,12 @@
         real(dl) :: k(batch_width), k2(batch_width), k_min, k_max
         ! Hierarchy coefficients EV%denlk etc. of each mode, mode index first
         real(dl) :: denlk(batch_width, max_l_evolve), denlk2(batch_width, max_l_evolve), &
-            polfack(batch_width, max_l_evolve)
+            polfack(batch_width, max_l_evolve), Kf(batch_width, max_l_evolve)
         ! Massive neutrino approximation coefficients of each mode
         real(dl) :: G11(batch_width, max_nu), G30(batch_width, max_nu)
+        ! Tight coupling photon anisotropic stress and derivative from the last derivatives (EV%pig, EV%pigdot
+        ! of each mode, copied to the mode at its switches)
+        real(dl) :: pig(batch_width), pigdot(batch_width)
         ! Massive neutrino streaming approximation density and heat flux, set by derivs_batch
         real(dl) :: clxnu_stream(batch_width, max_nu), qnu_stream(batch_width, max_nu)
         ! If associated, derivs_batch also calculates the CMB sources (mode index first)
@@ -72,8 +76,9 @@
     contains
 
     function BatchedEvolutionSupported() result(OK)
-    ! Whether the current model can use batched evolution: derivs_batch only implements the equations for
-    ! flat models with a cosmological constant and no evolved recombination or 21cm perturbations.
+    ! Whether the current model can use batched evolution: derivs_batch only has the equations for flat models
+    ! with a cosmological constant and no evolved recombination or 21cm perturbations (the rest of
+    ! equations_scalar.f90 is only compiled for single modes).
     ! (Tensor and vector Cls are computed in separate passes with WantScalars false, so they are never batched; the
     ! scalar pass of a run with tensors is batched like any other scalar run.)
     logical OK
@@ -196,6 +201,7 @@
         B%denlk(m, 1:lmax) = B%lane(m)%denlk(1:lmax)
         B%denlk2(m, 1:lmax) = B%lane(m)%denlk2(1:lmax)
         B%polfack(m, 1:lmax) = B%lane(m)%polfack(1:lmax)
+        B%Kf(m, 1:lmax) = B%lane(m)%Kf(1:lmax)
     end do
     B%k_min = minval(B%k)
     B%k_max = maxval(B%k)
@@ -337,6 +343,9 @@
         allocate(ylane(B%lane(1)%nvar))
         do m = 1, batch_width
             if (B%sw(m)%next == next_switch) then
+                ! tight coupling values from the last derivatives, used when tight coupling ends
+                B%lane(m)%pig = B%pig(m)
+                B%lane(m)%pigdot = B%pigdot(m)
                 ylane = y(m, :)
                 ind_lane = ind
                 call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m), ind_lane)
@@ -378,13 +387,15 @@
         if (B%tight(m) .and. .not. B%lane(m)%TightCoupling) then
             call LaneView(B, yfull, m, EV, ylane)
             call derivs(EV, EV%ScalEqsToPropagate, tau, ylane, yprime)
-            B%lane(m)%pig = EV%pig
-            B%lane(m)%pigdot = EV%pigdot
+            B%pig(m) = EV%pig
+            B%pigdot(m) = EV%pigdot
             call CopyScalarVariableArray(yprime, yprime_full, EV, B%lane(m))
         else
             n = B%lane(m)%ScalEqsToPropagate
             call derivs(B%lane(m), n, tau, yfull(m, :), yprime_full)
             yprime_full(n + 1:) = 0
+            B%pig(m) = B%lane(m)%pig
+            B%pigdot(m) = B%lane(m)%pigdot
         end if
         ayprime(m, :) = yprime_full(1:neq)
     end do
@@ -439,495 +450,47 @@
 
     subroutine derivs_batch(B, n, tau, ay, ayprime)
     ! Time derivatives of the scalar perturbations for all modes of the batch: ay(m, i) is variable i of mode m.
-    ! This follows derivs line by line for the supported case (flat, cosmological constant, no evolved
-    ! recombination or 21cm variables). Quantities named as in derivs are arrays over the modes when they
-    ! depend on k, scalars when they only depend on tau. The variable layout is that of B%lane(1).
+    ! If B%OutputSources is associated, also the standard CMB and lensing sources of each mode.
+    ! The equations are those of derivs, in equations_scalar.f90, here included with W = batch_width.
+    use constants, only: barssc0, Compton_CT, line21_const
+    use Recombination, only: CB1
     type(TEvolutionBatch) B
     integer n
     real(dl) tau
     real(dl) ay(batch_width, n/batch_width), ayprime(batch_width, n/batch_width)
     integer, parameter :: W = batch_width
-    integer nu_i, l, i, ind, ind2, off_ix, ix
-    ! Background, depending only on tau
-    real(dl) a, a2, cs2, opacity, dopacity, grhob_t, grhoc_t, grhor_t, grhog_t, grhov_t, grhonu_t, gpres_nu
-    real(dl) w_dark_energy_t, grho_matter, grho, gpres_noDE, gpres, adotoa, cothxor, photbar, pb43, adotdota
-    real(dl) grhormass_t, rhonu, pnu, grhonu_i, gpnu_i, wnu_arr(max_nu), am, aq, q, v, pert_scale, wnu
-    real(dl) G11_t(W), G30_t(W), resp, rhonu_t, pnu_t, rhonudot, aqdot, vdot
-    ! Per mode
-    real(dl), dimension(W) :: k, k2, etak, clxc, clxb, vb, dgrho_matter, dgq, clxnu, qnu, drhonu, fnu, tmp
-    real(dl), dimension(W) :: z, dz, clxr, qr, pir, pig, clxg, qg, dgrho, sigma, clxcdot, clxbdot, clxgdot
-    real(dl), dimension(W) :: delta_p_b, slip, dgs, sigmadot, qgdot, pigdot, vbdot, polter, E2, clxrdot, qrdot
-    real(dl), dimension(W) :: pirdot, dgrho_nu_stream, octg, octgdot, dgpi, dgpi_diff, pidot_sum, pinu, pinudot
-    real(dl), dimension(W) :: diff_rhopi, phi, phidot, polterdot, polterddot, ISW, monopole_source, doppler
-    real(dl), dimension(W) :: quadrupole_source, psi2, psi2dot, pig_tc, pigdot_tc, vbdot_tc
-    logical tight(W), any_tight, mixed
-    real(dl) E(W, 2:3), Edot(W, 2:3)
-    real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, lenswindow, tau0, ang_dist
+    real(dl), pointer :: OutputSources(:, :)
+    real, pointer :: OutputTransfer(:, :)
+    procedure(TSource_func), pointer :: custom_sources_func
 
     if (.not. B%uniform) then
         call derivs_lanes(B, n/batch_width, tau, ay, ayprime)
         return
     end if
+    if (associated(B%OutputSources)) then
+        OutputSources => B%OutputSources
+    else
+        nullify(OutputSources)
+    end if
+    nullify(OutputTransfer)
+    ! The names used by the equations
+    associate(EV => B%lane(1), k => B%k, k2 => B%k2, denlk => B%denlk, denlk2 => B%denlk2, polfack => B%polfack, &
+        Kf => B%Kf, G11 => B%G11, G30 => B%G30, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot, &
+        clxnu_stream => B%clxnu_stream, qnu_stream => B%qnu_stream)
 
-    associate(EV => B%lane(1), nu_q => State%NuPerturbations%nu_q, &
-        nu_int_kernel => State%NuPerturbations%nu_int_kernel, nqmax => State%NuPerturbations%nqmax)
+        include "equations_scalar.f90"
 
-        k = B%k
-        k2 = B%k2
-        ! Modes using the tight coupling equations. If mixed, all have the variables without tight coupling,
-        ! those of tight modes above the photon dipole being unused (see PromoteTight).
-        tight = B%tight
-        any_tight = any(tight)
-        mixed = any_tight .and. .not. EV%TightCoupling
-
-        ! Get background scale factor, sound speed and ionisation fraction.
-        if (any_tight) then
-            call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
-        else
-            call EV%ThermoData%Values(tau, a, cs2, opacity)
-        end if
-        a2 = a*a
-
-        etak = ay(:, ix_etak)
-        clxc = ay(:, ix_clxc)
-        clxb = ay(:, ix_clxb)
-        vb = ay(:, ix_vb)
-
-        grhob_t = State%grhob/a
-        grhoc_t = State%grhoc/a
-        grhor_t = State%grhornomass/a2
-        grhog_t = State%grhog/a2
-        grhov_t = State%grhov*a2
-        w_dark_energy_t = -1_dl
-
-        dgrho_matter = grhob_t*clxb + grhoc_t*clxc
-        dgq = grhob_t*vb
-
-        gpres_nu = 0
-        grhonu_t = 0
-
-        if (State%CP%Num_Nu_massive > 0) then
-            ! as MassiveNuVars
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                grhormass_t = State%grhormass(nu_i)/a**2
-                call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
-                if (EV%nu_streaming_approx) then
-                    clxnu = 0
-                    qnu = 0
-                else if (EV%MassiveNuApprox(nu_i)) then
-                    clxnu = ay(:, EV%nu_ix(nu_i))
-                    qnu = ay(:, EV%nu_ix(nu_i) + 2)
-                else
-                    ! as Nu_Integrate_L01
-                    drhonu = 0
-                    fnu = 0
-                    am = a*State%nu_masses(nu_i)
-                    ind = EV%nu_ix(nu_i)
-                    do i = 1, EV%nq(nu_i)
-                        aq = am/nu_q(i)
-                        drhonu = drhonu + nu_int_kernel(i)*ay(:, ind)*sqrt(1._dl + aq*aq)
-                        fnu = fnu + nu_int_kernel(i)*ay(:, ind + 1)
-                        ind = ind + EV%lmaxnu_tau(nu_i) + 1
-                    end do
-                    ind = EV%nu_pert_ix
-                    do i = EV%nq(nu_i) + 1, nqmax
-                        aq = am/nu_q(i)
-                        pert_scale = (State%nu_masses(nu_i)/nu_q(i))**2/2
-                        tmp = nu_int_kernel(i)*(ay(:, EV%r_ix) + pert_scale*ay(:, ind))
-                        drhonu = drhonu + tmp*sqrt(1._dl + aq*aq)
-                        fnu = fnu + nu_int_kernel(i)*(ay(:, EV%r_ix + 1) + pert_scale*ay(:, ind + 1))
-                    end do
-                    qnu = fnu/rhonu
-                    clxnu = drhonu/rhonu
-                end if
-                grhonu_i = grhormass_t*rhonu
-                gpnu_i = grhormass_t*pnu
-                grhonu_t = grhonu_t + grhonu_i
-                gpres_nu = gpres_nu + gpnu_i
-                dgrho_matter = dgrho_matter + grhonu_i*clxnu
-                dgq = dgq + grhonu_i*qnu
-                wnu_arr(nu_i) = pnu/rhonu
-            end do
-        end if
-
-        grho_matter = grhonu_t + grhob_t + grhoc_t
-        grho = grho_matter + grhor_t + grhog_t + grhov_t
-        gpres_noDE = gpres_nu + (grhor_t + grhog_t)/3
-
-        adotoa = sqrt(grho/3)
-        cothxor = 1._dl/tau
-
-        if (EV%nu_streaming_approx) then
-            z = (0.5_dl*dgrho_matter/k + etak)/adotoa
-            dgrho_nu_stream = 0
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu_t, pnu_t)
-                resp = nu_stream_response(a*State%nu_masses(nu_i), rhonu_t)
-                tmp = resp/(1 + nu_stream_lag*sqrt(resp*(grhob_t + grhoc_t)/(2*k2)))**2
-                B%clxnu_stream(:, nu_i) = tmp*dgrho_matter/(2*k2) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
-                B%qnu_stream(:, nu_i) = -(1 + wnu_arr(nu_i))*z
-                grhonu_i = State%grhormass(nu_i)/a2*rhonu_t
-                dgrho_nu_stream = dgrho_nu_stream + grhonu_i*B%clxnu_stream(:, nu_i)
-                dgq = dgq + grhonu_i*B%qnu_stream(:, nu_i)
-            end do
-            dgrho_matter = dgrho_matter + dgrho_nu_stream
-        end if
-
-        dgrho = dgrho_matter
-
-        if (EV%no_nu_multpoles) then
-            z = (0.5_dl*dgrho/k + etak)/adotoa
-            dz = -adotoa*z - 0.5_dl*dgrho/k
-            clxr = -4*dz/k
-            qr = -4._dl/3*z
-            pir = 0
-        else
-            clxr = ay(:, EV%r_ix)
-            qr = ay(:, EV%r_ix + 1)
-            pir = ay(:, EV%r_ix + 2)
-        end if
-
-        pig = 0
-        if (EV%no_phot_multpoles) then
-            if (.not. EV%no_nu_multpoles) then
-                z = (0.5_dl*dgrho/k + etak)/adotoa
-                dz = -adotoa*z - 0.5_dl*dgrho/k
-                clxg = -4*dz/k - 4/k*opacity*(vb + z)
-                qg = -4._dl/3*z
-            else
-                clxg = clxr - 4/k*opacity*(vb + z)
-                qg = qr
-            end if
-        else
-            clxg = ay(:, EV%g_ix)
-            qg = ay(:, EV%g_ix + 1)
-            if (.not. EV%TightCoupling) pig = ay(:, EV%g_ix + 2)
-        end if
-
-        dgrho = dgrho + grhog_t*clxg + grhor_t*clxr
-        dgq = dgq + grhog_t*qg + grhor_t*qr
-
-        photbar = grhog_t/grhob_t
-        pb43 = 4._dl/3*photbar
-
-        z = (0.5_dl*dgrho/k + etak)/adotoa
-        sigma = (z + 1.5_dl*dgq/k2)
-        ayprime(:, ix_etak) = 0.5_dl*dgq
-
-        clxcdot = -k*z
-        ayprime(:, ix_clxc) = clxcdot
-        clxbdot = -k*(z + vb)
-        ayprime(:, ix_clxb) = clxbdot
-        clxgdot = -k*(4._dl/3._dl*z + qg)
-
-        delta_p_b = cs2*clxb
-
-        if (any_tight) then
-            gpres = gpres_noDE + w_dark_energy_t*grhov_t
-            adotdota = (adotoa*adotoa - gpres)/2
-
-            pig_tc = 32._dl/45/opacity*k*(sigma + vb)
-
-            slip = -(2*adotoa/(1 + pb43) + dopacity/opacity)*(vb - 3._dl/4*qg) &
-                + (-adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxbdot - clxgdot/4))/(opacity*(1 + pb43))
-
-            pigdot_tc = 0
-            if (second_order_tightcoupling) then
-                dgs = grhog_t*pig_tc + grhor_t*pir
-                sigmadot = -2*adotoa*sigma - dgs/k + etak
-                qgdot = k*(clxg/4._dl - pig_tc/2._dl) + opacity*slip
-                pig_tc = 32._dl/45/opacity*k*(sigma + 3._dl*qg/4._dl)*(1 + (dopacity*11._dl/6._dl/opacity**2)) &
-                    + (32._dl/45._dl/opacity**2)*k*(sigmadot + 3._dl*qgdot/4._dl)*(-11._dl/6._dl)
-                pigdot_tc = -(32._dl/45._dl)*(dopacity/opacity**2)*k*(sigma + 3._dl*qg/4._dl)*(1 + &
-                    dopacity*11._dl/6._dl/opacity**2) &
-                    + (32._dl/45._dl/opacity)*k*(sigmadot + 3._dl*qgdot/4._dl)*(1 + (11._dl/6._dl) &
-                    *(dopacity/opacity**2))
-                B%lane(:)%pigdot = pigdot_tc
-            end if
-
-            vbdot_tc = (-adotoa*vb + cs2*k*clxb + k/4*pb43*(clxg - 2*EV%Kf(1)*pig_tc))/(1 + pb43)
-            vbdot_tc = vbdot_tc + pb43/(1 + pb43)*slip
-            B%lane(:)%pig = pig_tc
-        end if
-        if (EV%TightCoupling) then
-            pig = pig_tc
-            vbdot = vbdot_tc
-        else
-            vbdot = -adotoa*vb + k*delta_p_b - photbar*opacity*(4._dl/3*vb - qg)
-            if (mixed) then
-                pig = merge(pig_tc, pig, tight)
-                vbdot = merge(vbdot_tc, vbdot, tight)
-            end if
-        end if
-
-        ayprime(:, ix_vb) = vbdot
-
-        if (.not. EV%no_phot_multpoles) then
-            ! Photon equations of motion
-            ayprime(:, EV%g_ix) = clxgdot
-            qgdot = 4._dl/3*(-vbdot - adotoa*vb + delta_p_b*k)/pb43 &
-                + B%denlk(:, 1)*clxg - B%denlk2(:, 1)*pig
-            ayprime(:, EV%g_ix + 1) = qgdot
-
-            if (.not. EV%TightCoupling) then
-                E2 = ay(:, EV%polind + 2)
-                polter = pig/10 + 9._dl/15*E2
-                ix = EV%g_ix + 2
-                pigdot = B%denlk(:, 2)*qg - B%denlk2(:, 2)*ay(:, ix + 1) - opacity*(pig - polter) &
-                    + 8._dl/15._dl*k*sigma
-                ayprime(:, ix) = pigdot
-                ix = EV%g_ix
-                do l = 3, EV%lmaxg - 1
-                    ayprime(:, ix + l) = (B%denlk(:, l)*ay(:, ix + l - 1) - B%denlk2(:, l)*ay(:, ix + l + 1)) &
-                        - opacity*ay(:, ix + l)
-                end do
-                ix = EV%g_ix + EV%lmaxg
-                ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxg + 1)*cothxor*ay(:, ix) - opacity*ay(:, ix)
-                ! Polarization
-                ix = EV%polind + 2
-                ayprime(:, ix) = -opacity*(ay(:, ix) - polter) - k/3._dl*EV%Kf(2)*ay(:, ix + 1)
-                ix = EV%polind
-                do l = 3, EV%lmaxgpol - 1
-                    ayprime(:, ix + l) = -opacity*ay(:, ix + l) &
-                        + (B%denlk(:, l)*ay(:, ix + l - 1) - B%polfack(:, l)*ay(:, ix + l + 1))
-                end do
-                ix = EV%polind + EV%lmaxgpol
-                ayprime(:, ix) = -opacity*ay(:, ix) + &
-                    k*EV%poltruncfac*ay(:, ix - 1) - (EV%lmaxgpol + 3)*cothxor*ay(:, ix)
-                if (mixed) then
-                    ! tightly coupled modes: photon variables above the dipole unused
-                    do ix = EV%g_ix + 2, EV%g_ix + EV%lmaxg
-                        ayprime(:, ix) = merge(0._dl, ayprime(:, ix), tight)
-                    end do
-                    do ix = EV%polind + 2, EV%polind + EV%lmaxgpol
-                        ayprime(:, ix) = merge(0._dl, ayprime(:, ix), tight)
-                    end do
-                    pigdot = merge(pigdot_tc, pigdot, tight)
-                end if
-            else
-                pigdot = pigdot_tc
-            end if
-        end if
-
-        if (.not. EV%no_nu_multpoles) then
-            ! Massless neutrino equations of motion.
-            clxrdot = -k*(4._dl/3._dl*z + qr)
-            ayprime(:, EV%r_ix) = clxrdot
-            qrdot = B%denlk(:, 1)*clxr - B%denlk2(:, 1)*pir
-            ayprime(:, EV%r_ix + 1) = qrdot
-            if (EV%high_ktau_neutrino_approx) then
-                pirdot = -3*pir*cothxor - clxrdot
-                ayprime(:, EV%r_ix + 2) = pirdot
-            else
-                ix = EV%r_ix + 2
-                pirdot = B%denlk(:, 2)*qr - B%denlk2(:, 2)*ay(:, ix + 1) + 8._dl/15._dl*k*sigma
-                ayprime(:, ix) = pirdot
-                ix = EV%r_ix
-                do l = 3, EV%lmaxnr - 1
-                    ayprime(:, ix + l) = (B%denlk(:, l)*ay(:, ix + l - 1) - B%denlk2(:, l)*ay(:, ix + l + 1))
-                end do
-                ix = EV%r_ix + EV%lmaxnr
-                ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxnr + 1)*cothxor*ay(:, ix)
-            end if
-        end if
-
-        ! Massive neutrino equations of motion.
-        if (State%CP%Num_Nu_massive > 0 .and. .not. EV%nu_streaming_approx) then
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                if (EV%MassiveNuApprox(nu_i)) then
-                    G11_t = B%G11(:, nu_i)/a/a2
-                    G30_t = B%G30(:, nu_i)/a/a2
-                    off_ix = EV%nu_ix(nu_i)
-                    wnu = wnu_arr(nu_i)
-                    ayprime(:, off_ix) = -k*z*(wnu + 1) + 3*adotoa*(wnu*ay(:, off_ix) - ay(:, off_ix + 1)) &
-                        - k*ay(:, off_ix + 2)
-                    ayprime(:, off_ix + 1) = (3*wnu - 2)*adotoa*ay(:, off_ix + 1) - 5._dl/3*k*z*wnu - k/3*G11_t
-                    ayprime(:, off_ix + 2) = (3*wnu - 1)*adotoa*ay(:, off_ix + 2) - &
-                        k*(2._dl/3*EV%Kf(1)*ay(:, off_ix + 3) - ay(:, off_ix + 1))
-                    ayprime(:, off_ix + 3) = (3*wnu - 2)*adotoa*ay(:, off_ix + 3) + 2*wnu*k*sigma &
-                        - k/5*(3*EV%Kf(2)*G30_t - 2*G11_t)
-                else
-                    ind = EV%nu_ix(nu_i)
-                    do i = 1, EV%nq(nu_i)
-                        q = nu_q(i)
-                        aq = a*State%nu_masses(nu_i)/q
-                        v = 1._dl/sqrt(1._dl + aq*aq)
-
-                        ayprime(:, ind) = -k*(4._dl/3._dl*z + v*ay(:, ind + 1))
-                        ind = ind + 1
-                        ayprime(:, ind) = v*(B%denlk(:, 1)*ay(:, ind - 1) - B%denlk2(:, 1)*ay(:, ind + 1))
-                        ind = ind + 1
-                        if (EV%lmaxnu_tau(nu_i) == 2) then
-                            ayprime(:, ind) = -ayprime(:, ind - 2) - 3*cothxor*ay(:, ind)
-                        else
-                            ayprime(:, ind) = v*(B%denlk(:, 2)*ay(:, ind - 1) - B%denlk2(:, 2)*ay(:, ind + 1)) &
-                                + k*8._dl/15._dl*sigma
-                            ind = ind - 2
-                            do l = 3, EV%lmaxnu_tau(nu_i) - 1
-                                ayprime(:, ind + l) = &
-                                    v*(B%denlk(:, l)*ay(:, ind + l - 1) - B%denlk2(:, l)*ay(:, ind + l + 1))
-                            end do
-                            ind = ind + EV%lmaxnu_tau(nu_i)
-                            ayprime(:, ind) = k*v*ay(:, ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(:, ind)
-                        end if
-                        ind = ind + 1
-                    end do
-                end if
-            end do
-
-            if (EV%has_nu_relativistic) then
-                ind = EV%nu_pert_ix
-                ayprime(:, ind) = +k*a2*qr - k*ay(:, ind + 1)
-                ind2 = EV%r_ix
-                do l = 1, EV%lmaxnu_pert - 1
-                    ind = ind + 1
-                    ind2 = ind2 + 1
-                    ayprime(:, ind) = -a2*(B%denlk(:, l)*ay(:, ind2 - 1) - B%denlk2(:, l)*ay(:, ind2 + 1)) &
-                        + (B%denlk(:, l)*ay(:, ind - 1) - B%denlk2(:, l)*ay(:, ind + 1))
-                end do
-                ind = ind + 1
-                ind2 = ind2 + 1
-                ayprime(:, ind) = k*(ay(:, ind - 1) - a2*ay(:, ind2 - 1)) - (EV%lmaxnu_pert + 1)*cothxor*ay(:, ind)
-            end if
-        end if
-
-        if (associated(B%OutputSources)) then
-            if (EV%TightCoupling .or. EV%no_phot_multpoles) then
-                E = 0
-                Edot = 0
-            else
-                E = ay(:, EV%polind + 2:EV%polind + 3)
-                Edot = ayprime(:, EV%polind + 2:EV%polind + 3)
-            end if
-            if (EV%no_nu_multpoles) then
-                pirdot = 0
-                qrdot = -4*dz/3
-            end if
-            if (EV%no_phot_multpoles) then
-                pigdot = 0
-                octg = 0
-                octgdot = 0
-                qgdot = -4*dz/3
-            else
-                if (EV%TightCoupling) then
-                    octg = (3._dl/7._dl)*pig*(k/opacity)
-                    E(:, 2) = pig/4 + pigdot*(1._dl/opacity)*(-5._dl/8._dl)
-                    E(:, 3) = (3._dl/7._dl)*(k/opacity)*E(:, 2)
-                    Edot(:, 2) = (pigdot/4._dl)*(1 + (5._dl/2._dl)*(dopacity/opacity**2))
-                    octgdot = 0
-                else
-                    octg = ay(:, EV%g_ix + 3)
-                    octgdot = ayprime(:, EV%g_ix + 3)
-                    if (mixed) then
-                        octg = merge((3._dl/7._dl)*pig*(k/opacity), octg, tight)
-                        E(:, 2) = merge(pig/4 + pigdot*(1._dl/opacity)*(-5._dl/8._dl), E(:, 2), tight)
-                        E(:, 3) = merge((3._dl/7._dl)*(k/opacity)*E(:, 2), E(:, 3), tight)
-                        Edot(:, 2) = merge((pigdot/4._dl)*(1 + (5._dl/2._dl)*(dopacity/opacity**2)), &
-                            Edot(:, 2), tight)
-                        Edot(:, 3) = merge(0._dl, Edot(:, 3), tight)
-                    end if
-                end if
-            end if
-
-            dgpi = grhor_t*pir + grhog_t*pig
-            dgpi_diff = 0
-            pidot_sum = grhog_t*pigdot + grhor_t*pirdot
-            if (State%CP%Num_Nu_massive /= 0) then
-                ! as MassiveNuVarsOut
-                do nu_i = 1, CP%Nu_mass_eigenstates
-                    grhormass_t = State%grhormass(nu_i)/a**2
-                    call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
-                    if (EV%nu_streaming_approx) then
-                        pinu = 0
-                        pinudot = 0
-                    else if (EV%MassiveNuApprox(nu_i)) then
-                        pinu = ay(:, EV%nu_ix(nu_i) + 3)
-                        pinudot = ayprime(:, EV%nu_ix(nu_i) + 3)
-                    else
-                        ! as Nu_Integrate_L012 for pinu and Nu_pinudot
-                        am = a*State%nu_masses(nu_i)
-                        pinu = 0
-                        pinudot = 0
-                        ind = EV%nu_ix(nu_i) + 2
-                        do i = 1, EV%nq(nu_i)
-                            q = nu_q(i)
-                            aq = am/q
-                            aqdot = aq*adotoa
-                            v = 1._dl/sqrt(1._dl + aq*aq)
-                            vdot = -aq*aqdot/(1._dl + aq*aq)**1.5d0
-                            pinu = pinu + nu_int_kernel(i)*ay(:, ind)*v
-                            pinudot = pinudot + nu_int_kernel(i)*(ayprime(:, ind)*v + ay(:, ind)*vdot)
-                            ind = ind + EV%lmaxnu_tau(nu_i) + 1
-                        end do
-                        ind = EV%nu_pert_ix + 2
-                        do i = EV%nq(nu_i) + 1, nqmax
-                            q = nu_q(i)
-                            aq = am/q
-                            aqdot = aq*adotoa
-                            pert_scale = (State%nu_masses(nu_i)/q)**2/2
-                            v = 1._dl/sqrt(1._dl + aq*aq)
-                            vdot = -aq*aqdot/(1._dl + aq*aq)**1.5d0
-                            psi2dot = ayprime(:, EV%r_ix + 2) + pert_scale*ayprime(:, ind)
-                            psi2 = ay(:, EV%r_ix + 2) + pert_scale*ay(:, ind)
-                            pinu = pinu + nu_int_kernel(i)*psi2*v
-                            pinudot = pinudot + nu_int_kernel(i)*(psi2dot*v + psi2*vdot)
-                        end do
-                        pinu = pinu/rhonu
-                        rhonudot = ThermalNuBackground%drho(a*State%nu_masses(nu_i), adotoa)
-                        pinudot = pinudot/rhonu - rhonudot/rhonu*pinu
-                    end if
-                    grhonu_i = grhormass_t*rhonu
-                    gpnu_i = grhormass_t*pnu
-                    dgpi = dgpi + grhonu_i*pinu
-                    dgpi_diff = dgpi_diff + pinu*(3*gpnu_i - grhonu_i)
-                    pidot_sum = pidot_sum + grhonu_i*pinudot
-                end do
-            end if
-            gpres = gpres_noDE + w_dark_energy_t*grhov_t
-            ! (no dark energy term for a cosmological constant)
-            diff_rhopi = pidot_sum - (4*dgpi + dgpi_diff)*adotoa
-            phi = -((dgrho + 3*dgq*adotoa/k)/EV%Kf(1) + dgpi)/(2*k2)
-
-            B%OutputSources = 0
-            call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
-                visibility, dvisibility, ddvisibility, exptau, lenswindow)
-
-            tau0 = State%tau0
-            phidot = (1.0d0/2.0d0)*(adotoa*(-dgpi - 2*k2*phi) + dgq*k - &
-                diff_rhopi + k*sigma*(gpres + grho))/k2
-            sigmadot = -adotoa*sigma - 1.0d0/2.0d0*dgpi/k + k*phi
-            polter = pig/10 + 9._dl/15*E(:, 2)
-            polterdot = (1.0d0/10.0d0)*pigdot + (3.0d0/5.0d0)*Edot(:, 2)
-            polterddot = -2.0d0/25.0d0*adotoa*dgq/(k*EV%Kf(1)) - 4.0d0/75.0d0*adotoa* &
-                k*sigma - 4.0d0/75.0d0*dgpi - 2.0d0/75.0d0*dgrho/EV%Kf(1) - 3.0d0/ &
-                50.0d0*k*octgdot*EV%Kf(2) + (1.0d0/25.0d0)*k*qgdot - 1.0d0/5.0d0 &
-                *k*EV%Kf(2)*Edot(:, 3) + (-1.0d0/10.0d0*pig + (7.0d0/10.0d0)* &
-                polter - 3.0d0/5.0d0*E(:, 2))*dopacity + (-1.0d0/10.0d0*pigdot &
-                + (7.0d0/10.0d0)*polterdot - 3.0d0/5.0d0*Edot(:, 2))*opacity
-
-            ISW = 2*phidot*exptau
-            monopole_source = (-etak/(k*EV%Kf(1)) + 2*phi + clxg/4)*visibility
-            doppler = ((sigma + vb)*dvisibility + (sigmadot + vbdot)*visibility)/k
-            quadrupole_source = (5.0d0/8.0d0)*(3*polter*ddvisibility + 6*polterdot*dvisibility &
-                + (k**2*polter + 3*polterddot)*visibility)/k**2
-
-            B%OutputSources(:, 1) = ISW + doppler + monopole_source + quadrupole_source
-            ang_dist = f_K(tau0 - tau)
-            if (tau < tau0) then
-                B%OutputSources(:, 2) = visibility*polter*(15._dl/8._dl)/(ang_dist**2*k2)
-            end if
-            if (size(B%OutputSources, 2) > 2) then
-                if (tau > State%tau_maxvis .and. tau0 - tau > 0.1_dl) then
-                    B%OutputSources(:, 3) = -2*phi*f_K(tau - State%tau_maxvis)/(f_K(tau0 - State%tau_maxvis)*ang_dist)
-                end if
-            end if
-        end if
     end associate
+
+    contains
+
+    include "equations_scalar_nu.f90"
 
     end subroutine derivs_batch
 
     subroutine TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes)
-    ! Testing: check derivs_batch against derivs (and the batched sources against output) for the modes
+    ! Testing: consistency of the W = batch_width and W = 1 compilations of equations_scalar.f90. Checks
+    ! derivs_batch against derivs (and the batched sources against output) for the modes
     ! q(1:batch_width) (increasing, with equal ScalarBatchKey keys), on the states found by batched evolution to
     ! each of taus. err_derivs, err_sources: max over modes of max_i |batched - scalar| / max_i |scalar|.
     ! regimes(:, i) records which approximations were in use at taus(i) (regimes(1,i)=0 if not uniform)

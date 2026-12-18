@@ -1,4 +1,4 @@
-"""Tests of batched (vectorized over k modes) scalar evolution against the scalar reference code."""
+"""Tests of batched (vectorized over k modes) scalar evolution against single-mode evolution."""
 
 import unittest
 from ctypes import POINTER, byref, c_double, c_int
@@ -38,7 +38,8 @@ class BatchedEvolutionTest(unittest.TestCase):
         camb.config.batched_k_evolution = self.batched
 
     def test_kernel(self):
-        # Evolve batches of nearby modes, comparing the batched derivatives and sources with derivs/output
+        # The scalar equations (equations_scalar.f90) are compiled for W = batch_width modes (derivs_batch) and
+        # for W = 1 (derivs). Evolve batches of nearby modes and check the two give the same derivatives and sources
         # for each mode at many times, covering all approximation regimes
         P = POINTER(c_double)
         width = _batch_width()

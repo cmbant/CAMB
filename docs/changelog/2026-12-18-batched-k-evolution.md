@@ -14,12 +14,23 @@ files), default true. Setting it false uses the single-mode code for everything.
 
 ## Design
 
-- The batched code is in `fortran/equations_batch.f90`. `derivs_batch` is a second
-  copy of the standard-model part of `derivs` and of the standard source output; the
-  single-mode `derivs` and `output` in `equations.f90` are unchanged and remain the
-  reference. `camb/tests/batched_evolution_test.py` checks that the two agree to
-  rounding error on states from real evolutions in every approximation regime, and
-  that results with and without batching agree.
+- The scalar equations, sources and transfer outputs have a single source,
+  `fortran/equations_scalar.f90`, written for `W` modes: quantities that depend on `k`
+  are arrays over the modes (mode index first), those that depend only on time are
+  scalars. It is included (Fortran `include`) with `W = 1` in `derivs`
+  (`equations.f90`), used for all models, and with `W = 4` in `derivs_batch`
+  (`equations_batch.f90`). Model routines with scalar arguments (dark energy,
+  recombination, 21cm) are called for each mode in turn. Code for model features that
+  batches do not support is constant-false and removed for `W > 1`. At `W = 1` the
+  arrays have one element and the code compiles to the same scalar code as before
+  (the single-mode evolution speed is unchanged, and results change only through
+  different fused multiply-add contraction by the compiler, by under 1e-7 for
+  standard models). While the modes of a batch end
+  tight coupling at different times, the few merges between tight coupling and full
+  equations are guarded by a flag that is constant false for `W = 1`.
+  `camb/tests/batched_evolution_test.py` checks that the `W = 4` and `W = 1`
+  compilations agree to rounding error on states from real evolutions in every
+  approximation regime, and that results with and without batching agree.
 - The modes of a batch share the Dormand-Prince step (error norm over all modes).
   Each mode keeps the variables, truncations and switch times that it has when
   evolved alone: the switch logic of `GaugeInterface_EvolveScal` was split into

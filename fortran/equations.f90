@@ -1246,10 +1246,12 @@
     subroutine SwitchToMassiveNuApprox(EV, a, y, nu_i)
     ! When the neutrinos are no longer highly relativistic we use a truncated
     ! energy-integrated hierarchy going up to third order in velocity dispersion
+    ! (uses Nu_Integrate_L012 in equations_scalar_nu.f90, included below for one mode)
+    integer, parameter :: W = 1
     type(EvolutionVars) EV, EVout
     integer, intent(in) :: nu_i
-    real(dl) a, a2, pnu, clxnu, dpnu, pinu, rhonu
-    real(dl) qnu
+    real(dl) a, a2, pnu, rhonu
+    real(dl), dimension(W) :: clxnu, qnu, dpnu, pinu
     real(dl) y(EV%nvar), yout(EV%nvar)
 
     a2 = a*a
@@ -1269,10 +1271,10 @@
     clxnu = clxnu/rhonu
     pinu = pinu/rhonu
 
-    yout(EVout%nu_ix(nu_i)) = clxnu
-    yout(EVout%nu_ix(nu_i) + 1) = dpnu
-    yout(EVout%nu_ix(nu_i) + 2) = qnu
-    yout(EVout%nu_ix(nu_i) + 3) = pinu
+    yout(EVout%nu_ix(nu_i)) = clxnu(1)
+    yout(EVout%nu_ix(nu_i) + 1) = dpnu(1)
+    yout(EVout%nu_ix(nu_i) + 2) = qnu(1)
+    yout(EVout%nu_ix(nu_i) + 3) = pinu(1)
 
     call Nu_Intvsq(EV, y, a, nu_i, EVout%G11(nu_i), EVout%G30(nu_i))
     ! Analytic solution for higher moments, proportional to a^{-3}
@@ -1282,205 +1284,11 @@
     EV = EVout
     y = yout
 
+    contains
+
+    include "equations_scalar_nu.f90"
+
     end subroutine SwitchToMassiveNuApprox
-
-    subroutine MassiveNuVarsOut(EV, y, yprime, a, adotoa, grho, gpres, dgrho, dgq, dgpi, dgpi_diff, pidot_sum, &
-        clxnu_all)
-    implicit none
-    type(EvolutionVars) EV
-    real(dl) :: y(EV%nvar), yprime(EV%nvar), a, adotoa
-    real(dl), optional :: grho, gpres, dgrho, dgq, dgpi, dgpi_diff, pidot_sum, clxnu_all
-    ! grho = a^2 kappa rho
-    ! gpres = a^2 kappa p
-    ! dgrho = a^2 kappa \delta\rho
-    ! dgp = a^2 kappa \delta p
-    ! dgq = a^2 kappa q (heat flux)
-    ! dgpi = a^2 kappa pi (anisotropic stress)
-    ! dgpi_diff = a^2 kappa (3*p -rho)*pi
-
-    integer nu_i
-    real(dl) pinudot, grhormass_t, rhonu, pnu, rhonudot
-    real(dl) grhonu_t, gpnu_t
-    real(dl) clxnu, qnu, pinu, dpnu, grhonu, dgrhonu
-
-    grhonu = 0
-    dgrhonu = 0
-    do nu_i = 1, CP%Nu_mass_eigenstates
-        grhormass_t = State%grhormass(nu_i)/a**2
-
-        ! Get density and pressure as ratio to massless neutrinos.
-        call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
-
-        if (EV%nu_streaming_approx) then
-            clxnu = EV%clxnu_stream(nu_i)
-            qnu = EV%qnu_stream(nu_i)
-            pinu = 0
-            pinudot = 0
-        else if (EV%MassiveNuApprox(nu_i)) then
-            clxnu = y(EV%nu_ix(nu_i))
-            ! dpnu = y(EV%iq0 + 1 + off_ix)
-            qnu = y(EV%nu_ix(nu_i) + 2)
-            pinu = y(EV%nu_ix(nu_i) + 3)
-            pinudot = yprime(EV%nu_ix(nu_i) + 3)
-        else
-            ! Integrate over q
-            call Nu_Integrate_L012(EV, y, a, nu_i, clxnu, qnu, dpnu, pinu)
-            ! clxnu_here = rhonu*clxnu, qnu_here = qnu*rhonu
-            ! dpnu = dpnu/rhonu
-            qnu = qnu/rhonu
-            clxnu = clxnu/rhonu
-            pinu = pinu/rhonu
-            rhonudot = ThermalNuBackground%drho(a*State%nu_masses(nu_i), adotoa)
-
-            call Nu_pinudot(EV, y, yprime, a, adotoa, nu_i, pinudot)
-            pinudot = pinudot/rhonu - rhonudot/rhonu*pinu
-        end if
-
-        grhonu_t = grhormass_t*rhonu
-        gpnu_t = grhormass_t*pnu
-
-        grhonu = grhonu + grhonu_t
-        if (present(gpres)) gpres = gpres + gpnu_t
-
-        dgrhonu = dgrhonu + grhonu_t*clxnu
-        if (present(dgq)) dgq = dgq + grhonu_t*qnu
-        if (present(dgpi)) dgpi = dgpi + grhonu_t*pinu
-        if (present(dgpi_diff)) dgpi_diff = dgpi_diff + pinu*(3*gpnu_t - grhonu_t)
-        if (present(pidot_sum)) pidot_sum = pidot_sum + grhonu_t*pinudot
-    end do
-    if (present(grho)) grho = grho + grhonu
-    if (present(dgrho)) dgrho = dgrho + dgrhonu
-    if (present(clxnu_all)) clxnu_all = dgrhonu/grhonu
-
-    end subroutine MassiveNuVarsOut
-
-    subroutine Nu_Integrate_L01(EV, y, a, nu_i, drhonu, fnu)
-    type(EvolutionVars), intent(in) :: EV
-    !  Compute the perturbations of density and energy flux
-    !  of one eigenstate of massive neutrinos, in units of the mean
-    !  density of one eigenstate of massless neutrinos, by integrating over
-    !  momentum.
-    integer, intent(in) :: nu_i
-    real(dl), intent(in) :: a, y(EV%nvar)
-    real(dl), intent(out) :: drhonu, fnu
-    real(dl) tmp, am, aq, pert_scale, mass
-    integer iq, ind
-
-    ! q is the comoving momentum in units of k_B*T_nu0/c.
-
-    drhonu = 0
-    fnu = 0
-    mass = State%nu_masses(nu_i)
-    am = a*mass
-    ind = EV%nu_ix(nu_i)
-    associate(nu_q => State%NuPerturbations%nu_q, nu_int_kernel => State%NuPerturbations%nu_int_kernel)
-        do iq = 1, EV%nq(nu_i)
-            aq = am/nu_q(iq)
-            drhonu = drhonu + nu_int_kernel(iq)*y(ind)*sqrt(1._dl + aq*aq)
-            fnu = fnu + nu_int_kernel(iq)*y(ind + 1)
-            ind = ind + EV%lmaxnu_tau(nu_i) + 1
-        end do
-        ind = EV%nu_pert_ix
-        do iq = EV%nq(nu_i) + 1, State%NuPerturbations%nqmax
-            ! Get the rest from perturbatively relativistic expansion
-            aq = am/nu_q(iq)
-            pert_scale = (mass/nu_q(iq))**2/2
-            tmp = nu_int_kernel(iq)*(y(EV%r_ix) + pert_scale*y(ind))
-            drhonu = drhonu + tmp*sqrt(1._dl + aq*aq)
-            fnu = fnu + nu_int_kernel(iq)*(y(EV%r_ix + 1) + pert_scale*y(ind + 1))
-        end do
-    end associate
-
-    end subroutine Nu_Integrate_L01
-
-    subroutine Nu_Integrate_L012(EV, y, a, nu_i, drhonu, fnu, dpnu, pinu)
-    type(EvolutionVars), intent(in) :: EV
-    !  Compute the perturbations of density and energy flux
-    !  of one eigenstate of massive neutrinos, in units of the mean
-    !  density of one eigenstate of massless neutrinos, by integrating over
-    !  momentum.
-    integer, intent(in) :: nu_i
-    real(dl), intent(in) :: a, y(EV%nvar)
-    real(dl), intent(out) :: drhonu, fnu
-    real(dl), intent(out) :: dpnu, pinu
-    real(dl) tmp, am, aq, v, pert_scale
-    integer iq, ind
-
-    ! q is the comoving momentum in units of k_B*T_nu0/c.
-
-    drhonu = 0
-    fnu = 0
-    dpnu = 0
-    pinu = 0
-    am = a*State%nu_masses(nu_i)
-    ind = EV%nu_ix(nu_i)
-    associate(nu_q => State%NuPerturbations%nu_q, nu_int_kernel => State%NuPerturbations%nu_int_kernel)
-        do iq = 1, EV%nq(nu_i)
-            aq = am/nu_q(iq)
-            v = 1._dl/sqrt(1._dl + aq*aq)
-            drhonu = drhonu + nu_int_kernel(iq)*y(ind)/v
-            fnu = fnu + nu_int_kernel(iq)*y(ind + 1)
-            dpnu = dpnu + nu_int_kernel(iq)*y(ind)*v
-            pinu = pinu + nu_int_kernel(iq)*y(ind + 2)*v
-            ind = ind + EV%lmaxnu_tau(nu_i) + 1
-        end do
-        ind = EV%nu_pert_ix
-        do iq = EV%nq(nu_i) + 1, State%NuPerturbations%nqmax
-            ! Get the rest from perturbatively relativistic expansion
-            aq = am/nu_q(iq)
-            v = 1._dl/sqrt(1._dl + aq*aq)
-            pert_scale = (State%nu_masses(nu_i)/nu_q(iq))**2/2
-            tmp = nu_int_kernel(iq)*(y(EV%r_ix) + pert_scale*y(ind))
-            drhonu = drhonu + tmp/v
-            fnu = fnu + nu_int_kernel(iq)*(y(EV%r_ix + 1) + pert_scale*y(ind + 1))
-            dpnu = dpnu + tmp*v
-            pinu = pinu + nu_int_kernel(iq)*(y(EV%r_ix + 2) + pert_scale*y(ind + 2))*v
-        end do
-    end associate
-    dpnu = dpnu/3
-
-    end subroutine Nu_Integrate_L012
-
-    subroutine Nu_pinudot(EV, y, ydot, a, adotoa, nu_i, pinudot)
-    type(EvolutionVars) EV
-    integer, intent(in) :: nu_i
-    real(dl), intent(in) :: a, adotoa, y(EV%nvar), ydot(EV%nvar)
-
-    !  Compute the time derivative of the mean density in massive neutrinos
-    !  and the shear perturbation.
-    real(dl) pinudot
-    real(dl) aq, q, v, aqdot, vdot
-    real(dl) psi2, psi2dot
-    real(dl) am, pert_scale
-    integer iq, ind
-
-    ! q is the comoving momentum in units of k_B*T_nu0/c.
-    pinudot = 0._dl
-    ind = EV%nu_ix(nu_i) + 2
-    am = a*State%nu_masses(nu_i)
-    do iq = 1, EV%nq(nu_i)
-        q = State%NuPerturbations%nu_q(iq)
-        aq = am/q
-        aqdot = aq*adotoa
-        v = 1._dl/sqrt(1._dl + aq*aq)
-        vdot = -aq*aqdot/(1._dl + aq*aq)**1.5d0
-        pinudot = pinudot + State%NuPerturbations%nu_int_kernel(iq)*(ydot(ind)*v + y(ind)*vdot)
-        ind = ind + EV%lmaxnu_tau(nu_i) + 1
-    end do
-    ind = EV%nu_pert_ix + 2
-    do iq = EV%nq(nu_i) + 1, State%NuPerturbations%nqmax
-        q = State%NuPerturbations%nu_q(iq)
-        aq = am/q
-        aqdot = aq*adotoa
-        pert_scale = (State%nu_masses(nu_i)/q)**2/2
-        v = 1._dl/sqrt(1._dl + aq*aq)
-        vdot = -aq*aqdot/(1._dl + aq*aq)**1.5d0
-        psi2dot = ydot(EV%r_ix + 2) + pert_scale*ydot(ind)
-        psi2 = y(EV%r_ix + 2) + pert_scale*y(ind)
-        pinudot = pinudot + State%NuPerturbations%nu_int_kernel(iq)*(psi2dot*v + psi2*vdot)
-    end do
-
-    end subroutine Nu_pinudot
 
     function Nu_pi(EV, y, a, nu_i) result(pinu)
     type(EvolutionVars) EV
@@ -1533,55 +1341,6 @@
     end do
 
     end subroutine Nu_Intvsq
-
-    subroutine MassiveNuVars(EV, y, a, grho, gpres, dgrho, dgq, wnu_arr)
-    implicit none
-    type(EvolutionVars), intent(in) :: EV
-    real(dl) :: y(EV%nvar), a, grho, gpres, dgrho, dgq
-    real(dl), intent(out), optional :: wnu_arr(max_nu)
-    ! grho = a^2 kappa rho
-    ! gpres = a^2 kappa p
-    ! dgrho = a^2 kappa \delta\rho
-    ! dgp = a^2 kappa \delta p
-    ! dgq = a^2 kappa q (heat flux)
-    integer nu_i
-    real(dl) grhormass_t, rhonu, qnu, clxnu, grhonu_t, gpnu_t, pnu
-
-    do nu_i = 1, CP%Nu_mass_eigenstates
-        grhormass_t = State%grhormass(nu_i)/a**2
-
-        ! Get density and pressure as ratio to massless neutrinos.
-        call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
-
-        if (EV%nu_streaming_approx) then
-            ! Perturbations are added in derivs, where the potential is known
-            clxnu = 0
-            qnu = 0
-        else if (EV%MassiveNuApprox(nu_i)) then
-            clxnu = y(EV%nu_ix(nu_i))
-            qnu = y(EV%nu_ix(nu_i) + 2)
-        else
-            ! Integrate over q
-            call Nu_Integrate_L01(EV, y, a, nu_i, clxnu, qnu)
-            ! clxnu_here = rhonu*clxnu, qnu_here = qnu*rhonu
-            qnu = qnu/rhonu
-            clxnu = clxnu/rhonu
-        end if
-
-        grhonu_t = grhormass_t*rhonu
-        gpnu_t = grhormass_t*pnu
-
-        grho = grho + grhonu_t
-        gpres = gpres + gpnu_t
-        dgrho = dgrho + grhonu_t*clxnu
-        dgq = dgq + grhonu_t*qnu
-
-        if (present(wnu_arr)) then
-            wnu_arr(nu_i) = pnu/rhonu
-        end if
-    end do
-
-    end subroutine MassiveNuVars
 
     function Get21cm_source2(a, Delta_source, Delta_TCMB, Delta_Tm, Delta_xe, Tmat, Trad, xe, vterm)
     ! Delta_Tspin - Delta_TCMB
@@ -2464,712 +2223,63 @@
     end subroutine outtransf
 
     subroutine derivs(EV, n, tau, ay, ayprime)
-    ! Evaluate the time derivatives of the scalar perturbations
+    ! Evaluate the time derivatives of the scalar perturbations of one mode (and the sources or transfer outputs if
+    ! EV%OutputSources or EV%OutputTransfer are associated). The equations are in equations_scalar.f90, included
+    ! here in derivs_modes with W = 1 (and in derivs_batch with W = batch_width).
+    type(EvolutionVars) EV
+    integer n
+    real(dl) ay(n), ayprime(n)
+    real(dl) tau
+    integer, parameter :: W = 1
+    real(dl) pig(W), pigdot(W)
+    real(dl), pointer :: OutputSources(:, :)
+    real, pointer :: OutputTransfer(:, :)
+
+    nullify(OutputSources, OutputTransfer)
+    if (associated(EV%OutputSources)) OutputSources(1:1, 1:size(EV%OutputSources)) => EV%OutputSources
+    if (associated(EV%OutputTransfer)) OutputTransfer(1:1, 1:size(EV%OutputTransfer)) => EV%OutputTransfer
+    call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
+        EV%G11, EV%G30, [EV%TightCoupling], pig, pigdot, EV%clxnu_stream, EV%qnu_stream, OutputSources, OutputTransfer)
+    if (EV%TightCoupling) then
+        EV%pig = pig(1)
+        EV%pigdot = pigdot(1)
+    end if
+
+    contains
+
+    subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, G11, G30, tight, &
+        pig_tc, pigdot_tc, clxnu_stream, qnu_stream, OutputSources, OutputTransfer)
+    ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
+    ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
+    ! The arguments supply the names used by the equations (see equations_scalar.f90).
     use constants, only: barssc0, Compton_CT, line21_const
     use MassiveNu
     use Recombination, only: CB1
-    implicit none
-    type(EvolutionVars) EV
-    integer n, nu_i
-    real(dl) ay(n), ayprime(n)
-    real(dl) tau, w
-    real(dl) k, k2
-    real(dl) opacity
-    real(dl) photbar, cs2, pb43, grho, slip, clxgdot, &
-        clxcdot, clxbdot, adotdota, gpres, clxrdot, etak
-    real(dl) q, aq, v
-    real(dl) G11_t, G30_t, wnu_arr(max_nu)
-
-    real(dl) dgq, grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, sigma, polter
-    real(dl) w_dark_energy_t ! equation of state of dark energy
-    real(dl) gpres_noDE ! Pressure with matter and radiation, no dark energy
-    real(dl) qgdot, qrdot, pigdot, pirdot, vbdot, dgrho, adotoa
-    real(dl) a, a2, z, clxc, clxb, vb, clxg, qg, pig, clxr, qr, pir
-    real(dl) E2, dopacity
-    integer l, i, ind, ind2, off_ix, ix
-    real(dl) dgs, sigmadot, dz
-    real(dl) dgpi, dgrho_matter, grho_matter, clxnu, gpres_nu
-    real(dl) dgrho_nu_stream, rhonu_t, pnu_t, grhonu_i, resp
-    ! non-flat vars
-    real(dl) cothxor ! 1/tau in flat case
-    real(dl) xe, Trad, Delta_TM, Tmat, Delta_TCMB
-    real(dl) delta_p_b, wing_t, wing2_t, winv_t
-    real(dl) Delta_source2, polter_line
-    real(dl) Delta_xe, Tspin, tau_eps, tau_fac, Tb
-    integer lineoff, lineoffpol
-    ! Variables for source calculation
-    real(dl) diff_rhopi, pidot_sum, dgpi_diff, phi
-    real(dl) E(2:3), Edot(2:3)
-    real(dl) phidot, polterdot, polterddot, octg, octgdot
-    real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, lenswindow
-    real(dl) ISW, quadrupole_source, doppler, monopole_source, tau0, ang_dist
-    real(dl) dgrho_de, dgq_de, cs2_de
-
-    k = EV%k_buf
-    k2 = EV%k2_buf
-
-    ! Get background scale factor, sound speed and ionisation fraction.
-    if (EV%TightCoupling) then
-        call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
-    else
-        call EV%ThermoData%Values(tau, a, cs2, opacity)
-    end if
-    a2 = a*a
-
-    etak = ay(ix_etak)
-
-    ! CDM variables
-    clxc = ay(ix_clxc)
-
-    ! Baryon variables
-    clxb = ay(ix_clxb)
-    vb = ay(ix_vb)
-    ! Compute expansion rate from: grho 8*pi*rho*a**2
-
-    grhob_t = State%grhob/a
-    grhoc_t = State%grhoc/a
-    grhor_t = State%grhornomass/a2
-    grhog_t = State%grhog/a2
-
-    if (EV%is_cosmological_constant) then
-        grhov_t = State%grhov*a2
-        w_dark_energy_t = -1_dl
-    else
-        call State%CP%DarkEnergy%BackgroundDensityAndPressure(State%grhov, a, grhov_t, w_dark_energy_t)
-    end if
-
-    ! total perturbations: matter terms first, then add massive nu, de and radiation
-    !  8*pi*a*a*SUM[rho_i*clx_i]
-    dgrho_matter = grhob_t*clxb + grhoc_t*clxc
-    ! 8*pi*a*a*SUM[(rho_i+p_i)*v_i]
-    dgq = grhob_t*vb
-
-    gpres_nu = 0
-    grhonu_t = 0
-
-    if (State%CP%Num_Nu_massive > 0) then
-        call MassiveNuVars(EV, ay, a, grhonu_t, gpres_nu, dgrho_matter, dgq, wnu_arr)
-    end if
-
-    grho_matter = grhonu_t + grhob_t + grhoc_t
-    grho = grho_matter + grhor_t + grhog_t + grhov_t
-    gpres_noDE = gpres_nu + (grhor_t + grhog_t)/3
-
-    if (State%flat) then
-        adotoa = sqrt(grho/3)
-        cothxor = 1._dl/tau
-    else
-        adotoa = sqrt((grho + State%grhok)/3._dl)
-        cothxor = 1._dl/State%tanfunc(tau/State%curvature_radius)/State%curvature_radius
-    end if
-
-    if (EV%nu_streaming_approx) then
-        ! Massive neutrino analogue of the RSA approximation below. Far inside the free-streaming scale the
-        ! distribution is the static response to the potential, psi = -dgrho/(2 k^2) from the other matter:
-        ! in the Newtonian gauge delta = -R psi with no heat flux, where R = int dq q eps^3 (-df/dq)/(rho a^4)
-        ! is 4 when relativistic and ~ (am)^2 ln2/1.803 when non-relativistic. Transforming to the
-        ! synchronous gauge adds 3*adotoa*(1+w)*z/k to delta and gives a heat flux -(1+w)*z.
-        z = (0.5_dl*dgrho_matter/k + etak)/adotoa
-        dgrho_nu_stream = 0
-        do nu_i = 1, State%CP%Nu_mass_eigenstates
-            call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu_t, pnu_t)
-            resp = nu_stream_response(a*State%nu_masses(nu_i), rhonu_t)
-            ! The slowest neutrinos lag the static response: first-order correction in k_fs/k,
-            ! where (k_fs/k)^2 = resp*(grhob_t+grhoc_t)/(2 k^2) is the static delta_nu/delta_cb
-            resp = resp/(1 + nu_stream_lag*sqrt(resp*(grhob_t + grhoc_t)/(2*k2)))**2
-            EV%clxnu_stream(nu_i) = resp*dgrho_matter/(2*k2) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
-            EV%qnu_stream(nu_i) = -(1 + wnu_arr(nu_i))*z
-            grhonu_i = State%grhormass(nu_i)/a2*rhonu_t
-            dgrho_nu_stream = dgrho_nu_stream + grhonu_i*EV%clxnu_stream(nu_i)
-            dgq = dgq + grhonu_i*EV%qnu_stream(nu_i)
-        end do
-        dgrho_matter = dgrho_matter + dgrho_nu_stream
-    end if
-
-    dgrho = dgrho_matter
-
-    if (EV%no_nu_multpoles) then
-        ! RSA approximation of arXiv:1104.2933, dropping opacity terms in the velocity
-        ! Approximate total density variables with just matter terms
-        z = (0.5_dl*dgrho/k + etak)/adotoa
-        dz = -adotoa*z - 0.5_dl*dgrho/k
-        clxr = -4*dz/k
-        qr = -4._dl/3*z
-        pir = 0
-    else
-        ! Massless neutrinos
-        clxr = ay(EV%r_ix)
-        qr = ay(EV%r_ix + 1)
-        pir = ay(EV%r_ix + 2)
-    end if
-
-    pig = 0
-    if (EV%no_phot_multpoles) then
-        if (.not. EV%no_nu_multpoles) then
-            z = (0.5_dl*dgrho/k + etak)/adotoa
-            dz = -adotoa*z - 0.5_dl*dgrho/k
-            clxg = -4*dz/k - 4/k*opacity*(vb + z)
-            qg = -4._dl/3*z
-        else
-            clxg = clxr - 4/k*opacity*(vb + z)
-            qg = qr
-        end if
-    else
-        ! Photons
-        clxg = ay(EV%g_ix)
-        qg = ay(EV%g_ix + 1)
-        if (.not. EV%TightCoupling) pig = ay(EV%g_ix + 2)
-    end if
-
-    ! 8*pi*a*a*SUM[rho_i*clx_i] - radiation terms
-    dgrho = dgrho + grhog_t*clxg + grhor_t*clxr
-
-    ! 8*pi*a*a*SUM[(rho_i+p_i)*v_i]
-    dgq = dgq + grhog_t*qg + grhor_t*qr
-
-    ! Photon mass density over baryon mass density
-    photbar = grhog_t/grhob_t
-    pb43 = 4._dl/3*photbar
-
-    if (.not. EV%is_cosmological_constant) then
-        call State%CP%DarkEnergy%PerturbedStressEnergy(dgrho_de, dgq_de, &
-            a, dgq, dgrho, grho, grhov_t, w_dark_energy_t, gpres_noDE, etak, &
-            adotoa, k, EV%Kf(1), ay, ayprime, EV%w_ix)
-        dgrho = dgrho + dgrho_de
-        dgq = dgq + dgq_de
-    end if
-
-    !  Get sigma (shear) and z from the constraints
-    ! have to get z from eta for numerical stability
-    z = (0.5_dl*dgrho/k + etak)/adotoa
-    if (State%flat) then
-        ! eta*k equation
-        sigma = (z + 1.5_dl*dgq/k2)
-        ayprime(ix_etak) = 0.5_dl*dgq
-    else
-        sigma = (z + 1.5_dl*dgq/k2)/EV%Kf(1)
-        ayprime(ix_etak) = 0.5_dl*dgq + State%curv*z
-    end if
-
-    if (.not. EV%is_cosmological_constant) &
-        call State%CP%DarkEnergy%PerturbationEvolve(ayprime, w_dark_energy_t, &
-        EV%w_ix, a, adotoa, k, z, ay)
-
-    ! CDM equation of motion
-    clxcdot = -k*z
-    ayprime(ix_clxc) = clxcdot
-
-    ! Baryon equation of motion.
-    clxbdot = -k*(z + vb)
-    ayprime(ix_clxb) = clxbdot
-    ! Photon equation of motion
-    clxgdot = -k*(4._dl/3._dl*z + qg)
-
-    ! Sources
-    if (EV%evolve_baryon_cs) then
-        if (a > State%CP%Recomb%min_a_evolve_Tm) then
-            Tmat = State%CP%Recomb%T_m(a)
-        else
-            Tmat = State%CP%TCMB/a
-        end if
-        if (EV%evolve_TM) then
-            Delta_TM = ay(EV%Tg_ix)
-        else
-            Delta_TM = clxg/4
-        end if
-        delta_p_b = barssc0*(1._dl - 0.75d0*State%CP%Yhe + (1._dl - State%CP%Yhe)*opacity*a2/State%akthom) &
-            *Tmat*(clxb + Delta_TM)
-    else
-        Delta_TM = clxg/4
-        delta_p_b = cs2*clxb
-    end if
-
-    if (State%CP%Evolve_delta_xe) then
-        if (EV%saha) then
-            xe = State%CP%Recomb%x_e(a)
-            Delta_xe = (1 - xe)/(2 - xe)*(-clxb + (3._dl/2 + CB1/Tmat)*Delta_TM)
-        else
-            Delta_xe = ay(EV%xe_ix)
-        end if
-    else
-        Delta_xe = 0
-    end if
-
-    ! Easy to see instability in k \sim 1e-3 by tracking evolution of vb
-
-    ! Use explicit equation for vb if appropriate
-
-    if (EV%TightCoupling) then
-        ! ddota/a
-        gpres = gpres_noDE + w_dark_energy_t*grhov_t
-        adotdota = (adotoa*adotoa - gpres)/2
-
-        pig = 32._dl/45/opacity*k*(sigma + vb)
-
-        ! First-order approximation to baryon-photon splip
-        slip = -(2*adotoa/(1 + pb43) + dopacity/opacity)*(vb - 3._dl/4*qg) &
-            + (-adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxbdot - clxgdot/4))/(opacity*(1 + pb43))
-
-        if (second_order_tightcoupling) then
-            ! by Francis-Yan Cyr-Racine simplified (inconsistently) by AL assuming flat
-            ! AL: First order slip seems to be fine here to 2e-4
-
-            ! 8*pi*G*a*a*SUM[rho_i*sigma_i]
-            dgs = grhog_t*pig + grhor_t*pir
-
-            ! Define shear derivative to first order
-            sigmadot = -2*adotoa*sigma - dgs/k + etak
-
-            ! Once know slip, recompute qgdot, pig, pigdot
-            qgdot = k*(clxg/4._dl - pig/2._dl) + opacity*slip
-
-            pig = 32._dl/45/opacity*k*(sigma + 3._dl*qg/4._dl)*(1 + (dopacity*11._dl/6._dl/opacity**2)) &
-                + (32._dl/45._dl/opacity**2)*k*(sigmadot + 3._dl*qgdot/4._dl)*(-11._dl/6._dl)
-
-            pigdot = -(32._dl/45._dl)*(dopacity/opacity**2)*k*(sigma + 3._dl*qg/4._dl)*(1 + &
-                dopacity*11._dl/6._dl/opacity**2) &
-                + (32._dl/45._dl/opacity)*k*(sigmadot + 3._dl*qgdot/4._dl)*(1 + (11._dl/6._dl) &
-                *(dopacity/opacity**2))
-
-            EV%pigdot = pigdot
-
-        end if
-
-        !  Use tight-coupling approximation for vb
-        !  zeroth order approximation to vbdot + the pig term
-        vbdot = (-adotoa*vb + cs2*k*clxb + k/4*pb43*(clxg - 2*EV%Kf(1)*pig))/(1 + pb43)
-
-        vbdot = vbdot + pb43/(1 + pb43)*slip
-        EV%pig = pig
-
-    else
-        vbdot = -adotoa*vb + k*delta_p_b - photbar*opacity*(4._dl/3*vb - qg)
-    end if
-
-    ayprime(ix_vb) = vbdot
-
-    if (.not. EV%no_phot_multpoles) then
-        ! Photon equations of motion
-        ayprime(EV%g_ix) = clxgdot
-        qgdot = 4._dl/3*(-vbdot - adotoa*vb + delta_p_b*k)/pb43 &
-            + EV%denlk(1)*clxg - EV%denlk2(1)*pig
-        ayprime(EV%g_ix + 1) = qgdot
-
-        ! Use explicit equations for photon moments if appropriate
-        if (.not. EV%TightCoupling) then
-            E2 = ay(EV%polind + 2)
-            polter = pig/10 + 9._dl/15*E2 ! 2/15*(3/4 pig + 9/2 E2)
-            ix = EV%g_ix + 2
-            if (EV%lmaxg > 2) then
-                pigdot = EV%denlk(2)*qg - EV%denlk2(2)*ay(ix + 1) - opacity*(pig - polter) &
-                    + 8._dl/15._dl*k*sigma
-                ayprime(ix) = pigdot
-                ! Index the hierarchy loops by l directly rather than by a running index, so they vectorize
-                ix = EV%g_ix
-                do l = 3, EV%lmaxg - 1
-                    ayprime(ix + l) = (EV%denlk(l)*ay(ix + l - 1) - EV%denlk2(l)*ay(ix + l + 1)) - opacity*ay(ix + l)
-                end do
-                ix = EV%g_ix + EV%lmaxg
-                ! Truncate the photon moment expansion
-                ayprime(ix) = k*ay(ix - 1) - (EV%lmaxg + 1)*cothxor*ay(ix) - opacity*ay(ix)
-            else ! closed case
-                pigdot = EV%denlk(2)*qg - opacity*(pig - polter) + 8._dl/15._dl*k*sigma
-                ayprime(ix) = pigdot
-            end if
-            !  Polarization
-            ! l = 2
-            ix = EV%polind + 2
-            if (EV%lmaxgpol > 2) then
-                ayprime(ix) = -opacity*(ay(ix) - polter) - k/3._dl*EV%Kf(2)*ay(ix + 1)
-                ix = EV%polind
-                do l = 3, EV%lmaxgpol - 1
-                    ayprime(ix + l) = -opacity*ay(ix + l) + (EV%denlk(l)*ay(ix + l - 1) - EV%polfack(l)*ay(ix + l + 1))
-                end do
-                ix = EV%polind + EV%lmaxgpol
-                ! truncate
-                ayprime(ix) = -opacity*ay(ix) + &
-                    k*EV%poltruncfac*ay(ix - 1) - (EV%lmaxgpol + 3)*cothxor*ay(ix)
-            else ! closed case
-                ayprime(ix) = -opacity*(ay(ix) - polter)
-            end if
-        end if
-    end if
-
-    if (.not. EV%no_nu_multpoles) then
-        ! Massless neutrino equations of motion.
-        clxrdot = -k*(4._dl/3._dl*z + qr)
-        ayprime(EV%r_ix) = clxrdot
-        qrdot = EV%denlk(1)*clxr - EV%denlk2(1)*pir
-        ayprime(EV%r_ix + 1) = qrdot
-        if (EV%high_ktau_neutrino_approx) then
-            ! ufa approximation for k*tau>>1, more accurate when there are reflections from lmax
-            ! Method from arXiv:1104.2933
-            !                if (.not. EV%TightCoupling) then
-            !                 gpres = gpres + (grhog_t + grhor_t)/3 + grhov_t*w_lam
-            !                 adotdota = (adotoa*adotoa-gpres)/2
-            !                end if
-            !                ddz = (2*adotoa**2 - adotdota)*z  &
-            !                  + adotoa/(2*k)*( 6*(grhog_t*clxg+grhor_t*clxr) + 2*(grhoc_t*clxc+grhob_t*clxb) ) &
-            !                   - 1._dl/(2*k)*( 2*(grhog_t*clxgdot+grhor_t*clxrdot)
-            !                       + grhoc_t*clxcdot + grhob_t*clxbdot )
-            !                dz = -adotoa*z - 0.5_dl*dgrho/k
-            !                pirdot = -3*pir*cothxor + k*(qr + 4._dl/3*z)
-            pirdot = -3*pir*cothxor - clxrdot
-            ayprime(EV%r_ix + 2) = pirdot
-
-            !                pirdot = k*(0.4_dl*qr-0.6_dl*ay(EV%lmaxg + 10) + 8._dl/15._dl*sigma)
-            !                ayprime(EV%lmaxg + 9) = pirdot
-            !                ayprime(3 + EV%lmaxg + 7) = k*ay(3 + EV%lmaxg + 6)- &
-            !                                      (3+1)*cothxor*ay(3+EV%lmaxg+7)
-            !               ayprime(3 + EV%lmaxg + 7 + 1:EV%lmaxnr + EV%lmaxg + 7) = 0
-        else
-            ix = EV%r_ix + 2
-            if (EV%lmaxnr > 2) then
-                pirdot = EV%denlk(2)*qr - EV%denlk2(2)*ay(ix + 1) + 8._dl/15._dl*k*sigma
-                ayprime(ix) = pirdot
-                ix = EV%r_ix
-                do l = 3, EV%lmaxnr - 1
-                    ayprime(ix + l) = (EV%denlk(l)*ay(ix + l - 1) - EV%denlk2(l)*ay(ix + l + 1))
-                end do
-                ! Truncate the neutrino expansion
-                ix = EV%r_ix + EV%lmaxnr
-                ayprime(ix) = k*ay(ix - 1) - (EV%lmaxnr + 1)*cothxor*ay(ix)
-            else
-                pirdot = EV%denlk(2)*qr + 8._dl/15._dl*k*sigma
-                ayprime(ix) = pirdot
-            end if
-        end if
-    end if ! no_nu_multpoles
-
-    if (EV%evolve_baryon_cs) then
-        if (EV%evolve_TM) then
-            Delta_TCMB = clxg/4
-            xe = State%CP%Recomb%x_e(a)
-            Trad = State%CP%TCMB/a
-
-            ! Matter temperature
-            ! Recfast_CT = (8./3.)*(sigma_T/(m_e*C))*a_R in Mpc [a_R = radiation constant]
-            ayprime(EV%Tg_ix) = -2*k*(z + vb)/3 - a*Compton_CT*(Trad**4)*xe/(1._dl + xe + State%fHe)* &
-                ((1 - Trad/Tmat)*(Delta_TCMB*4 + Delta_xe/(1 + xe/(1 + State%fHe))) &
-                + Trad/Tmat*(Delta_TM - Delta_TCMB))
-
-            if (State%CP%Evolve_delta_Ts) then
-                ayprime(EV%Ts_ix) = Get21cm_dTs(a, clxb, ay(EV%Ts_ix), Delta_TCMB, Delta_TM, Tmat, Trad, xe)
-            end if
-        else
-            if (State%CP%Evolve_delta_Ts) then
-                ayprime(EV%Ts_ix) = -k*(4._dl/3._dl*z + qg)/4 ! Assume follows Delta_TM which follows clxg
-            end if
-        end if
-    end if
-
-    if (State%CP%Evolve_delta_xe .and. .not. EV%saha) then
-        ayprime(EV%xe_ix) = &
-            State%CP%Recomb%dDeltaxe_dtau(a, Delta_xe, clxb, Delta_TM, k*z/3, k*vb, adotoa)
-    end if
-
-    if (State%CP%Do21cm) then
-        if (a > State%CP%Recomb%min_a_evolve_Tm) then
-            if (State%CP%SourceTerms%line_reionization) then
-                lineoff = EV%reion_line_ix + 1
-                lineoffpol = lineoff + EV%lmaxline - 1
-
-                if (tau > EV%ThermoData%tau_start_redshiftwindows) then
-                    ! Multipoles of 21cm
-
-                    polter_line = ay(lineoff + 2)/10 + 9._dl/15*ay(lineoffpol + 2)
-
-                    call interp_window(State%TimeSteps, State%Redshift_W(1), tau, wing_t, wing2_t, winv_t)
-
-                    Delta_source2 = &
-                        Get21cm_source2(a, clxb, Delta_TCMB, Delta_TM, Delta_xe, Tmat, Trad, xe, k*(z + vb)/adotoa/3)
-
-                    ! Drop some small terms since mulipoles only enter into reionzation anyway
-                    ! monopole
-                    ayprime(lineoff) = -k*ay(lineoff + 1) + wing_t*clxb + wing2_t*Delta_source2 + k*z/3*winv_t
-
-                    ! dipole
-                    ! vb/3*WinV_t)
-                    ayprime(lineoff + 1) = EV%denlk(1)*ay(lineoff) - EV%denlk2(1)*ay(lineoff + 2) - &
-                        opacity*ay(lineoff + 1) - wing2_t*(qg/4 - vb/3)
-
-                    ! quadrupole
-                    ayprime(lineoff + 2) = EV%denlk(2)*ay(lineoff + 1) - EV%denlk2(2)*ay(lineoff + 3) &
-                        + opacity*(polter_line - ay(lineoff + 2)) - 2._dl/15*k*sigma*winv_t &
-                        - wing2_t*ay(EV%g_ix + 2)/4
-
-                    do l = 3, EV%lmaxline - 1
-                        ayprime(lineoff + l) = EV%denlk(l)*ay(lineoff + l - 1) &
-                            - EV%denlk2(l)*ay(lineoff + l + 1) - opacity*ay(lineoff + l) &
-                            - wing2_t*ay(EV%g_ix + l)/4
-                    end do
-                    ! truncate
-                    ayprime(lineoff + EV%lmaxline) = k*ay(lineoff + EV%lmaxline - 1) &
-                        - (EV%lmaxline + 1)*cothxor*ay(lineoff + EV%lmaxline) &
-                        - opacity*ay(lineoff + EV%lmaxline) - wing2_t*ay(EV%g_ix + EV%lmaxline)/4
-
-                    !  21cm Polarization
-                    ! l = 2
-                    ayprime(lineoffpol + 2) = -opacity*(ay(lineoffpol + 2) - polter_line) &
-                        - k/3._dl*EV%Kf(2)*ay(lineoffpol + 3)
-                    ! and the rest
-                    do l = 3, EV%lmaxline - 1
-                        ayprime(lineoffpol + l) = -opacity*ay(lineoffpol + l) + EV%denlk(l)*ay(lineoffpol + l - 1) - &
-                            EV%polfack(l)*ay(lineoffpol + l + 1)
-                    end do
-
-                    ! truncate
-                    ayprime(lineoffpol + EV%lmaxline) = -opacity*ay(lineoffpol + EV%lmaxline) + &
-                        k*EV%poltruncfac*ay(lineoffpol + EV%lmaxline - 1) - &
-                        (EV%lmaxline + 3)*cothxor*ay(lineoffpol + EV%lmaxline)
-                else
-                    ayprime(lineoff:lineoffpol + EV%lmaxline) = 0
-                end if
-            end if
-        end if
-    end if
-
-    ! Massive neutrino equations of motion.
-    if (State%CP%Num_Nu_massive > 0 .and. .not. EV%nu_streaming_approx) then
-        !DIR$ LOOP COUNT MIN(1), AVG(1)
-        do nu_i = 1, State%CP%Nu_mass_eigenstates
-            if (EV%MassiveNuApprox(nu_i)) then
-                ! Now EV%iq0 = clx, EV%iq0+1 = clxp, EV%iq0+2 = G_1, EV%iq0+3=G_2=pinu
-                ! ie. delta, delta_p/rho, q, pi: see astro-ph/0203507
-                G11_t = EV%G11(nu_i)/a/a2
-                G30_t = EV%G30(nu_i)/a/a2
-                off_ix = EV%nu_ix(nu_i)
-                w = wnu_arr(nu_i)
-                ayprime(off_ix) = -k*z*(w + 1) + 3*adotoa*(w*ay(off_ix) - ay(off_ix + 1)) - k*ay(off_ix + 2)
-                ayprime(off_ix + 1) = (3*w - 2)*adotoa*ay(off_ix + 1) - 5._dl/3*k*z*w - k/3*G11_t
-                ayprime(off_ix + 2) = &
-                    (3*w - 1)*adotoa*ay(off_ix + 2) - k*(2._dl/3*EV%Kf(1)*ay(off_ix + 3) - ay(off_ix + 1))
-                ayprime(off_ix + 3) = (3*w - 2)*adotoa*ay(off_ix + 3) + 2*w*k*sigma - k/5*(3*EV%Kf(2)*G30_t - 2*G11_t)
-            else
-                ind = EV%nu_ix(nu_i)
-                !DIR$ LOOP COUNT MIN(3), AVG(3)
-                do i = 1, EV%nq(nu_i)
-                    q = State%NuPerturbations%nu_q(i)
-                    aq = a*State%nu_masses(nu_i)/q
-                    v = 1._dl/sqrt(1._dl + aq*aq)
-
-                    ayprime(ind) = -k*(4._dl/3._dl*z + v*ay(ind + 1))
-                    ind = ind + 1
-                    ayprime(ind) = v*(EV%denlk(1)*ay(ind - 1) - EV%denlk2(1)*ay(ind + 1))
-                    ind = ind + 1
-                    if (EV%lmaxnu_tau(nu_i) == 2) then
-                        ayprime(ind) = -ayprime(ind - 2) - 3*cothxor*ay(ind)
-                    else
-                        ayprime(ind) = v*(EV%denlk(2)*ay(ind - 1) - EV%denlk2(2)*ay(ind + 1)) &
-                            + k*8._dl/15._dl*sigma
-                        ind = ind - 2 ! ind + l is now the index of multipole l
-                        do l = 3, EV%lmaxnu_tau(nu_i) - 1
-                            ayprime(ind + l) = v*(EV%denlk(l)*ay(ind + l - 1) - EV%denlk2(l)*ay(ind + l + 1))
-                        end do
-                        ! Truncate moment expansion.
-                        ind = ind + EV%lmaxnu_tau(nu_i)
-                        ayprime(ind) = k*v*ay(ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(ind)
-                    end if
-                    ind = ind + 1
-                end do
-            end if
-        end do
-
-        if (EV%has_nu_relativistic) then
-            ind = EV%nu_pert_ix
-            ayprime(ind) = +k*a2*qr - k*ay(ind + 1)
-            ind2 = EV%r_ix
-            do l = 1, EV%lmaxnu_pert - 1
-                ind = ind + 1
-                ind2 = ind2 + 1
-                ayprime(ind) = -a2*(EV%denlk(l)*ay(ind2 - 1) - EV%denlk2(l)*ay(ind2 + 1)) &
-                    + (EV%denlk(l)*ay(ind - 1) - EV%denlk2(l)*ay(ind + 1))
-            end do
-            ind = ind + 1
-            ind2 = ind2 + 1
-            ayprime(ind) = k*(ay(ind - 1) - a2*ay(ind2 - 1)) - (EV%lmaxnu_pert + 1)*cothxor*ay(ind)
-        end if
-    end if
-
-    if (associated(EV%OutputTransfer) .or. associated(EV%OutputSources)) then
-        if (EV%TightCoupling .or. EV%no_phot_multpoles) then
-            E = 0
-            Edot = 0
-        else
-            E = ay(EV%polind + 2:EV%polind + 3)
-            Edot = ayprime(EV%polind + 2:EV%polind + 3)
-        end if
-        if (EV%no_nu_multpoles) then
-            pirdot = 0
-            qrdot = -4*dz/3
-        end if
-        if (EV%no_phot_multpoles) then
-            pigdot = 0
-            octg = 0
-            octgdot = 0
-            qgdot = -4*dz/3
-        else
-            if (EV%TightCoupling) then
-                if (second_order_tightcoupling) then
-                    octg = (3._dl/7._dl)*pig*(EV%k_buf/opacity)
-                    E(2) = pig/4 + pigdot*(1._dl/opacity)*(-5._dl/8._dl)
-                    E(3) = (3._dl/7._dl)*(EV%k_buf/opacity)*E(2)
-                    Edot(2) = (pigdot/4._dl)*(1 + (5._dl/2._dl)*(dopacity/opacity**2))
-                else
-                    pigdot = -dopacity/opacity*pig + 32._dl/45*k/opacity*(-2*adotoa*sigma &
-                        + etak/EV%Kf(1) - dgpi/k + vbdot)
-                    Edot(2) = pigdot/4
-                    E(2) = pig/4
-                    octg = 0
-                end if
-                octgdot = 0
-            else
-                octg = ay(EV%g_ix + 3)
-                octgdot = ayprime(EV%g_ix + 3)
-            end if
-        end if
-        if (EV%is_cosmological_constant) then
-            dgrho_de = 0
-            dgq_de = 0
-        end if
-
-        dgpi = grhor_t*pir + grhog_t*pig
-        dgpi_diff = 0 ! sum (3*p_nu -rho_nu)*pi_nu
-        pidot_sum = grhog_t*pigdot + grhor_t*pirdot
-        clxnu = 0
-        if (State%CP%Num_Nu_massive /= 0) then
-            call MassiveNuVarsOut(EV, ay, ayprime, a, adotoa, dgpi=dgpi, clxnu_all=clxnu, &
-                dgpi_diff=dgpi_diff, pidot_sum=pidot_sum)
-        end if
-        gpres = gpres_noDE + w_dark_energy_t*grhov_t
-        diff_rhopi = pidot_sum - (4*dgpi + dgpi_diff)*adotoa + &
-            State%CP%DarkEnergy%diff_rhopi_Add_Term(dgrho_de, dgq_de, grho, &
-            gpres, w_dark_energy_t, State%grhok, adotoa, &
-            EV%Kf(1), k, grhov_t, z, k2, ayprime, ay, EV%w_ix)
-        phi = -((dgrho + 3*dgq*adotoa/k)/EV%Kf(1) + dgpi)/(2*k2)
-
-        if (associated(EV%OutputTransfer)) then
-            EV%OutputTransfer(Transfer_kh) = k/(State%CP%H0/100._dl)
-            EV%OutputTransfer(Transfer_cdm) = clxc
-            EV%OutputTransfer(Transfer_b) = clxb
-            EV%OutputTransfer(Transfer_g) = clxg
-            EV%OutputTransfer(Transfer_r) = clxr
-            EV%OutputTransfer(Transfer_nu) = clxnu
-            EV%OutputTransfer(Transfer_tot) = dgrho_matter/grho_matter ! includes neutrinos
-            EV%OutputTransfer(Transfer_nonu) = (grhob_t*clxb + grhoc_t*clxc)/(grhob_t + grhoc_t)
-            EV%OutputTransfer(Transfer_tot_de) = dgrho/grho_matter
-            ! Transfer_Weyl is k^2Phi, where Phi is the Weyl potential
-            EV%OutputTransfer(Transfer_Weyl) = k2*phi
-            ! k^2 times the Newtonian-gauge potentials, which differ from the Weyl potential
-            ! by the total anisotropic stress: Psi_N = Phi - dgpi/2/k^2, Phi_N = Phi + dgpi/2/k^2
-            EV%OutputTransfer(Transfer_Psi_N) = k2*phi - dgpi/2
-            EV%OutputTransfer(Transfer_Phi_N) = k2*phi + dgpi/2
-            EV%OutputTransfer(Transfer_Newt_vel_cdm) = -k*sigma/adotoa
-            EV%OutputTransfer(Transfer_Newt_vel_baryon) = -k*(vb + sigma)/adotoa
-            EV%OutputTransfer(Transfer_vel_baryon_cdm) = vb
-            if (State%CP%Do21cm) then
-                Tspin = State%CP%Recomb%T_s(a)
-                xe = State%CP%Recomb%x_e(a)
-
-                tau_eps = a*line21_const*State%Nnow/a**3/adotoa/Tspin/1000
-                Delta_source2 = Get21cm_source2(a, clxb, clxg/4, Delta_TM, Delta_xe, Tmat, &
-                    State%CP%TCMB/a, xe, k*(z + vb)/adotoa/3)
-                tau_fac = tau_eps/(exp(tau_eps) - 1)
-                EV%OutputTransfer(Transfer_monopole) = (clxb + Trad/(Tspin - Trad)*Delta_source2) &
-                    + (tau_fac - 1)*(clxb - (Delta_source2 + clxg/4))
-
-                EV%OutputTransfer(Transfer_vnewt) = tau_fac*k*(vb + sigma)/adotoa
-                EV%OutputTransfer(Transfer_Tmat) = Delta_TM
-                if (State%CP%SourceTerms%use_21cm_mK) then
-                    Tb = (1 - exp(-tau_eps))*a*(Tspin - Trad)*1000
-
-                    EV%OutputTransfer(Transfer_monopole) = EV%OutputTransfer(Transfer_monopole)*Tb
-                    EV%OutputTransfer(Transfer_vnewt) = EV%OutputTransfer(Transfer_vnewt)*Tb
-                    EV%OutputTransfer(Transfer_Tmat) = EV%OutputTransfer(Transfer_Tmat)*Tb
-                end if
-            end if
-        end if
-        if (associated(EV%OutputSources)) then
-
-            EV%OutputSources = 0
-            call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
-                visibility, dvisibility, ddvisibility, exptau, lenswindow)
-
-            tau0 = State%tau0
-            phidot = (1.0d0/2.0d0)*(adotoa*(-dgpi - 2*k2*phi) + dgq*k - &
-                diff_rhopi + k*sigma*(gpres + grho))/k2
-            ! time derivative of shear
-            sigmadot = -adotoa*sigma - 1.0d0/2.0d0*dgpi/k + k*phi
-            ! quadrupole source derivatives; polter = pi_g/10 + 3/5 E_2
-            polter = pig/10 + 9._dl/15*E(2)
-            polterdot = (1.0d0/10.0d0)*pigdot + (3.0d0/5.0d0)*Edot(2)
-            polterddot = -2.0d0/25.0d0*adotoa*dgq/(k*EV%Kf(1)) - 4.0d0/75.0d0*adotoa* &
-                k*sigma - 4.0d0/75.0d0*dgpi - 2.0d0/75.0d0*dgrho/EV%Kf(1) - 3.0d0/ &
-                50.0d0*k*octgdot*EV%Kf(2) + (1.0d0/25.0d0)*k*qgdot - 1.0d0/5.0d0 &
-                *k*EV%Kf(2)*Edot(3) + (-1.0d0/10.0d0*pig + (7.0d0/10.0d0)* &
-                polter - 3.0d0/5.0d0*E(2))*dopacity + (-1.0d0/10.0d0*pigdot &
-                + (7.0d0/10.0d0)*polterdot - 3.0d0/5.0d0*Edot(2))*opacity
-            ! Temperature source terms, after integrating by parts in conformal time
-
-            ! 2phi' term (\phi' + \psi' in Newtonian gauge), phi is the Weyl potential
-            ISW = 2*phidot*exptau
-            monopole_source = (-etak/(k*EV%Kf(1)) + 2*phi + clxg/4)*visibility
-            doppler = ((sigma + vb)*dvisibility + (sigmadot + vbdot)*visibility)/k
-            quadrupole_source = (5.0d0/8.0d0)*(3*polter*ddvisibility + 6*polterdot*dvisibility &
-                + (k**2*polter + 3*polterddot)*visibility)/k**2
-
-            EV%OutputSources(1) = ISW + doppler + monopole_source + quadrupole_source
-            ang_dist = f_K(tau0 - tau)
-            if (tau < tau0) then
-                ! E polarization source
-                EV%OutputSources(2) = visibility*polter*(15._dl/8._dl)/(ang_dist**2*k2)
-                ! factor of four because no 1/16 later
-            end if
-
-            if (size(EV%OutputSources) > 2) then
-                ! Get lensing sources
-                if (tau > State%tau_maxvis .and. tau0 - tau > 0.1_dl) then
-                    EV%OutputSources(3) = -2*phi*f_K(tau - State%tau_maxvis)/(f_K(tau0 - State%tau_maxvis)*ang_dist)
-                    ! We include the lensing factor of two here
-                end if
-            end if
-            if (State%num_redshiftwindows > 0 .and. size(EV%OutputSources) > 3) then
-                ! Window sources need room in OutputSources and EV%OutputStep on the TimeSteps grid; the time
-                ! evolution (GetOutputEvolutionFork) passes only the 3 CMB sources, with OutputStep = 0
-                call output_window_sources(EV, EV%OutputSources, ay, ayprime, &
-                    tau, a, adotoa, grho, gpres, &
-                    k, etak, z, ayprime(ix_etak), phi, phidot, sigma, sigmadot, &
-                    dgrho, clxg, clxb, clxc, clxnu, Delta_TM, Delta_xe, &
-                    dgq, qg, vb, qgdot, vbdot, &
-                    dgpi, pig, pigdot, diff_rhopi, &
-                    polter, polterdot, polterddot, octg, octgdot, E, Edot, &
-                    opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau)
-            end if
-            if (associated(EV%CustomSources)) then
-                select type (DE => State%CP%DarkEnergy)
-                class is (TDarkEnergyEqnOfState)
-                    cs2_de = DE%cs2_lam
-                class default
-                    cs2_de = 1
-                end select
-                block
-                    procedure(TSource_func), pointer :: custom_sources_func
-
-                    call c_f_procpointer(CP%CustomSources%c_source_func, custom_sources_func)
-
-                    call custom_sources_func(EV%CustomSources, tau, a, adotoa, grho, gpres, w_dark_energy_t, cs2_de, &
-                        grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, &
-                        k, etak, ayprime(ix_etak), phi, phidot, sigma, sigmadot, &
-                        dgrho, clxg, clxb, clxc, clxr, clxnu, dgrho_de/grhov_t, delta_p_b, &
-                        dgq, qg, qr, dgq_de/grhov_t, vb, qgdot, qrdot, vbdot, &
-                        dgpi, pig, pir, pigdot, pirdot, diff_rhopi, &
-                        polter, polterdot, polterddot, octg, octgdot, E, Edot, &
-                        opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau, &
-                        tau0, State%tau_maxvis, EV%Kf, f_K)
-                end block
-            end if
-        end if
-    end if
+    type(EvolutionVars), intent(in) :: EV
+    integer, intent(in) :: n
+    real(dl), intent(in) :: tau
+    real(dl), intent(in) :: ay(W, n/W)
+    real(dl), intent(inout) :: ayprime(W, n/W)
+    ! Data of each mode: wavenumber and hierarchy coefficients (EV%k_buf, EV%denlk etc.)
+    real(dl), intent(in) :: k(W), k2(W)
+    real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    ! Massive neutrino non-relativistic approximation coefficients (EV%G11, EV%G30)
+    real(dl), intent(in), dimension(W, max_nu) :: G11, G30
+    ! Modes using the tight coupling equations
+    logical, intent(in) :: tight(W)
+    ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
+    real(dl), intent(out) :: pig_tc(W), pigdot_tc(W)
+    ! Set in the massive neutrino streaming approximation (EV%clxnu_stream, EV%qnu_stream)
+    real(dl), intent(inout), dimension(W, max_nu) :: clxnu_stream, qnu_stream
+    real(dl), pointer, intent(in) :: OutputSources(:, :)
+    real, pointer, intent(in) :: OutputTransfer(:, :)
+    procedure(TSource_func), pointer :: custom_sources_func
+
+    include "equations_scalar.f90"
+
+    end subroutine derivs_modes
+
+    include "equations_scalar_nu.f90"
 
     end subroutine derivs
 
