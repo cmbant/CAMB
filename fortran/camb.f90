@@ -1057,6 +1057,7 @@
     call Ini%Read('DebugParam', DebugParam)
     if (Ini%HasKey('enable_olver_source_integration')) &
         call Ini%Read('enable_olver_source_integration', enable_olver_source_integration)
+    if (Ini%HasKey('batched_k_evolution')) call Ini%Read('batched_k_evolution', batched_k_evolution)
     call Ini%Read('feedback_level', FeedbackLevel)
     call Ini%Read('print_fortran_warnings', print_fortran_warnings)
     if (Ini%HasKey('DebugMsgs')) call Ini%Read('DebugMsgs', DebugMsgs)

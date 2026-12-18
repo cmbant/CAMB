@@ -1,0 +1,138 @@
+"""Tests of batched (vectorized over k modes) scalar evolution against single-mode evolution."""
+
+import unittest
+from ctypes import POINTER, byref, c_double, c_int
+
+import numpy as np
+
+import camb
+from camb.baseconfig import camblib
+
+_test_derivs = camblib.__handles_MOD_cambdata_testbatchedderivs
+_test_derivs.restype = c_int
+_batch_width = camblib.__handles_MOD_camb_batchwidth
+_batch_width.restype = c_int
+
+# Columns of the regimes array returned by TestBatchedDerivs (see equations_batch.f90)
+REGIMES = [
+    "uniform",
+    "tight coupling",
+    "mixed tight coupling",
+    "high_ktau",
+    "no_nu_multpoles",
+    "no_phot_multpoles",
+    "nu_streaming",
+    "MassiveNuApprox",
+    "has_nu_relativistic",
+    "all nonrelativistic",
+]
+
+_pars = {"H0": 67.5, "ombh2": 0.022, "omch2": 0.122, "tau": 0.055, "As": 2e-9, "ns": 0.965}
+
+
+class BatchedEvolutionTest(unittest.TestCase):
+    def setUp(self):
+        self.batched = camb.config.batched_k_evolution
+
+    def tearDown(self):
+        camb.config.batched_k_evolution = self.batched
+
+    def test_kernel(self):
+        # The scalar equations (equations_scalar.f90) are compiled for W = batch_width modes (derivs_batch) and
+        # for W = 1 (derivs). Evolve batches of nearby modes and check the two give the same derivatives and sources
+        # for each mode at many times, covering all approximation regimes
+        P = POINTER(c_double)
+        width = _batch_width()
+        taus = np.concatenate([np.geomspace(1, 300, 30), np.linspace(310, 13000, 30)])
+        n = len(taus)
+        seen = np.zeros(len(REGIMES), dtype=bool)
+        non_uniform = False
+        tested = 0
+        for mnu in (0.0, 0.06, 0.3):
+            pars = camb.set_params(mnu=mnu, lmax=2500, **_pars)
+            data = camb.get_background(pars)
+            for q0 in (0.0005, 0.003, 0.03, 0.1, 0.5, 1, 3):
+                q = q0 * (1 + 0.01 * np.arange(width))
+                err_derivs, err_sources = np.zeros(n), np.zeros(n)
+                regimes = np.zeros((n, len(REGIMES)), dtype=np.int32)
+                fail = _test_derivs(
+                    byref(data),
+                    q.ctypes.data_as(P),
+                    taus.ctypes.data_as(P),
+                    byref(c_int(n)),
+                    err_derivs.ctypes.data_as(P),
+                    err_sources.ctypes.data_as(P),
+                    regimes.ctypes.data_as(POINTER(c_int)),
+                )
+                if fail:
+                    continue  # modes not batchable together
+                tested += 1
+                msg = f"mnu={mnu}, q={q0}"
+                self.assertLess(err_derivs.max(), 1e-13, msg)
+                self.assertLess(err_sources.max(), 1e-9, msg)
+                seen |= regimes.max(axis=0).astype(bool)
+                non_uniform |= bool(np.any(regimes[:, 0] == 0))
+        self.assertGreater(tested, 15)
+        self.assertTrue(np.all(seen), [r for r, s in zip(REGIMES, seen) if not s])
+        self.assertTrue(non_uniform)
+
+    def _results(self, batched, pars):
+        camb.config.batched_k_evolution = batched
+        return camb.get_results(pars)
+
+    def _compare_cmb(self, res, lmax, rtol=1e-4):
+        cls = [r.get_lensed_scalar_cls(CMB_unit="muK")[2:lmax] for r in res]
+        for i, name in enumerate(["TT", "EE"]):
+            np.testing.assert_allclose(cls[1][:, i], cls[0][:, i], rtol=rtol, err_msg=name)
+        te_err = np.abs(cls[1][:, 3] - cls[0][:, 3]) / np.sqrt(cls[0][:, 0] * cls[0][:, 1])
+        self.assertLess(te_err.max(), rtol)
+        pp = [r.get_lens_potential_cls()[2:lmax, 0] for r in res]
+        np.testing.assert_allclose(pp[1], pp[0], rtol=rtol)
+
+    def test_results(self):
+        # CMB only, default accuracy
+        pars = camb.set_params(mnu=0.06, lmax=2500, **_pars)
+        self._compare_cmb([self._results(b, pars) for b in (False, True)], 2500)
+        # CMB and matter power
+        pars.set_matter_power(redshifts=[0, 1], kmax=5)
+        res = [self._results(b, pars) for b in (False, True)]
+        self._compare_cmb(res, 2500)
+        pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=4, npoints=100)[2] for r in res]
+        np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4)
+
+    def test_transfer_no_late_rad_truncation(self):
+        # Photon and massless neutrino hierarchies evolved to the end: all transfer functions at low k (where
+        # none crosses zero) should agree to well within the accuracy of the calculation
+        pars = camb.set_params(mnu=0.06, lmax=2000, **_pars)
+        pars.DoLateRadTruncation = False
+        pars.set_matter_power(redshifts=[0, 2], kmax=5)
+        trans = [self._results(b, pars).get_matter_transfer_data() for b in (False, True)]
+        low_k = trans[0].q < 0.01
+        for i, name in enumerate(camb.model.transfer_names):
+            single, batched = (t.transfer_data[i, low_k] for t in trans)
+            # v_b - v_c is a small difference of nearly equal velocities on large scales
+            atol = 1e-5 * np.max(np.abs(single)) if name == "v_baryon_cdm" else 0
+            np.testing.assert_allclose(batched, single, rtol=1e-5, atol=atol, err_msg=name)
+
+    def test_low_accuracy(self):
+        # Very low accuracy settings must still give sensible results with and without batching (the photon
+        # hierarchy must not be dropped before tight coupling and recombination have ended)
+        for accuracy in ({"AccuracyBoost": 0.3}, {"TimeSwitchBoost": 0.2}):
+            pars = camb.set_params(mnu=0.06, lmax=1500, **_pars)
+            for name, value in accuracy.items():
+                setattr(pars.Accuracy, name, value)
+            cls = [self._results(b, pars).get_unlensed_scalar_cls(CMB_unit="muK")[2:1500, 0] for b in (False, True)]
+            for cl in cls:
+                self.assertTrue(np.all(np.isfinite(cl)) and np.all(cl > 0), accuracy)
+            np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3, err_msg=str(accuracy))
+
+    def test_fallback(self):
+        # Models not supported by the batched code must give identical results
+        for extra in ({"omk": -0.01}, {"dark_energy_model": "ppf", "w": -0.9, "wa": 0.1}):
+            pars = camb.set_params(mnu=0.06, lmax=1500, **_pars, **extra)
+            cls = [self._results(b, pars).get_unlensed_scalar_cls() for b in (False, True)]
+            self.assertTrue(np.array_equal(cls[0], cls[1]), extra)
+
+
+if __name__ == "__main__":
+    unittest.main()

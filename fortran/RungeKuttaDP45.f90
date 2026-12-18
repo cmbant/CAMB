@@ -118,6 +118,7 @@
     real(dl), intent(in) :: xend, tol_in
     type(RungeKuttaDP45Settings), intent(inout) :: settings
     real(dl) :: tol, temp, x_target, dense_reach
+    integer :: i
     real(dl), parameter :: one_fifth = 1._dl/5._dl
     real(dl), parameter :: default_max_step_size = 20._dl
     real(dl), parameter :: dense_safety = 0.75_dl
@@ -288,7 +289,11 @@
                     temp = maxval(abs(y(1:n))/settings%error_floor)
                     settings%weighted_norm_y = min(temp, 1._dl)
                 case default
-                    temp = maxval(abs(y(1:n)))
+                    ! (explicit loop so the max reduction vectorizes; the result is the same as maxval)
+                    temp = 0
+                    do i = 1, n
+                        temp = max(temp, abs(y(i)))
+                    end do
                     settings%weighted_norm_y = min(temp, 1._dl)
                 end select
 
@@ -407,7 +412,11 @@
             case (RK45ErrorRelativeFloor)
                 temp = maxval(abs(w(1:n, 2))/max(settings%error_floor, abs(y(1:n))))
             case default
-                temp = maxval(abs(w(1:n, 2))/max(1._dl, abs(y(1:n))))
+                ! (explicit loop so the max reduction vectorizes; the result is the same as maxval)
+                temp = 0
+                do i = 1, n
+                    temp = max(temp, abs(w(i, 2))/max(1._dl, abs(y(i))))
+                end do
             end select
 
             settings%estimated_error = temp*settings%current_step_size*settings%computed_scale
