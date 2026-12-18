@@ -289,7 +289,11 @@
                     temp = maxval(abs(y(1:n))/settings%error_floor)
                     settings%weighted_norm_y = min(temp, 1._dl)
                 case default
-                    temp = maxval(abs(y(1:n)))
+                    ! (explicit loop so the max reduction vectorizes; the result is the same as maxval)
+                    temp = 0
+                    do i = 1, n
+                        temp = max(temp, abs(y(i)))
+                    end do
                     settings%weighted_norm_y = min(temp, 1._dl)
                 end select
 

@@ -46,7 +46,7 @@
         real(dl) opacity
         real(dl) photbar, cs2, pb43, grho, adotdota, gpres
         real(dl) q, aq, v
-        real(dl) wnu_arr(max_nu)
+        real(dl) wnu_arr(max_nu), rhonu_arr(max_nu)
 
         real(dl) grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t
         real(dl) w_dark_energy_t ! equation of state of dark energy
@@ -56,7 +56,7 @@
         real(dl) dopacity
         integer l, i, ind, ind2, off_ix, ix
         real(dl) grho_matter, gpres_nu
-        real(dl) rhonu_t, pnu_t, grhonu_i
+        real(dl) grhonu_i
         ! non-flat vars
         real(dl) cothxor ! 1/tau in flat case
         real(dl) xe, Trad, Tmat
@@ -141,7 +141,7 @@
         grhonu_t = 0
 
         if (State%CP%Num_Nu_massive > 0) then
-            call MassiveNuVars(EV, ay, a, grhonu_t, gpres_nu, dgrho_matter, dgq, wnu_arr)
+            call MassiveNuVars(EV, ay, a, grhonu_t, gpres_nu, dgrho_matter, dgq, wnu_arr, rhonu_arr)
         end if
 
         grho_matter = grhonu_t + grhob_t + grhoc_t
@@ -165,14 +165,13 @@
             z = (0.5_dl*dgrho_matter/k + etak)/adotoa
             dgrho_nu_stream = 0
             do nu_i = 1, State%CP%Nu_mass_eigenstates
-                call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu_t, pnu_t)
-                resp = nu_stream_response(a*State%nu_masses(nu_i), rhonu_t)
+                resp = nu_stream_response(a*State%nu_masses(nu_i), rhonu_arr(nu_i))
                 ! The slowest neutrinos lag the static response: first-order correction in k_fs/k,
                 ! where (k_fs/k)^2 = resp*(grhob_t+grhoc_t)/(2 k^2) is the static delta_nu/delta_cb
                 resp = resp/(1 + nu_stream_lag*sqrt(resp*(grhob_t + grhoc_t)/(2*k2)))**2
                 clxnu_stream(:, nu_i) = resp*dgrho_matter/(2*k2) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
                 qnu_stream(:, nu_i) = -(1 + wnu_arr(nu_i))*z
-                grhonu_i = State%grhormass(nu_i)/a2*rhonu_t
+                grhonu_i = State%grhormass(nu_i)/a2*rhonu_arr(nu_i)
                 dgrho_nu_stream = dgrho_nu_stream + grhonu_i*clxnu_stream(:, nu_i)
                 dgq = dgq + grhonu_i*qnu_stream(:, nu_i)
             end do
@@ -779,7 +778,11 @@
                     + (k**2*polter + 3*polterddot)*visibility)/k**2
 
                 OutputSources(:, 1) = ISW + doppler + monopole_source + quadrupole_source
-                ang_dist = f_K(tau0 - tau)
+                if (flat) then
+                    ang_dist = tau0 - tau ! f_K(x) = x
+                else
+                    ang_dist = f_K(tau0 - tau)
+                end if
                 if (tau < tau0) then
                     ! E polarization source
                     OutputSources(:, 2) = visibility*polter*(15._dl/8._dl)/(ang_dist**2*k2)
@@ -789,7 +792,12 @@
                 if (size(OutputSources, 2) > 2) then
                     ! Get lensing sources
                     if (tau > State%tau_maxvis .and. tau0 - tau > 0.1_dl) then
-                        OutputSources(:, 3) = -2*phi*f_K(tau - State%tau_maxvis)/(f_K(tau0 - State%tau_maxvis)*ang_dist)
+                        if (flat) then
+                            OutputSources(:, 3) = -2*phi*(tau - State%tau_maxvis)/((tau0 - State%tau_maxvis)*ang_dist)
+                        else
+                            OutputSources(:, 3) = -2*phi*f_K(tau - State%tau_maxvis)/(f_K(tau0 - State%tau_maxvis)* &
+                                ang_dist)
+                        end if
                         ! We include the lensing factor of two here
                     end if
                 end if
