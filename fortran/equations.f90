@@ -2591,11 +2591,12 @@
                 pigdot = EV%denlk(2)*qg - EV%denlk2(2)*ay(ix + 1) - opacity*(pig - polter) &
                     + 8._dl/15._dl*k*sigma
                 ayprime(ix) = pigdot
+                ! Index the hierarchy loops by l directly rather than by a running index, so they vectorize
+                ix = EV%g_ix
                 do l = 3, EV%lmaxg - 1
-                    ix = ix + 1
-                    ayprime(ix) = (EV%denlk(l)*ay(ix - 1) - EV%denlk2(l)*ay(ix + 1)) - opacity*ay(ix)
+                    ayprime(ix + l) = (EV%denlk(l)*ay(ix + l - 1) - EV%denlk2(l)*ay(ix + l + 1)) - opacity*ay(ix + l)
                 end do
-                ix = ix + 1
+                ix = EV%g_ix + EV%lmaxg
                 ! Truncate the photon moment expansion
                 ayprime(ix) = k*ay(ix - 1) - (EV%lmaxg + 1)*cothxor*ay(ix) - opacity*ay(ix)
             else ! closed case
@@ -2607,11 +2608,11 @@
             ix = EV%polind + 2
             if (EV%lmaxgpol > 2) then
                 ayprime(ix) = -opacity*(ay(ix) - polter) - k/3._dl*EV%Kf(2)*ay(ix + 1)
+                ix = EV%polind
                 do l = 3, EV%lmaxgpol - 1
-                    ix = ix + 1
-                    ayprime(ix) = -opacity*ay(ix) + (EV%denlk(l)*ay(ix - 1) - EV%polfack(l)*ay(ix + 1))
+                    ayprime(ix + l) = -opacity*ay(ix + l) + (EV%denlk(l)*ay(ix + l - 1) - EV%polfack(l)*ay(ix + l + 1))
                 end do
-                ix = ix + 1
+                ix = EV%polind + EV%lmaxgpol
                 ! truncate
                 ayprime(ix) = -opacity*ay(ix) + &
                     k*EV%poltruncfac*ay(ix - 1) - (EV%lmaxgpol + 3)*cothxor*ay(ix)
@@ -2653,12 +2654,12 @@
             if (EV%lmaxnr > 2) then
                 pirdot = EV%denlk(2)*qr - EV%denlk2(2)*ay(ix + 1) + 8._dl/15._dl*k*sigma
                 ayprime(ix) = pirdot
+                ix = EV%r_ix
                 do l = 3, EV%lmaxnr - 1
-                    ix = ix + 1
-                    ayprime(ix) = (EV%denlk(l)*ay(ix - 1) - EV%denlk2(l)*ay(ix + 1))
+                    ayprime(ix + l) = (EV%denlk(l)*ay(ix + l - 1) - EV%denlk2(l)*ay(ix + l + 1))
                 end do
                 ! Truncate the neutrino expansion
-                ix = ix + 1
+                ix = EV%r_ix + EV%lmaxnr
                 ayprime(ix) = k*ay(ix - 1) - (EV%lmaxnr + 1)*cothxor*ay(ix)
             else
                 pirdot = EV%denlk(2)*qr + 8._dl/15._dl*k*sigma
@@ -2788,12 +2789,12 @@
                     else
                         ayprime(ind) = v*(EV%denlk(2)*ay(ind - 1) - EV%denlk2(2)*ay(ind + 1)) &
                             + k*8._dl/15._dl*sigma
+                        ind = ind - 2 ! ind + l is now the index of multipole l
                         do l = 3, EV%lmaxnu_tau(nu_i) - 1
-                            ind = ind + 1
-                            ayprime(ind) = v*(EV%denlk(l)*ay(ind - 1) - EV%denlk2(l)*ay(ind + 1))
+                            ayprime(ind + l) = v*(EV%denlk(l)*ay(ind + l - 1) - EV%denlk2(l)*ay(ind + l + 1))
                         end do
                         ! Truncate moment expansion.
-                        ind = ind + 1
+                        ind = ind + EV%lmaxnu_tau(nu_i)
                         ayprime(ind) = k*v*ay(ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(ind)
                     end if
                     ind = ind + 1
