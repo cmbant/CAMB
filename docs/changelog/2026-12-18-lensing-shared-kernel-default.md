@@ -4,7 +4,7 @@
 
 `LensedSpinCorrelationTransforms` in `fortran/lensing.f90` is a shared kernel for curved-sky
 correlation-function lensing of any set of spin channels (u, v): Gauss-Legendre quadrature, the
-truncation and taper used without `AccurateBB`, Wigner-d recurrences on blocks of 16 points (so they
+truncation and taper used without `AccurateBB`, Wigner-d recurrences on blocks of 32 points (so they
 vectorize) and the back-transform. It is used by
 
 - `GetFullSkyCGrads` (full-sky lensed gradient spectra, nine channels), and
@@ -22,6 +22,11 @@ The C2 taper at the truncation angle is now at most a quarter of the integrated 
 below about 2000 the previous `48*pi/lmax` covered most of the range and biased BB by a few percent;
 at higher lmax nothing changes.
 
+Without `AccurateBB` only the Gauss-Legendre nodes inside the truncated range are calculated
+(`Gauss_Legendre_Outer` in `MathUtils.f90`; the root finding costs O(npoints) per node). Computing all
+of them made the first call in a process about 0.2 s (lmax 4500) to 0.3 s (lmax 6000) slower; the
+nodes are cached for later calls. `Gauss_Legendre`, which python calls directly, is unchanged.
+
 ## Timing
 
 Four threads, isolated lensing (`get_lensed_cls_with_spectrum`):
@@ -30,6 +35,10 @@ Four threads, isolated lensing (`get_lensed_cls_with_spectrum`):
 | --- | ---: | ---: | ---: | ---: |
 | 2000 | 9 ms | 4 ms | 176 ms | 54 ms |
 | 4500 | 47 ms | 10 ms | 0.78 s | 0.24 s |
+
+Times are for repeated calls (cached quadrature nodes). Blocks of 32 rather than 16 points make the
+`AccurateBB` case about 1.2 times faster again at lmax 4500 (and the default about 1.3 times faster on
+one thread); the default on four threads is unchanged within timing noise.
 
 ## Accuracy
 

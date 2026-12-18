@@ -1306,6 +1306,26 @@ class CambTest(unittest.TestCase):
         scale[:, 4:6] = np.sqrt(full[ell, 0:1] * full[ell, 1:2])
         self.assertLess(np.max(np.abs(python[ell, :] - full[ell, :]) / scale), 1e-9)
 
+        # with min_l=1 the temperature columns are also calculated at L=1
+        pars1 = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1000, lens_potential_accuracy=1, min_l=1
+        )
+        data1 = camb.get_results(pars1)
+        full1 = data1.get_lensed_gradient_cls(800, full_sky=True)
+        out_lmax = data1.Params.max_l - data1.Params.lens_output_margin
+        python1 = correlations.lensed_gradient_cls(
+            data1.get_unlensed_scalar_cls(data1.Params.max_l),
+            data1.get_lens_potential_cls(data1.Params.max_l)[:, 0],
+            lmax=min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400)))),
+            lmax_lensed=800,
+            theta_max=np.pi / 32,
+            low_l_ee_taper=True,
+            use_lensing_template=True,
+            template_l_scale=data1.lensing_template_l_scale(),
+        )
+        self.assertGreater(full1[1, 0], 0)
+        np.testing.assert_allclose(python1[1], full1[1], rtol=1e-8)
+
         # no lensing: unlensed spectra and vanishing transverse spectra
         nolens = data.get_lensed_gradient_cls(1800, clpp=np.zeros(data.Params.max_l + 1), full_sky=True)
         cls = data.get_unlensed_scalar_cls(1800)

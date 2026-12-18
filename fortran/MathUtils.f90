@@ -941,29 +941,50 @@
 
     subroutine Gauss_Legendre(x, w, n)
     ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! (called directly from python, so keep this interface)
+    use constants, only: dl
+    integer, intent(in) :: n
+    real(dl), intent(out) :: x(n), w(n)
+
+    call Gauss_Legendre_Outer(x, w, n, -1._dl)
+
+    end subroutine Gauss_Legendre
+
+    subroutine Gauss_Legendre_Outer(x, w, n, xmin)
+    ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! If xmin > 0, only the nodes with |x| >= xmin are calculated (with a margin of
+    ! a few nodes); the others are returned as x = w = 0.
 
     use constants, only: dl, const_pi
     implicit none
 
     integer, intent(in) :: n
     real(dl), intent(out) :: x(n), w(n)
+    real(dl), intent(in) :: xmin
 
     real(dl), parameter :: tol = 1.0e-15_dl
     integer, parameter :: max_iter = 50
 
-    integer  :: i, j, k, m, iter
+    integer  :: i, j, k, m, mcalc, iter
     real(dl) :: p1, p2, p3, pp, z, dz, wi
     logical  :: failed
 
     if (n < 1) error stop "Gauss_Legendre: n must be positive"
 
     m = (n + 1)/2
+    mcalc = m
+    if (xmin > 0._dl) then
+        ! root i is at angle close to pi*(i - 0.25)/(n + 0.5)
+        mcalc = min(m, int(acos(min(xmin, 1._dl))*(n + 0.5_dl)/const_pi + 0.25_dl) + 3)
+        x = 0._dl
+        w = 0._dl
+    end if
     failed = .false.
 
 !$OMP PARALLEL DO DEFAULT(NONE), SCHEDULE(STATIC), IF(n >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
 !$OMP PRIVATE(i, j, k, iter, p1, p2, p3, pp, z, dz, wi) &
-!$OMP SHARED(x, w, n, m, failed)
-    do i = 1, m
+!$OMP SHARED(x, w, n, mcalc, failed)
+    do i = 1, mcalc
 
         z = cos(const_pi*(real(i, dl) - 0.25_dl)/ &
             (real(n, dl) + 0.5_dl))
@@ -1005,7 +1026,7 @@
 
     if (failed) error stop "Gauss_Legendre: Newton iteration failed"
 
-    end subroutine Gauss_Legendre
+    end subroutine Gauss_Legendre_Outer
 
     subroutine Legendre_Table(x, P, dP, lmax, npoints)
     ! Legendre polynomials P_l(x_i) and derivatives dP_l(x_i)/dx for all 0 <= l <= lmax

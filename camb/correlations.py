@@ -926,7 +926,8 @@ def lensed_gradient_cls(
     res[:, 5] = (corr[:, 6] - corr[:, 5]) / 2
     res[:, 6] = corr[:, 7] + unlensed[:, 0]
     res[:, 7] = corr[:, 8] + unlensed[:, 0]
-    res[:2] = 0
+    res[0] = 0
+    res[: min(2, lmax_out + 1), 1:6] = 0
     return res
 
 

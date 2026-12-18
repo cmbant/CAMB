@@ -45,7 +45,7 @@
     use precision
     use results
     use constants, only: const_pi, const_twopi, const_fourpi
-    use MathUtils, only: Gauss_Legendre
+    use MathUtils, only: Gauss_Legendre_Outer
     !$ use omp_lib, only: omp_get_thread_num, omp_get_max_threads
     implicit none
     integer, parameter :: lensing_method_curv_corr = 1, lensing_method_flat_corr = 2, &
@@ -75,6 +75,7 @@
     real(dl), dimension(:), allocatable :: lnfa
 
     integer :: gauss_legendre_cache_npoints = 0
+    real(dl) :: gauss_legendre_cache_xmin = 0._dl
     real(dl), dimension(:), allocatable, target :: gauss_legendre_cache_xvals, gauss_legendre_cache_weights
 
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
@@ -209,18 +210,23 @@
 
     end subroutine AmplitudeError
 
-    subroutine GetCachedGaussLegendre(npoints, xvals, weights)
+    subroutine GetCachedGaussLegendre(npoints, xmin, xvals, weights)
+    ! Gauss-Legendre nodes and weights, valid at least for x >= xmin (only these are calculated
+    ! if xmin > 0, since the root finding costs O(npoints) per node; the others are zero).
     ! Note the module-level cache means this is not safe for concurrent use from
     ! different threads/States (the returned pointers are invalidated by a call
-    ! with a different npoints)
+    ! with a different npoints or lower xmin)
     integer, intent(in) :: npoints
+    real(dl), intent(in) :: xmin
     real(dl), pointer :: xvals(:), weights(:)
 
-    if (.not. allocated(gauss_legendre_cache_xvals) .or. gauss_legendre_cache_npoints /= npoints) then
+    if (.not. allocated(gauss_legendre_cache_xvals) .or. gauss_legendre_cache_npoints /= npoints &
+        .or. xmin < gauss_legendre_cache_xmin) then
         if (allocated(gauss_legendre_cache_xvals)) deallocate(gauss_legendre_cache_xvals, gauss_legendre_cache_weights)
         allocate(gauss_legendre_cache_xvals(npoints), gauss_legendre_cache_weights(npoints))
-        call Gauss_Legendre(gauss_legendre_cache_xvals, gauss_legendre_cache_weights, npoints)
+        call Gauss_Legendre_Outer(gauss_legendre_cache_xvals, gauss_legendre_cache_weights, npoints, xmin)
         gauss_legendre_cache_npoints = npoints
+        gauss_legendre_cache_xmin = merge(xmin, -1._dl, xmin > 0._dl)
     end if
     xvals => gauss_legendre_cache_xvals
     weights => gauss_legendre_cache_weights
@@ -1004,7 +1010,7 @@
         CLout%Cl_lensed(1, CT_Cross) = CL%Cl_scalar(1, C_Cross)
     end if
     do l = max(2, lmin), CLout%lmax_lensed
-        fac = l*(l + 1)*const_twopi/OutputDenominator
+        fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
         CLout%Cl_lensed(l, CT_Temp) = transforms(l, 1)*fac + CL%Cl_scalar(l, C_Temp)
         CLout%Cl_lensed(l, CT_E) = (transforms(l, 2) + transforms(l, 3))/2*fac + CL%Cl_scalar(l, C_E)
         CLout%Cl_lensed(l, CT_B) = (transforms(l, 2) - transforms(l, 3))/2*fac
@@ -1159,7 +1165,7 @@
             do thread_ix = 1, size(lens_contrib, 3)
                 corr = corr + lens_contrib(:, l, thread_ix)
             end do
-            fac = l*(l + 1)*const_twopi/OutputDenominator*dtheta
+            fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator*dtheta
             CL%Cl_lensed(l, CT_Temp) = corr(CT_Temp)*fac + CL%Cl_scalar(l, CT_Temp)
             CL%Cl_lensed(l, CT_Cross) = corr(CT_Cross)*fac + CL%Cl_scalar(l, C_Cross)
             fac = fac/2 ! (factor of 1/2 should have been in T2+/-T4 above
@@ -1368,7 +1374,7 @@
             do thread_ix = 1, size(lens_contrib, 3)
                 corr = corr + lens_contrib(:, l, thread_ix)
             end do
-            fac = l*(l + 1)*const_twopi/OutputDenominator*dtheta
+            fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator*dtheta
             CGrads(1, l) = corr(1)*fac + CL%Cl_scalar(l, CT_Temp)
             CGrads(2, l) = corr(2)*fac + CL%Cl_scalar(l, CT_E)
             CGrads(3, l) = corr(3)*fac ! BB
@@ -1441,7 +1447,7 @@
     integer, intent(in) :: channel_u(nchannels), channel_v(nchannels)
     real(dl), intent(in) :: source(nchannels, 0:lmax_sum), Cphil3(lmin:lmax_sum)
     real(dl), intent(out) :: transforms(0:lmax_out, nchannels)
-    integer, parameter :: nblock = 16 ! integration points processed together (vectorized)
+    integer, parameter :: nblock = 32 ! integration points processed together (vectorized)
     integer :: l, i, j, c, n, p, k, s, ib, nblocks, npairs, npoints, imin, thread_ix
     integer :: a, b, amax, nout, p11, pm11, max_pairs
     integer :: ix(-2:2), pair_ix(nchannels, -2:2), out_pair(nchannels)
@@ -1450,9 +1456,8 @@
     real(dl) :: LensAccuracyBoost, sampling_factor, range_fac, theta_max, xmin, xtaper_start, apodize_theta_width
     real(dl) :: theta, taper, fac
     real(dl), dimension(nblock) :: x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2
-    real(dl) :: chi(nblock, nchannels)
     real(dl), pointer :: xvals(:), weights(:)
-    real(dl), allocatable :: lfacs(:), pair_norm(:), rec_x(:, :), rec_c(:, :), rec_b(:, :), d(:, :, :)
+    real(dl), allocatable :: lfacs(:), pair_norm(:), rec_x(:, :), rec_c(:, :), rec_b(:, :), d(:, :, :), chi(:, :)
     real(dl), allocatable :: lens_contrib(:, :, :)
     type(TTimer) :: Timer
 
@@ -1460,14 +1465,16 @@
         LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
         sampling_factor = 1.4_dl*LensAccuracyBoost
         npoints = int(sampling_factor*lmax_sum) + 1
-        call GetCachedGaussLegendre(npoints, xvals, weights)
         if (.not. CP%Accuracy%AccurateBB) then
             range_fac = max(1._dl, 32._dl/LensAccuracyBoost)
             theta_max = const_pi/range_fac
             xmin = cos(theta_max)
-            imin = 1
-            do while (imin <= npoints .and. xvals(imin) < xmin)
-                imin = imin + 1
+            call GetCachedGaussLegendre(npoints, xmin, xvals, weights)
+            ! nodes increase with index; those below xmin may not have been calculated
+            imin = npoints + 1
+            do while (imin > 1)
+                if (xvals(imin - 1) < xmin) exit
+                imin = imin - 1
             end do
             ! C2 taper over a fixed angular width. This damps short-range ringing
             ! without tying the window shape to the local Gauss-Legendre point spacing.
@@ -1475,6 +1482,7 @@
             apodize_theta_width = min(theta_max/4, 48._dl*const_pi/lmax_sum)
             xtaper_start = cos(theta_max - apodize_theta_width)
         else
+            call GetCachedGaussLegendre(npoints, -1._dl, xvals, weights)
             imin = 1
             theta_max = const_pi
             apodize_theta_width = 0._dl
@@ -1539,14 +1547,16 @@
 
     ! Integration points are processed in blocks of nblock so that the recurrences vectorize over points;
     ! padding points at the end of the last block have zero weight.
-    !$OMP PARALLEL DEFAULT(PRIVATE), &
+    !$OMP PARALLEL DEFAULT(NONE), &
+    !$OMP PRIVATE(l, i, j, c, p, k, s, ib, thread_ix, w, ix, theta, taper, fac, d, chi), &
+    !$OMP PRIVATE(x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2), &
     !$OMP SHARED(nchannels, lmin, lmax_sum, lmax_out, imin, npoints, nblocks, xvals, weights, Cphil3, lfacs, source), &
     !$OMP SHARED(npairs, amax, pair_a, pair_b, pair_ix, pair_phase, pair_norm, rec_x, rec_c, rec_b), &
     !$OMP SHARED(nout, out_pair, p11, pm11, lens_contrib, theta_max, apodize_theta_width, xtaper_start)
     thread_ix = 1
     !$ thread_ix = OMP_GET_THREAD_NUM() + 1
     ! d(:, p, mod(l, 2)) holds d^l_{ab}(x) for pair p, the other slot d^{l-1}_{ab}
-    allocate(d(nblock, npairs, 0:1))
+    allocate(d(nblock, npairs, 0:1), chi(nblock, nchannels))
     !$OMP DO SCHEDULE(STATIC)
     do ib = 1, nblocks
         do j = 1, nblock
@@ -1660,7 +1670,7 @@
         end do
     end do
     !$OMP END DO
-    deallocate(d)
+    deallocate(d, chi)
     !$OMP END PARALLEL
 
     transforms = sum(lens_contrib, dim=3)
