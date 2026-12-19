@@ -22,7 +22,7 @@ Once the initial perturbation has free-streamed away, the Newtonian-gauge densit
 collisionless particles is the linear response to the potential history. For
 non-relativistic thermal neutrinos, in terms of `ds = dtau/a`,
 
-`delta_nu(s) = int dx g(x) [R X](s - x a m/k)`,
+`delta_nu(s) = int dx g(x) [R X](s - x m/k)`,
 
 where `-X = -dgrho_N/(2 k^2)` is the potential, `R = int dq q eps^3 (-df/dq)/(rho a^4)`
 is the static response (4 for relativistic neutrinos, `(a m/T)^2 ln2/1.803` when
@@ -38,7 +38,8 @@ non-relativistic; tabulated once), and `g(x) = x F(x)/int x F dx` with
 - Synchronous gauge: `delta_nu` gains `3 H (1 + w) z/k` and the heat flux `-(1 + w) z`,
   with `z` solved consistently with the neutrino contribution to the density.
 - At the switch `Y_1, Y_2` are set from the hierarchy so that the density and heat
-  flux are continuous.
+  flux are continuous (density only where the rate limit below makes the two rates
+  nearly equal).
 - At high `k` the relaxation is fast (and would be stiff). Rates above `100 H` are
   limited to that value, relaxing towards a target advanced in time so that the
   quasi-static solution is unchanged to first order; the cost does not grow with `k`.
@@ -47,6 +48,10 @@ It is used when `DoLateRadTruncation` is set, for `k tau0 > m/T_nu` of the heavi
 state (`k > 0.025/Mpc` for a 0.06 eV state), from `k tau = 100` once the
 massless-neutrino hierarchy has been dropped and `a m/T_nu > 1` for the lightest
 state. The `k` and `k tau` thresholds scale with `AccuracyBoost*TimeSwitchBoost`.
+The source `X` includes only matter (and baryon velocity), so the approximation is
+not used when the dark energy can cluster on these scales (models for which
+`assume_scale_indep_lowz_growth` is false, e.g. a fluid with low sound speed);
+the hierarchy is kept as before.
 
 An earlier version of this approximation (never released) used the static response with
 a calibrated lag factor for `k > 0.4/Mpc` only; it was accurate to about 3% at late
@@ -92,6 +97,15 @@ functions only to `kmax = 100` 1.6s against 3.1s. Run times are the same as with
 earlier static form.
 
 The approximation is not used with `MassiveNuMethod = Nu_int` or when
-`accurate_massive_neutrino_transfers` is set. Just after the switch (at `z` of 100-200
-for light masses) the neutrino perturbation can be several percent off for a short
-time, partly because the 3-momentum hierarchy it starts from is itself noisy there.
+`accurate_massive_neutrino_transfers` is set.
+
+## Limitations
+
+The kernel assumes non-relativistic neutrinos whose initial perturbation has
+free-streamed away. Just after the switch, while `a m/T_nu` is 1-2 (`z` of about
+200-350 for a 0.06 eV state), the neutrino transfer function can be off by up to
+about 20% for a short time around `k = 0.1-0.2/Mpc`, partly because the 3-momentum
+hierarchy it starts from is itself noisy there. Neutrinos contribute negligibly to
+the total perturbation at those redshifts (total matter and CMB differences are in
+the tables above), but use `MassiveNuMethod = Nu_int` if the neutrino transfer
+function itself is needed to percent accuracy at `z > 100`.

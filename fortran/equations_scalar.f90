@@ -72,7 +72,7 @@
         real(dl), dimension(W) :: slip, clxgdot, clxcdot, clxbdot, clxrdot, etak
         real(dl), dimension(W) :: dgq, sigma, polter, qgdot, qrdot, pigdot, pirdot, vbdot, dgrho
         real(dl), dimension(W) :: z, clxc, clxb, vb, clxg, qg, pig, clxr, qr, pir, E2
-        real(dl), dimension(W) :: dgs, sigmadot, dz, nu_stream_src, nu_stream_srcdot, nu_stream_relax, nu_stream_lag
+        real(dl), dimension(W) :: dgs, sigmadot, dz, nu_stream_src, nu_stream_srcdot, nu_stream_relax, nu_stream_advance
         real(dl) resp, dlnresp, am, nu_stream_gauge
         real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu, dgrho_nu_stream, vbdot_tc
         real(dl), dimension(W) :: Delta_TM, Delta_TCMB, delta_p_b, Delta_source2, polter_line, Delta_xe
@@ -160,7 +160,7 @@
         if (EV%nu_streaming_approx) then
             ! Massive neutrinos well inside the free-streaming scale, the analogue of the RSA approximation below.
             ! The Newtonian gauge density is the linear response to the potential -X = -dgrho_N/(2 k^2),
-            ! delta_N(s) = int dx g(x) [R X](s - x a m/k) in terms of ds = dtau/a, where R is the static response
+            ! delta_N(s) = int dx g(x) [R X](s - x m/k) in terms of ds = dtau/a, where R is the static response
             ! (4 when relativistic, ~ (am)^2 ln2/1.803 when non-relativistic) and g is the normalized kernel
             ! for a thermal distribution. Approximating g by two exponentials gives two relaxation equations
             ! per eigenstate. The heat flux follows from the continuity equation.
@@ -185,13 +185,9 @@
                 am = a*State%nu_masses(nu_i)
                 call nu_stream_response(am, resp, dlnresp)
                 do i = 1, 2
-                    ! Fast relaxation is evolved at a limited rate towards a target advanced in time by nu_stream_lag,
-                    ! which has the same quasi-static solution to first order in 1/rate
-                    nu_stream_relax = k*nu_stream_rate(i)/am
-                    nu_stream_lag = max(0._dl, 1/(nu_stream_max_rate*adotoa) - 1/nu_stream_relax)
-                    nu_stream_relax = min(nu_stream_relax, nu_stream_max_rate*adotoa)
+                    call nu_stream_relaxation(i, k, am, adotoa, nu_stream_relax, nu_stream_advance)
                     ayprime(:, off_ix + i - 1) = nu_stream_relax*(resp*(nu_stream_src &
-                        + nu_stream_lag*(dlnresp*adotoa*nu_stream_src + nu_stream_srcdot)) - ay(:, off_ix + i - 1))
+                        + nu_stream_advance*(dlnresp*adotoa*nu_stream_src + nu_stream_srcdot)) - ay(:, off_ix + i - 1))
                 end do
                 qnu_stream(:, nu_i) = -(1 + wnu_arr(nu_i))*z &
                     - (nu_stream_wt(1)*ayprime(:, off_ix) + nu_stream_wt(2)*ayprime(:, off_ix + 1))/k

@@ -214,7 +214,7 @@
     ! Relaxation rates (in units of k/(a m)) and weights of the two-exponential fit to the response kernel
     ! g(x) = x F(x)/int x F dx, where F(x) = int dq q^2 f(q) sin(q x)/(q x)/int dq q^2 f(q) for the Fermi-Dirac f.
     ! Fit to the Laplace transform of g, accurate to better than 1% for growth times longer than half the
-    ! free-streaming time (a m/k in units of dtau/a).
+    ! free-streaming time (m/k in units of ds = dtau/a).
     real(dl), parameter :: nu_stream_rate(2) = [1.51101071_dl, 2.95135882_dl]
     real(dl), parameter :: nu_stream_wt(2) = [2.12164761_dl, -1.12164761_dl]
     ! Maximum relaxation rate evolved, in units of the conformal Hubble rate
@@ -737,6 +737,20 @@
     nu_stream_tab_done = .true.
 
     end subroutine nu_stream_init_table
+
+    elemental subroutine nu_stream_relaxation(i, k, am, adotoa, rate, advance)
+    ! Relaxation rate of response variable i, and the time by which its target is advanced.
+    ! Fast relaxation is evolved at a limited rate towards a target advanced in time, which has the same
+    ! quasi-static solution to first order in 1/rate, so that the equations are not stiff at high k
+    integer, intent(in) :: i
+    real(dl), intent(in) :: k, am, adotoa
+    real(dl), intent(out) :: rate, advance
+
+    rate = k*nu_stream_rate(i)/am
+    advance = max(0._dl, 1/(nu_stream_max_rate*adotoa) - 1/rate)
+    rate = min(rate, nu_stream_max_rate*adotoa)
+
+    end subroutine nu_stream_relaxation
 
     subroutine nu_stream_response(am, R, dlnR)
     ! Static density response R for mass/T = am, and its logarithmic derivative dlnR = d ln R/d ln am
@@ -1314,11 +1328,12 @@
     ! matching the current Newtonian gauge density and heat flux of each eigenstate
     integer, parameter :: W = 1
     type(EvolutionVars) EV, EVout
-    real(dl) a, pnu, rhonu, adotoa, dgrho, src, z, k, am, dens, flux, resp, dlnresp
+    real(dl) a, pnu, rhonu, adotoa, dgrho, src, srcdot, z, k, am, dens, flux, resp, dlnresp
+    real(dl), dimension(2) :: rate, advance, target, offset
     real(dl) clxnu_arr(max_nu), qnu_arr(max_nu), wnu_arr(max_nu), rhonu_arr(max_nu)
     real(dl), dimension(W) :: clxnu, qnu
     real(dl) y(EV%nvar), yout(EV%nvar)
-    integer nu_i, ix
+    integer nu_i
 
     EVout = EV
     EVout%nu_streaming_approx = .true.
@@ -1345,22 +1360,29 @@
         dgrho = dgrho + State%grhormass(nu_i)/a**2*rhonu*clxnu(1)
     end do
     z = (0.5_dl*dgrho/k + y(ix_etak))/adotoa
-    ! Minus the potential as in derivs (the heat flux term removes the gauge part of the neutrino density)
+    ! Minus the potential and its derivative as in derivs (the heat flux term removes the gauge part of the
+    ! neutrino density)
     src = (dgrho + 3*adotoa*(State%grhob/a*y(ix_vb) - sum(State%grhormass(1:CP%Nu_mass_eigenstates)/a**2 &
         *rhonu_arr(1:CP%Nu_mass_eigenstates)*(1 + wnu_arr(1:CP%Nu_mass_eigenstates)))*z)/k)/(2*k**2)
-    associate(b => nu_stream_rate, wt => nu_stream_wt)
-        do nu_i = 1, CP%Nu_mass_eigenstates
-            am = a*State%nu_masses(nu_i)
-            ! Newtonian gauge density, and the combination of variables determined by the heat flux
-            dens = clxnu_arr(nu_i) - 3*adotoa*(1 + wnu_arr(nu_i))*z/k
-            call nu_stream_response(am, resp, dlnresp)
-            flux = (wt(1)*b(1) + wt(2)*b(2))*resp*src &
-                + am*(qnu_arr(nu_i) + (1 + wnu_arr(nu_i))*z)
-            ix = EVout%nu_ix(nu_i)
-            yout(ix) = (b(2)*dens - flux)/(wt(1)*(b(2) - b(1)))
-            yout(ix + 1) = (flux - b(1)*dens)/(wt(2)*(b(2) - b(1)))
-        end do
-    end associate
+    srcdot = -(k*z*(State%grhob + State%grhoc) + k*y(ix_vb)*State%grhob &
+        + adotoa*(State%grhob*y(ix_clxb) + State%grhoc*y(ix_clxc)))/a/(2*k**2)
+    do nu_i = 1, CP%Nu_mass_eigenstates
+        am = a*State%nu_masses(nu_i)
+        call nu_stream_response(am, resp, dlnresp)
+        call nu_stream_relaxation([1, 2], k, am, adotoa, rate, advance)
+        target = resp*(src + advance*(dlnresp*adotoa*src + srcdot))
+        ! Offsets from the targets: their weighted sum gives the Newtonian gauge density, and weighted by the
+        ! rates the heat flux (which is not matched if the rates are nearly equal, when it relaxes quickly anyway)
+        dens = sum(nu_stream_wt*target) - (clxnu_arr(nu_i) - 3*adotoa*(1 + wnu_arr(nu_i))*z/k)
+        if (rate(1) > 0.75_dl*rate(2)) then
+            offset = dens
+        else
+            flux = -k*(qnu_arr(nu_i) + (1 + wnu_arr(nu_i))*z)
+            offset(1) = (flux - rate(2)*dens)/(nu_stream_wt(1)*(rate(1) - rate(2)))
+            offset(2) = (rate(1)*dens - flux)/(nu_stream_wt(2)*(rate(1) - rate(2)))
+        end if
+        yout(EVout%nu_ix(nu_i):EVout%nu_ix(nu_i) + 1) = target - offset
+    end do
 
     EV = EVout
     y = yout
@@ -2114,10 +2136,12 @@
     ! Well inside the free-streaming scale the neutrino perturbations are the linear response to the potential.
     ! Not used when the hierarchy is explicitly asked for, or accurate neutrino transfers are wanted (the
     ! response is accurate to about a percent; the default hierarchy is less accurate, so the neutrino transfer
-    ! function changes by several percent in k where the approximation starts)
+    ! function changes by several percent in k where the approximation starts), or if the dark energy may
+    ! cluster (its perturbations are not included in the potential that the neutrinos respond to)
     EV%NuStreamingTime = State%tau0 + 1
     if (CP%DoLateRadTruncation .and. CP%MassiveNuMethod /= Nu_int .and. &
-        .not. (CP%WantTransfer .and. CP%Transfer%accurate_massive_neutrinos)) then
+        .not. (CP%WantTransfer .and. CP%Transfer%accurate_massive_neutrinos) .and. &
+        (CP%DarkEnergy%is_cosmological_constant .or. CP%DarkEnergy%assume_scale_indep_lowz_growth())) then
         switch_boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
         ! a at which the lightest eigenstate has a*mass = nu_stream_am_min
         a_stream = nu_stream_am_min/minval(State%nu_masses(1:CP%Nu_mass_eigenstates))

@@ -241,8 +241,7 @@
                     same = (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
                         all(EV2%nq(1:neig) == EV%nq(1:neig)) .and. &
                         all(EV2%lmaxnu_tau(1:neig) == EV%lmaxnu_tau(1:neig)) .and. &
-                        all(EV2%MassiveNuApprox(1:neig) .eqv. EV%MassiveNuApprox(1:neig)) .and. &
-                        all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig))
+                        all(EV2%MassiveNuApprox(1:neig) .eqv. EV%MassiveNuApprox(1:neig))
                     if (same .and. EV%has_nu_relativistic) same = EV2%nu_pert_ix == EV%nu_pert_ix .and. &
                         EV2%lmaxnu_pert == EV%lmaxnu_pert
                 end if

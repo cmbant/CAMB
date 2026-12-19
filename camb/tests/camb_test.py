@@ -1709,6 +1709,12 @@ class CambTest(unittest.TestCase):
             np.testing.assert_allclose(nu[high_k], nu_ref[high_k], rtol=0.04)
             np.testing.assert_allclose(tot, tot_ref, rtol=1e-3)
 
+        # the response neglects dark energy perturbations, so the hierarchy is kept where they can cluster
+        kwargs = {"mnu": 1.0, "num_massive_neutrinos": 3, "nnu": 3.044, "w": -0.5, "cs2": 0.0}
+        k, nu, tot = transfers(False, **kwargs)
+        k_ref, nu_ref, tot_ref = transfers(True, **kwargs)
+        np.testing.assert_allclose(tot, tot_ref, rtol=1e-3)
+
     def testNonlinearWindowsWithoutLensing(self):
         # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off
         # (previously crashed)
