@@ -1175,8 +1175,9 @@
         ! Short photon hierarchy for transfer-only runs; with high_precision keep the full hierarchy, since the
         ! truncation gives a ~1e-3 bias in P(k) at k~0.02/Mpc that does not decrease with AccuracyBoost
         if (EV%TransferOnly .and. .not. CP%Transfer%high_precision) then
-            EV%lmaxgpol = min(EV%lmaxgpol, max(2, nint(5*l_accuracy_boost)))
-            EV%lmaxg = min(EV%lmaxg, max(2, nint(6*l_accuracy_boost)))
+            ! (at least the octupoles, which the output routine reads)
+            EV%lmaxgpol = min(EV%lmaxgpol, max(3, nint(5*l_accuracy_boost)))
+            EV%lmaxg = min(EV%lmaxg, max(3, nint(6*l_accuracy_boost)))
         end if
         if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision .and. &
             EV%q > 0.03_dl .and. EV%q < 0.2_dl) then
@@ -1410,7 +1411,7 @@
         aq = am/q
         v = 1._dl/sqrt(1._dl + aq*aq)
         pinu = pinu + State%NuPerturbations%nu_int_kernel(iq)*y(ind)*v
-        ind = ind + EV%lmaxnut + 1
+        ind = ind + EV%lmaxnut - 1 ! each momentum has l=2..lmaxnut, see SetupTensorArrayIndices
     end do
 
     end function Nu_pi
@@ -2248,7 +2249,7 @@
         aj3r = -2._dl/21._dl/(bigR + 5)*x**3*elec ! &
         ! + 3._dl/7*x*(bigR-1)/bigR*Magnetic
         yt(eV%r_ix + 2) = pir
-        yt(eV%r_ix + 3) = aj3r
+        if (eV%lmaxnrt > 2) yt(eV%r_ix + 3) = aj3r
         ! Should set up massive too, but small anyway..
     end if
 

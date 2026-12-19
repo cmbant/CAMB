@@ -330,6 +330,14 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   multipole derivatives were offset by one, which also changes the 21cm polarization).
 - Non-linear source windows or custom sources without CMB lensing now calculate the matter
   transfer functions they need rather than crashing.
+- Tensor modes with neutrinos heavy enough to be evolved in the tensor hierarchy (about
+  0.4 eV or more per eigenstate): the massive neutrino anisotropic stress summed the wrong
+  multipoles and read outside the state, giving tensor spectra wrong by 2-10% that were not
+  reproducible. Tensor spectra for lighter neutrinos are unchanged.
+- Power spectra from time sources saved with `only_time_sources` no longer depend on other
+  calculations done in between.
+- `Log_lvalues` sampling now ends on `max_l` (spectra above the last sample were zero); a
+  `max_l` too small for vector modes or for any lensed output is reported as an error.
 
 ## Compatibility Notes
 

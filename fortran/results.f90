@@ -648,8 +648,17 @@
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)
-    if (P%WantScalars .and. P%Max_l < P%Min_l .or. P%WantTensors .and. P%Max_l_tensor < P%Min_l) &
+    if ((P%WantScalars .or. P%WantVectors) .and. P%Max_l < P%Min_l .or. &
+        P%WantTensors .and. P%Max_l_tensor < P%Min_l) &
         call GlobalError('max_l must be at least min_l', error_unsupported_params)
+    if (P%WantScalars .and. P%DoLensing) then
+        ! lensed spectra are calculated up to at most max_l - (lens_output_margin - lens_convolution_gap)
+        if (P%lens_output_margin < 0) &
+            call GlobalError('lens_output_margin must not be negative', error_unsupported_params)
+        if (P%Max_l - (P%lens_output_margin - lens_convolution_gap) < P%Min_l .or. P%Max_l <= P%Min_l) &
+            call GlobalError('max_l is too small for lensed spectra (see lens_output_margin)', &
+            error_unsupported_params)
+    end if
     non_flat = abs(P%omk) > OmegaKFlat
     if (P%WantVectors) then
         if (P%Num_Nu_massive /= 0 .and. P%omnuh2 >= 1.e-7_dl) &
@@ -1686,6 +1695,8 @@
                 ls(lind) = lvar
                 step = nint(step*1.2) ! log spacing
             end do
+            ! Always end exactly at max_l
+            if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
         else
             step = max(nint(20*AScale), 4)
             bot = top + step
@@ -1732,19 +1743,21 @@
                         ls(lind) = lvar
                         step = nint(step*growth) ! log spacing
                     end do
-                    if (ls(lind) < max_l - (State%CP%lens_output_margin - lens_convolution_gap)) then
+                    ! (never above max_l, for lens_output_margin < lens_convolution_gap)
+                    lvar = min(max_l, max_l - (State%CP%lens_output_margin - lens_convolution_gap))
+                    if (ls(lind) < lvar) then
                         ! Try to keep lensed spectra up to specified lmax
                         lind = lind + 1
-                        ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
+                        ls(lind) = lvar
                     else if (ls(lind) - ls(lind - 1) > State%CP%lens_output_margin - lens_convolution_gap) then
-                        ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
+                        ls(lind) = lvar
                     end if
                 end if
             end if
             ! Always end exactly at max_l
             if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
             if (shift_penultimate) ls(lind - 1) = int(max_l + ls(lind - 2))/2
-            if (top < max_l .and. State%CP%WantScalars .and. .not. State%CP%DoLensing) then
+            if (top <= max_l .and. State%CP%WantScalars .and. .not. State%CP%DoLensing) then
                 ! Unlensed spectra are output right up to max_l, where the natural spline end condition is only
                 ! accurate for the oscillating C_l if the last intervals are short
                 step = max(nint(15*AScale), 2)
@@ -1752,6 +1765,8 @@
                 do lvar = max_l - 2*step, max_l - step, step
                     if (lvar > ls(lind) + step/2) call AddRange(lvar, lvar, 1)
                 end do
+                ! (when both are too close to the sample below them, the last interval is still too long)
+                if (max_l - ls(lind) > step) call AddRange((ls(lind) + max_l)/2, (ls(lind) + max_l)/2, 1)
                 call AddRange(max_l, max_l, 1)
             end if
         end if

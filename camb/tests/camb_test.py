@@ -1276,9 +1276,36 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             camb.get_results(pars)
 
+    def testMultipoleSamplingLimits(self):
+        # log sampling ends on max_l (previously the spectra above the last sample were zero)
+        pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, Log_lvalues=True)
+        results = camb.get_results(pars)
+        ls = results.get_cmb_transfer_data().L
+        self.assertEqual(ls[-1], 600)
+        self.assertTrue(np.all(np.diff(ls) > 0))
+        ref = camb.get_results(camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False)).get_unlensed_scalar_cls(600)
+        np.testing.assert_allclose(results.get_unlensed_scalar_cls(600)[2:, 0], ref[2:, 0], rtol=0.02)
+        # no sample above max_l with a small lensing margin (previously read the template out of bounds)
+        pars = camb.set_params(H0=67, mnu=0, lmax=300, DoLensing=False, lens_output_margin=0, min_l_logl_sampling=240)
+        results = camb.get_results(pars)
+        ls = results.get_cmb_transfer_data().L
+        self.assertEqual(ls[-1], 300)
+        self.assertTrue(np.all(np.diff(ls) > 0))
+        np.testing.assert_allclose(results.get_unlensed_scalar_cls(300)[2:, 0], ref[2:301, 0], rtol=3e-3)
+        # max_l too small for vectors or for any lensed output is reported as an error
+        pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, WantScalars=False, WantVectors=True)
+        pars.max_l = 1
+        with self.assertRaises(CAMBError):
+            camb.get_results(pars)
+        pars = camb.set_params(H0=67, mnu=0, lmax=600)
+        pars.max_l = 10
+        with self.assertRaises(CAMBError):
+            camb.get_results(pars)
+
     def testUnlensedLmaxAccuracy(self):
         # unlensed spectra are accurate right up to the requested lmax, and on large scales (late-time ISW)
-        for lmax in [600, 1500]:
+        # (lmax 200 and 220 are just above regular samples, where the extra samples at the end do not all fit)
+        for lmax in [200, 220, 600, 1500]:
             pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=lmax, DoLensing=False)
             self.assertEqual(pars.max_l, lmax)
             cls = camb.get_results(pars).get_unlensed_scalar_cls(lmax)[2:]
@@ -1299,6 +1326,44 @@ class CambTest(unittest.TestCase):
                 H0=67, mnu=0.3, WantCls=False, lAccuracyBoost=lAccuracyBoost, redshifts=[0.0], kmax=2
             )
             self.assertAlmostEqual(camb.get_results(pars).get_sigma8_0(), 0.743, delta=0.03)
+        # short photon hierarchy for transfers only, with the output taken before the hierarchy is dropped
+        # (the output routine reads the octupoles)
+        transfers = []
+        for lAccuracyBoost in [0.1, 1]:
+            pars = camb.set_params(H0=67, mnu=0, WantCls=False, lAccuracyBoost=lAccuracyBoost, redshifts=[300], kmax=1)
+            pars.Accuracy.TimeSwitchBoost = 2
+            pars.Transfer.high_precision = False
+            transfers.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1])
+        np.testing.assert_allclose(transfers[0], transfers[1], rtol=0.05)
+
+    def testTensorMassiveNeutrinos(self):
+        # neutrinos heavy enough to be evolved in the tensor hierarchy: their anisotropic stress previously summed
+        # the wrong multipoles, reading past the end of the state (results were wrong by several percent and
+        # not reproducible)
+        cls = []
+        for mnu in [2.0, 2.0001]:
+            pars = camb.set_params(
+                H0=67, mnu=mnu, r=0.1, WantScalars=False, WantTensors=True, DoLensing=False, lmax=400
+            )
+            cls.append(camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.86194e-03, 5.81528e-06, 6.21518e-08], rtol=3e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.27062e01, 1.51289e-02, 8.72526e-06], rtol=3e-3)
+        # hierarchy ending at the quadrupole
+        pars.set_accuracy(lAccuracyBoost=0.1)
+        cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
+        self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
+
+    def testVectorTransfers(self):
+        # vector mode sources have their own k*eta cutoff: fixed values where the transfers are sensitive to it
+        pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, WantScalars=False, WantVectors=True)
+        transfer = camb.get_results(pars).get_cmb_transfer_data("vector")
+        self.assertEqual(transfer.L[40], 200)
+        self.assertEqual(transfer.L[41], 250)
+        self.assertAlmostEqual(transfer.q[316], 0.0347236, places=6)
+        self.assertAlmostEqual(transfer.q[263], 0.0280070, places=6)
+        np.testing.assert_allclose(transfer.delta_p_l_k[1, 40, 316], -1.52115e-06, rtol=2e-3)
+        np.testing.assert_allclose(transfer.delta_p_l_k[2, 41, 263], 2.94239e-06, rtol=2e-3)
 
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
@@ -1733,6 +1798,26 @@ class CambTest(unittest.TestCase):
         pars.NonLinear = model.NonLinear_none
         linear = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400)["W1xW1"][2:]
         self.assertAlmostEqual(cls[False][-1] / linear[-1], 1.36, delta=0.03)
+
+    def testSavedTimeSourcesIndependent(self):
+        # spectra from saved time sources do not depend on other calculations done in between
+        # (previously used the lensing/window setting and ranges of the most recent calculation)
+        pars = camb.CAMBparams()
+        pars.set_cosmology(H0=67.5)
+        pars.DoLensing = False
+        pars.set_for_lmax(400, lens_potential_accuracy=1)
+        pars.Want_cl_2D_array = True
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.06)]
+        data = camb.get_transfer_functions(pars, only_time_sources=True)
+        data.calc_power_spectra()
+        cls = data.get_cmb_unlensed_scalar_array_dict(lmax=400)
+        for other in [{"lmax": 600, "DoLensing": False}, {"lmax": 200, "WantScalars": False, "WantTensors": True}]:
+            camb.get_results(camb.set_params(H0=60, r=0.1, **other))
+            data.calc_power_spectra()
+            cls2 = data.get_cmb_unlensed_scalar_array_dict(lmax=400)
+            for key in ["W1xW1", "TxW1", "TxT", "ExE"]:
+                np.testing.assert_allclose(cls2[key], cls[key], rtol=1e-10, atol=0)
+        self.assertAlmostEqual(cls["W1xW1"][400], 0.02045, delta=1e-4)
 
     def testLineReionization(self):
         # 21cm polarization from scattering at reionization (the line multipole derivatives were previously
