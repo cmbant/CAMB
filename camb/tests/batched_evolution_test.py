@@ -93,7 +93,18 @@ class BatchedEvolutionTest(unittest.TestCase):
         taus = np.geomspace(1, 300, 5)
         data = camb.get_background(camb.set_params(lmax=2500, **_pars))
         self.assertTrue(self._kernel_errors(data, q, taus)[0])
-        for bad_q, bad_taus in [(q, taus[::-1]), (q, taus[:0]), (q, taus * 1000), (-q[::-1], taus), (q[::-1], taus)]:
+        nan = np.array([np.nan])
+        for bad_q, bad_taus in [
+            (q, taus[::-1]),
+            (q, taus[:0]),
+            (q, taus * 1000),
+            (-q[::-1], taus),
+            (q[::-1], taus),
+            (q, np.array([0.0005])),  # before the start of the evolution
+            (q, nan),
+            (q * nan, taus),
+            (q, np.append(taus[:1], np.inf)),
+        ]:
             with self.assertRaises(CAMBError):
                 self._kernel_errors(data, bad_q.copy(), bad_taus.copy())
         # models that are not evolved in batches

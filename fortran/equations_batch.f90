@@ -559,6 +559,7 @@
     end subroutine TestBatchedDerivs
 
     subroutine TestBatchSetup(B, q, taus, y, w, taustart, batchable)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     type(TEvolutionBatch) B
     real(dl), intent(in) :: q(batch_width), taus(:)
     real(dl), allocatable, intent(out) :: y(:, :), w(:, :)
@@ -578,12 +579,21 @@
         call GlobalError('Batched evolution test: no times', error_unsupported_params)
         return
     end if
+    if (.not. all(ieee_is_finite(taus)) .or. .not. all(ieee_is_finite(q))) then
+        call GlobalError('Batched evolution test: q and taus must be finite', error_unsupported_params)
+        return
+    end if
     if (any(taus(2:) <= taus(:size(taus) - 1)) .or. taus(size(taus)) >= State%tau0) then
         call GlobalError('Batched evolution test: taus must increase and be < tau0', error_unsupported_params)
         return
     end if
     if (any(q <= 0) .or. any(q(2:) < q(:batch_width - 1))) then
         call GlobalError('Batched evolution test: q must be positive and not decreasing', error_unsupported_params)
+        return
+    end if
+    if (taus(1) < minval([(TestTauStart(q(m)), m=1, batch_width)])) then
+        call GlobalError('Batched evolution test: taus must not be before the start of the evolution', &
+            error_unsupported_params)
         return
     end if
     taustart = huge(1._dl)
