@@ -380,11 +380,13 @@
             if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) &
                 latePhotSwitchBoost = max(latePhotSwitchBoost, 2._dl)
             ! Not before the end of recombination (taurend) even if the boost is less than one, and only once
-            ! tight coupling has ended (the tight coupling switch needs the photon variables)
+            ! tight coupling has ended (the tight coupling switch needs the photon variables; batched modes can
+            ! have the variables without tight coupling before their own switch, see PromoteTight)
             if (.not. CP%WantCls .or. EV%k_buf > 0.03*latePhotSwitchBoost) &
                 sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
                 State%taurend*max(1._dl, latePhotSwitchBoost))
-            if (EV%TightCoupling) sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
+            if (EV%TightSwitchoffTime < sw%noSwitch) &
+                sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
         end if
     end if
 
@@ -1524,10 +1526,10 @@
         dgq, qg, vb, qgdot, vbdot, &
         dgpi, pig, pigdot, diff_rhopi, &
         polter, polterdot, polterddot, octg, octgdot, E, Edot, &
-        opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau)
+        opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau, Kf1, Kf2)
     ! Line of sight sources for number counts, lensing and 21cm redshift windows
     type(EvolutionVars) EV
-    real(dl) y(EV%nvar), yprime(EV%nvar)
+    real(dl), intent(in) :: y(:), yprime(:)
     real(dl), intent(out) :: sources(:)
     real(dl), intent(in) :: tau, a, adotoa, grho, gpres, &
         k, etak, z, etakdot, phi, phidot, sigma, sigmadot, &
@@ -1535,7 +1537,7 @@
         dgq, qg, vb, qgdot, vbdot, &
         dgpi, pig, pigdot, diff_rhopi, &
         polter, polterdot, polterddot, octg, octgdot, E(2:3), Edot(2:3), &
-        opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau
+        opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau, Kf1, Kf2
     real(dl), intent(in) :: Delta_TM, Delta_xe
     real(dl) s(0:10), t(0:10)
     real(dl) counts_radial_source, counts_velocity_source, counts_density_source, counts_ISW_source, &
@@ -1587,7 +1589,7 @@
                     counts_redshift_source = ((4.d0*adotoa**2 + gpres + grho/3.d0)/k*w%wing2(j) + &
                         (-4.d0*w%dwing2(j)*adotoa + w%ddwing2(j))/k)*sigma + (-etak/adotoa*k/3.d0 - dgrho/ &
                         adotoa/6.d0 + (etak/adotoa*k/3.d0 + dgrho/adotoa/6.d0 + (dgq/2.d0 - 2.d0*etak*adotoa)/k) &
-                        /EV%Kf(1))*w%wing2(j) + 2.d0*w%dwing2(j)*etak/k/EV%Kf(1)
+                        /Kf1)*w%wing2(j) + 2.d0*w%dwing2(j)*etak/k/Kf1
                 else
                     counts_redshift_source = 0
                 end if
@@ -1597,7 +1599,7 @@
                     chi = State%tau0 - tau
                     counts_radial_source = (1 - 2.5*w%Window%dlog10Ndm)*((-4.d0*w%wing2(j)/chi*adotoa &
                         - 2.d0*(-w%dwing2(j)*chi - w%wing2(j))/chi**2)/ &
-                        k*sigma + 2.d0*w%wing2(j)*etak/chi/k/EV%Kf(1))
+                        k*sigma + 2.d0*w%wing2(j)*etak/chi/k/Kf1)
                 else
                     counts_radial_source = 0
                 end if
@@ -1626,7 +1628,7 @@
 
                 if (CP%SourceTerms%counts_velocity) then
                     counts_velocity_source = (-2.d0*w%wingtau(j)*adotoa + w%dwingtau(j))/k*sigma &
-                        + w%wingtau(j)*etak/k/EV%Kf(1) &
+                        + w%wingtau(j)*etak/k/Kf1 &
                         - counts_radial_source ! don't double count terms; counts_radial is part
                     ! of counts_velocity with 1/H/chi
                 else
@@ -1658,11 +1660,11 @@
                         vb*grho**2/18.d0)/adotoa**3)*w%wing(j) - 4.d0*w%dwing(j)*sigma + (w%ddwing(j)*sigma + &
                         w%ddwing(j)*vb)/adotoa + (w%dwing(j)*sigma*grho/3.d0 + w%dwing(j)*vb*grho/3.d0)/ &
                         adotoa**2 - 2.d0*w%dwing(j)*vb + ((-2.d0*etak + etak*grho/adotoa**2/3.d0)*w%wing(j) &
-                        + 2.d0*w%dwing(j)*etak/adotoa)/EV%Kf(1))*exptau + &
+                        + 2.d0*w%dwing(j)*etak/adotoa)/Kf1)*exptau + &
                         (-4.d0*visibility*sigma - 2.d0*visibility*vb + &
                         (dvisibility*sigma + dvisibility*vb)/adotoa + (visibility*grho*sigma/3.d0 + &
                         visibility*vb*grho/3.d0)/adotoa**2)*w%wing(j) + 2.d0*visibility*etak/adotoa*w%wing(j)/ &
-                        EV%Kf(1) + (2.d0*visibility*w%dwing(j)*sigma + 2.d0*visibility*w%dwing(j)*vb)/adotoa)/k
+                        Kf1 + (2.d0*visibility*w%dwing(j)*sigma + 2.d0*visibility*w%dwing(j)*vb)/adotoa)/k
                     t(0) = s(1) + s(2)
 
                     sources(3 + w_ix) = sources(3 + w_ix) + t(0)
@@ -1676,10 +1678,10 @@
                             exptau + ((-w%dwing(j)*vb + &
                             (-(3.d0*gpres + grho)*sigma/3.d0 - 4.d0*adotoa**2*sigma)*w%winV(j) + &
                             4.d0*adotoa*w%dwinV(j)*sigma + (-sigma - vb)*w%ddwinV(j) - vbdot*w%wing(j) - &
-                            w%dwinV(j)*vbdot + (-2.d0*w%dwinV(j)*etak + 2.d0*etak*adotoa*w%winV(j))/EV%Kf(1))*exptau - &
+                            w%dwinV(j)*vbdot + (-2.d0*w%dwinV(j)*etak + 2.d0*etak*adotoa*w%winV(j))/Kf1)*exptau - &
                             2.d0*visibility*sigma*w%dwinV(j) + &
                             (4.d0*visibility*sigma*adotoa - dvisibility*sigma)*w%winV(j) - &
-                            2.d0*visibility*w%winV(j)*etak/EV%Kf(1) - visibility*w%dwinV(j)*vb - &
+                            2.d0*visibility*w%winV(j)*etak/Kf1 - visibility*w%dwinV(j)*vb - &
                             visibility*w%wing(j)*vb)/k + &
                             ((2.d0*w%dwinV(j)*dgpi + diff_rhopi*w%winV(j))*exptau + 2.d0*visibility*w%winV(j)*dgpi)/k**2
                     else
@@ -1694,10 +1696,10 @@
                             + 4.d0*w%dwinV(j)*sigma*adotoa + 4.d0*w%dwing(j)*sigma + (-w%dwing(j)*grho*sigma/3.d0 - &
                             w%dwing(j)*vb*grho/3.d0)/adotoa**2 - w%dwinV(j)*vbdot + ((2.d0*etak - etak*grho/ &
                             adotoa**2/3.d0)*w%wing(j) - 2.d0*w%dwing(j)*etak/adotoa - 2.d0*w%dwinV(j)*etak &
-                            + 2.d0*etak*adotoa*w%winV(j))/EV%Kf(1))*exptau - visibility*w%dwinV(j)*vb + &
+                            + 2.d0*etak*adotoa*w%winV(j))/Kf1)*exptau - visibility*w%dwinV(j)*vb + &
                             (4.d0*visibility*sigma*adotoa - dvisibility*sigma)*w%winV(j)
                         s(5) = s(6) + (-2.d0*visibility*etak/adotoa*w%wing(j) - 2.d0*visibility*w%winV(j)*etak)/ &
-                            EV%Kf(1) + (4.d0*visibility*sigma + &
+                            Kf1 + (4.d0*visibility*sigma + &
                             (-visibility*grho*sigma/3.d0 - visibility*vb*grho/3.d0)/adotoa**2 + visibility*vb + &
                             (-dvisibility*sigma - dvisibility*vb)/adotoa)*w%wing(j) + &
                             (-2.d0*visibility*w%dwing(j)*sigma - 2.d0*visibility*w%dwing(j)*vb)/adotoa - &
@@ -1729,10 +1731,10 @@
 
                     s(1) = visibility*y(lineoff + 2)/4.d0 + visibility*y(lineoff)
                     s(2) = s(1)
-                    s(4) = (-1.d0/EV%Kf(1)*visibility*w%winV(j)*etak/10.d0 - visibility*sigma*w%dwinV(j)/10.d0 - &
+                    s(4) = (-1.d0/Kf1*visibility*w%winV(j)*etak/10.d0 - visibility*sigma*w%dwinV(j)/10.d0 - &
                         9.d0/20.d0*visibility*yprime(lineoff + 2) - 27.d0/100.d0*visibility*opacity*y(lineoff + 1) - &
                         9.d0/10.d0*dvisibility*y(lineoff + 3) - &
-                        3.d0/20.d0*visibility*opacity*EV%Kf(2)*y(lineoffpol + 3) + visibility*w%dwinV(j)*vb + &
+                        3.d0/20.d0*visibility*opacity*Kf2*y(lineoffpol + 3) + visibility*w%dwinV(j)*vb + &
                         81.d0/200.d0*visibility*opacity*y(lineoff + 3) + 3.d0/5.d0*dvisibility*y(lineoff + 1) + &
                         3.d0/10.d0*visibility*yprime(lineoff + 1) + &
                         (visibility*adotoa*sigma/5.d0 + (36.d0*visibility*opacity - 80.d0*dvisibility)*sigma/400.d0 + &
@@ -1750,11 +1752,11 @@
                 end if
 
                 if (CP%SourceTerms%line_phot_quadrupole) then
-                    s(1) = (EV%Kf(1)*w%wing2(j)*pig/2.d0 + (-clxg/4.d0 - 5.d0/8.d0*pig)*w%wing2(j))*exptau
-                    s(3) = ((-1.d0/EV%Kf(1)*w%wing2(j)*etak + (-sigma + 9.d0/8.d0*EV%Kf(2)*y(9) &
-                        - 3.d0/4.d0*qg)*w%dwing2(j) + (-opacity*vb + 2.d0*adotoa*sigma + 9.d0/8.d0*EV%Kf(2)*yprime(9) &
-                        + 3.d0/8.d0*opacity*EV%Kf(2)*E(3) + 3.d0/4.d0*opacity*qg)*w%wing2(j))*exptau + &
-                        (-3.d0/4.d0*visibility*qg - visibility*sigma + 9.d0/8.d0*visibility*EV%Kf(2)*y(9))*w%wing2(j))/k
+                    s(1) = (Kf1*w%wing2(j)*pig/2.d0 + (-clxg/4.d0 - 5.d0/8.d0*pig)*w%wing2(j))*exptau
+                    s(3) = ((-1.d0/Kf1*w%wing2(j)*etak + (-sigma + 9.d0/8.d0*Kf2*y(9) &
+                        - 3.d0/4.d0*qg)*w%dwing2(j) + (-opacity*vb + 2.d0*adotoa*sigma + 9.d0/8.d0*Kf2*yprime(9) &
+                        + 3.d0/8.d0*opacity*Kf2*E(3) + 3.d0/4.d0*opacity*qg)*w%wing2(j))*exptau + &
+                        (-3.d0/4.d0*visibility*qg - visibility*sigma + 9.d0/8.d0*visibility*Kf2*y(9))*w%wing2(j))/k
                     s(4) = (((27.d0/16.d0*opacity*pig - 15.d0/8.d0*pigdot &
                         - 9.d0/8.d0*opacity*E(2))*w%dwing2(j) + (27.d0/16.d0*dopacity*pig &
                         + 9.d0/8.d0*opacity**2.d0*E(2) - 9.d0/8.d0*opacity**2.d0*polter &
@@ -1770,7 +1772,7 @@
 
                 if (CP%SourceTerms%line_phot_dipole) then
                     sources(3 + w_ix) = sources(3 + w_ix) + &
-                        (EV%Kf(1)*w%wing2(j)*pig/2.d0 - w%wing2(j)*clxg/4.d0)*exptau + &
+                        (Kf1*w%wing2(j)*pig/2.d0 - w%wing2(j)*clxg/4.d0)*exptau + &
                         (((vbdot - opacity*vb + 3.d0/4.d0*opacity*qg)*w%wing2(j) + (vb - 3.d0/4.d0*qg)*w%dwing2(j))* &
                         exptau + (visibility*vb - 3.d0/4.d0*visibility*qg)*w%wing2(j))/k
                 end if

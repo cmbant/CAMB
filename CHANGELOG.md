@@ -338,6 +338,10 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   calculations done in between.
 - `Log_lvalues` sampling now ends on `max_l` (spectra above the last sample were zero); a
   `max_l` too small for vector modes or for any lensed output is reported as an error.
+- Batched k evolution: a mode's approximation switches are no longer moved earlier when another
+  mode of its batch switches just before (up to 1e-3 in single transfer modes with low
+  `TimeSwitchBoost`), and the photon hierarchy is not dropped before a mode's own tight
+  coupling has ended (very early reionization).
 
 ## Compatibility Notes
 
