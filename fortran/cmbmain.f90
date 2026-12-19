@@ -3694,6 +3694,9 @@
     real(dl) dlnk, ell, ctnorm, dbletmp, Delta1, Delta2
     real(dl), allocatable :: ks(:), dlnks(:), pows(:)
     real(dl) fac(3 + State%num_redshiftwindows + State%CP%CustomSources%num_custom_sources)
+    ! Each multipole is accumulated in thread-private arrays (from the Limber terms already stored) and written once:
+    ! accumulating in the shared arrays, whose first index is the multipole, made threads share cache lines
+    real(dl) cl(C_Temp:State%Scalar_C_last), cl_arr(CTrans%NumSources, CTrans%NumSources)
     integer nscal, i
 
     allocate(ks(CTrans%q%npoints), dlnks(CTrans%q%npoints), pows(CTrans%q%npoints))
@@ -3712,11 +3715,13 @@
 #ifndef __INTEL_COMPILER
     ! Can't use OpenMP here on ifort. Does not terminate.
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4), &
-    !$OMP PRIVATE(ell, q_ix, dlnk, apowers, ctnorm, dbletmp, Delta1, Delta2, w_ix, w_ix2, fac, nscal, i)
+    !$OMP PRIVATE(ell, q_ix, dlnk, apowers, ctnorm, dbletmp, Delta1, Delta2, w_ix, w_ix2, fac, nscal, i, cl, cl_arr)
 #endif
     do j = 1, CTrans%ls%nl
         ! Integrate dk/k Delta_l_q**2 * Power(k)
         ell = real(CTrans%ls%l(j), dl)
+        cl = iCl_scalar(j, :)
+        if (State%CP%Want_cl_2D_Array) cl_arr = iCl_Array(j, :, :)
         if (j <= CTrans%max_index_nonlimber) then
             do q_ix = 1, CTrans%q%npoints
                 if (.not. (State%closed .and. &
@@ -3725,9 +3730,9 @@
                     dlnk = dlnks(q_ix)
                     apowers = pows(q_ix)
 
-                    iCl_scalar(j, C_Temp:C_E) = iCl_scalar(j, C_Temp:C_E) + &
+                    cl(C_Temp:C_E) = cl(C_Temp:C_E) + &
                         apowers*CTrans%Delta_p_l_k(1:2, j, q_ix)**2*dlnk
-                    iCl_scalar(j, C_Cross) = iCl_scalar(j, C_Cross) + &
+                    cl(C_Cross) = cl(C_Cross) + &
                         apowers*CTrans%Delta_p_l_k(1, j, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)*dlnk
 
                     if (CTrans%NumSources > 2 .and. State%CP%Want_cl_2D_Array) then
@@ -3769,7 +3774,7 @@
                                         end if
                                     end associate
                                 end if
-                                iCl_Array(j, w_ix, w_ix2) = iCl_Array(j, w_ix, w_ix2) + Delta1*Delta2*apowers*dlnk
+                                cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) + Delta1*Delta2*apowers*dlnk
                             end do
                         end do
                         if (CP%CustomSources%num_custom_sources > 0) then
@@ -3782,7 +3787,7 @@
                                 do w_ix2 = max(w_ix, 3 + State%num_redshiftwindows + 1), &
                                     3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
                                     Delta2 = CTrans%Delta_p_l_k(w_ix2 + State%num_extra_redshiftwindows, j, q_ix)
-                                    iCl_Array(j, w_ix, w_ix2) = iCl_Array(j, w_ix, w_ix2) &
+                                    cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) &
                                         + Delta1*Delta2*apowers*dlnk
                                 end do
                             end do
@@ -3792,11 +3797,11 @@
                     if (CTrans%NumSources > 2) then
                         if (CP%SourceTerms%limber_phi_lmin == 0 .or. &
                             CTrans%Limber_l_min(3) == 0 .or. j < CTrans%Limber_l_min(3)) then
-                            iCl_scalar(j, C_Phi) = iCl_scalar(j, C_Phi) + &
+                            cl(C_Phi) = cl(C_Phi) + &
                                 apowers*CTrans%Delta_p_l_k(3, j, q_ix)**2*dlnk
-                            iCl_scalar(j, C_PhiTemp) = iCl_scalar(j, C_PhiTemp) + &
+                            cl(C_PhiTemp) = cl(C_PhiTemp) + &
                                 apowers*CTrans%Delta_p_l_k(3, j, q_ix)*CTrans%Delta_p_l_k(1, j, q_ix)*dlnk
-                            iCl_scalar(j, C_PhiE) = iCl_scalar(j, C_PhiE) + &
+                            cl(C_PhiE) = cl(C_PhiE) + &
                                 apowers*CTrans%Delta_p_l_k(3, j, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)*dlnk
                         end if
                     end if
@@ -3825,25 +3830,27 @@
 
             do w_ix = 1, CTrans%NumSources - State%num_extra_redshiftwindows
                 do w_ix2 = w_ix, CTrans%NumSources - State%num_extra_redshiftwindows
-                    iCl_Array(j, w_ix, w_ix2) = iCl_Array(j, w_ix, w_ix2) &
+                    cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) &
                         *fac(w_ix)*fac(w_ix2)*dbletmp
-                    iCl_Array(j, w_ix2, w_ix) = iCl_Array(j, w_ix, w_ix2)
+                    cl_arr(w_ix2, w_ix) = cl_arr(w_ix, w_ix2)
                 end do
             end do
         end if
 
-        iCl_scalar(j, C_Temp) = iCl_scalar(j, C_Temp)*dbletmp
-        iCl_scalar(j, C_E) = iCl_scalar(j, C_E)*dbletmp*ctnorm
-        iCl_scalar(j, C_Cross) = iCl_scalar(j, C_Cross)*dbletmp*sqrt(ctnorm)
+        cl(C_Temp) = cl(C_Temp)*dbletmp
+        cl(C_E) = cl(C_E)*dbletmp*ctnorm
+        cl(C_Cross) = cl(C_Cross)*dbletmp*sqrt(ctnorm)
         if (CTrans%NumSources > 2) then
-            iCl_scalar(j, C_Phi) = CP%Alens*iCl_scalar(j, C_Phi)*const_fourpi*ell**4
+            cl(C_Phi) = CP%Alens*cl(C_Phi)*const_fourpi*ell**4
             ! The lensing power spectrum computed is l^4 C_l^{\phi\phi}
             ! We put pix extra factors of l here to improve interpolation in l
-            iCl_scalar(j, C_PhiTemp) = sqrt(CP%Alens)*iCl_scalar(j, C_PhiTemp)*const_fourpi*ell**3
+            cl(C_PhiTemp) = sqrt(CP%Alens)*cl(C_PhiTemp)*const_fourpi*ell**3
             ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi T}
-            iCl_scalar(j, C_PhiE) = sqrt(CP%Alens)*iCl_scalar(j, C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
+            cl(C_PhiE) = sqrt(CP%Alens)*cl(C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
             ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi E}
         end if
+        iCl_scalar(j, :) = cl
+        if (State%CP%Want_cl_2D_Array) iCl_Array(j, :, :) = cl_arr
     end do
 #ifndef __INTEL_COMPILER
     !$OMP END PARALLEL DO
@@ -3937,6 +3944,7 @@
     integer j, q_ix
     real(dl) nu
     real(dl) apowert, measure
+    real(dl) cl(CT_Temp:CT_Cross) ! thread-private accumulator (see CalcScalCls)
     real(dl) ctnorm, dbletmp
     real(dl) pows(CTrans%q%npoints)
     real(dl) ks(CTrans%q%npoints), measures(CTrans%q%npoints)
@@ -3957,28 +3965,30 @@
     call GetInitPowers(pows, ks, CTrans%q%npoints)
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4) &
-    !$OMP PRIVATE(q_ix, measure, apowert, ctnorm, dbletmp)
+    !$OMP PRIVATE(q_ix, measure, apowert, ctnorm, dbletmp, cl)
     do j = 1, CTrans%ls%nl
+        cl = 0
         do q_ix = 1, CTrans%q%npoints
             if (.not. (State%closed .and. nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j))) then
                 ! cut off at nu = l+1
                 apowert = pows(q_ix)
                 measure = measures(q_ix)
 
-                iCl_tensor(j, CT_Temp:CT_B) = iCl_tensor(j, CT_Temp:CT_B) + &
+                cl(CT_Temp:CT_B) = cl(CT_Temp:CT_B) + &
                     apowert*CTrans%Delta_p_l_k(CT_Temp:CT_B, j, q_ix)**2*measure
 
-                iCl_tensor(j, CT_Cross) = iCl_tensor(j, CT_Cross) &
+                cl(CT_Cross) = cl(CT_Cross) &
                     + apowert*CTrans%Delta_p_l_k(CT_Temp, j, q_ix)*CTrans%Delta_p_l_k(CT_E, j, q_ix)*measure
             end if
         end do
 
         ctnorm = (CTrans%ls%l(j)*CTrans%ls%l(j) - 1)*real((CTrans%ls%l(j) + 2)*CTrans%ls%l(j), dl)
         dbletmp = (CTrans%ls%l(j)*(CTrans%ls%l(j) + 1))/OutputDenominator*const_pi/4
-        iCl_tensor(j, CT_Temp) = iCl_tensor(j, CT_Temp)*dbletmp*ctnorm
+        cl(CT_Temp) = cl(CT_Temp)*dbletmp*ctnorm
         if (CTrans%ls%l(j) == 1) dbletmp = 0
-        iCl_tensor(j, CT_E:CT_B) = iCl_tensor(j, CT_E:CT_B)*dbletmp
-        iCl_tensor(j, CT_Cross) = iCl_tensor(j, CT_Cross)*dbletmp*sqrt(ctnorm)
+        cl(CT_E:CT_B) = cl(CT_E:CT_B)*dbletmp
+        cl(CT_Cross) = cl(CT_Cross)*dbletmp*sqrt(ctnorm)
+        iCl_tensor(j, :) = cl
     end do
     !$OMP END PARALLEL DO
 
@@ -3990,6 +4000,7 @@
     external GetInitPowers
     integer j, q_ix
     real(dl) power, measure
+    real(dl) cl(CT_Temp:CT_Cross) ! thread-private accumulator (see CalcScalCls)
     real(dl) ctnorm, lfac, dbletmp
     real(dl) pows(CTrans%q%npoints)
     real(dl) ks(CTrans%q%npoints), measures(CTrans%q%npoints)
@@ -4002,28 +4013,30 @@
     call GetInitPowers(pows, ks, CTrans%q%npoints)
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4), &
-    !$OMP PRIVATE(j, q_ix, measure, power, ctnorm, dbletmp, lfac)
+    !$OMP PRIVATE(j, q_ix, measure, power, ctnorm, dbletmp, lfac, cl)
     do j = 1, CTrans%ls%nl
+        cl = 0
         do q_ix = 1, CTrans%q%npoints
             if (.not. (State%closed .and. nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j))) then
                 ! cut off at nu = l+1
                 power = pows(q_ix)
                 measure = measures(q_ix)
 
-                iCl_vector(j, CT_Temp:CT_B) = iCl_vector(j, CT_Temp:CT_B) + &
+                cl(CT_Temp:CT_B) = cl(CT_Temp:CT_B) + &
                     power*CTrans%Delta_p_l_k(CT_Temp:CT_B, j, q_ix)**2*measure
 
-                iCl_vector(j, CT_Cross) = iCl_vector(j, CT_Cross) &
+                cl(CT_Cross) = cl(CT_Cross) &
                     + power*CTrans%Delta_p_l_k(CT_Temp, j, q_ix)*CTrans%Delta_p_l_k(CT_E, j, q_ix)*measure
             end if
         end do
 
         ctnorm = CTrans%ls%l(j)*(CTrans%ls%l(j) + 1)
         dbletmp = (CTrans%ls%l(j)*(CTrans%ls%l(j) + 1))/OutputDenominator*const_pi/8
-        iCl_vector(j, CT_Temp) = iCl_vector(j, CT_Temp)*dbletmp*ctnorm
+        cl(CT_Temp) = cl(CT_Temp)*dbletmp*ctnorm
         lfac = (CTrans%ls%l(j) + 2)*(CTrans%ls%l(j) - 1)
-        iCl_vector(j, CT_E:CT_B) = iCl_vector(j, CT_E:CT_B)*dbletmp*lfac
-        iCl_vector(j, CT_Cross) = iCl_vector(j, CT_Cross)*dbletmp*sqrt(lfac*ctnorm)
+        cl(CT_E:CT_B) = cl(CT_E:CT_B)*dbletmp*lfac
+        cl(CT_Cross) = cl(CT_Cross)*dbletmp*sqrt(lfac*ctnorm)
+        iCl_vector(j, :) = cl
     end do
     !$OMP END PARALLEL DO
 
