@@ -1759,6 +1759,26 @@ class CambTest(unittest.TestCase):
         linear = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400)["W1xW1"][2:]
         self.assertAlmostEqual(cls[False][-1] / linear[-1], 1.36, delta=0.03)
 
+    def testSavedTimeSourcesIndependent(self):
+        # spectra from saved time sources do not depend on other calculations done in between
+        # (previously used the lensing/window setting and ranges of the most recent calculation)
+        pars = camb.CAMBparams()
+        pars.set_cosmology(H0=67.5)
+        pars.DoLensing = False
+        pars.set_for_lmax(400, lens_potential_accuracy=1)
+        pars.Want_cl_2D_array = True
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.06)]
+        data = camb.get_transfer_functions(pars, only_time_sources=True)
+        data.calc_power_spectra()
+        cls = data.get_cmb_unlensed_scalar_array_dict(lmax=400)
+        for other in [{"lmax": 600, "DoLensing": False}, {"lmax": 200, "WantScalars": False, "WantTensors": True}]:
+            camb.get_results(camb.set_params(H0=60, r=0.1, **other))
+            data.calc_power_spectra()
+            cls2 = data.get_cmb_unlensed_scalar_array_dict(lmax=400)
+            for key in ["W1xW1", "TxW1", "TxT", "ExE"]:
+                np.testing.assert_allclose(cls2[key], cls[key], rtol=1e-10, atol=0)
+        self.assertAlmostEqual(cls["W1xW1"][400], 0.02045, delta=1e-4)
+
     def testLineReionization(self):
         # 21cm polarization from scattering at reionization (the line multipole derivatives were previously
         # offset by one from where they are stored and read, and wrote past the end of the state)
