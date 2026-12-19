@@ -6,6 +6,7 @@ from ctypes import POINTER, byref, c_double, c_int
 import numpy as np
 
 import camb
+from camb import reionization
 from camb.baseconfig import CAMBError, camblib
 
 _test_derivs = camblib.__handles_MOD_cambdata_testbatchedderivs
@@ -161,6 +162,23 @@ class BatchedEvolutionTest(unittest.TestCase):
             for cl in cls:
                 self.assertTrue(np.all(np.isfinite(cl)) and np.all(cl > 0), accuracy)
             np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3, err_msg=str(accuracy))
+
+    def test_switch_times(self):
+        # Each mode makes its switches at its own times: stopping for a switch of another mode of the batch must not
+        # move them (previously 1e-3 errors in single modes with switch times close together)
+        pars = camb.set_params(mnu=0.06, WantCls=False, redshifts=[0], kmax=2, **dict(_pars, ombh2=0.05, omch2=0.1))
+        pars.Accuracy.TimeSwitchBoost = 0.05
+        trans = [self._results(b, pars).get_matter_transfer_data().transfer_data[6, :, 0] for b in (False, True)]
+        np.testing.assert_allclose(trans[1], trans[0], rtol=1e-5)
+        # The photon hierarchy is kept until each mode's own tight coupling ends, also for modes given the variables
+        # without tight coupling because another mode of the batch has ended it (reionization starting early)
+        pars = camb.set_params(lmax=1500, DoLensing=False, **dict(_pars, ombh2=0.05, omch2=0.1))
+        pars.Reion = reionization.TanhReionization(use_optical_depth=False, redshift=10.0, delta_redshift=155.0)
+        pars.Accuracy.TimeSwitchBoost = 0.05
+        data = camb.get_background(pars)
+        regimes = self._kernel_errors(data, 0.07 * (1 + 0.04 * np.arange(_batch_width())), np.linspace(150, 400, 60))[3]
+        tight, no_phot = REGIMES.index("tight coupling"), REGIMES.index("no_phot_multpoles")
+        self.assertFalse(np.any(regimes[:, tight] & regimes[:, no_phot]))
 
     def test_fallback(self):
         # Models not supported by the batched code must give identical results

@@ -53,7 +53,7 @@
         ! are given the variables without tight coupling (EV%TightCoupling false, see PromoteTight) so
         ! derivs_batch can still be used
         logical :: tight(batch_width) = .true.
-        real(dl) :: k(batch_width), k2(batch_width), k_min, k_max
+        real(dl) :: k(batch_width), k2(batch_width)
         ! Hierarchy coefficients EV%denlk etc. of each mode, mode index first
         real(dl) :: denlk(batch_width, max_l_evolve), denlk2(batch_width, max_l_evolve), &
             polfack(batch_width, max_l_evolve), Kf(batch_width, max_l_evolve)
@@ -203,8 +203,6 @@
         B%polfack(m, 1:lmax) = B%lane(m)%polfack(1:lmax)
         B%Kf(m, 1:lmax) = B%lane(m)%Kf(1:lmax)
     end do
-    B%k_min = minval(B%k)
-    B%k_max = maxval(B%k)
     call UpdateBatch(B, y)
 
     end subroutine InitialBatch
@@ -328,16 +326,19 @@
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
     real(dl) w(batch_width*B%lane(1)%nvar, 9), y(batch_width, B%lane(1)%nvar), tol1, tau, tauend
     integer ind
-    real(dl) smallTime, next_switch
+    real(dl) next_switch, tau_lane(batch_width)
     real(dl), allocatable :: ylane(:)
     integer m, ind_lane
 
+    tau_lane = tau
     do
         next_switch = minval(B%sw(:)%next)
         if (next_switch >= tauend) exit
-        ! like GaugeInterface_EvolveScal (but from the current time), using the k of the mode(s) switching
-        smallTime = maxval(min(tau, 1/B%k)/100, mask=B%sw(:)%next == next_switch)
-        if (next_switch > tau + smallTime) then
+        ! As in GaugeInterface_EvolveScal, a switch very soon after the mode's own last stop (tau_lane) is made
+        ! there without evolving; stopping for another mode's switch must not move it earlier
+        if (any(B%sw(:)%next == next_switch .and. &
+            (tau /= tau_lane .or. next_switch > tau + min(tau, 1/B%k)/100)) .and. &
+            next_switch > tau + 1.e-12_dl*max(1._dl, tau)) then
             call ScalEvBatch(B, y, tau, next_switch, tol1, ind, rk_settings, w)
             if (global_error_flag /= 0) return
         end if
@@ -352,6 +353,7 @@
                 call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m), ind_lane)
                 if (ind_lane == 1) ind = 1
                 y(m, :) = ylane
+                tau_lane(m) = tau
             end if
         end do
         deallocate(ylane)
