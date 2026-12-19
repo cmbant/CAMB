@@ -276,7 +276,8 @@
     ! Without lensing or other late-time sources, k*tau up to about 500 is still needed after recombination
     ! to get the late-time ISW contribution to the large-scale temperature
     max_etak_scalar = initAccuracyBoost*max(10000._dl, maximum_qeta)/20
-    max_etak_vector = max_etak_scalar
+    max_etak_vector = initAccuracyBoost*max(1700._dl, maximum_qeta)/20
+    if (maximum_qeta < 3500 .and. CP%Accuracy%AccuracyBoost < 2) max_etak_vector = max_etak_vector*1.5
 
     end subroutine SetWavenumberLimits
 

@@ -1353,6 +1353,17 @@ class CambTest(unittest.TestCase):
         cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
         self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
 
+    def testVectorTransfers(self):
+        # vector mode sources have their own k*eta cutoff: fixed values where the transfers are sensitive to it
+        pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, WantScalars=False, WantVectors=True)
+        transfer = camb.get_results(pars).get_cmb_transfer_data("vector")
+        self.assertEqual(transfer.L[40], 200)
+        self.assertEqual(transfer.L[41], 250)
+        self.assertAlmostEqual(transfer.q[316], 0.0347236, places=6)
+        self.assertAlmostEqual(transfer.q[263], 0.0280070, places=6)
+        np.testing.assert_allclose(transfer.delta_p_l_k[1, 40, 316], -1.52115e-06, rtol=2e-3)
+        np.testing.assert_allclose(transfer.delta_p_l_k[2, 41, 263], 2.94239e-06, rtol=2e-3)
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7
