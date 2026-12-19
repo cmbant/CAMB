@@ -1300,6 +1300,24 @@ class CambTest(unittest.TestCase):
             )
             self.assertAlmostEqual(camb.get_results(pars).get_sigma8_0(), 0.743, delta=0.03)
 
+    def testTensorMassiveNeutrinos(self):
+        # neutrinos heavy enough to be evolved in the tensor hierarchy: their anisotropic stress previously summed
+        # the wrong multipoles, reading past the end of the state (results were wrong by several percent and
+        # not reproducible)
+        cls = []
+        for mnu in [2.0, 2.0001]:
+            pars = camb.set_params(
+                H0=67, mnu=mnu, r=0.1, WantScalars=False, WantTensors=True, DoLensing=False, lmax=400
+            )
+            cls.append(camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.86194e-03, 5.81528e-06, 6.21518e-08], rtol=3e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.27062e01, 1.51289e-02, 8.72526e-06], rtol=3e-3)
+        # hierarchy ending at the quadrupole
+        pars.set_accuracy(lAccuracyBoost=0.1)
+        cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
+        self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7

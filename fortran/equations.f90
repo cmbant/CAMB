@@ -1313,7 +1313,7 @@
         aq = am/q
         v = 1._dl/sqrt(1._dl + aq*aq)
         pinu = pinu + State%NuPerturbations%nu_int_kernel(iq)*y(ind)*v
-        ind = ind + EV%lmaxnut + 1
+        ind = ind + EV%lmaxnut - 1 ! each momentum has l=2..lmaxnut, see SetupTensorArrayIndices
     end do
 
     end function Nu_pi
@@ -2147,7 +2147,7 @@
         aj3r = -2._dl/21._dl/(bigR + 5)*x**3*elec ! &
         ! + 3._dl/7*x*(bigR-1)/bigR*Magnetic
         yt(eV%r_ix + 2) = pir
-        yt(eV%r_ix + 3) = aj3r
+        if (eV%lmaxnrt > 2) yt(eV%r_ix + 3) = aj3r
         ! Should set up massive too, but small anyway..
     end if
 
