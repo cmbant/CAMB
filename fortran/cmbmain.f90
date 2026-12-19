@@ -2033,21 +2033,26 @@
         xlim = max(0._dl, l - BJL_pre_peak_start_factor*l**(1._dl/3._dl))
         tmax = State%tau0 - xlim/IV%q
         if (tmax < State%TimeSteps%points(2)) exit
-        if (full_bessel_integration .or. do_bispectrum) then
-            tmin = State%TimeSteps%points(2)
-        else
-            tmin = max(State%TimeSteps%points(2), State%tau0 - 80*l*BessIntBoost/IV%q)
-        end if
-        if (.not. CP%Want_CMB .and. .not. CP%Want_CMB_lensing) &
-            tmin = max(tmin, State%ThermoData%tau_start_redshiftwindows)
         nl = j
-        n_start(j) = State%TimeSteps%IndexOf(tmin)
-        n_end(j) = State%TimeSteps%IndexOf(tmax)
         if (scalar_lens) then
-            ! Only do the integral if any useful contribution to the CMB, or large scale effects
-            if (IV%q >= max(850, l)*3*BessIntBoost/State%tau0*1.2) j_first = j + 1
             if (j_limber == 0 .and. UseLimber(l)) j_limber = j
+            ! Only do the integral if any useful contribution to the CMB, or large scale effects
+            if (IV%q >= max(850, l)*3*BessIntBoost/State%tau0*1.2) then
+                j_first = j + 1
+                cycle
+            end if
         end if
+        if (full_bessel_integration .or. do_bispectrum) then
+            n_start(j) = 2
+        else
+            tmin = State%tau0 - 80*l*BessIntBoost/IV%q
+            if (tmin <= State%TimeSteps%points(2)) then
+                n_start(j) = 2
+            else
+                n_start(j) = State%TimeSteps%IndexOf(tmin)
+            end if
+        end if
+        n_end(j) = State%TimeSteps%IndexOf(tmax)
     end do
     if (nl == 0) return
 
@@ -2074,12 +2079,13 @@
                 if (n_end(j_hi) >= n) exit
                 j_hi = j_hi - 1
             end do
+            if (j_lo > j_hi) cycle
 
             bes_ix = bes_index(n)
             a2 = real(left_weight(n), bessel_kind)
             s1 = IV%Source_q(n, 1)*State%TimeSteps%dpoints(n)
             s2 = IV%Source_q(n, 2)*State%TimeSteps%dpoints(n)
-            if (j_hi3 > 0) s3 = IV%Source_q(n, 3)*State%TimeSteps%dpoints(n)
+            if (j_hi3 >= j_lo) s3 = IV%Source_q(n, 3)*State%TimeSteps%dpoints(n)
             do j = j_lo, min(j_hi, j_hi3)
                 ! cubic spline in Horner form
                 J_l = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
@@ -2126,19 +2132,21 @@
     implicit none
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
-    integer llmax
-    integer j, win_ix
-    logical DoInt
-    real(dl) xlim, xlmax1
-    real(dl) tmin, tmax
-    real(dl) a2, base, coeff1, coeff2, coeff3, dx, J_l, x_hi, left_weight(IV%SourceSteps)
-    real(dl) xf, sums(ThisSources%SourceNum)
-    real(dl) qmax_int
-    integer bes_ix, n, bes_index(IV%SourceSteps)
-    integer custom_source_off, s_ix
-    integer nwin
+    integer, intent(in) :: llmax
+    integer :: j, n, l, nl, win_ix, bes_ix, s_ix, noncustom
+    integer :: custom_source_off, nwin, j_hi, j_limber, j_hi3, j_hi3_lim
+    integer :: nl_cmb, nl_win, nl_active, j_cmb_lo, j_hi_cmb, j_hi_win, j_lo_eval, j_hi_eval
+    integer :: n_lo_all, n_hi_all, n_cmb_min, n_cmb_max, n_win_min, n_win_max, n_start_j
+    integer :: bes_index(IV%SourceSteps)
+    integer :: n_end(max_bessels_l_index), n_cmb_start(max_bessels_l_index), n_win_start(max_bessels_l_index)
+    real(dl) :: left_weight(IV%SourceSteps)
+    real(dl) :: sums(max_bessels_l_index, ThisSources%SourceNum)
+    real(dl) :: Jl_buf(max_bessels_l_index), w_buf(max_bessels_l_index)
+    real(dl) :: xlim, xlmax1, tmin, tmax, xf, qmax_int, src_dt, dt, s1, s2, s3
     real(dl) :: BessIntBoost, BessIntBoostL, source_window_tail_lmax
-    logical :: has_narrow_source_window
+    real(bessel_kind) :: a2
+    logical :: DoInt, has_narrow_source_window, do_cmb, do_win, has_custom
+    logical :: use_limber_phi(max_bessels_l_index)
 
     ! Tensors and vectors only have the three standard sources
     if (.not. CP%WantScalars .or. &
@@ -2148,10 +2156,13 @@
     end if
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
+    noncustom = ThisSources%NonCustomSourceNum
     custom_source_off = State%num_redshiftwindows + State%num_extra_redshiftwindows + 4
+    has_custom = CP%CustomSources%num_custom_sources > 0
     has_narrow_source_window = .false.
     source_window_tail_lmax = 0._dl
-    if (State%num_redshiftwindows > 0 .and. CP%WantScalars) then
+    if (State%num_redshiftwindows > 0) then
+        nwin = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
         source_window_tail_lmax = 20._dl
         do win_ix = 1, State%num_redshiftwindows
             associate(win => State%Redshift_W(win_ix))
@@ -2165,139 +2176,214 @@
                 end if
             end associate
         end do
+    else
+        nwin = IV%SourceSteps + 1
     end if
 
-    call GetBesselIndices(IV, 1, bes_index, left_weight)
-
-    ! Redshift window and/or custom sources
+    ! Redshift window and/or custom sources: compute active time ranges per multipole, then integrate
+    ! with time outer and multipole inner for unit-stride vectorized Bessel evaluation and zero-source skipping
+    nl = 0
+    nl_cmb = 0
+    nl_win = 0
+    j_cmb_lo = max_bessels_l_index + 1
+    j_limber = 0
     do j = 1, max_bessels_l_index
-        if (ThisCT%ls%l(j) > llmax) return
+        l = ThisCT%ls%l(j)
+        if (l > llmax) exit
         BessIntBoostL = BessIntBoost
         ! Very narrow redshift windows need a minimum low-L Bessel tail, xlmax1 ~ L*BessIntBoost.
         if (has_narrow_source_window) &
-            BessIntBoostL = max(BessIntBoostL, 20._dl/ThisCT%ls%l(j))
+            BessIntBoostL = max(BessIntBoostL, 20._dl/l)
         ! Cut where the hyperspherical Bessel before peak, approximated by
         ! j_l(x_eff) with x_eff=nu_eff*chi, is <~1e-4 of its peak.
-        xlim = max(0._dl, ThisCT%ls%l(j) - BJL_pre_peak_start_factor*ThisCT%ls%l(j)**(1._dl/3._dl))
-        if (full_bessel_integration .or. do_bispectrum) then
-            tmin = State%TimeSteps%points(2)
-        else
-            xlmax1 = 80*ThisCT%ls%l(j)*BessIntBoostL
-            if (source_window_tail_lmax > 0._dl) &
-                xlmax1 = xlmax1*max(1._dl, min(8._dl, source_window_tail_lmax/ThisCT%ls%l(j)))
-            tmin = State%tau0 - xlmax1/IV%q
-            tmin = max(State%TimeSteps%points(2), tmin)
-        end if
+        xlim = max(0._dl, l - BJL_pre_peak_start_factor*l**(1._dl/3._dl))
         tmax = State%tau0 - xlim/IV%q
-        tmin = max(State%TimeSteps%points(2), tmin)
-        if (.not. CP%Want_CMB .and. .not. CP%Want_CMB_lensing) &
-            tmin = max(tmin, State%ThermoData%tau_start_redshiftwindows)
         if (tmax < State%TimeSteps%points(2)) exit
+        nl = j
+        n_end(j) = min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
 
-        sums = 0
-        ! As long as we sample the source well enough, it is sufficient to
-        ! interpolate the Bessel functions only
-
-        qmax_int = max(850, ThisCT%ls%l(j))*3*BessIntBoostL/State%tau0*1.2
-        DoInt = .not. CP%WantScalars .or. IV%q < qmax_int
-        ! Do integral if any useful contribution to the CMB, or large scale effects
+        qmax_int = max(850, l)*3*BessIntBoostL/State%tau0*1.2
+        DoInt = IV%q < qmax_int
+        use_limber_phi(j) = .not. DoInt .or. UseLimber(l)
+        if (j_limber == 0 .and. UseLimber(l)) j_limber = j
 
         if (DoInt) then
-            if (State%num_redshiftwindows > 0) then
-                nwin = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
+            if (full_bessel_integration .or. do_bispectrum) then
+                tmin = State%TimeSteps%points(2)
             else
-                nwin = State%TimeSteps%npoints + 1
+                xlmax1 = 80*l*BessIntBoostL
+                if (source_window_tail_lmax > 0._dl) &
+                    xlmax1 = xlmax1*max(1._dl, min(8._dl, source_window_tail_lmax/l))
+                tmin = max(State%TimeSteps%points(2), State%tau0 - xlmax1/IV%q)
             end if
-            if (CP%CustomSources%num_custom_sources == 0) then
-                do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                    ! Full Bessel integration
-                    a2 = left_weight(n)
-                    bes_ix = bes_index(n)
-                    base = bessel_horner(j, 1, bes_ix)
-                    coeff1 = bessel_horner(j, 2, bes_ix)
-                    coeff2 = bessel_horner(j, 3, bes_ix)
-                    coeff3 = bessel_horner(j, 4, bes_ix)
-
-                    J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-                    J_l = J_l*State%TimeSteps%dpoints(n)
-
-                    ! The unwrapped form is faster
-                    sums(1) = sums(1) + IV%Source_q(n, 1)*J_l
-                    sums(2) = sums(2) + IV%Source_q(n, 2)*J_l
-                    sums(3) = sums(3) + IV%Source_q(n, 3)*J_l
-                    if (n >= nwin) then
-                        do s_ix = 4, ThisSources%SourceNum
-                            sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                        end do
-                    end if
-                end do
+            if (.not. CP%Want_CMB .and. .not. CP%Want_CMB_lensing) &
+                tmin = max(tmin, State%ThermoData%tau_start_redshiftwindows)
+            if (tmin == State%TimeSteps%points(2)) then
+                n_start_j = 2
             else
-                do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                    ! Full Bessel integration
-                    a2 = left_weight(n)
-                    bes_ix = bes_index(n)
-                    base = bessel_horner(j, 1, bes_ix)
-                    coeff1 = bessel_horner(j, 2, bes_ix)
-                    coeff2 = bessel_horner(j, 3, bes_ix)
-                    coeff3 = bessel_horner(j, 4, bes_ix)
-
-                    J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-                    J_l = J_l*State%TimeSteps%dpoints(n)
-
-                    ! The unwrapped form is faster
-                    sums(1) = sums(1) + IV%Source_q(n, 1)*J_l
-                    sums(2) = sums(2) + IV%Source_q(n, 2)*J_l
-                    sums(3) = sums(3) + IV%Source_q(n, 3)*J_l
-                    sums(custom_source_off) = sums(custom_source_off) + IV%Source_q(n, custom_source_off)*J_l
-                    if (n >= nwin) then
-                        do s_ix = 4, ThisSources%NonCustomSourceNum
-                            sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                        end do
-                    end if
-                    do s_ix = custom_source_off + 1, custom_source_off + CP%CustomSources%num_custom_sources - 1
-                        sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                    end do
-                end do
+                n_start_j = State%TimeSteps%IndexOf(tmin)
+            end if
+            n_cmb_start(j) = n_start_j
+            if (State%num_redshiftwindows > 0) then
+                n_win_start(j) = max(n_start_j, nwin)
+            else
+                n_win_start(j) = IV%SourceSteps + 1
+            end if
+        else
+            n_cmb_start(j) = IV%SourceSteps + 1
+            if (noncustom > 3) then
+                if (any(ThisCT%Limber_l_min(4:noncustom) == 0 .or. &
+                    ThisCT%Limber_l_min(4:noncustom) > j)) then
+                    n_win_start(j) = nwin
+                else
+                    n_win_start(j) = IV%SourceSteps + 1
+                end if
+            else
+                n_win_start(j) = IV%SourceSteps + 1
             end if
         end if
-        if (.not. DoInt .or. UseLimber(ThisCT%ls%l(j)) .and. CP%WantScalars) then
+        if (n_cmb_start(j) <= n_end(j)) then
+            j_cmb_lo = min(j_cmb_lo, j)
+            nl_cmb = j
+        end if
+        if (n_win_start(j) <= n_end(j)) nl_win = j
+    end do
+    if (nl == 0) return
+
+    nl_active = max(nl_cmb, nl_win)
+    sums(1:nl, :) = 0._dl
+
+    if (nl_active > 0) then
+        if (nl_cmb > 0) then
+            n_cmb_min = minval(n_cmb_start(j_cmb_lo:nl_cmb))
+            n_cmb_max = maxval(n_cmb_start(j_cmb_lo:nl_cmb))
+        else
+            n_cmb_min = IV%SourceSteps + 1
+            n_cmb_max = IV%SourceSteps + 1
+        end if
+        if (nl_win > 0) then
+            n_win_min = minval(n_win_start(1:nl_win))
+            n_win_max = maxval(n_win_start(1:nl_win))
+        else
+            n_win_min = IV%SourceSteps + 1
+            n_win_max = IV%SourceSteps + 1
+        end if
+        n_lo_all = min(n_cmb_min, n_win_min)
+        n_hi_all = n_end(merge(1, j_cmb_lo, nl_win > 0))
+    else
+        n_lo_all = 1
+        n_hi_all = 0
+    end if
+
+    if (n_lo_all <= n_hi_all) then
+        call GetBesselIndices(IV, n_lo_all, bes_index, left_weight)
+        j_hi = nl_active
+        j_hi3_lim = merge(j_limber - 1, nl_cmb, j_limber > 0)
+        do n = n_lo_all, n_hi_all
+            do while (j_hi >= 1)
+                if (n_end(j_hi) >= n) exit
+                j_hi = j_hi - 1
+            end do
+            if (j_hi < 1) exit
+
+            dt = State%TimeSteps%dpoints(n)
+            j_hi_cmb = min(j_hi, nl_cmb)
+            j_hi_win = min(j_hi, nl_win)
+            do_cmb = n >= n_cmb_min .and. j_hi_cmb >= j_cmb_lo
+            if (do_cmb) then
+                s1 = IV%Source_q(n, 1)*dt
+                s2 = IV%Source_q(n, 2)*dt
+                j_hi3 = min(j_hi_cmb, j_hi3_lim)
+                if (j_hi3 >= j_cmb_lo) then
+                    s3 = IV%Source_q(n, 3)*dt
+                else
+                    s3 = 0._dl
+                end if
+                do_cmb = s1 /= 0._dl .or. s2 /= 0._dl .or. s3 /= 0._dl
+                if (.not. do_cmb .and. has_custom) then
+                    do_cmb = any(IV%Source_q(n, custom_source_off: &
+                        custom_source_off + CP%CustomSources%num_custom_sources - 1) /= 0._dl)
+                end if
+            end if
+            do_win = n >= n_win_min .and. j_hi_win >= 1 .and. noncustom > 3
+            if (do_win) do_win = any(IV%Source_q(n, 4:noncustom) /= 0._dl)
+            if (.not. do_cmb .and. .not. do_win) cycle
+
+            j_lo_eval = merge(1, j_cmb_lo, do_win)
+            j_hi_eval = max(merge(j_hi_cmb, 0, do_cmb), merge(j_hi_win, 0, do_win))
+            bes_ix = bes_index(n)
+            a2 = real(left_weight(n), bessel_kind)
+            do j = j_lo_eval, j_hi_eval
+                Jl_buf(j) = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
+                    a2*(bessel_horner(j, 3, bes_ix) + a2*bessel_horner(j, 4, bes_ix)))
+            end do
+
+            if (do_cmb) then
+                if (n >= n_cmb_max) then
+                    if (s1 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 1) = &
+                        sums(j_cmb_lo:j_hi_cmb, 1) + s1*Jl_buf(j_cmb_lo:j_hi_cmb)
+                    if (s2 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 2) = &
+                        sums(j_cmb_lo:j_hi_cmb, 2) + s2*Jl_buf(j_cmb_lo:j_hi_cmb)
+                    if (s3 /= 0._dl) sums(j_cmb_lo:j_hi3, 3) = sums(j_cmb_lo:j_hi3, 3) + s3*Jl_buf(j_cmb_lo:j_hi3)
+                    do s_ix = custom_source_off, custom_source_off + CP%CustomSources%num_custom_sources - 1
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(j_cmb_lo:j_hi_cmb, s_ix) = &
+                            sums(j_cmb_lo:j_hi_cmb, s_ix) + src_dt*Jl_buf(j_cmb_lo:j_hi_cmb)
+                    end do
+                else
+                    do j = j_cmb_lo, j_hi_cmb
+                        w_buf(j) = merge(Jl_buf(j), 0._dl, n >= n_cmb_start(j))
+                    end do
+                    if (s1 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 1) = &
+                        sums(j_cmb_lo:j_hi_cmb, 1) + s1*w_buf(j_cmb_lo:j_hi_cmb)
+                    if (s2 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 2) = &
+                        sums(j_cmb_lo:j_hi_cmb, 2) + s2*w_buf(j_cmb_lo:j_hi_cmb)
+                    if (s3 /= 0._dl) sums(j_cmb_lo:j_hi3, 3) = sums(j_cmb_lo:j_hi3, 3) + s3*w_buf(j_cmb_lo:j_hi3)
+                    do s_ix = custom_source_off, custom_source_off + CP%CustomSources%num_custom_sources - 1
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(j_cmb_lo:j_hi_cmb, s_ix) = &
+                            sums(j_cmb_lo:j_hi_cmb, s_ix) + src_dt*w_buf(j_cmb_lo:j_hi_cmb)
+                    end do
+                end if
+            end if
+
+            if (do_win) then
+                if (n >= n_win_max) then
+                    do s_ix = 4, noncustom
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(1:j_hi_win, s_ix) = sums(1:j_hi_win, s_ix) + src_dt*Jl_buf(1:j_hi_win)
+                    end do
+                else
+                    do j = 1, j_hi_win
+                        w_buf(j) = merge(Jl_buf(j), 0._dl, n >= n_win_start(j))
+                    end do
+                    do s_ix = 4, noncustom
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(1:j_hi_win, s_ix) = sums(1:j_hi_win, s_ix) + src_dt*w_buf(1:j_hi_win)
+                    end do
+                end if
+            end if
+        end do
+    end if
+
+    do j = 1, nl
+        if (use_limber_phi(j)) then
             ! Limber approximation for small scale lensing (better than poor version of above integral)
-            xf = State%tau0 - (ThisCT%ls%l(j) + 0.5_dl)/IV%q
+            l = ThisCT%ls%l(j)
+            xf = State%tau0 - (l + 0.5_dl)/IV%q
             if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
                 n = State%TimeSteps%IndexOf(xf)
                 xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
-                sums(3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
-                    sqrt(const_pi/2/(ThisCT%ls%l(j) + 0.5_dl))/IV%q
+                sums(j, 3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
+                    sqrt(const_pi/2/(l + 0.5_dl))/IV%q
             else
-                sums(3) = 0
+                sums(j, 3) = 0
             end if
         end if
-        if (.not. DoInt .and. ThisSources%NonCustomSourceNum > 3) then
-            if (any(ThisCT%Limber_l_min(4:ThisSources%NonCustomSourceNum) == 0 .or. &
-                ThisCT%Limber_l_min(4:ThisSources%NonCustomSourceNum) > j)) then
-                ! When CMB does not need integral but other sources do
-                do n = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows), &
-                    min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                    ! Full Bessel integration
-                    a2 = left_weight(n)
-                    bes_ix = bes_index(n)
-                    base = bessel_horner(j, 1, bes_ix)
-                    coeff1 = bessel_horner(j, 2, bes_ix)
-                    coeff2 = bessel_horner(j, 3, bes_ix)
-                    coeff3 = bessel_horner(j, 4, bes_ix)
+    end do
 
-                    J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-                    J_l = J_l*State%TimeSteps%dpoints(n)
-
-                    sums(4) = sums(4) + IV%Source_q(n, 4)*J_l
-                    do s_ix = 5, ThisSources%NonCustomSourceNum
-                        sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                    end do
-                end do
-            end if
-        end if
-
-        ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums
+    do j = 1, nl
+        ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums(j, :)
     end do
 
     end subroutine DoFlatIntegration

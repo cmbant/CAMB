@@ -85,14 +85,14 @@
         real(dl), dimension(W) :: dgrho_de, dgq_de
 
         ! Model features. Batches (W > 1) are only used for flat models with a cosmological constant, without evolved
-        ! recombination or 21cm, and their sources are only calculated here without windows or custom sources (see
+        ! recombination or 21cm, and their sources are only calculated here without custom sources (see
         ! BatchedEvolutionSupported, OutputBatch); so for W > 1 these are constants and the code for them is removed.
         cosmological_constant = W > 1 .or. EV%is_cosmological_constant
         flat = W > 1 .or. State%flat
         evolve_baryon_cs = W == 1 .and. EV%evolve_baryon_cs
         evolve_delta_xe = W == 1 .and. State%CP%Evolve_delta_xe
         do21cm = W == 1 .and. State%CP%Do21cm
-        windows = W == 1 .and. State%num_redshiftwindows > 0
+        windows = State%num_redshiftwindows > 0
         custom_sources = W == 1 .and. associated(EV%CustomSources)
 
         ! All modes tightly coupled, with the variables for tight coupling
@@ -802,18 +802,19 @@
                         ! We include the lensing factor of two here
                     end if
                 end if
-                ! Window and custom sources need the full EvolutionVars of the mode, so are only calculated for single
-                ! modes (for batches, OutputBatch calls output for each mode when they are wanted)
                 if (windows .and. size(OutputSources, 2) > 3) then
                     ! Window sources need room in OutputSources and EV%OutputStep on the TimeSteps grid; the time
                     ! evolution (GetOutputEvolutionFork) passes only the 3 CMB sources, with OutputStep = 0
-                    call output_window_sources(EV, OutputSources(1, :), ay, ayprime, tau, a, adotoa, grho, gpres, &
-                        k(1), (etak(1)), (z(1)), ayprime(1, ix_etak), (phi(1)), (phidot(1)), (sigma(1)), &
-                        (sigmadot(1)), (dgrho(1)), (clxg(1)), (clxb(1)), (clxc(1)), (clxnu(1)), (Delta_TM(1)), &
-                        (Delta_xe(1)), (dgq(1)), (qg(1)), (vb(1)), (qgdot(1)), (vbdot(1)), (dgpi(1)), (pig(1)), &
-                        (pigdot(1)), (diff_rhopi(1)), (polter(1)), (polterdot(1)), (polterddot(1)), (octg(1)), &
-                        (octgdot(1)), (E(1, :)), (Edot(1, :)), opacity, dopacity, ddopacity, visibility, dvisibility, &
-                        ddvisibility, exptau)
+                    ! (mode by mode: the window terms are not written for W modes)
+                    do m = 1, W
+                        call output_window_sources(EV, OutputSources(m, :), ay(m, :), ayprime(m, :), tau, a, adotoa, &
+                            grho, gpres, k(m), (etak(m)), (z(m)), ayprime(m, ix_etak), (phi(m)), (phidot(m)), &
+                            (sigma(m)), (sigmadot(m)), (dgrho(m)), (clxg(m)), (clxb(m)), (clxc(m)), (clxnu(m)), &
+                            (Delta_TM(m)), (Delta_xe(m)), (dgq(m)), (qg(m)), (vb(m)), (qgdot(m)), (vbdot(m)), &
+                            (dgpi(m)), (pig(m)), (pigdot(m)), (diff_rhopi(m)), (polter(m)), (polterdot(m)), &
+                            (polterddot(m)), (octg(m)), (octgdot(m)), (E(m, :)), (Edot(m, :)), opacity, dopacity, &
+                            ddopacity, visibility, dvisibility, ddvisibility, exptau, Kf(m, 1), Kf(m, 2))
+                    end do
                 end if
                 if (custom_sources) then
                     select type (DE => State%CP%DarkEnergy)
