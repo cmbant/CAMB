@@ -138,6 +138,9 @@
     type(TTimer) :: Timer
     real(dl) starttime
     type(ClTransferData), pointer :: ThisCT
+    logical TransfersWithSources ! transfer-only wavenumbers evolved together with the sources
+
+    TransfersWithSources = .false.
 
     call SetModeLimits
 
@@ -194,6 +197,7 @@
 
         if (CP%WantScalars .and. BatchedEvolutionSupported()) then
             call SourcesBatched
+            TransfersWithSources = CP%WantTransfer
         else
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
             do q_ix = ThisSources%Evolve_q%npoints, 1, -1
@@ -207,7 +211,7 @@
     end if ! WantCls
 
     ! If transfer functions are requested, set remaining k values and output
-    if (CP%WantTransfer .and. global_error_flag == 0) then
+    if (CP%WantTransfer .and. global_error_flag == 0 .and. .not. TransfersWithSources) then
         call TransferOut
         if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for transfer k values')
     end if
@@ -1326,20 +1330,27 @@
     end subroutine SetupBatch
 
     subroutine SourcesBatched
-    ! Evolve the source wavenumbers, batching modes that can be evolved together (see equations_batch.f90)
-    integer, allocatable :: batch_first(:), batch_n(:)
-    integer nbatch, ib
+    ! Evolve the source wavenumbers, batching modes that can be evolved together (see equations_batch.f90).
+    ! Any transfer-only wavenumbers (above the source k range) are evolved first in the same loop, so that
+    ! they overlap with the sources rather than running on their own afterwards.
+    integer, allocatable :: batch_first(:), batch_n(:), tbatch_first(:), tbatch_n(:)
+    integer nbatch, ntbatch, ib
     type(EvolutionVars) EV
 
     call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., &
         batch_first, batch_n, nbatch)
+    ntbatch = 0
+    if (CP%WantTransfer) call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., &
+        tbatch_first, tbatch_n, ntbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
-    do ib = 1, nbatch
+    do ib = 1, ntbatch + nbatch
         if (global_error_flag /= 0) cycle
-        if (batch_n(ib) == 1) then
-            call DoSourcek(EV, batch_first(ib))
+        if (ib <= ntbatch) then
+            call EvolveTransferBatch(EV, n_source_points + tbatch_first(ib), tbatch_n(ib))
+        else if (batch_n(ib - ntbatch) == 1) then
+            call DoSourcek(EV, batch_first(ib - ntbatch))
         else
-            call DoSourceBatch(batch_first(ib), batch_n(ib))
+            call DoSourceBatch(batch_first(ib - ntbatch), batch_n(ib - ntbatch))
         end if
     end do
     !$OMP END PARALLEL DO
@@ -1452,23 +1463,31 @@
     subroutine TransfersBatched
     ! Evolve the transfer-only wavenumbers, batching modes that can be evolved together
     integer, allocatable :: batch_first(:), batch_n(:)
-    integer nbatch, ib, i0
+    integer nbatch, ib
     type(EvolutionVars) EV
 
-    i0 = n_source_points
-    call GetBatches(State%MT%q_trans(i0 + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
+    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
     do ib = 1, nbatch
         if (global_error_flag /= 0) cycle
-        if (batch_n(ib) == 1) then
-            call DoTransferk(EV, i0 + batch_first(ib))
-        else
-            call GetTransferBatch(i0 + batch_first(ib), batch_n(ib))
-        end if
+        call EvolveTransferBatch(EV, n_source_points + batch_first(ib), batch_n(ib))
     end do
     !$OMP END PARALLEL DO
 
     end subroutine TransfersBatched
+
+    subroutine EvolveTransferBatch(EV, q_first, nmodes)
+    ! Evolve transfer-only wavenumbers q_first:q_first+nmodes-1
+    type(EvolutionVars) EV
+    integer, intent(in) :: q_first, nmodes
+
+    if (nmodes == 1) then
+        call DoTransferk(EV, q_first)
+    else
+        call GetTransferBatch(q_first, nmodes)
+    end if
+
+    end subroutine EvolveTransferBatch
 
     subroutine GetTransferBatch(q_first, nmodes)
     ! As GetTransfer, for a batch of modes
