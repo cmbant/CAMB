@@ -93,13 +93,16 @@
     character(len=*), intent(in), optional :: message
     integer, intent(in), optional :: id
 
-    global_error_message = PresentDefault('', message)
     if (present(id)) then
         if (id == 0) error stop 'Error id must be non-zero'
-        global_error_flag = id
-    else
-        global_error_flag = -1
     end if
+    ! Can be called from several threads at once: keep the first error, with its own message
+    !$OMP CRITICAL(camb_global_error)
+    if (global_error_flag == 0) then
+        global_error_message = PresentDefault('', message)
+        global_error_flag = PresentDefault(-1, id)
+    end if
+    !$OMP END CRITICAL(camb_global_error)
 
     end subroutine GlobalError
 
