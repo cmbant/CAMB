@@ -1304,7 +1304,8 @@ class CambTest(unittest.TestCase):
 
     def testUnlensedLmaxAccuracy(self):
         # unlensed spectra are accurate right up to the requested lmax, and on large scales (late-time ISW)
-        for lmax in [600, 1500]:
+        # (lmax 200 and 220 are just above regular samples, where the extra samples at the end do not all fit)
+        for lmax in [200, 220, 600, 1500]:
             pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=lmax, DoLensing=False)
             self.assertEqual(pars.max_l, lmax)
             cls = camb.get_results(pars).get_unlensed_scalar_cls(lmax)[2:]
