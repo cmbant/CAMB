@@ -1148,8 +1148,9 @@
         ! Short photon hierarchy for transfer-only runs; with high_precision keep the full hierarchy, since the
         ! truncation gives a ~1e-3 bias in P(k) at k~0.02/Mpc that does not decrease with AccuracyBoost
         if (EV%TransferOnly .and. .not. CP%Transfer%high_precision) then
-            EV%lmaxgpol = min(EV%lmaxgpol, max(2, nint(5*l_accuracy_boost)))
-            EV%lmaxg = min(EV%lmaxg, max(2, nint(6*l_accuracy_boost)))
+            ! (at least the octupoles, which the output routine reads)
+            EV%lmaxgpol = min(EV%lmaxgpol, max(3, nint(5*l_accuracy_boost)))
+            EV%lmaxg = min(EV%lmaxg, max(3, nint(6*l_accuracy_boost)))
         end if
         if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision .and. &
             EV%q > 0.03_dl .and. EV%q < 0.2_dl) then

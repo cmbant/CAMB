@@ -1325,6 +1325,15 @@ class CambTest(unittest.TestCase):
                 H0=67, mnu=0.3, WantCls=False, lAccuracyBoost=lAccuracyBoost, redshifts=[0.0], kmax=2
             )
             self.assertAlmostEqual(camb.get_results(pars).get_sigma8_0(), 0.743, delta=0.03)
+        # short photon hierarchy for transfers only, with the output taken before the hierarchy is dropped
+        # (the output routine reads the octupoles)
+        transfers = []
+        for lAccuracyBoost in [0.1, 1]:
+            pars = camb.set_params(H0=67, mnu=0, WantCls=False, lAccuracyBoost=lAccuracyBoost, redshifts=[300], kmax=1)
+            pars.Accuracy.TimeSwitchBoost = 2
+            pars.Transfer.high_precision = False
+            transfers.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1])
+        np.testing.assert_allclose(transfers[0], transfers[1], rtol=0.05)
 
     def testTensorMassiveNeutrinos(self):
         # neutrinos heavy enough to be evolved in the tensor hierarchy: their anisotropic stress previously summed
