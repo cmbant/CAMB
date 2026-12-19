@@ -1276,6 +1276,32 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             camb.get_results(pars)
 
+    def testMultipoleSamplingLimits(self):
+        # log sampling ends on max_l (previously the spectra above the last sample were zero)
+        pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, Log_lvalues=True)
+        results = camb.get_results(pars)
+        ls = results.get_cmb_transfer_data().L
+        self.assertEqual(ls[-1], 600)
+        self.assertTrue(np.all(np.diff(ls) > 0))
+        ref = camb.get_results(camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False)).get_unlensed_scalar_cls(600)
+        np.testing.assert_allclose(results.get_unlensed_scalar_cls(600)[2:, 0], ref[2:, 0], rtol=0.02)
+        # no sample above max_l with a small lensing margin (previously read the template out of bounds)
+        pars = camb.set_params(H0=67, mnu=0, lmax=300, DoLensing=False, lens_output_margin=0, min_l_logl_sampling=240)
+        results = camb.get_results(pars)
+        ls = results.get_cmb_transfer_data().L
+        self.assertEqual(ls[-1], 300)
+        self.assertTrue(np.all(np.diff(ls) > 0))
+        np.testing.assert_allclose(results.get_unlensed_scalar_cls(300)[2:, 0], ref[2:301, 0], rtol=3e-3)
+        # max_l too small for vectors or for any lensed output is reported as an error
+        pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, WantScalars=False, WantVectors=True)
+        pars.max_l = 1
+        with self.assertRaises(CAMBError):
+            camb.get_results(pars)
+        pars = camb.set_params(H0=67, mnu=0, lmax=600)
+        pars.max_l = 10
+        with self.assertRaises(CAMBError):
+            camb.get_results(pars)
+
     def testUnlensedLmaxAccuracy(self):
         # unlensed spectra are accurate right up to the requested lmax, and on large scales (late-time ISW)
         for lmax in [600, 1500]:

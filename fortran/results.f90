@@ -648,8 +648,17 @@
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)
-    if (P%WantScalars .and. P%Max_l < P%Min_l .or. P%WantTensors .and. P%Max_l_tensor < P%Min_l) &
+    if ((P%WantScalars .or. P%WantVectors) .and. P%Max_l < P%Min_l .or. &
+        P%WantTensors .and. P%Max_l_tensor < P%Min_l) &
         call GlobalError('max_l must be at least min_l', error_unsupported_params)
+    if (P%WantScalars .and. P%DoLensing) then
+        ! lensed spectra are output up to max_l - lens_output_margin
+        if (P%lens_output_margin < 0) &
+            call GlobalError('lens_output_margin must not be negative', error_unsupported_params)
+        if (P%Max_l - P%lens_output_margin < P%Min_l .or. P%Max_l <= P%Min_l) &
+            call GlobalError('max_l must be at least min_l + lens_output_margin (and above min_l) with DoLensing', &
+            error_unsupported_params)
+    end if
     non_flat = abs(P%omk) > OmegaKFlat
     if (P%WantVectors) then
         if (P%Num_Nu_massive /= 0 .and. P%omnuh2 >= 1.e-7_dl) &
@@ -1686,6 +1695,8 @@
                 ls(lind) = lvar
                 step = nint(step*1.2) ! log spacing
             end do
+            ! Always end exactly at max_l
+            if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
         else
             step = max(nint(20*AScale), 4)
             bot = top + step
@@ -1732,12 +1743,14 @@
                         ls(lind) = lvar
                         step = nint(step*growth) ! log spacing
                     end do
-                    if (ls(lind) < max_l - (State%CP%lens_output_margin - lens_convolution_gap)) then
+                    ! (never above max_l, for lens_output_margin < lens_convolution_gap)
+                    lvar = min(max_l, max_l - (State%CP%lens_output_margin - lens_convolution_gap))
+                    if (ls(lind) < lvar) then
                         ! Try to keep lensed spectra up to specified lmax
                         lind = lind + 1
-                        ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
+                        ls(lind) = lvar
                     else if (ls(lind) - ls(lind - 1) > State%CP%lens_output_margin - lens_convolution_gap) then
-                        ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
+                        ls(lind) = lvar
                     end if
                 end if
             end if
