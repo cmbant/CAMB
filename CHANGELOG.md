@@ -317,6 +317,31 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 - The development tree includes updated devcontainer and CI configuration, but
   those changes are primarily for contributors rather than result-facing users.
 
+## Robustness Fixes
+
+- Unlensed scalar spectra (`DoLensing = False`) are now accurate to about 1e-3 right up to
+  the requested `lmax` and on large scales: extra multipole samples near `lmax`, a k range
+  to `k tau0 = lmax + 2200`, and late-time sources kept to `k tau = 500` (previously up to
+  0.5% error in the last 50 multipoles, 2% for `lmax = 600`, and 0.3% low TT at `l < 100`).
+  Unlensed runs are 7-23% slower.
+- Fixed out-of-bounds writes for very small unlensed `lmax`, for `lAccuracyBoost < 0.5`
+  (hierarchies shorter than the equations use), and for 21cm `line_reionization` (the line
+  multipole derivatives were offset by one, which also changes the 21cm polarization).
+- Non-linear source windows or custom sources without CMB lensing now calculate the matter
+  transfer functions they need rather than crashing.
+- Tensor modes with neutrinos heavy enough to be evolved in the tensor hierarchy (about
+  0.4 eV or more per eigenstate): the massive neutrino anisotropic stress summed the wrong
+  multipoles and read outside the state, giving tensor spectra wrong by 2-10% that were not
+  reproducible. Tensor spectra for lighter neutrinos are unchanged.
+- Power spectra from time sources saved with `only_time_sources` no longer depend on other
+  calculations done in between.
+- `Log_lvalues` sampling now ends on `max_l` (spectra above the last sample were zero); a
+  `max_l` too small for vector modes or for any lensed output is reported as an error.
+- Batched k evolution: a mode's approximation switches are no longer moved earlier when another
+  mode of its batch switches just before (up to 1e-3 in single transfer modes with low
+  `TimeSwitchBoost`), and the photon hierarchy is not dropped before a mode's own tight
+  coupling has ended (very early reionization).
+
 ## Compatibility Notes
 
 - Numerical outputs can change relative to CAMB 1.x because the v2 branch has a

@@ -68,6 +68,10 @@
     ! unlensed-spectrum convolution margin: convolution_margin = output_margin - lens_convolution_gap.
     integer, parameter :: lens_convolution_gap = 50
 
+    ! Unlensed scalar C_l are used right up to Max_l (there is no lensing output margin), where they need
+    ! accurately integrated k up to k*tau0 = Max_l + unlensed_etak_margin
+    real(dl), parameter :: unlensed_etak_margin = 2200._dl
+
     integer :: global_error_flag = 0
 
     character(len=1024) :: global_error_message = ''
@@ -89,13 +93,16 @@
     character(len=*), intent(in), optional :: message
     integer, intent(in), optional :: id
 
-    global_error_message = PresentDefault('', message)
     if (present(id)) then
         if (id == 0) error stop 'Error id must be non-zero'
-        global_error_flag = id
-    else
-        global_error_flag = -1
     end if
+    ! Can be called from several threads at once: keep the first error, with its own message
+    !$OMP CRITICAL(camb_global_error)
+    if (global_error_flag == 0) then
+        global_error_message = PresentDefault('', message)
+        global_error_flag = PresentDefault(-1, id)
+    end if
+    !$OMP END CRITICAL(camb_global_error)
 
     end subroutine GlobalError
 

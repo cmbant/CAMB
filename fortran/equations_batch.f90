@@ -53,7 +53,7 @@
         ! are given the variables without tight coupling (EV%TightCoupling false, see PromoteTight) so
         ! derivs_batch can still be used
         logical :: tight(batch_width) = .true.
-        real(dl) :: k(batch_width), k2(batch_width), k_min, k_max
+        real(dl) :: k(batch_width), k2(batch_width)
         ! Hierarchy coefficients EV%denlk etc. of each mode, mode index first
         real(dl) :: denlk(batch_width, max_l_evolve), denlk2(batch_width, max_l_evolve), &
             polfack(batch_width, max_l_evolve), Kf(batch_width, max_l_evolve)
@@ -203,8 +203,6 @@
         B%polfack(m, 1:lmax) = B%lane(m)%polfack(1:lmax)
         B%Kf(m, 1:lmax) = B%lane(m)%Kf(1:lmax)
     end do
-    B%k_min = minval(B%k)
-    B%k_max = maxval(B%k)
     call UpdateBatch(B, y)
 
     end subroutine InitialBatch
@@ -328,16 +326,19 @@
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
     real(dl) w(batch_width*B%lane(1)%nvar, 9), y(batch_width, B%lane(1)%nvar), tol1, tau, tauend
     integer ind
-    real(dl) smallTime, next_switch
+    real(dl) next_switch, tau_lane(batch_width)
     real(dl), allocatable :: ylane(:)
     integer m, ind_lane
 
+    tau_lane = tau
     do
         next_switch = minval(B%sw(:)%next)
         if (next_switch >= tauend) exit
-        ! like GaugeInterface_EvolveScal (but from the current time), using the k of the mode(s) switching
-        smallTime = maxval(min(tau, 1/B%k)/100, mask=B%sw(:)%next == next_switch)
-        if (next_switch > tau + smallTime) then
+        ! As in GaugeInterface_EvolveScal, a switch very soon after the mode's own last stop (tau_lane) is made
+        ! there without evolving; stopping for another mode's switch must not move it earlier
+        if (any(B%sw(:)%next == next_switch .and. &
+            (tau /= tau_lane .or. next_switch > tau + min(tau, 1/B%k)/100)) .and. &
+            next_switch > tau + 1.e-12_dl*max(1._dl, tau)) then
             call ScalEvBatch(B, y, tau, next_switch, tol1, ind, rk_settings, w)
             if (global_error_flag /= 0) return
         end if
@@ -352,6 +353,7 @@
                 call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m), ind_lane)
                 if (ind_lane == 1) ind = 1
                 y(m, :) = ylane
+                tau_lane(m) = tau
             end if
         end do
         deallocate(ylane)
@@ -491,17 +493,20 @@
 
     end subroutine derivs_batch
 
-    subroutine TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes)
+    subroutine TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes, batchable)
     ! Testing: consistency of the W = batch_width and W = 1 compilations of equations_scalar.f90. Checks
     ! derivs_batch against derivs (and the batched sources against output) for the modes
     ! q(1:batch_width) (increasing, with equal ScalarBatchKey keys), on the states found by batched evolution to
     ! each of taus. err_derivs, err_sources: max over modes of max_i |batched - scalar| / max_i |scalar|.
-    ! regimes(:, i) records which approximations were in use at taus(i) (regimes(1,i)=0 if not uniform)
+    ! regimes(:, i) records which approximations were in use at taus(i) (regimes(1,i)=0 if not uniform).
+    ! batchable is false (and nothing is compared) if the modes do not have equal keys, so would not be evolved
+    ! as one batch; invalid input and evolution failures are reported as errors (global_error_flag).
     real(dl), intent(in) :: q(batch_width)
     integer, intent(in) :: ntau
     real(dl), intent(in) :: taus(ntau)
     real(dl), intent(out) :: err_derivs(ntau), err_sources(ntau)
     integer, intent(out) :: regimes(test_num_regimes, ntau)
+    logical, intent(out) :: batchable
     type(TEvolutionBatch), allocatable :: B
     type(RungeKuttaDP45Settings) :: rk_settings
     real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:), yprime_full(:), &
@@ -511,9 +516,12 @@
     type(EvolutionVars) EV
     integer m, it, ind, neq
 
+    err_derivs = 0
+    err_sources = 0
+    regimes = 0
     allocate(B)
-    call TestBatchSetup(B, q, taus, y, w, tau)
-    if (global_error_flag /= 0) return
+    call TestBatchSetup(B, q, taus, y, w, tau, batchable)
+    if (global_error_flag /= 0 .or. .not. batchable) return
     allocate(ylane(B%lane(1)%nvar), yprime_lane(B%lane(1)%nvar), yprime(batch_width, B%lane(1)%nvar), &
         yprime_full(B%lane(1)%nvar), yprime_view(B%lane(1)%nvar))
     B%lane(:)%tau_dense_limit = 0
@@ -538,10 +546,11 @@
             call derivs(EV, neq, tau, ylane, yprime_lane)
             yprime_full = yprime(m, :)
             call CopyScalarVariableArray(yprime_full, yprime_view, B%lane(m), EV)
-            err_derivs(it) = max(err_derivs(it), &
-                maxval(abs(yprime_view(1:neq) - yprime_lane(1:neq)))/maxval(abs(yprime_lane(1:neq))))
+            err_derivs(it) = max(err_derivs(it), maxval(abs(yprime_view(1:neq) - yprime_lane(1:neq))) &
+                /max(maxval(abs(yprime_lane(1:neq))), tiny(1._dl)))
             call output(EV, ylane, 1, tau, src_lane, 0)
-            err_sources(it) = max(err_sources(it), maxval(abs(src(m, :) - src_lane))/maxval(abs(src_lane)))
+            err_sources(it) = max(err_sources(it), maxval(abs(src(m, :) - src_lane)) &
+                /max(maxval(abs(src_lane)), tiny(1._dl)))
         end do
         associate(EV1 => B%lane(1))
             regimes(:, it) = merge(1, 0, [B%uniform, any(B%tight), any(B%tight) .and. .not. EV1%TightCoupling, &
@@ -553,16 +562,42 @@
 
     end subroutine TestBatchedDerivs
 
-    subroutine TestBatchSetup(B, q, taus, y, w, taustart)
+    subroutine TestBatchSetup(B, q, taus, y, w, taustart, batchable)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     type(TEvolutionBatch) B
     real(dl), intent(in) :: q(batch_width), taus(:)
     real(dl), allocatable, intent(out) :: y(:, :), w(:, :)
     real(dl), intent(out) :: taustart
+    logical, intent(out) :: batchable
     integer m, key(batch_key_size), key1(batch_key_size)
     real(dl) cost
 
+    batchable = .false.
+    taustart = 0
+    if (.not. BatchedEvolutionSupported()) then
+        call GlobalError('Batched evolution test: model is not supported by batched evolution', &
+            error_unsupported_params)
+        return
+    end if
+    if (size(taus) < 1) then
+        call GlobalError('Batched evolution test: no times', error_unsupported_params)
+        return
+    end if
+    if (.not. all(ieee_is_finite(taus)) .or. .not. all(ieee_is_finite(q))) then
+        call GlobalError('Batched evolution test: q and taus must be finite', error_unsupported_params)
+        return
+    end if
     if (any(taus(2:) <= taus(:size(taus) - 1)) .or. taus(size(taus)) >= State%tau0) then
         call GlobalError('Batched evolution test: taus must increase and be < tau0', error_unsupported_params)
+        return
+    end if
+    if (any(q <= 0) .or. any(q(2:) < q(:batch_width - 1))) then
+        call GlobalError('Batched evolution test: q must be positive and not decreasing', error_unsupported_params)
+        return
+    end if
+    if (taus(1) < minval([(TestTauStart(q(m)), m=1, batch_width)])) then
+        call GlobalError('Batched evolution test: taus must not be before the start of the evolution', &
+            error_unsupported_params)
         return
     end if
     taustart = huge(1._dl)
@@ -570,10 +605,8 @@
         call TestModeEV(B%lane(m), q(m), m)
         call ScalarBatchKey(B%lane(m), TestTauStart(q(m)), key, cost)
         if (m == 1) key1 = key
-        if (any(key /= key1) .or. key(1) /= 1 .or. q(m) < q(max(1, m - 1))) then
-            call GlobalError('Batched evolution test: modes cannot be batched', error_unsupported_params)
-            return
-        end if
+        ! Modes with different (or unsupported) keys are not evolved together
+        if (any(key /= key1) .or. key(1) /= 1) return
         call GetNumEqns(B%lane(m))
         taustart = min(taustart, TestTauStart(q(m)))
     end do
@@ -582,6 +615,7 @@
     y = 0
     w = 0
     call InitialBatch(B, y, taustart)
+    batchable = .true.
 
     end subroutine TestBatchSetup
 

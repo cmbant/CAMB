@@ -142,23 +142,7 @@
 
     TransfersWithSources = .false.
 
-    WantLateTime = CP%DoLensing .or. State%num_redshiftwindows > 0 .or. CP%CustomSources%num_custom_sources > 0
-
-    if (CP%WantCls) then
-        if (CP%WantTensors .and. CP%WantScalars) call MpiStop('CMBMAIN cannot generate tensors and scalars')
-        ! Use CAMB_GetResults instead
-
-        if (CP%WantTensors) then
-            maximum_l = CP%Max_l_tensor
-            maximum_qeta = CP%Max_eta_k_tensor
-        else
-            maximum_l = CP%Max_l
-            maximum_qeta = CP%Max_eta_k
-        end if
-    else
-        ! not used for the C_l, but sets the time sampling: do not depend on an earlier CMB run
-        maximum_qeta = 3000._dl
-    end if
+    call SetModeLimits
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%Start(starttime)
 
@@ -254,6 +238,53 @@
 
     end subroutine cmbmain
 
+    subroutine SetModeLimits
+    ! Module variables for the l and k*eta ranges of the active parameters
+
+    WantLateTime = CP%WantLateTimeSources()
+
+    if (CP%WantCls) then
+        if (CP%WantTensors .and. CP%WantScalars) call MpiStop('CMBMAIN cannot generate tensors and scalars')
+        ! Use CAMB_GetResults instead
+
+        if (CP%WantTensors) then
+            maximum_l = CP%Max_l_tensor
+            maximum_qeta = CP%Max_eta_k_tensor
+        else
+            maximum_l = CP%Max_l
+            maximum_qeta = CP%Max_eta_k
+        end if
+    else
+        ! not used for the C_l, but sets the time sampling: do not depend on an earlier CMB run
+        maximum_qeta = 3000._dl
+    end if
+
+    end subroutine SetModeLimits
+
+    subroutine SetWavenumberLimits
+    ! Module variables for the wavenumber ranges, from SetModeLimits and the background of the active state
+    real(dl) initAccuracyBoost
+
+    initAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost
+
+    ! Maximum and minimum k-values.
+    if (State%flat) then
+        qmax = maximum_qeta/State%tau0
+        qmin = qmin0/State%tau0/initAccuracyBoost
+    else
+        qmax = maximum_qeta/State%DMt0
+        qmin = qmin0/State%DMt0/initAccuracyBoost
+    end if
+
+    max_etak_tensor = initAccuracyBoost*maximum_qeta/10
+    ! Without lensing or other late-time sources, k*tau up to about 500 is still needed after recombination
+    ! to get the late-time ISW contribution to the large-scale temperature
+    max_etak_scalar = initAccuracyBoost*max(10000._dl, maximum_qeta)/20
+    max_etak_vector = initAccuracyBoost*max(1700._dl, maximum_qeta)/20
+    if (maximum_qeta < 3500 .and. CP%Accuracy%AccuracyBoost < 2) max_etak_vector = max_etak_vector*1.5
+
+    end subroutine SetWavenumberLimits
+
     subroutine TimeSourcesToCl(ThisCT)
     type(ClTransferData) :: ThisCT
     integer q_ix
@@ -261,6 +292,10 @@
     type(TTimer) :: Timer
 
     if (CP%WantScalars) ThisSources => State%ScalarTimeSources
+
+    ! Also called to get the C_l from saved time sources, when the module variables may be from another calculation
+    call SetModeLimits
+    call SetWavenumberLimits
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%Start()
 
@@ -857,14 +892,7 @@
 
     initAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost
 
-    ! Maximum and minimum k-values.
-    if (State%flat) then
-        qmax = maximum_qeta/State%tau0
-        qmin = qmin0/State%tau0/initAccuracyBoost
-    else
-        qmax = maximum_qeta/State%DMt0
-        qmin = qmin0/State%DMt0/initAccuracyBoost
-    end if
+    call SetWavenumberLimits
     !     Timesteps during recombination (tentative, the actual
     !     timestep is the minimum between this value and taurst/40,
     !     where taurst is the time when recombination starts - see Thermo_Init
@@ -887,12 +915,6 @@
     ! AL:Changed Dec 2003, dtaurec feeds back into the non-flat integration via the step size
     State%dtaurec = dtaurec_q
     ! dtau rec may be changed by Thermo_Init
-
-    max_etak_tensor = initAccuracyBoost*maximum_qeta/10
-    max_etak_scalar = initAccuracyBoost*max(1700._dl, maximum_qeta)/20
-    if (maximum_qeta < 3500 .and. CP%Accuracy%AccuracyBoost < 2) max_etak_scalar = max_etak_scalar*1.5
-    ! tweak to get large scales right
-    max_etak_vector = max_etak_scalar
 
     if (CP%WantCls) then
         maxq = qmax
@@ -1530,6 +1552,10 @@
     real(dl) ho, a0, b0, ascale
     integer tf_lo, tf_hi
 
+    if (.not. allocated(State%MT%TransferData)) then
+        call GlobalError('Non-linear sources need the matter transfer functions', error_unsupported_params)
+        return
+    end if
     ! Recalculate rather than use any cached ratios, since the transfer functions have just changed
     if (allocated(State%CAMB_PK)) deallocate(State%CAMB_PK)
     call Transfer_CacheNonLinRatios(State)
@@ -1676,6 +1702,8 @@
 
         if (qmax_int > k_max_0) then
             max_k_dk = max(3000, 2*maximum_l)/State%tau0
+            if (CP%WantScalars .and. .not. CP%DoLensing) &
+                max_k_dk = max(max_k_dk, (maximum_l + unlensed_etak_margin)/State%tau0)
 
             call ThisCT%q%Add_delta(k_max_0, min(qmax_int, max_k_dk), dk)
             if (qmax_int > max_k_dk) then

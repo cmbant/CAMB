@@ -365,17 +365,20 @@
             max(15/EV%k_buf*switchBoost, &
             min(State%taurend, EV%ThermoData%matter_verydom_tau))
 
-        if (.not. EV%no_phot_multpoles) then
+        ! The 21cm line multipole equations use the photon multipoles
+        if (.not. EV%no_phot_multpoles .and. .not. (CP%Do21cm .and. CP%SourceTerms%line_reionization)) then
             latePhotSwitchBoost = switchBoost
             ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
             if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) &
                 latePhotSwitchBoost = max(latePhotSwitchBoost, 2._dl)
             ! Not before the end of recombination (taurend) even if the boost is less than one, and only once
-            ! tight coupling has ended (the tight coupling switch needs the photon variables)
+            ! tight coupling has ended (the tight coupling switch needs the photon variables; batched modes can
+            ! have the variables without tight coupling before their own switch, see PromoteTight)
             if (.not. CP%WantCls .or. EV%k_buf > 0.03*latePhotSwitchBoost) &
                 sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
                 State%taurend*max(1._dl, latePhotSwitchBoost))
-            if (EV%TightCoupling) sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
+            if (EV%TightSwitchoffTime < sw%noSwitch) &
+                sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
         end if
     end if
 
@@ -854,7 +857,8 @@
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
-            EV%lmaxnu_tau(nu_i) = min(EV%lmaxnu, EV%lmaxnu_tau(nu_i))
+            ! The equations need at least the quadrupole
+            EV%lmaxnu_tau(nu_i) = max(2, min(EV%lmaxnu, EV%lmaxnu_tau(nu_i)))
 
             EV%nu_ix(nu_i) = neq + 1
             if (EV%MassiveNuApprox(nu_i)) then
@@ -1070,7 +1074,7 @@
         if (EV%NuMethod == Nu_best) EV%NuMethod = Nu_trunc
         ! l_max for massive neutrinos
         if (CP%Transfer%high_precision) then
-            EV%lmaxnu = nint(25*l_accuracy_boost)
+            EV%lmaxnu = max(3, nint(25*l_accuracy_boost))
             do nu_i = 1, CP%Nu_mass_eigenstates
                 nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
                     nu_tau_nonrelativistic_physical(nu_i))
@@ -1146,8 +1150,9 @@
         ! Short photon hierarchy for transfer-only runs; with high_precision keep the full hierarchy, since the
         ! truncation gives a ~1e-3 bias in P(k) at k~0.02/Mpc that does not decrease with AccuracyBoost
         if (EV%TransferOnly .and. .not. CP%Transfer%high_precision) then
-            EV%lmaxgpol = min(EV%lmaxgpol, nint(5*l_accuracy_boost))
-            EV%lmaxg = min(EV%lmaxg, nint(6*l_accuracy_boost))
+            ! (at least the octupoles, which the output routine reads)
+            EV%lmaxgpol = min(EV%lmaxgpol, max(3, nint(5*l_accuracy_boost)))
+            EV%lmaxg = min(EV%lmaxg, max(3, nint(6*l_accuracy_boost)))
         end if
         if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision .and. &
             EV%q > 0.03_dl .and. EV%q < 0.2_dl) then
@@ -1210,7 +1215,7 @@
         EV%lmaxpolt = max(3, nint(4*CP%Accuracy%lAccuracyBoost))
         ! if (EV%q < 1e-3) EV%lmaxpolt=EV%lmaxpolt+1
         if (DoTensorNeutrinos) then
-            EV%lmaxnrt = nint(6*CP%Accuracy%lAccuracyBoost)
+            EV%lmaxnrt = max(2, nint(6*CP%Accuracy%lAccuracyBoost))
             EV%lmaxnut = EV%lmaxnrt
         else
             EV%lmaxnut = 0
@@ -1235,7 +1240,7 @@
 
         EV%nvarv = (EV%lmaxv) + (EV%lmaxpolv - 1)*2 + 3
 
-        EV%lmaxnrv = nint(30*CP%Accuracy%lAccuracyBoost)
+        EV%lmaxnrv = max(3, nint(30*CP%Accuracy%lAccuracyBoost))
 
         EV%nvarv = EV%nvarv + EV%lmaxnrv
         if (CP%Num_Nu_massive /= 0) then
@@ -1311,7 +1316,7 @@
         aq = am/q
         v = 1._dl/sqrt(1._dl + aq*aq)
         pinu = pinu + State%NuPerturbations%nu_int_kernel(iq)*y(ind)*v
-        ind = ind + EV%lmaxnut + 1
+        ind = ind + EV%lmaxnut - 1 ! each momentum has l=2..lmaxnut, see SetupTensorArrayIndices
     end do
 
     end function Nu_pi
@@ -2145,7 +2150,7 @@
         aj3r = -2._dl/21._dl/(bigR + 5)*x**3*elec ! &
         ! + 3._dl/7*x*(bigR-1)/bigR*Magnetic
         yt(eV%r_ix + 2) = pir
-        yt(eV%r_ix + 3) = aj3r
+        if (eV%lmaxnrt > 2) yt(eV%r_ix + 3) = aj3r
         ! Should set up massive too, but small anyway..
     end if
 

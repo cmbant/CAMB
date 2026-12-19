@@ -490,66 +490,68 @@
             end do
         end if
 
-        if (do21cm) then
-            if (a > State%CP%Recomb%min_a_evolve_Tm) then
-                if (State%CP%SourceTerms%line_reionization) then
-                    lineoff = EV%reion_line_ix + 1
-                    lineoffpol = lineoff + EV%lmaxline - 1
+        if (do21cm .and. State%CP%SourceTerms%line_reionization) then
+            ! Multipoles of 21cm: temperature l = 0..lmaxline at lineoff + l, polarization l = 2..lmaxline at
+            ! lineoffpol + l
+            lineoff = EV%reion_line_ix
+            lineoffpol = lineoff + EV%lmaxline - 1
 
-                    if (tau > EV%ThermoData%tau_start_redshiftwindows) then
-                        ! Multipoles of 21cm
+            if (EV%evolve_TM .and. tau > EV%ThermoData%tau_start_redshiftwindows) then
+                polter_line = ay(:, lineoff + 2)/10 + 9._dl/15*ay(:, lineoffpol + 2)
 
-                        polter_line = ay(:, lineoff + 2)/10 + 9._dl/15*ay(:, lineoffpol + 2)
+                call interp_window(State%TimeSteps, State%Redshift_W(1), tau, wing_t, wing2_t, winv_t)
 
-                        call interp_window(State%TimeSteps, State%Redshift_W(1), tau, wing_t, wing2_t, winv_t)
+                do m = 1, W
+                    Delta_source2(m) = Get21cm_source2(a, (clxb(m)), (Delta_TCMB(m)), (Delta_TM(m)), &
+                        (Delta_xe(m)), Tmat, Trad, xe, k(m)*(z(m) + vb(m))/adotoa/3)
+                end do
 
-                        do m = 1, W
-                            Delta_source2(m) = Get21cm_source2(a, (clxb(m)), (Delta_TCMB(m)), (Delta_TM(m)), &
-                                (Delta_xe(m)), Tmat, Trad, xe, k(m)*(z(m) + vb(m))/adotoa/3)
-                        end do
+                ! Drop some small terms since mulipoles only enter into reionzation anyway
+                ! monopole
+                ayprime(:, lineoff) = -k*ay(:, lineoff + 1) + wing_t*clxb + wing2_t*Delta_source2 + k*z/3*winv_t
 
-                        ! Drop some small terms since mulipoles only enter into reionzation anyway
-                        ! monopole
-                        ayprime(:, lineoff) = -k*ay(:, lineoff + 1) + wing_t*clxb + wing2_t*Delta_source2 + k*z/3*winv_t
+                ! dipole
+                ! vb/3*WinV_t)
+                ayprime(:, lineoff + 1) = denlk(:, 1)*ay(:, lineoff) - denlk2(:, 1)*ay(:, lineoff + 2) - &
+                    opacity*ay(:, lineoff + 1) - wing2_t*(qg/4 - vb/3)
 
-                        ! dipole
-                        ! vb/3*WinV_t)
-                        ayprime(:, lineoff + 1) = denlk(:, 1)*ay(:, lineoff) - denlk2(:, 1)*ay(:, lineoff + 2) - &
-                            opacity*ay(:, lineoff + 1) - wing2_t*(qg/4 - vb/3)
+                ! quadrupole
+                ayprime(:, lineoff + 2) = denlk(:, 2)*ay(:, lineoff + 1) - denlk2(:, 2)*ay(:, lineoff + 3) &
+                    + opacity*(polter_line - ay(:, lineoff + 2)) - 2._dl/15*k*sigma*winv_t &
+                    - wing2_t*pig/4
 
-                        ! quadrupole
-                        ayprime(:, lineoff + 2) = denlk(:, 2)*ay(:, lineoff + 1) - denlk2(:, 2)*ay(:, lineoff + 3) &
-                            + opacity*(polter_line - ay(:, lineoff + 2)) - 2._dl/15*k*sigma*winv_t &
-                            - wing2_t*ay(:, EV%g_ix + 2)/4
-
-                        do l = 3, EV%lmaxline - 1
-                            ayprime(:, lineoff + l) = denlk(:, l)*ay(:, lineoff + l - 1) &
-                                - denlk2(:, l)*ay(:, lineoff + l + 1) - opacity*ay(:, lineoff + l) &
-                                - wing2_t*ay(:, EV%g_ix + l)/4
-                        end do
-                        ! truncate
-                        ayprime(:, lineoff + EV%lmaxline) = k*ay(:, lineoff + EV%lmaxline - 1) &
-                            - (EV%lmaxline + 1)*cothxor*ay(:, lineoff + EV%lmaxline) &
-                            - opacity*ay(:, lineoff + EV%lmaxline) - wing2_t*ay(:, EV%g_ix + EV%lmaxline)/4
-
-                        !  21cm Polarization
-                        ! l = 2
-                        ayprime(:, lineoffpol + 2) = -opacity*(ay(:, lineoffpol + 2) - polter_line) &
-                            - k/3._dl*Kf(:, 2)*ay(:, lineoffpol + 3)
-                        ! and the rest
-                        do l = 3, EV%lmaxline - 1
-                            ayprime(:, lineoffpol + l) = -opacity*ay(:, lineoffpol + l) &
-                                + denlk(:, l)*ay(:, lineoffpol + l - 1) - polfack(:, l)*ay(:, lineoffpol + l + 1)
-                        end do
-
-                        ! truncate
-                        ayprime(:, lineoffpol + EV%lmaxline) = -opacity*ay(:, lineoffpol + EV%lmaxline) + &
-                            k*EV%poltruncfac*ay(:, lineoffpol + EV%lmaxline - 1) - &
-                            (EV%lmaxline + 3)*cothxor*ay(:, lineoffpol + EV%lmaxline)
-                    else
-                        ayprime(:, lineoff:lineoffpol + EV%lmaxline) = 0
-                    end if
+                do l = 3, EV%lmaxline - 1
+                    ayprime(:, lineoff + l) = denlk(:, l)*ay(:, lineoff + l - 1) &
+                        - denlk2(:, l)*ay(:, lineoff + l + 1) - opacity*ay(:, lineoff + l)
+                end do
+                ! truncate
+                ayprime(:, lineoff + EV%lmaxline) = k*ay(:, lineoff + EV%lmaxline - 1) &
+                    - (EV%lmaxline + 1)*cothxor*ay(:, lineoff + EV%lmaxline) &
+                    - opacity*ay(:, lineoff + EV%lmaxline)
+                if (.not. TightCoupling) then
+                    ! Photon multipoles above the quadrupole (negligible, and not evolved, in tight coupling;
+                    ! the photon hierarchy is not truncated at late times when line_reionization is set)
+                    do l = 3, EV%lmaxline
+                        ayprime(:, lineoff + l) = ayprime(:, lineoff + l) - wing2_t*ay(:, EV%g_ix + l)/4
+                    end do
                 end if
+
+                !  21cm Polarization
+                ! l = 2
+                ayprime(:, lineoffpol + 2) = -opacity*(ay(:, lineoffpol + 2) - polter_line) &
+                    - k/3._dl*Kf(:, 2)*ay(:, lineoffpol + 3)
+                ! and the rest
+                do l = 3, EV%lmaxline - 1
+                    ayprime(:, lineoffpol + l) = -opacity*ay(:, lineoffpol + l) &
+                        + denlk(:, l)*ay(:, lineoffpol + l - 1) - polfack(:, l)*ay(:, lineoffpol + l + 1)
+                end do
+
+                ! truncate
+                ayprime(:, lineoffpol + EV%lmaxline) = -opacity*ay(:, lineoffpol + EV%lmaxline) + &
+                    k*EV%poltruncfac*ay(:, lineoffpol + EV%lmaxline - 1) - &
+                    (EV%lmaxline + 3)*cothxor*ay(:, lineoffpol + EV%lmaxline)
+            else
+                ayprime(:, lineoff:lineoffpol + EV%lmaxline) = 0
             end if
         end if
 
