@@ -1752,6 +1752,34 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
 
+    def testMassiveNuStreamingResponse(self):
+        # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy
+        def transfers(accurate, **kwargs):
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.022, omch2=0.122, WantCls=False, kmax=2, redshifts=[0.0, 5.0], **kwargs
+            )
+            if accurate:
+                pars.set_accuracy(lAccuracyBoost=2, DoLateRadTruncation=False)
+                pars.Accuracy.neutrino_q_boost = 3
+                pars.MassiveNuMethod = "Nu_int"
+                pars.Transfer.accurate_massive_neutrinos = True
+            data = camb.get_results(pars).get_matter_transfer_data().transfer_data
+            return data[0, :, 0] * pars.h, data[model.Transfer_nu - 1], data[model.Transfer_tot - 1]
+
+        for kwargs in [{"mnu": 0.06}, {"mnu": 0.3, "num_massive_neutrinos": 3, "nnu": 3.044}]:
+            k, nu, tot = transfers(False, **kwargs)
+            k_ref, nu_ref, tot_ref = transfers(True, **kwargs)
+            np.testing.assert_allclose(k, k_ref)
+            high_k = k > 0.06
+            np.testing.assert_allclose(nu[high_k], nu_ref[high_k], rtol=0.04)
+            np.testing.assert_allclose(tot, tot_ref, rtol=1e-3)
+
+        # the response neglects dark energy perturbations, so the hierarchy is kept where they can cluster
+        kwargs = {"mnu": 1.0, "num_massive_neutrinos": 3, "nnu": 3.044, "w": -0.5, "cs2": 0.0}
+        k, nu, tot = transfers(False, **kwargs)
+        k_ref, nu_ref, tot_ref = transfers(True, **kwargs)
+        np.testing.assert_allclose(tot, tot_ref, rtol=1e-3)
+
     def testNonlinearWindowsWithoutLensing(self):
         # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off
         # (previously crashed)
