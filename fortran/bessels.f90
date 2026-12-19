@@ -18,13 +18,15 @@
     private
 
     ! Packed interval coefficients for the cubic Bessel interpolation in Horner form.
-    ! The first index stores:
+    ! bessel_horner(j, :, i) for multipole index j and interval i stores:
     !   1 -> base value y1
     !   2 -> Horner coefficient c1
     !   3 -> Horner coefficient c2
     !   4 -> Horner coefficient c3
 
-    real(dl), dimension(:, :, :), allocatable :: bessel_horner
+    ! Single precision is ample for the cubic spline accuracy, and halves the memory and doubles the SIMD width
+    integer, parameter :: bessel_kind = sp
+    real(bessel_kind), dimension(:, :, :), allocatable :: bessel_horner
 
     integer num_xx, kmaxfile, max_ix
     type(lSamples), save :: file_l
@@ -40,7 +42,7 @@
 
     type(TRanges), save :: BessRanges
 
-    public bessel_horner, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
+    public bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
     public BJL, Bessels_Free, BJL_recurrence
 
     contains
@@ -52,12 +54,17 @@
     ! (e.g. cmbmain.f90) as jl = c1 + w*(c2 + w*(c3 + w*c4)) with
     ! w = (x_i + 1 - x)/(x_i + 1 - x_i) in [0,1] (so w = 0, jl=c1 = y1 at x_i + 1).
     real(dl), intent(in) :: y0, y1, d0, d1, h2over6
-    real(dl), intent(out) :: c1, c2, c3, c4
+    real(bessel_kind), intent(out) :: c1, c2, c3, c4
+    real(dl) :: dc1, dc2, dc3, dc4
 
-    c1 = y1
-    c2 = y0 - y1 - h2over6*(d0 + 2*d1)
-    c3 = 3*h2over6*d1
-    c4 = y0 - y1 - c2 - c3
+    dc1 = y1
+    dc2 = y0 - y1 - h2over6*(d0 + 2*d1)
+    dc3 = 3*h2over6*d1
+    dc4 = y0 - y1 - dc2 - dc3
+    c1 = real(dc1, bessel_kind)
+    c2 = real(dc2, bessel_kind)
+    c3 = real(dc3, bessel_kind)
+    c4 = real(dc4, bessel_kind)
 
     end subroutine spline_horner_coeffs
 
@@ -184,10 +191,10 @@
     kmaxfile = ceiling(bessel_xmaxfile)
 
     if (allocated(bessel_horner)) then
-        if (any(ubound(bessel_horner) < [4, num_xx - 1, max_ix])) deallocate(bessel_horner)
+        if (any(ubound(bessel_horner) < [max_ix, 4, num_xx - 1])) deallocate(bessel_horner)
     end if
     if (.not. allocated(bessel_horner)) then
-        allocate(bessel_horner(1:4, 1:num_xx - 1, 1:max_ix))
+        allocate(bessel_horner(1:max_ix, 1:4, 1:num_xx - 1))
     end if
 
 !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
@@ -214,12 +221,12 @@
             call BJL_deriv(lSamp%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
             call spline(BessRanges%points, knot_vals, num_xx, SPLINE_DANGLE, d_end, spline_y2)
 
-            bessel_horner(:, 1:max(min_ix - 1, 1), j) = 0
+            bessel_horner(j, :, 1:max(min_ix - 1, 1)) = 0
 
             do concurrent (i=max(1, min_ix - 1):num_xx - 1)
                 h2over6 = (BessRanges%points(i + 1) - BessRanges%points(i))**2/6
                 call spline_horner_coeffs(knot_vals(i), knot_vals(i + 1), spline_y2(i), spline_y2(i + 1), h2over6, &
-                    bessel_horner(1, i, j), bessel_horner(2, i, j), bessel_horner(3, i, j), bessel_horner(4, i, j))
+                    bessel_horner(j, 1, i), bessel_horner(j, 2, i), bessel_horner(j, 3, i), bessel_horner(j, 4, i))
             end do
         end block
     end do
@@ -294,14 +301,14 @@
 
 ! Reallocate bessel_horner, keeping all old intervals initially intact.
     block
-        real(dl), allocatable :: old_horner(:, :, :)
+        real(bessel_kind), allocatable :: old_horner(:, :, :)
 
         call move_alloc(bessel_horner, old_horner)
 
-        allocate(bessel_horner(1:4, 1:num_xx - 1, 1:max_ix))
+        allocate(bessel_horner(1:max_ix, 1:4, 1:num_xx - 1))
 
-        bessel_horner(:, 1:old_num_xx - 1, 1:max_ix) = &
-            old_horner(:, 1:old_num_xx - 1, 1:max_ix)
+        bessel_horner(1:max_ix, :, 1:old_num_xx - 1) = &
+            old_horner(1:max_ix, :, 1:old_num_xx - 1)
     end block
 
 !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
@@ -339,8 +346,8 @@
 
                 h2over6 = (ext_x(i + 1) - ext_x(i))**2/6
                 call spline_horner_coeffs(ext_y(i), ext_y(i + 1), ext_y2(i), ext_y2(i + 1), h2over6, &
-                    bessel_horner(1, store_ix, j), bessel_horner(2, store_ix, j), &
-                    bessel_horner(3, store_ix, j), bessel_horner(4, store_ix, j))
+                    bessel_horner(j, 1, store_ix), bessel_horner(j, 2, store_ix), &
+                    bessel_horner(j, 3, store_ix), bessel_horner(j, 4, store_ix))
             end do
         end block
     end do

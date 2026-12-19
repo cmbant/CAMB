@@ -145,10 +145,10 @@
         kpowP = k**indP(1)*P
         do j = 1, CTrans%ls%nl
             if (CTrans%ls%l(j) <= ellmax) then
-                base = bessel_horner(1, bes_ix, j)
-                coeff1 = bessel_horner(2, bes_ix, j)
-                coeff2 = bessel_horner(3, bes_ix, j)
-                coeff3 = bessel_horner(4, bes_ix, j)
+                base = bessel_horner(j, 1, bes_ix)
+                coeff1 = bessel_horner(j, 2, bes_ix)
+                coeff2 = bessel_horner(j, 3, bes_ix)
+                coeff3 = bessel_horner(j, 4, bes_ix)
                 J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
                 term = CTrans%Delta_p_l_k(1, j, q_ix)*J_l*dlnk
                 res(j, 1, 1) = res(j, 1, 1) + term*kpow
@@ -223,10 +223,10 @@
         do j = 1, CTrans%ls%nl
             if (CTrans%ls%l(j) <= ellmax) then
 
-                base = bessel_horner(1, bes_ix, j)
-                coeff1 = bessel_horner(2, bes_ix, j)
-                coeff2 = bessel_horner(3, bes_ix, j)
-                coeff3 = bessel_horner(4, bes_ix, j)
+                base = bessel_horner(j, 1, bes_ix)
+                coeff1 = bessel_horner(j, 2, bes_ix)
+                coeff2 = bessel_horner(j, 3, bes_ix)
+                coeff3 = bessel_horner(j, 4, bes_ix)
                 J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
                 ! call BJL(CTrans%ls%l(j), xf, J_l)
                 term = CTrans%Delta_p_l_k(1, j, q_ix)*J_l*dlnk

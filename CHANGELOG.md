@@ -5,6 +5,13 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+Flat runs with CMB lensing are about 2x faster again (default `lmax = 4000`: 1.4s to
+0.7s single thread, with 3x less memory and a faster first call): the Bessel integration
+loop is vectorized over multipoles, the recombination time step no longer follows the
+lensing `max_eta_k`, and the Bessel table only covers the range integrated. Results change
+by up to 1e-4.
+See `docs/changelog/2026-12-18-flat-source-integration.md`.
+
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
 to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
 models (`omk = ±0.01`), with or without a 25-redshift matter power grid to

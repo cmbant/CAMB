@@ -7,11 +7,12 @@
     use constants, only: const_pi
     use MathUtils, only: brentq
     use MpiUtils, only: MpiStop
-    use FlatBessels, only: bessel_horner, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor, BJL, Bessels_Free
+    use FlatBessels, only: bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor, BJL, &
+        Bessels_Free
     implicit none
     private
 
-    public bessel_horner, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
+    public bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
     public phi_recurs, phi_derivative, phi_first_peak_chi, phi_first_peak_amplitude
     public BJL, Bessels_Free
 

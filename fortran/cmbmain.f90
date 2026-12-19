@@ -120,6 +120,8 @@
 
     real(dl), dimension(:, :, :), allocatable :: ddScaledSrc ! temporary source second derivative array
     real(dl), dimension(:, :, :), pointer :: ScaledSrc => null() ! linear source with optional non-linear scaling
+    ! Copies indexed (time, source, k), for unit stride in InterpolateSources
+    real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
 
     integer n_source_points ! number of CL source wavenumbers (for use when calculated remaining non-CL transfers)
 
@@ -136,6 +138,9 @@
     type(TTimer) :: Timer
     real(dl) starttime
     type(ClTransferData), pointer :: ThisCT
+    logical TransfersWithSources ! transfer-only wavenumbers evolved together with the sources
+
+    TransfersWithSources = .false.
 
     WantLateTime = CP%DoLensing .or. State%num_redshiftwindows > 0 .or. CP%CustomSources%num_custom_sources > 0
 
@@ -208,6 +213,7 @@
 
         if (CP%WantScalars .and. BatchedEvolutionSupported()) then
             call SourcesBatched
+            TransfersWithSources = CP%WantTransfer
         else
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
             do q_ix = ThisSources%Evolve_q%npoints, 1, -1
@@ -221,7 +227,7 @@
     end if ! WantCls
 
     ! If transfer functions are requested, set remaining k values and output
-    if (CP%WantTransfer .and. global_error_flag == 0) then
+    if (CP%WantTransfer .and. global_error_flag == 0 .and. .not. TransfersWithSources) then
         call TransferOut
         if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for transfer k values')
     end if
@@ -279,6 +285,11 @@
 
         if (State%flat .or. State%scale >= 1._dl - near_flat_scale_tol) then
             spline_bessels_etak = max_bessels_etak
+            if (State%flat .and. CP%WantScalars .and. ThisSources%SourceNum == 3 .and. .not. do_bispectrum) then
+                ! No Bessel integration is done above the range needed for the CMB (see DoFlatStandardIntegration)
+                spline_bessels_etak = min(spline_bessels_etak, max(850, ThisCT%ls%l(max_bessels_l_index))*3* &
+                    CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost*1.2_dl + 1)
+            end if
             if (.not. State%flat) then
                 spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), max_bessels_etak)
             end if
@@ -302,6 +313,8 @@
     end if
 
     if (allocated(ddScaledSrc)) deallocate(ddScaledSrc)
+    if (allocated(ScaledSrcT)) deallocate(ScaledSrcT)
+    if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
     ! Always nullify: if ScaledSrc only points at LinearSrc it must not be left dangling, or a later call
     ! whose MakeNonlinearSources returns early on an error (before allocating ScaledSrc) deallocates it again.
     if (associated(ScaledSrc)) then
@@ -837,7 +850,7 @@
     ! initial variables, number of steps, etc.
     subroutine InitVars(ActiveState)
     type(CAMBdata) :: ActiveState
-    real(dl) taumin, maxq, initAccuracyBoost
+    real(dl) taumin, maxq, initAccuracyBoost, rec_qeta
     integer itf
 
     call SetActiveState(ActiveState)
@@ -856,7 +869,21 @@
     !     timestep is the minimum between this value and taurst/40,
     !     where taurst is the time when recombination starts - see Thermo_Init
 
-    dtaurec_q = 4/qmax/initAccuracyBoost
+    if (CP%WantCls .and. CP%WantScalars .and. WantLateTime .and. State%num_redshiftwindows == 0 .and. &
+        CP%CustomSources%num_custom_sources == 0) then
+        ! Max_eta_k is much larger than needed for the CMB temperature and polarization in order to get CMB lensing
+        ! accurately. The lensing sources are smooth in time, so the time sampling of recombination only depends
+        ! on the range needed for the CMB.
+        rec_qeta = min(maximum_qeta, max(20000._dl, 5._dl*maximum_l))
+    else
+        rec_qeta = maximum_qeta
+    end if
+
+    if (State%flat) then
+        dtaurec_q = 4/(rec_qeta/State%tau0)/initAccuracyBoost
+    else
+        dtaurec_q = 4/(rec_qeta/State%DMt0)/initAccuracyBoost
+    end if
     ! AL:Changed Dec 2003, dtaurec feeds back into the non-flat integration via the step size
     State%dtaurec = dtaurec_q
     ! dtau rec may be changed by Thermo_Init
@@ -1281,20 +1308,27 @@
     end subroutine SetupBatch
 
     subroutine SourcesBatched
-    ! Evolve the source wavenumbers, batching modes that can be evolved together (see equations_batch.f90)
-    integer, allocatable :: batch_first(:), batch_n(:)
-    integer nbatch, ib
+    ! Evolve the source wavenumbers, batching modes that can be evolved together (see equations_batch.f90).
+    ! Any transfer-only wavenumbers (above the source k range) are evolved first in the same loop, so that
+    ! they overlap with the sources rather than running on their own afterwards.
+    integer, allocatable :: batch_first(:), batch_n(:), tbatch_first(:), tbatch_n(:)
+    integer nbatch, ntbatch, ib
     type(EvolutionVars) EV
 
     call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., &
         batch_first, batch_n, nbatch)
+    ntbatch = 0
+    if (CP%WantTransfer) call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., &
+        tbatch_first, tbatch_n, ntbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
-    do ib = 1, nbatch
+    do ib = 1, ntbatch + nbatch
         if (global_error_flag /= 0) cycle
-        if (batch_n(ib) == 1) then
-            call DoSourcek(EV, batch_first(ib))
+        if (ib <= ntbatch) then
+            call EvolveTransferBatch(EV, n_source_points + tbatch_first(ib), tbatch_n(ib))
+        else if (batch_n(ib - ntbatch) == 1) then
+            call DoSourcek(EV, batch_first(ib - ntbatch))
         else
-            call DoSourceBatch(batch_first(ib), batch_n(ib))
+            call DoSourceBatch(batch_first(ib - ntbatch), batch_n(ib - ntbatch))
         end if
     end do
     !$OMP END PARALLEL DO
@@ -1407,23 +1441,31 @@
     subroutine TransfersBatched
     ! Evolve the transfer-only wavenumbers, batching modes that can be evolved together
     integer, allocatable :: batch_first(:), batch_n(:)
-    integer nbatch, ib, i0
+    integer nbatch, ib
     type(EvolutionVars) EV
 
-    i0 = n_source_points
-    call GetBatches(State%MT%q_trans(i0 + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
+    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
     do ib = 1, nbatch
         if (global_error_flag /= 0) cycle
-        if (batch_n(ib) == 1) then
-            call DoTransferk(EV, i0 + batch_first(ib))
-        else
-            call GetTransferBatch(i0 + batch_first(ib), batch_n(ib))
-        end if
+        call EvolveTransferBatch(EV, n_source_points + batch_first(ib), batch_n(ib))
     end do
     !$OMP END PARALLEL DO
 
     end subroutine TransfersBatched
+
+    subroutine EvolveTransferBatch(EV, q_first, nmodes)
+    ! Evolve transfer-only wavenumbers q_first:q_first+nmodes-1
+    type(EvolutionVars) EV
+    integer, intent(in) :: q_first, nmodes
+
+    if (nmodes == 1) then
+        call DoTransferk(EV, q_first)
+    else
+        call GetTransferBatch(q_first, nmodes)
+    end if
+
+    end subroutine EvolveTransferBatch
 
     subroutine GetTransferBatch(q_first, nmodes)
     ! As GetTransfer, for a batch of modes
@@ -1540,17 +1582,36 @@
     end subroutine MakeNonlinearSources
 
     subroutine InitSourceInterpolation
-    integer i, j
+    integer i, j, k, nq, nsrc, ntime
     !     get the interpolation matrix for the sources to interpolate them
     !     for other k-values
 
+    nq = ThisSources%Evolve_q%npoints
+    nsrc = ThisSources%SourceNum
+    ntime = State%TimeSteps%npoints
+
     if (allocated(ddScaledSrc)) deallocate(ddScaledSrc)
-    allocate(ddScaledSrc(ThisSources%Evolve_q%npoints, ThisSources%SourceNum, State%TimeSteps%npoints))
+    allocate(ddScaledSrc(nq, nsrc, ntime))
+    if (allocated(ScaledSrcT)) deallocate(ScaledSrcT)
+    if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
+    allocate(ScaledSrcT(ntime, nsrc, nq), ddScaledSrcT(ntime, nsrc, nq))
+
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(i, j)
-    do i = 1, State%TimeSteps%npoints
-        do j = 1, ThisSources%SourceNum
+    do i = 1, ntime
+        do j = 1, nsrc
             call cubic_spline_second_derivs(ThisSources%Evolve_q%points, ScaledSrc(:, j, i), &
-                ThisSources%Evolve_q%npoints, ddScaledSrc(:, j, i))
+                nq, ddScaledSrc(:, j, i))
+        end do
+    end do
+    !$OMP END PARALLEL DO
+
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(k, j, i)
+    do k = 1, nq
+        do j = 1, nsrc
+            do i = 1, ntime
+                ScaledSrcT(i, j, k) = ScaledSrc(k, j, i)
+                ddScaledSrcT(i, j, k) = ddScaledSrc(k, j, i)
+            end do
         end do
     end do
     !$OMP END PARALLEL DO
@@ -1649,7 +1710,7 @@
     integer :: i, j
     integer :: klo, khi, lo, hi, mid
     integer :: ntime, nsrc, npoints
-    integer :: step
+    integer :: step, last
 
     real(dl) :: q, tau, qtau, xf
     real(dl) :: ho, ho2o6
@@ -1668,11 +1729,10 @@
     npoints = Evolve_q%npoints
     nsrc = size(IV%Source_q, 2)
 
-    ! Preserve original default behaviour: step starts at 2.
     step = 2
+    last = 1
     IV%SourceSteps = step
 
-    ! Zero all rows that this routine is responsible for.
     if (ntime >= 2) then
         IV%Source_q(2:ntime, :) = 0._dl
     else
@@ -1746,8 +1806,8 @@
     ! Because IV%Source_q(2:ntime,:) was already zeroed, only valid
     ! source rows need to be filled.
     !
-    ! If State%TimeSteps%points is monotonically increasing, once the
-    ! condition fails it will keep failing, so we can exit early.
+    ! State%TimeSteps%points is monotonically increasing, so once the
+    ! condition fails it will keep failing.
     ! ------------------------------------------------------------------
     do i = 2, ntime
         tau = State%TimeSteps%points(i)
@@ -1756,16 +1816,17 @@
 
         if ((ignore_etak .or. qtau < max_etak) .and. xf > eps_xf) then
             step = i
-
-            do j = 1, nsrc
-                IV%Source_q(i, j) = a0*ScaledSrc(klo, j, i) + &
-                    b0*ScaledSrc(khi, j, i) + &
-                    (a03*ddScaledSrc(klo, j, i) + &
-                    b03*ddScaledSrc(khi, j, i))*ho2o6
-            end do
+            last = i
         else
             exit
         end if
+    end do
+
+    do j = 1, nsrc
+        do i = 2, last
+            IV%Source_q(i, j) = a0*ScaledSrcT(i, j, klo) + b0*ScaledSrcT(i, j, khi) + &
+                (a03*ddScaledSrcT(i, j, klo) + b03*ddScaledSrcT(i, j, khi))*ho2o6
+        end do
     end do
 
     IV%SourceSteps = step
@@ -1929,29 +1990,198 @@
     end function UseLimber
 
     ! flat source integration
+    subroutine GetBesselIndices(IV, n_first, bes_index, left_weight)
+    ! Find the position in the Bessel table for the x corresponding to each timestep from n_first,
+    ! and the weight for the cubic interpolation
+    type(IntegrationVars), intent(in) :: IV
+    integer, intent(in) :: n_first
+    integer, intent(out) :: bes_index(:)
+    real(dl), intent(out) :: left_weight(:)
+    integer :: j, bes_ix, nsteps
+    real(dl) :: x_hi, dx
+
+    nsteps = IV%SourceSteps - n_first + 1
+    if (nsteps < 1) return
+    associate(BesselPoints => BessRanges%points, TimePoints => State%TimeSteps%points)
+        ! Precompute xf into left_weight as temporary storage, then batch-index and fix weights
+        do j = n_first, IV%SourceSteps
+            left_weight(j) = abs(IV%q*(State%tau0 - TimePoints(j)))
+        end do
+        call BessRanges%IndexOfOrdered(left_weight(n_first:), nsteps, bes_index(n_first:))
+        do j = n_first, IV%SourceSteps
+            bes_ix = bes_index(j)
+            x_hi = BesselPoints(bes_ix + 1)
+            dx = x_hi - BesselPoints(bes_ix)
+            left_weight(j) = (x_hi - left_weight(j))/dx
+        end do
+    end associate
+
+    end subroutine GetBesselIndices
+
+    subroutine DoFlatStandardIntegration(IV, ThisCT, llmax)
+    ! Flat integration when there are no redshift window or custom sources.
+    ! Integrates sources 1 and 2 (scalar temperature and E, or tensor/vector sources), and source 3 if present
+    ! (third tensor/vector source, or the lensing potential for the multipoles where Limber is not used).
+    ! At each time step the multipoles that are integrated form one contiguous range, which shrinks towards lower L
+    ! at later times, so the loop over L can be innermost: it has unit stride in bessel_horner and no reduction,
+    ! so it vectorizes, and each multipole's sum over time is still done in time order.
+    type(IntegrationVars) IV
+    type(ClTransferData) :: ThisCT
+    integer, intent(in) :: llmax
+    integer :: bes_index(IV%SourceSteps)
+    real(dl) :: left_weight(IV%SourceSteps)
+    integer :: j, n, l, nl, j_first, j_limber, j_lo, j_hi, j_hi3, bes_ix
+    integer :: n_start(max_bessels_l_index), n_end(max_bessels_l_index)
+    real(dl) :: sums(max_bessels_l_index, 3)
+    real(dl) :: BessIntBoost, xlim, tmin, tmax, xf, J_l, s1, s2, s3
+    real(bessel_kind) :: a2
+    logical :: scalar_lens
+
+    BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
+    scalar_lens = CP%WantScalars .and. ThisSources%SourceNum == 3
+
+    ! Time step range for each multipole: n_start and n_end both decrease (or stay the same) as L increases
+    nl = 0
+    j_first = 1
+    j_limber = 0
+    do j = 1, max_bessels_l_index
+        l = ThisCT%ls%l(j)
+        if (l > llmax) exit
+        ! Cut where the hyperspherical Bessel before peak, approximated by
+        ! j_l(x_eff) with x_eff=nu_eff*chi, is <~1e-4 of its peak.
+        xlim = max(0._dl, l - BJL_pre_peak_start_factor*l**(1._dl/3._dl))
+        tmax = State%tau0 - xlim/IV%q
+        if (tmax < State%TimeSteps%points(2)) exit
+        nl = j
+        if (scalar_lens) then
+            if (j_limber == 0 .and. UseLimber(l)) j_limber = j
+            ! Only do the integral if any useful contribution to the CMB, or large scale effects
+            if (IV%q >= max(850, l)*3*BessIntBoost/State%tau0*1.2) then
+                j_first = j + 1
+                cycle
+            end if
+        end if
+        if (full_bessel_integration .or. do_bispectrum) then
+            n_start(j) = 2
+        else
+            tmin = State%tau0 - 80*l*BessIntBoost/IV%q
+            if (tmin <= State%TimeSteps%points(2)) then
+                n_start(j) = 2
+            else
+                n_start(j) = State%TimeSteps%IndexOf(tmin)
+            end if
+        end if
+        n_end(j) = State%TimeSteps%IndexOf(tmax)
+    end do
+    if (nl == 0) return
+
+    ! Source 3 is integrated for multipole indices j_first..j_hi3
+    if (ThisSources%SourceNum < 3) then
+        j_hi3 = 0
+    else if (scalar_lens .and. j_limber > 0) then
+        j_hi3 = j_limber - 1
+    else
+        j_hi3 = nl
+    end if
+
+    if (j_first <= nl) then
+        call GetBesselIndices(IV, n_start(nl), bes_index, left_weight)
+        sums(j_first:nl, :) = 0
+        j_lo = nl + 1
+        j_hi = nl
+        do n = n_start(nl), min(IV%SourceSteps, n_end(j_first))
+            do while (j_lo > j_first)
+                if (n_start(j_lo - 1) > n) exit
+                j_lo = j_lo - 1
+            end do
+            do while (j_hi >= j_first)
+                if (n_end(j_hi) >= n) exit
+                j_hi = j_hi - 1
+            end do
+            if (j_lo > j_hi) cycle
+
+            bes_ix = bes_index(n)
+            a2 = real(left_weight(n), bessel_kind)
+            s1 = IV%Source_q(n, 1)*State%TimeSteps%dpoints(n)
+            s2 = IV%Source_q(n, 2)*State%TimeSteps%dpoints(n)
+            if (j_hi3 >= j_lo) s3 = IV%Source_q(n, 3)*State%TimeSteps%dpoints(n)
+            do j = j_lo, min(j_hi, j_hi3)
+                ! cubic spline in Horner form
+                J_l = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
+                    a2*(bessel_horner(j, 3, bes_ix) + a2*bessel_horner(j, 4, bes_ix)))
+                sums(j, 1) = sums(j, 1) + s1*J_l
+                sums(j, 2) = sums(j, 2) + s2*J_l
+                sums(j, 3) = sums(j, 3) + s3*J_l
+            end do
+            do j = max(j_lo, j_hi3 + 1), j_hi
+                J_l = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
+                    a2*(bessel_horner(j, 3, bes_ix) + a2*bessel_horner(j, 4, bes_ix)))
+                sums(j, 1) = sums(j, 1) + s1*J_l
+                sums(j, 2) = sums(j, 2) + s2*J_l
+            end do
+        end do
+
+        do j = j_first, nl
+            ThisCT%Delta_p_l_k(1, j, IV%q_ix) = ThisCT%Delta_p_l_k(1, j, IV%q_ix) + sums(j, 1)
+            ThisCT%Delta_p_l_k(2, j, IV%q_ix) = ThisCT%Delta_p_l_k(2, j, IV%q_ix) + sums(j, 2)
+        end do
+        do j = j_first, min(nl, j_hi3)
+            ThisCT%Delta_p_l_k(3, j, IV%q_ix) = ThisCT%Delta_p_l_k(3, j, IV%q_ix) + sums(j, 3)
+        end do
+    end if
+
+    if (scalar_lens) then
+        ! Limber approximation for small scale lensing (better than poor version of above integral)
+        do j = 1, nl
+            if (j >= j_first .and. j <= j_hi3) cycle
+            l = ThisCT%ls%l(j)
+            xf = State%tau0 - (l + 0.5_dl)/IV%q
+            if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
+                n = State%TimeSteps%IndexOf(xf)
+                xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
+                ThisCT%Delta_p_l_k(3, j, IV%q_ix) = ThisCT%Delta_p_l_k(3, j, IV%q_ix) + &
+                    (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))*sqrt(const_pi/2/(l + 0.5_dl))/IV%q
+            end if
+        end do
+    end if
+
+    end subroutine DoFlatStandardIntegration
+
     subroutine DoFlatIntegration(IV, ThisCT, llmax)
     implicit none
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
-    integer llmax
-    integer j, win_ix
-    logical DoInt
-    real(dl) xlim, xlmax1
-    real(dl) tmin, tmax
-    real(dl) a2, base, coeff1, coeff2, coeff3, dx, J_l, x_hi, left_weight(IV%SourceSteps)
-    real(dl) xf, sums(ThisSources%SourceNum)
-    real(dl) qmax_int
-    integer bes_ix, n, bes_index(IV%SourceSteps)
-    integer custom_source_off, s_ix
-    integer nwin
+    integer, intent(in) :: llmax
+    integer :: j, n, l, nl, win_ix, bes_ix, s_ix, noncustom
+    integer :: custom_source_off, nwin, j_hi, j_limber, j_hi3, j_hi3_lim
+    integer :: nl_cmb, nl_win, nl_active, j_cmb_lo, j_hi_cmb, j_hi_win, j_lo_eval, j_hi_eval
+    integer :: n_lo_all, n_hi_all, n_cmb_min, n_cmb_max, n_win_min, n_win_max, n_start_j
+    integer :: bes_index(IV%SourceSteps)
+    integer :: n_end(max_bessels_l_index), n_cmb_start(max_bessels_l_index), n_win_start(max_bessels_l_index)
+    real(dl) :: left_weight(IV%SourceSteps)
+    real(dl) :: sums(max_bessels_l_index, ThisSources%SourceNum)
+    real(dl) :: Jl_buf(max_bessels_l_index), w_buf(max_bessels_l_index)
+    real(dl) :: xlim, xlmax1, tmin, tmax, xf, qmax_int, src_dt, dt, s1, s2, s3
     real(dl) :: BessIntBoost, BessIntBoostL, source_window_tail_lmax
-    logical :: has_narrow_source_window
+    real(bessel_kind) :: a2
+    logical :: DoInt, has_narrow_source_window, do_cmb, do_win, has_custom
+    logical :: use_limber_phi(max_bessels_l_index)
+
+    ! Tensors and vectors only have the three standard sources
+    if (.not. CP%WantScalars .or. &
+        CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0) then
+        call DoFlatStandardIntegration(IV, ThisCT, llmax)
+        return
+    end if
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
+    noncustom = ThisSources%NonCustomSourceNum
     custom_source_off = State%num_redshiftwindows + State%num_extra_redshiftwindows + 4
+    has_custom = CP%CustomSources%num_custom_sources > 0
     has_narrow_source_window = .false.
     source_window_tail_lmax = 0._dl
-    if (State%num_redshiftwindows > 0 .and. CP%WantScalars) then
+    if (State%num_redshiftwindows > 0) then
+        nwin = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
         source_window_tail_lmax = 20._dl
         do win_ix = 1, State%num_redshiftwindows
             associate(win => State%Redshift_W(win_ix))
@@ -1965,191 +2195,214 @@
                 end if
             end associate
         end do
+    else
+        nwin = IV%SourceSteps + 1
     end if
 
-    !     Find the position in the xx table for the x corresponding to each
-    !     timestep
-
-    associate(BesselPoints => BessRanges%points, TimePoints => State%TimeSteps%points)
-        ! Precompute xf into left_weight as temporary storage, then batch-index and fix weights
-        do j = 1, IV%SourceSteps
-            left_weight(j) = abs(IV%q*(State%tau0 - TimePoints(j)))
-        end do
-        call BessRanges%IndexOfOrdered(left_weight, IV%SourceSteps, bes_index)
-        do j = 1, IV%SourceSteps
-            bes_ix = bes_index(j)
-            x_hi = BesselPoints(bes_ix + 1)
-            dx = x_hi - BesselPoints(bes_ix)
-            left_weight(j) = (x_hi - left_weight(j))/dx
-        end do
-    end associate
-
+    ! Redshift window and/or custom sources: compute active time ranges per multipole, then integrate
+    ! with time outer and multipole inner for unit-stride vectorized Bessel evaluation and zero-source skipping
+    nl = 0
+    nl_cmb = 0
+    nl_win = 0
+    j_cmb_lo = max_bessels_l_index + 1
+    j_limber = 0
     do j = 1, max_bessels_l_index
-        if (ThisCT%ls%l(j) > llmax) return
+        l = ThisCT%ls%l(j)
+        if (l > llmax) exit
         BessIntBoostL = BessIntBoost
         ! Very narrow redshift windows need a minimum low-L Bessel tail, xlmax1 ~ L*BessIntBoost.
         if (has_narrow_source_window) &
-            BessIntBoostL = max(BessIntBoostL, 20._dl/ThisCT%ls%l(j))
+            BessIntBoostL = max(BessIntBoostL, 20._dl/l)
         ! Cut where the hyperspherical Bessel before peak, approximated by
         ! j_l(x_eff) with x_eff=nu_eff*chi, is <~1e-4 of its peak.
-        xlim = max(0._dl, ThisCT%ls%l(j) - BJL_pre_peak_start_factor*ThisCT%ls%l(j)**(1._dl/3._dl))
-        if (full_bessel_integration .or. do_bispectrum) then
-            tmin = State%TimeSteps%points(2)
-        else
-            xlmax1 = 80*ThisCT%ls%l(j)*BessIntBoostL
-            if (source_window_tail_lmax > 0._dl) &
-                xlmax1 = xlmax1*max(1._dl, min(8._dl, source_window_tail_lmax/ThisCT%ls%l(j)))
-            tmin = State%tau0 - xlmax1/IV%q
-            tmin = max(State%TimeSteps%points(2), tmin)
-        end if
+        xlim = max(0._dl, l - BJL_pre_peak_start_factor*l**(1._dl/3._dl))
         tmax = State%tau0 - xlim/IV%q
-        tmin = max(State%TimeSteps%points(2), tmin)
-        if (.not. CP%Want_CMB .and. .not. CP%Want_CMB_lensing) &
-            tmin = max(tmin, State%ThermoData%tau_start_redshiftwindows)
         if (tmax < State%TimeSteps%points(2)) exit
+        nl = j
+        n_end(j) = min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
 
-        sums = 0
-        ! As long as we sample the source well enough, it is sufficient to
-        ! interpolate the Bessel functions only
+        qmax_int = max(850, l)*3*BessIntBoostL/State%tau0*1.2
+        DoInt = IV%q < qmax_int
+        use_limber_phi(j) = .not. DoInt .or. UseLimber(l)
+        if (j_limber == 0 .and. UseLimber(l)) j_limber = j
 
-        if (ThisSources%SourceNum == 2) then
-            ! This is the innermost loop, so we separate the no lensing scalar case to optimize it
-            do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                a2 = left_weight(n)
-                bes_ix = bes_index(n)
-                base = bessel_horner(1, bes_ix, j)
-                coeff1 = bessel_horner(2, bes_ix, j)
-                coeff2 = bessel_horner(3, bes_ix, j)
-                coeff3 = bessel_horner(4, bes_ix, j)
-
-                J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-
-                J_l = J_l*State%TimeSteps%dpoints(n)
-                sums(1) = sums(1) + IV%Source_q(n, 1)*J_l
-                sums(2) = sums(2) + IV%Source_q(n, 2)*J_l
-            end do
+        if (DoInt) then
+            if (full_bessel_integration .or. do_bispectrum) then
+                tmin = State%TimeSteps%points(2)
+            else
+                xlmax1 = 80*l*BessIntBoostL
+                if (source_window_tail_lmax > 0._dl) &
+                    xlmax1 = xlmax1*max(1._dl, min(8._dl, source_window_tail_lmax/l))
+                tmin = max(State%TimeSteps%points(2), State%tau0 - xlmax1/IV%q)
+            end if
+            if (.not. CP%Want_CMB .and. .not. CP%Want_CMB_lensing) &
+                tmin = max(tmin, State%ThermoData%tau_start_redshiftwindows)
+            if (tmin == State%TimeSteps%points(2)) then
+                n_start_j = 2
+            else
+                n_start_j = State%TimeSteps%IndexOf(tmin)
+            end if
+            n_cmb_start(j) = n_start_j
+            if (State%num_redshiftwindows > 0) then
+                n_win_start(j) = max(n_start_j, nwin)
+            else
+                n_win_start(j) = IV%SourceSteps + 1
+            end if
         else
-            qmax_int = max(850, ThisCT%ls%l(j))*3*BessIntBoostL/State%tau0*1.2
-            DoInt = .not. CP%WantScalars .or. IV%q < qmax_int
-            ! Do integral if any useful contribution to the CMB, or large scale effects
-
-            if (DoInt) then
-                if (CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0) then
-                    do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                        ! Full Bessel integration
-                        a2 = left_weight(n)
-                        bes_ix = bes_index(n)
-                        base = bessel_horner(1, bes_ix, j)
-                        coeff1 = bessel_horner(2, bes_ix, j)
-                        coeff2 = bessel_horner(3, bes_ix, j)
-                        coeff3 = bessel_horner(4, bes_ix, j)
-
-                        J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-                        J_l = J_l*State%TimeSteps%dpoints(n)
-
-                        ! The unwrapped form is faster
-                        sums(1) = sums(1) + IV%Source_q(n, 1)*J_l
-                        sums(2) = sums(2) + IV%Source_q(n, 2)*J_l
-                        sums(3) = sums(3) + IV%Source_q(n, 3)*J_l
-                    end do
+            n_cmb_start(j) = IV%SourceSteps + 1
+            if (noncustom > 3) then
+                if (any(ThisCT%Limber_l_min(4:noncustom) == 0 .or. &
+                    ThisCT%Limber_l_min(4:noncustom) > j)) then
+                    n_win_start(j) = nwin
                 else
-                    if (State%num_redshiftwindows > 0) then
-                        nwin = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
-                    else
-                        nwin = State%TimeSteps%npoints + 1
-                    end if
-                    if (CP%CustomSources%num_custom_sources == 0) then
-                        do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                            ! Full Bessel integration
-                            a2 = left_weight(n)
-                            bes_ix = bes_index(n)
-                            base = bessel_horner(1, bes_ix, j)
-                            coeff1 = bessel_horner(2, bes_ix, j)
-                            coeff2 = bessel_horner(3, bes_ix, j)
-                            coeff3 = bessel_horner(4, bes_ix, j)
-
-                            J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-                            J_l = J_l*State%TimeSteps%dpoints(n)
-
-                            ! The unwrapped form is faster
-                            sums(1) = sums(1) + IV%Source_q(n, 1)*J_l
-                            sums(2) = sums(2) + IV%Source_q(n, 2)*J_l
-                            sums(3) = sums(3) + IV%Source_q(n, 3)*J_l
-                            if (n >= nwin) then
-                                do s_ix = 4, ThisSources%SourceNum
-                                    sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                                end do
-                            end if
-                        end do
-                    else
-                        do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                            ! Full Bessel integration
-                            a2 = left_weight(n)
-                            bes_ix = bes_index(n)
-                            base = bessel_horner(1, bes_ix, j)
-                            coeff1 = bessel_horner(2, bes_ix, j)
-                            coeff2 = bessel_horner(3, bes_ix, j)
-                            coeff3 = bessel_horner(4, bes_ix, j)
-
-                            J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-                            J_l = J_l*State%TimeSteps%dpoints(n)
-
-                            ! The unwrapped form is faster
-                            sums(1) = sums(1) + IV%Source_q(n, 1)*J_l
-                            sums(2) = sums(2) + IV%Source_q(n, 2)*J_l
-                            sums(3) = sums(3) + IV%Source_q(n, 3)*J_l
-                            sums(custom_source_off) = sums(custom_source_off) + IV%Source_q(n, custom_source_off)*J_l
-                            if (n >= nwin) then
-                                do s_ix = 4, ThisSources%NonCustomSourceNum
-                                    sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                                end do
-                            end if
-                            do s_ix = custom_source_off + 1, custom_source_off + CP%CustomSources%num_custom_sources - 1
-                                sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                            end do
-                        end do
-                    end if
+                    n_win_start(j) = IV%SourceSteps + 1
                 end if
-            end if
-            if (.not. DoInt .or. UseLimber(ThisCT%ls%l(j)) .and. CP%WantScalars) then
-                ! Limber approximation for small scale lensing (better than poor version of above integral)
-                xf = State%tau0 - (ThisCT%ls%l(j) + 0.5_dl)/IV%q
-                if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
-                    n = State%TimeSteps%IndexOf(xf)
-                    xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
-                    sums(3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
-                        sqrt(const_pi/2/(ThisCT%ls%l(j) + 0.5_dl))/IV%q
-                else
-                    sums(3) = 0
-                end if
-            end if
-            if (.not. DoInt .and. ThisSources%NonCustomSourceNum > 3) then
-                if (any(ThisCT%Limber_l_min(4:ThisSources%NonCustomSourceNum) == 0 .or. &
-                    ThisCT%Limber_l_min(4:ThisSources%NonCustomSourceNum) > j)) then
-                    ! When CMB does not need integral but other sources do
-                    do n = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows), &
-                        min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-                        ! Full Bessel integration
-                        a2 = left_weight(n)
-                        bes_ix = bes_index(n)
-                        base = bessel_horner(1, bes_ix, j)
-                        coeff1 = bessel_horner(2, bes_ix, j)
-                        coeff2 = bessel_horner(3, bes_ix, j)
-                        coeff3 = bessel_horner(4, bes_ix, j)
-
-                        J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3)) ! cubic spline in Horner form
-                        J_l = J_l*State%TimeSteps%dpoints(n)
-
-                        sums(4) = sums(4) + IV%Source_q(n, 4)*J_l
-                        do s_ix = 5, ThisSources%NonCustomSourceNum
-                            sums(s_ix) = sums(s_ix) + IV%Source_q(n, s_ix)*J_l
-                        end do
-                    end do
-                end if
+            else
+                n_win_start(j) = IV%SourceSteps + 1
             end if
         end if
+        if (n_cmb_start(j) <= n_end(j)) then
+            j_cmb_lo = min(j_cmb_lo, j)
+            nl_cmb = j
+        end if
+        if (n_win_start(j) <= n_end(j)) nl_win = j
+    end do
+    if (nl == 0) return
 
-        ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums
+    nl_active = max(nl_cmb, nl_win)
+    sums(1:nl, :) = 0._dl
+
+    if (nl_active > 0) then
+        if (nl_cmb > 0) then
+            n_cmb_min = minval(n_cmb_start(j_cmb_lo:nl_cmb))
+            n_cmb_max = maxval(n_cmb_start(j_cmb_lo:nl_cmb))
+        else
+            n_cmb_min = IV%SourceSteps + 1
+            n_cmb_max = IV%SourceSteps + 1
+        end if
+        if (nl_win > 0) then
+            n_win_min = minval(n_win_start(1:nl_win))
+            n_win_max = maxval(n_win_start(1:nl_win))
+        else
+            n_win_min = IV%SourceSteps + 1
+            n_win_max = IV%SourceSteps + 1
+        end if
+        n_lo_all = min(n_cmb_min, n_win_min)
+        n_hi_all = n_end(merge(1, j_cmb_lo, nl_win > 0))
+    else
+        n_lo_all = 1
+        n_hi_all = 0
+    end if
+
+    if (n_lo_all <= n_hi_all) then
+        call GetBesselIndices(IV, n_lo_all, bes_index, left_weight)
+        j_hi = nl_active
+        j_hi3_lim = merge(j_limber - 1, nl_cmb, j_limber > 0)
+        do n = n_lo_all, n_hi_all
+            do while (j_hi >= 1)
+                if (n_end(j_hi) >= n) exit
+                j_hi = j_hi - 1
+            end do
+            if (j_hi < 1) exit
+
+            dt = State%TimeSteps%dpoints(n)
+            j_hi_cmb = min(j_hi, nl_cmb)
+            j_hi_win = min(j_hi, nl_win)
+            do_cmb = n >= n_cmb_min .and. j_hi_cmb >= j_cmb_lo
+            if (do_cmb) then
+                s1 = IV%Source_q(n, 1)*dt
+                s2 = IV%Source_q(n, 2)*dt
+                j_hi3 = min(j_hi_cmb, j_hi3_lim)
+                if (j_hi3 >= j_cmb_lo) then
+                    s3 = IV%Source_q(n, 3)*dt
+                else
+                    s3 = 0._dl
+                end if
+                do_cmb = s1 /= 0._dl .or. s2 /= 0._dl .or. s3 /= 0._dl
+                if (.not. do_cmb .and. has_custom) then
+                    do_cmb = any(IV%Source_q(n, custom_source_off: &
+                        custom_source_off + CP%CustomSources%num_custom_sources - 1) /= 0._dl)
+                end if
+            end if
+            do_win = n >= n_win_min .and. j_hi_win >= 1 .and. noncustom > 3
+            if (do_win) do_win = any(IV%Source_q(n, 4:noncustom) /= 0._dl)
+            if (.not. do_cmb .and. .not. do_win) cycle
+
+            j_lo_eval = merge(1, j_cmb_lo, do_win)
+            j_hi_eval = max(merge(j_hi_cmb, 0, do_cmb), merge(j_hi_win, 0, do_win))
+            bes_ix = bes_index(n)
+            a2 = real(left_weight(n), bessel_kind)
+            do j = j_lo_eval, j_hi_eval
+                Jl_buf(j) = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
+                    a2*(bessel_horner(j, 3, bes_ix) + a2*bessel_horner(j, 4, bes_ix)))
+            end do
+
+            if (do_cmb) then
+                if (n >= n_cmb_max) then
+                    if (s1 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 1) = &
+                        sums(j_cmb_lo:j_hi_cmb, 1) + s1*Jl_buf(j_cmb_lo:j_hi_cmb)
+                    if (s2 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 2) = &
+                        sums(j_cmb_lo:j_hi_cmb, 2) + s2*Jl_buf(j_cmb_lo:j_hi_cmb)
+                    if (s3 /= 0._dl) sums(j_cmb_lo:j_hi3, 3) = sums(j_cmb_lo:j_hi3, 3) + s3*Jl_buf(j_cmb_lo:j_hi3)
+                    do s_ix = custom_source_off, custom_source_off + CP%CustomSources%num_custom_sources - 1
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(j_cmb_lo:j_hi_cmb, s_ix) = &
+                            sums(j_cmb_lo:j_hi_cmb, s_ix) + src_dt*Jl_buf(j_cmb_lo:j_hi_cmb)
+                    end do
+                else
+                    do j = j_cmb_lo, j_hi_cmb
+                        w_buf(j) = merge(Jl_buf(j), 0._dl, n >= n_cmb_start(j))
+                    end do
+                    if (s1 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 1) = &
+                        sums(j_cmb_lo:j_hi_cmb, 1) + s1*w_buf(j_cmb_lo:j_hi_cmb)
+                    if (s2 /= 0._dl) sums(j_cmb_lo:j_hi_cmb, 2) = &
+                        sums(j_cmb_lo:j_hi_cmb, 2) + s2*w_buf(j_cmb_lo:j_hi_cmb)
+                    if (s3 /= 0._dl) sums(j_cmb_lo:j_hi3, 3) = sums(j_cmb_lo:j_hi3, 3) + s3*w_buf(j_cmb_lo:j_hi3)
+                    do s_ix = custom_source_off, custom_source_off + CP%CustomSources%num_custom_sources - 1
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(j_cmb_lo:j_hi_cmb, s_ix) = &
+                            sums(j_cmb_lo:j_hi_cmb, s_ix) + src_dt*w_buf(j_cmb_lo:j_hi_cmb)
+                    end do
+                end if
+            end if
+
+            if (do_win) then
+                if (n >= n_win_max) then
+                    do s_ix = 4, noncustom
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(1:j_hi_win, s_ix) = sums(1:j_hi_win, s_ix) + src_dt*Jl_buf(1:j_hi_win)
+                    end do
+                else
+                    do j = 1, j_hi_win
+                        w_buf(j) = merge(Jl_buf(j), 0._dl, n >= n_win_start(j))
+                    end do
+                    do s_ix = 4, noncustom
+                        src_dt = IV%Source_q(n, s_ix)*dt
+                        if (src_dt /= 0._dl) sums(1:j_hi_win, s_ix) = sums(1:j_hi_win, s_ix) + src_dt*w_buf(1:j_hi_win)
+                    end do
+                end if
+            end if
+        end do
+    end if
+
+    do j = 1, nl
+        if (use_limber_phi(j)) then
+            ! Limber approximation for small scale lensing (better than poor version of above integral)
+            l = ThisCT%ls%l(j)
+            xf = State%tau0 - (l + 0.5_dl)/IV%q
+            if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
+                n = State%TimeSteps%IndexOf(xf)
+                xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
+                sums(j, 3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
+                    sqrt(const_pi/2/(l + 0.5_dl))/IV%q
+            else
+                sums(j, 3) = 0
+            end if
+        end if
+    end do
+
+    do j = 1, nl
+        ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums(j, :)
     end do
 
     end subroutine DoFlatIntegration
@@ -2229,10 +2482,10 @@
         do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
             a2 = left_weight(n)
             bes_ix = bes_index(n)
-            base = bessel_horner(1, bes_ix, j)
-            coeff1 = bessel_horner(2, bes_ix, j)
-            coeff2 = bessel_horner(3, bes_ix, j)
-            coeff3 = bessel_horner(4, bes_ix, j)
+            base = bessel_horner(j, 1, bes_ix)
+            coeff1 = bessel_horner(j, 2, bes_ix)
+            coeff2 = bessel_horner(j, 3, bes_ix)
+            coeff3 = bessel_horner(j, 4, bes_ix)
             J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
 
             weight = near_flat_time_weight(n)*nu_amp*J_l
@@ -2244,10 +2497,10 @@
             do n = State%TimeSteps%IndexOf(tmin), min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
                 a2 = left_weight(n)
                 bes_ix = bes_index(n)
-                base = bessel_horner(1, bes_ix, j)
-                coeff1 = bessel_horner(2, bes_ix, j)
-                coeff2 = bessel_horner(3, bes_ix, j)
-                coeff3 = bessel_horner(4, bes_ix, j)
+                base = bessel_horner(j, 1, bes_ix)
+                coeff1 = bessel_horner(j, 2, bes_ix)
+                coeff2 = bessel_horner(j, 3, bes_ix)
+                coeff3 = bessel_horner(j, 4, bes_ix)
                 J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
 
                 weight = near_flat_time_weight(n)*nu_amp*J_l
@@ -2372,10 +2625,10 @@
         do n = n_first, n_last
             a2 = left_weight(n)
             bes_ix = min(bes_index(n), BessRanges%npoints - 1)
-            base = bessel_horner(1, bes_ix, j)
-            coeff1 = bessel_horner(2, bes_ix, j)
-            coeff2 = bessel_horner(3, bes_ix, j)
-            coeff3 = bessel_horner(4, bes_ix, j)
+            base = bessel_horner(j, 1, bes_ix)
+            coeff1 = bessel_horner(j, 2, bes_ix)
+            coeff2 = bessel_horner(j, 3, bes_ix)
+            coeff3 = bessel_horner(j, 4, bes_ix)
             J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
             weight = weights(n)*J_l
 
@@ -2387,10 +2640,10 @@
             do n = n_first, n_last
                 a2 = left_weight(n)
                 bes_ix = min(bes_index(n), BessRanges%npoints - 1)
-                base = bessel_horner(1, bes_ix, j)
-                coeff1 = bessel_horner(2, bes_ix, j)
-                coeff2 = bessel_horner(3, bes_ix, j)
-                coeff3 = bessel_horner(4, bes_ix, j)
+                base = bessel_horner(j, 1, bes_ix)
+                coeff1 = bessel_horner(j, 2, bes_ix)
+                coeff2 = bessel_horner(j, 3, bes_ix)
+                coeff3 = bessel_horner(j, 4, bes_ix)
                 J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
                 weight = weights(n)*J_l
 
@@ -2788,10 +3041,10 @@
 
         w = (x_hi - x_vals(step_ix))*inv_dx
 
-        jl = bessel_horner(1, ix, j) + w*( &
-            bessel_horner(2, ix, j) + w*( &
-            bessel_horner(3, ix, j) + w* &
-            bessel_horner(4, ix, j)))
+        jl = bessel_horner(j, 1, ix) + w*( &
+            bessel_horner(j, 2, ix) + w*( &
+            bessel_horner(j, 3, ix) + w* &
+            bessel_horner(j, 4, ix)))
 
         if (abs(chi_here) < 1.e-8_dl) then
             chi_over_sh = 1._dl
@@ -2887,10 +3140,10 @@
         dx = x_hi - BessRanges%points(ix)
         w = (x_hi - x_vals(step_ix))/dx
 
-        base = bessel_horner(1, ix, j)
-        coeff1 = bessel_horner(2, ix, j)
-        coeff2 = bessel_horner(3, ix, j)
-        coeff3 = bessel_horner(4, ix, j)
+        base = bessel_horner(j, 1, ix)
+        coeff1 = bessel_horner(j, 2, ix)
+        coeff2 = bessel_horner(j, 3, ix)
+        coeff3 = bessel_horner(j, 4, ix)
 
         jl = base + w*(coeff1 + w*(coeff2 + w*coeff3))
 
@@ -3460,6 +3713,9 @@
     real(dl) dlnk, ell, ctnorm, dbletmp, Delta1, Delta2
     real(dl), allocatable :: ks(:), dlnks(:), pows(:)
     real(dl) fac(3 + State%num_redshiftwindows + State%CP%CustomSources%num_custom_sources)
+    ! Each multipole is accumulated in thread-private arrays (from the Limber terms already stored) and written once:
+    ! accumulating in the shared arrays, whose first index is the multipole, made threads share cache lines
+    real(dl) cl(C_Temp:State%Scalar_C_last), cl_arr(CTrans%NumSources, CTrans%NumSources)
     integer nscal, i
 
     allocate(ks(CTrans%q%npoints), dlnks(CTrans%q%npoints), pows(CTrans%q%npoints))
@@ -3478,11 +3734,13 @@
 #ifndef __INTEL_COMPILER
     ! Can't use OpenMP here on ifort. Does not terminate.
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4), &
-    !$OMP PRIVATE(ell, q_ix, dlnk, apowers, ctnorm, dbletmp, Delta1, Delta2, w_ix, w_ix2, fac, nscal, i)
+    !$OMP PRIVATE(ell, q_ix, dlnk, apowers, ctnorm, dbletmp, Delta1, Delta2, w_ix, w_ix2, fac, nscal, i, cl, cl_arr)
 #endif
     do j = 1, CTrans%ls%nl
         ! Integrate dk/k Delta_l_q**2 * Power(k)
         ell = real(CTrans%ls%l(j), dl)
+        cl = iCl_scalar(j, :)
+        if (State%CP%Want_cl_2D_Array) cl_arr = iCl_Array(j, :, :)
         if (j <= CTrans%max_index_nonlimber) then
             do q_ix = 1, CTrans%q%npoints
                 if (.not. (State%closed .and. &
@@ -3491,9 +3749,9 @@
                     dlnk = dlnks(q_ix)
                     apowers = pows(q_ix)
 
-                    iCl_scalar(j, C_Temp:C_E) = iCl_scalar(j, C_Temp:C_E) + &
+                    cl(C_Temp:C_E) = cl(C_Temp:C_E) + &
                         apowers*CTrans%Delta_p_l_k(1:2, j, q_ix)**2*dlnk
-                    iCl_scalar(j, C_Cross) = iCl_scalar(j, C_Cross) + &
+                    cl(C_Cross) = cl(C_Cross) + &
                         apowers*CTrans%Delta_p_l_k(1, j, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)*dlnk
 
                     if (CTrans%NumSources > 2 .and. State%CP%Want_cl_2D_Array) then
@@ -3535,7 +3793,7 @@
                                         end if
                                     end associate
                                 end if
-                                iCl_Array(j, w_ix, w_ix2) = iCl_Array(j, w_ix, w_ix2) + Delta1*Delta2*apowers*dlnk
+                                cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) + Delta1*Delta2*apowers*dlnk
                             end do
                         end do
                         if (CP%CustomSources%num_custom_sources > 0) then
@@ -3548,7 +3806,7 @@
                                 do w_ix2 = max(w_ix, 3 + State%num_redshiftwindows + 1), &
                                     3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
                                     Delta2 = CTrans%Delta_p_l_k(w_ix2 + State%num_extra_redshiftwindows, j, q_ix)
-                                    iCl_Array(j, w_ix, w_ix2) = iCl_Array(j, w_ix, w_ix2) &
+                                    cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) &
                                         + Delta1*Delta2*apowers*dlnk
                                 end do
                             end do
@@ -3558,11 +3816,11 @@
                     if (CTrans%NumSources > 2) then
                         if (CP%SourceTerms%limber_phi_lmin == 0 .or. &
                             CTrans%Limber_l_min(3) == 0 .or. j < CTrans%Limber_l_min(3)) then
-                            iCl_scalar(j, C_Phi) = iCl_scalar(j, C_Phi) + &
+                            cl(C_Phi) = cl(C_Phi) + &
                                 apowers*CTrans%Delta_p_l_k(3, j, q_ix)**2*dlnk
-                            iCl_scalar(j, C_PhiTemp) = iCl_scalar(j, C_PhiTemp) + &
+                            cl(C_PhiTemp) = cl(C_PhiTemp) + &
                                 apowers*CTrans%Delta_p_l_k(3, j, q_ix)*CTrans%Delta_p_l_k(1, j, q_ix)*dlnk
-                            iCl_scalar(j, C_PhiE) = iCl_scalar(j, C_PhiE) + &
+                            cl(C_PhiE) = cl(C_PhiE) + &
                                 apowers*CTrans%Delta_p_l_k(3, j, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)*dlnk
                         end if
                     end if
@@ -3591,25 +3849,27 @@
 
             do w_ix = 1, CTrans%NumSources - State%num_extra_redshiftwindows
                 do w_ix2 = w_ix, CTrans%NumSources - State%num_extra_redshiftwindows
-                    iCl_Array(j, w_ix, w_ix2) = iCl_Array(j, w_ix, w_ix2) &
+                    cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) &
                         *fac(w_ix)*fac(w_ix2)*dbletmp
-                    iCl_Array(j, w_ix2, w_ix) = iCl_Array(j, w_ix, w_ix2)
+                    cl_arr(w_ix2, w_ix) = cl_arr(w_ix, w_ix2)
                 end do
             end do
         end if
 
-        iCl_scalar(j, C_Temp) = iCl_scalar(j, C_Temp)*dbletmp
-        iCl_scalar(j, C_E) = iCl_scalar(j, C_E)*dbletmp*ctnorm
-        iCl_scalar(j, C_Cross) = iCl_scalar(j, C_Cross)*dbletmp*sqrt(ctnorm)
+        cl(C_Temp) = cl(C_Temp)*dbletmp
+        cl(C_E) = cl(C_E)*dbletmp*ctnorm
+        cl(C_Cross) = cl(C_Cross)*dbletmp*sqrt(ctnorm)
         if (CTrans%NumSources > 2) then
-            iCl_scalar(j, C_Phi) = CP%Alens*iCl_scalar(j, C_Phi)*const_fourpi*ell**4
+            cl(C_Phi) = CP%Alens*cl(C_Phi)*const_fourpi*ell**4
             ! The lensing power spectrum computed is l^4 C_l^{\phi\phi}
             ! We put pix extra factors of l here to improve interpolation in l
-            iCl_scalar(j, C_PhiTemp) = sqrt(CP%Alens)*iCl_scalar(j, C_PhiTemp)*const_fourpi*ell**3
+            cl(C_PhiTemp) = sqrt(CP%Alens)*cl(C_PhiTemp)*const_fourpi*ell**3
             ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi T}
-            iCl_scalar(j, C_PhiE) = sqrt(CP%Alens)*iCl_scalar(j, C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
+            cl(C_PhiE) = sqrt(CP%Alens)*cl(C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
             ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi E}
         end if
+        iCl_scalar(j, :) = cl
+        if (State%CP%Want_cl_2D_Array) iCl_Array(j, :, :) = cl_arr
     end do
 #ifndef __INTEL_COMPILER
     !$OMP END PARALLEL DO
@@ -3703,6 +3963,7 @@
     integer j, q_ix
     real(dl) nu
     real(dl) apowert, measure
+    real(dl) cl(CT_Temp:CT_Cross) ! thread-private accumulator (see CalcScalCls)
     real(dl) ctnorm, dbletmp
     real(dl) pows(CTrans%q%npoints)
     real(dl) ks(CTrans%q%npoints), measures(CTrans%q%npoints)
@@ -3723,28 +3984,30 @@
     call GetInitPowers(pows, ks, CTrans%q%npoints)
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4) &
-    !$OMP PRIVATE(q_ix, measure, apowert, ctnorm, dbletmp)
+    !$OMP PRIVATE(q_ix, measure, apowert, ctnorm, dbletmp, cl)
     do j = 1, CTrans%ls%nl
+        cl = 0
         do q_ix = 1, CTrans%q%npoints
             if (.not. (State%closed .and. nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j))) then
                 ! cut off at nu = l+1
                 apowert = pows(q_ix)
                 measure = measures(q_ix)
 
-                iCl_tensor(j, CT_Temp:CT_B) = iCl_tensor(j, CT_Temp:CT_B) + &
+                cl(CT_Temp:CT_B) = cl(CT_Temp:CT_B) + &
                     apowert*CTrans%Delta_p_l_k(CT_Temp:CT_B, j, q_ix)**2*measure
 
-                iCl_tensor(j, CT_Cross) = iCl_tensor(j, CT_Cross) &
+                cl(CT_Cross) = cl(CT_Cross) &
                     + apowert*CTrans%Delta_p_l_k(CT_Temp, j, q_ix)*CTrans%Delta_p_l_k(CT_E, j, q_ix)*measure
             end if
         end do
 
         ctnorm = (CTrans%ls%l(j)*CTrans%ls%l(j) - 1)*real((CTrans%ls%l(j) + 2)*CTrans%ls%l(j), dl)
         dbletmp = (CTrans%ls%l(j)*(CTrans%ls%l(j) + 1))/OutputDenominator*const_pi/4
-        iCl_tensor(j, CT_Temp) = iCl_tensor(j, CT_Temp)*dbletmp*ctnorm
+        cl(CT_Temp) = cl(CT_Temp)*dbletmp*ctnorm
         if (CTrans%ls%l(j) == 1) dbletmp = 0
-        iCl_tensor(j, CT_E:CT_B) = iCl_tensor(j, CT_E:CT_B)*dbletmp
-        iCl_tensor(j, CT_Cross) = iCl_tensor(j, CT_Cross)*dbletmp*sqrt(ctnorm)
+        cl(CT_E:CT_B) = cl(CT_E:CT_B)*dbletmp
+        cl(CT_Cross) = cl(CT_Cross)*dbletmp*sqrt(ctnorm)
+        iCl_tensor(j, :) = cl
     end do
     !$OMP END PARALLEL DO
 
@@ -3756,6 +4019,7 @@
     external GetInitPowers
     integer j, q_ix
     real(dl) power, measure
+    real(dl) cl(CT_Temp:CT_Cross) ! thread-private accumulator (see CalcScalCls)
     real(dl) ctnorm, lfac, dbletmp
     real(dl) pows(CTrans%q%npoints)
     real(dl) ks(CTrans%q%npoints), measures(CTrans%q%npoints)
@@ -3768,28 +4032,30 @@
     call GetInitPowers(pows, ks, CTrans%q%npoints)
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4), &
-    !$OMP PRIVATE(j, q_ix, measure, power, ctnorm, dbletmp, lfac)
+    !$OMP PRIVATE(j, q_ix, measure, power, ctnorm, dbletmp, lfac, cl)
     do j = 1, CTrans%ls%nl
+        cl = 0
         do q_ix = 1, CTrans%q%npoints
             if (.not. (State%closed .and. nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j))) then
                 ! cut off at nu = l+1
                 power = pows(q_ix)
                 measure = measures(q_ix)
 
-                iCl_vector(j, CT_Temp:CT_B) = iCl_vector(j, CT_Temp:CT_B) + &
+                cl(CT_Temp:CT_B) = cl(CT_Temp:CT_B) + &
                     power*CTrans%Delta_p_l_k(CT_Temp:CT_B, j, q_ix)**2*measure
 
-                iCl_vector(j, CT_Cross) = iCl_vector(j, CT_Cross) &
+                cl(CT_Cross) = cl(CT_Cross) &
                     + power*CTrans%Delta_p_l_k(CT_Temp, j, q_ix)*CTrans%Delta_p_l_k(CT_E, j, q_ix)*measure
             end if
         end do
 
         ctnorm = CTrans%ls%l(j)*(CTrans%ls%l(j) + 1)
         dbletmp = (CTrans%ls%l(j)*(CTrans%ls%l(j) + 1))/OutputDenominator*const_pi/8
-        iCl_vector(j, CT_Temp) = iCl_vector(j, CT_Temp)*dbletmp*ctnorm
+        cl(CT_Temp) = cl(CT_Temp)*dbletmp*ctnorm
         lfac = (CTrans%ls%l(j) + 2)*(CTrans%ls%l(j) - 1)
-        iCl_vector(j, CT_E:CT_B) = iCl_vector(j, CT_E:CT_B)*dbletmp*lfac
-        iCl_vector(j, CT_Cross) = iCl_vector(j, CT_Cross)*dbletmp*sqrt(lfac*ctnorm)
+        cl(CT_E:CT_B) = cl(CT_E:CT_B)*dbletmp*lfac
+        cl(CT_Cross) = cl(CT_Cross)*dbletmp*sqrt(lfac*ctnorm)
+        iCl_vector(j, :) = cl
     end do
     !$OMP END PARALLEL DO
 
