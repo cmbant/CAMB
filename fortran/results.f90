@@ -1600,6 +1600,19 @@
 
     end function WindowKmaxForL
 
+    function WindowKmaxNonLimber(W, CP, ell) result(res)
+    ! k to which a window is integrated without Limber below its switch L = ell. Lensing kernels reach small
+    ! chi, where k ~ l/chi: 18 l/chi0 left lensing C_l about 1% low just below the switch.
+    class(CAMBParams), intent(in) :: CP
+    type(TRedWin), intent(in) :: W
+    integer, intent(in) :: ell
+    real(dl) res
+
+    res = WindowKmaxForL(W, CP, ell)
+    if (W%kind == window_lensing .and. AccuracyTarget > 0) res = 2*res
+
+    end function WindowKmaxNonLimber
+
     function lSamples_indexOf(lSet, l)
     class(lSamples) :: lSet
     integer, intent(in) :: l
@@ -1770,11 +1783,39 @@
                 call AddRange(max_l, max_l, 1)
             end if
         end if
+        if (State%num_redshiftwindows > 0 .and. AccuracyTarget > 0) call ResolveWindowBAO
     end associate
     this%nl = lind
     allocate(this%l, source=ls(1:lind))
 
     contains
+
+    subroutine ResolveWindowBAO
+    ! Number count and 21cm windows narrower than a few BAO scales have C_l oscillating with period
+    ! 2 pi chi/r_s (chi the window distance), out to l ~ k chi where the BAO in P(k) have damped away.
+    ! Subdivide longer gaps so each period has about six samples (spline error ~1e-3 of the BAO amplitude).
+    real(dl), parameter :: r_bao = 147._dl, k_bao_max = 0.35_dl
+    integer, allocatable :: old(:)
+    integer i, j, n, cap
+
+    old = ls(1:lind)
+    lind = 1
+    do i = 2, size(old)
+        cap = huge(cap)
+        do j = 1, State%num_redshiftwindows
+            associate(W => State%Redshift_W(j))
+                if (W%kind /= window_lensing .and. W%sigma_tau < 3*r_bao .and. old(i - 1) < k_bao_max*W%chi0) &
+                    cap = min(cap, max(2, nint(AScale*W%chi0/r_bao)))
+            end associate
+        end do
+        n = (old(i) - old(i - 1) - 1)/cap + 1
+        do j = 1, n
+            lind = lind + 1
+            ls(lind) = old(i - 1) + (j*(old(i) - old(i - 1)))/n
+        end do
+    end do
+
+    end subroutine ResolveWindowBAO
 
     subroutine AddRange(first, last, step)
     ! Append first, first+step, ... up to last, dropping any values above max_l
@@ -2779,6 +2820,8 @@
                     State%CP%SourceTerms%line_phot_quadrupole)) nwindow = nwindow*3
 
                 L_limb = Win_Limber_ell(win, State%CP, State%CP%Max_l)
+                ! (lensing windows are integrated to higher k, WindowKmaxNonLimber, but sampling for that k
+                ! does not change their C_l)
                 keff = WindowKmaxForL(win, State%CP, L_limb)
 
                 ! Keep sampling in x better than Nyquist
@@ -3242,7 +3285,9 @@
         if (W%kind == window_lensing) then
             ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(50*LimBoost))
         else
-            ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(LimBoost*6*W%chi0/W%sigma_tau))
+            ! First-order Limber is about 1% off at L = 6 chi/sigma_chi, ~1e-3 at twice that
+            ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
+                nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*W%chi0/W%sigma_tau))
         end if
     else
         ell_limb = lmax
