@@ -109,6 +109,8 @@
 
     integer :: max_bessels_l_index = 1000000
     real(dl) :: max_bessels_etak = 1000000*2
+    ! largest k at which each redshift-window source (by source index) is integrated without Limber
+    real(dl), allocatable :: window_qmax(:)
 
     ! Evaluate u_olver directly at each source time step, instead of Numerov stepping in chi,
     ! once a single time step would need at least this many Numerov substeps (one u_olver
@@ -483,10 +485,12 @@
     integer n1, n2, n, ell_limb
     real(dl) int, k, chi
     integer klo, khi
-    real(dl) a0, b0, ho2o6, a03, b03, ho, reall
+    real(dl) a0, b0, ho2o6, a03, b03, ho, reall, q_counts, q_lens
+    integer ell_switch(State%num_redshiftwindows)
     type(LimberRec), pointer :: LimbRec
 
     call Init_Limber(ThisCT, State)
+    if (allocated(window_qmax)) deallocate(window_qmax)
 
     if (.not. CP%SourceTerms%limber_windows .or. State%num_redshiftwindows == 0 &
         .and. CP%SourceTerms%limber_phi_lmin == 0) return
@@ -532,7 +536,9 @@
                 max_bessels_etak = max(max_bessels_etak, min(CP%Max_eta_k, &
                 ell_needed*25._dl*CP%Accuracy%AccuracyBoost))
         else
-            max_bessels_etak = max(max_bessels_etak, WindowKmaxForL(W, CP, ell_needed)*State%tau0)
+            ell_switch(i) = ell_needed
+            if (AccuracyTarget <= 0) &
+                max_bessels_etak = max(max_bessels_etak, WindowKmaxForL(W, CP, ell_needed)*State%tau0)
         end if
 
         if (ThisCT%Limber_l_min(s_ix) /= 0) then
@@ -596,11 +602,31 @@
         end if
     end do
 
+    if (AccuracyTarget > 0 .and. State%num_redshiftwindows > 0) then
+        ! Number counts keep the k range of all windows' WindowKmaxForL, as before (going further is not
+        ! resolved by the time steps of narrow windows); lensing windows and magnification go further
+        ! (WindowKmaxNonLimber). Sources above their limit are zeroed in SourceToTransfers.
+        q_counts = 0
+        q_lens = 0
+        do i = 1, State%num_redshiftwindows
+            q_counts = max(q_counts, WindowKmaxForL(State%Redshift_W(i), CP, ell_switch(i)))
+            q_lens = max(q_lens, WindowKmaxNonLimber(State%Redshift_W(i), CP, ell_switch(i)))
+        end do
+        q_lens = max(min(q_lens, CP%Max_eta_k/State%tau0), q_counts)
+        allocate(window_qmax(4:ThisSources%SourceNum), source=huge(1._dl))
+        do i = 1, State%num_redshiftwindows
+            window_qmax(3 + i) = merge(q_lens, q_counts, State%Redshift_W(i)%kind == window_lensing)
+        end do
+        window_qmax(4 + State%num_redshiftwindows:3 + State%num_redshiftwindows + &
+            State%num_extra_redshiftwindows) = q_lens
+        max_bessels_etak = max(max_bessels_etak, q_lens*State%tau0)
+    end if
+
     end subroutine GetLimberTransfers
 
     subroutine SourceToTransfers(ThisCT, q_ix)
     type(ClTransferData), target :: ThisCT
-    integer q_ix
+    integer q_ix, s_ix
     type(IntegrationVars) :: IV
 
     allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum))
@@ -612,6 +638,11 @@
     IV%dq = ThisCT%q%dpoints(q_ix)
 
     call InterpolateSources(IV)
+    if (allocated(window_qmax)) then
+        do s_ix = lbound(window_qmax, 1), ubound(window_qmax, 1)
+            if (IV%q > window_qmax(s_ix)) IV%Source_q(:, s_ix) = 0
+        end do
+    end if
 
     call DoSourceIntegration(IV, ThisCT)
 

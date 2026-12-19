@@ -1750,7 +1750,8 @@ class CambTest(unittest.TestCase):
         cls = results.get_source_cls_dict()
         self.assertAlmostEqual(np.sum(cls["PxW1"][10:3000:20]), 0.00020001, places=5)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
-        self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
+        # (AccuracyBoost=2 gives 1.0908e-4; before the window k range followed the doubled Limber switch, 1.0966e-4)
+        self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001092, places=6)
 
     def testMassiveNuStreamingResponse(self):
         # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy

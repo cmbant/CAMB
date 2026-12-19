@@ -73,6 +73,16 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   in `docs/source/modifying_code.rst`. Set `camb.config.batched_k_evolution =
   False` to turn batching off. See
   `docs/changelog/2026-12-18-batched-k-evolution.md`.
+- Redshift-window spectra are more accurate at default settings (with
+  `AccuracyTarget > 0`): largest errors at `L >= 30` for test number count,
+  magnification and lensing windows (`sigma_z` 0.005-0.5, `z` 0.3-8) go from
+  0.8-1.2% to 0.1-0.4% of `sqrt(C_ii C_jj)`. Multipoles are sampled finely
+  enough to follow the projected BAO wiggles of number count and 21cm windows,
+  number counts switch to Limber at `12 chi/sigma_chi` instead of
+  `6 chi/sigma_chi`, and lensing windows (and magnification) are integrated to
+  twice the `k` below their Limber switch, while counts windows are no longer
+  integrated to the higher `k` of other windows. Window runs take 1.4-1.9 times
+  longer than before (still faster than in earlier versions).
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 
