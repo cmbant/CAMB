@@ -18,6 +18,9 @@ accounting for nearly half of all derivative evaluations in a default run.
 
 ## Approximation
 
+The derivation, gauge transformation, switching and accuracy are written up in
+`massive_nu_streaming_approximation.tex`.
+
 Once the initial perturbation has free-streamed away, the Newtonian-gauge density of
 collisionless particles is the linear response to the potential history. For
 non-relativistic thermal neutrinos, in terms of `ds = dtau/a`,

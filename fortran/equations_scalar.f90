@@ -16,7 +16,6 @@
     !   tight(W): modes using the tight coupling equations
     !   pig_tc, pigdot_tc (W): set if any mode is tightly coupled, the tight coupling photon anisotropic stress and
     !     its derivative (EV%pig, EV%pigdot)
-    !   clxnu_stream, qnu_stream (W, max_nu): set in the massive neutrino streaming approximation
     !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :)): if associated, the
     !     sources or transfer outputs are calculated for each mode
     !   custom_sources_func: a procedure(TSource_func) pointer variable (declared there, as gfortran 13 fails
@@ -74,6 +73,7 @@
         real(dl), dimension(W) :: z, clxc, clxb, vb, clxg, qg, pig, clxr, qr, pir, E2
         real(dl), dimension(W) :: dgs, sigmadot, dz, nu_stream_src, nu_stream_srcdot, nu_stream_relax, nu_stream_advance
         real(dl) resp, dlnresp, am, nu_stream_gauge
+        real(dl) :: clxnu_stream(W, max_nu), qnu_stream(W)
         real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu, dgrho_nu_stream, vbdot_tc
         real(dl), dimension(W) :: Delta_TM, Delta_TCMB, delta_p_b, Delta_source2, polter_line, Delta_xe
         ! Variables for source calculation
@@ -178,8 +178,9 @@
             ! z from the total density, including the gauge term in the neutrino density
             z = (0.5_dl*dgrho_matter/k + etak)/(adotoa*(1 - 1.5_dl*nu_stream_gauge/k2))
             ! Minus the potential (neglecting anisotropic stress), and its time derivative when needed below
-            nu_stream_src = (dgrho_matter + 3*adotoa*dgq/k)/(2*k2)
-            nu_stream_srcdot = -(k*z*(grhob_t + grhoc_t) + k*vb*grhob_t + adotoa*(grhob_t*clxb + grhoc_t*clxc))/(2*k2)
+            nu_stream_src = (dgrho_matter + 3*adotoa*dgq/k)/(2*k2*Kf(:, 1))
+            nu_stream_srcdot = -(k*z*(grhob_t + grhoc_t) + k*vb*grhob_t + adotoa*(grhob_t*clxb + grhoc_t*clxc)) &
+                /(2*k2*Kf(:, 1))
             do nu_i = 1, State%CP%Nu_mass_eigenstates
                 off_ix = EV%nu_ix(nu_i)
                 am = a*State%nu_masses(nu_i)
@@ -189,12 +190,12 @@
                     ayprime(:, off_ix + i - 1) = nu_stream_relax*(resp*(nu_stream_src &
                         + nu_stream_advance*(dlnresp*adotoa*nu_stream_src + nu_stream_srcdot)) - ay(:, off_ix + i - 1))
                 end do
-                qnu_stream(:, nu_i) = -(1 + wnu_arr(nu_i))*z &
+                qnu_stream = -(1 + wnu_arr(nu_i))*z &
                     - (nu_stream_wt(1)*ayprime(:, off_ix) + nu_stream_wt(2)*ayprime(:, off_ix + 1))/k
                 clxnu_stream(:, nu_i) = clxnu_stream(:, nu_i) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
                 grhonu_i = State%grhormass(nu_i)/a2*rhonu_arr(nu_i)
                 dgrho_matter = dgrho_matter + grhonu_i*3*adotoa*(1 + wnu_arr(nu_i))*z/k
-                dgq = dgq + grhonu_i*qnu_stream(:, nu_i)
+                dgq = dgq + grhonu_i*qnu_stream
             end do
         end if
 

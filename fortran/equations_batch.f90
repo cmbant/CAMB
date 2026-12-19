@@ -62,8 +62,6 @@
         ! Tight coupling photon anisotropic stress and derivative from the last derivatives (EV%pig, EV%pigdot
         ! of each mode, copied to the mode at its switches)
         real(dl) :: pig(batch_width), pigdot(batch_width)
-        ! Massive neutrino streaming approximation density and heat flux, set by derivs_batch
-        real(dl) :: clxnu_stream(batch_width, max_nu), qnu_stream(batch_width, max_nu)
         ! If associated, derivs_batch also calculates the CMB sources (mode index first)
         real(dl), pointer :: OutputSources(:, :) => null()
         ! Workspace for derivatives when calculating sources
@@ -480,8 +478,7 @@
     nullify(OutputTransfer)
     ! The names used by the equations
     associate(EV => B%lane(1), k => B%k, k2 => B%k2, denlk => B%denlk, denlk2 => B%denlk2, polfack => B%polfack, &
-        Kf => B%Kf, G11 => B%G11, G30 => B%G30, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot, &
-        clxnu_stream => B%clxnu_stream, qnu_stream => B%qnu_stream)
+        Kf => B%Kf, G11 => B%G11, G30 => B%G30, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot)
 
         include "equations_scalar.f90"
 

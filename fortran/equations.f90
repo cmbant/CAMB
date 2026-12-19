@@ -115,8 +115,6 @@
         ! (the massive analogue of no_nu_multpoles), valid on scales far below the free-streaming scale
         logical nu_streaming_approx
         real(dl) NuStreamingTime
-        ! Density and heat flux of each eigenstate in the streaming approximation, set in derivs
-        real(dl) clxnu_stream(max_nu), qnu_stream(max_nu)
 
         ! True when truncating at l=2,3 when k*tau>>1 (see arXiv:1104.2933)
         logical high_ktau_neutrino_approx
@@ -225,6 +223,8 @@
     real(dl), parameter :: nu_stream_dlnam = (nu_stream_lnam_max - nu_stream_lnam_min)/(nu_stream_ntab - 1)
     real(dl) :: nu_stream_tab(nu_stream_ntab)
     logical :: nu_stream_tab_done = .false.
+    ! Time when the lightest eigenstate reaches a*mass = nu_stream_am_min (set in GaugeInterface_Init)
+    real(dl) :: nu_tau_streaming = 0._dl
     ! High-precision transfer functions for non-negligible massive neutrinos need
     ! extra hierarchy depth only near the non-relativistic free-streaming turnover.
     real(dl), parameter :: massive_nu_transfer_l_boost_mass = 600._dl
@@ -664,7 +664,7 @@
     subroutine GaugeInterface_Init
     ! Precompute various arrays and other things independent of wavenumber
     integer j, nu_i
-    real(dl) a_nonrel, a_mass, a_massive, time, nu_mass
+    real(dl) a_nonrel, a_mass, a_massive, a_stream, time, nu_mass
 
     epsw = 100/State%tau0
 
@@ -709,6 +709,12 @@
                 nu_tau_massive(nu_i) = nu_tau_nonrelativistic(nu_i) + DeltaTimeMaxed(a_nonrel, a_massive)
             end do
         end associate
+        a_stream = nu_stream_am_min/minval(State%nu_masses(1:CP%Nu_mass_eigenstates))
+        if (a_stream < 1) then
+            nu_tau_streaming = State%TimeOfz(1/a_stream - 1)
+        else
+            nu_tau_streaming = State%tau0 + 1
+        end if
     end if
 
     end subroutine GaugeInterface_Init
@@ -1366,9 +1372,9 @@
     ! Minus the potential and its derivative as in derivs (the heat flux term removes the gauge part of the
     ! neutrino density)
     src = (dgrho + 3*adotoa*(State%grhob/a*y(ix_vb) - sum(State%grhormass(1:CP%Nu_mass_eigenstates)/a**2 &
-        *rhonu_arr(1:CP%Nu_mass_eigenstates)*(1 + wnu_arr(1:CP%Nu_mass_eigenstates)))*z)/k)/(2*k**2)
+        *rhonu_arr(1:CP%Nu_mass_eigenstates)*(1 + wnu_arr(1:CP%Nu_mass_eigenstates)))*z)/k)/(2*k**2*EV%Kf(1))
     srcdot = -(k*z*(State%grhob + State%grhoc) + k*y(ix_vb)*State%grhob &
-        + adotoa*(State%grhob*y(ix_clxb) + State%grhoc*y(ix_clxc)))/a/(2*k**2)
+        + adotoa*(State%grhob*y(ix_clxb) + State%grhoc*y(ix_clxc)))/a/(2*k**2*EV%Kf(1))
     do nu_i = 1, CP%Nu_mass_eigenstates
         am = a*State%nu_masses(nu_i)
         call nu_stream_response(am, resp, dlnresp)
@@ -1945,7 +1951,7 @@
     real(dl) Rp15, tau, x, x2, x3, om, omtau, &
         Rc, Rb, Rv, Rg, grhonu, chi
     real(dl) k, k2
-    real(dl) a, a2, iqg, rhomass, a_massive, ep, nu_l_accuracy_boost, switch_boost, a_stream
+    real(dl) a, a2, iqg, rhomass, a_massive, ep, nu_l_accuracy_boost, switch_boost
     integer l, i, nu_i, j, ind
     integer, parameter :: i_clxg = 1, i_clxr = 2, i_clxc = 3, i_clxb = 4, &
         i_qg = 5, i_qr = 6, i_vb = 7, i_pir = 8, i_eta = 9, i_aj3r = 10, i_clxde = 11, i_vde = 12
@@ -2146,11 +2152,9 @@
         .not. (CP%WantTransfer .and. CP%Transfer%accurate_massive_neutrinos) .and. &
         (CP%DarkEnergy%is_cosmological_constant .or. CP%DarkEnergy%assume_scale_indep_lowz_growth())) then
         switch_boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
-        ! a at which the lightest eigenstate has a*mass = nu_stream_am_min
-        a_stream = nu_stream_am_min/minval(State%nu_masses(1:CP%Nu_mass_eigenstates))
-        if (a_stream < 1 .and. k*State%tau0 > nu_stream_kfac*switch_boost &
+        if (nu_tau_streaming < State%tau0 + 1 .and. k*State%tau0 > nu_stream_kfac*switch_boost &
             *maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))) &
-            EV%NuStreamingTime = max(nu_stream_ktau*switch_boost/k, State%TimeOfz(1/a_stream - 1))
+            EV%NuStreamingTime = max(nu_stream_ktau*switch_boost/k, nu_tau_streaming)
     end if
 
     do nu_i = 1, CP%Nu_mass_eigenstates
@@ -2352,7 +2356,7 @@
     if (associated(EV%OutputSources)) OutputSources(1:1, 1:size(EV%OutputSources)) => EV%OutputSources
     if (associated(EV%OutputTransfer)) OutputTransfer(1:1, 1:size(EV%OutputTransfer)) => EV%OutputTransfer
     call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
-        EV%G11, EV%G30, [EV%TightCoupling], pig, pigdot, EV%clxnu_stream, EV%qnu_stream, OutputSources, OutputTransfer)
+        EV%G11, EV%G30, [EV%TightCoupling], pig, pigdot, OutputSources, OutputTransfer)
     if (EV%TightCoupling) then
         EV%pig = pig(1)
         EV%pigdot = pigdot(1)
@@ -2361,7 +2365,7 @@
     contains
 
     subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, G11, G30, tight, &
-        pig_tc, pigdot_tc, clxnu_stream, qnu_stream, OutputSources, OutputTransfer)
+        pig_tc, pigdot_tc, OutputSources, OutputTransfer)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
     ! The arguments supply the names used by the equations (see equations_scalar.f90).
@@ -2382,8 +2386,6 @@
     logical, intent(in) :: tight(W)
     ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
     real(dl), intent(out) :: pig_tc(W), pigdot_tc(W)
-    ! Set in the massive neutrino streaming approximation (EV%clxnu_stream, EV%qnu_stream)
-    real(dl), intent(inout), dimension(W, max_nu) :: clxnu_stream, qnu_stream
     real(dl), pointer, intent(in) :: OutputSources(:, :)
     real, pointer, intent(in) :: OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func

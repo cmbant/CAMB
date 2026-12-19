@@ -1,0 +1,386 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{microtype}
+\geometry{margin=1in}
+\hypersetup{colorlinks=true,linkcolor=blue!55!black,citecolor=blue!55!black,urlcolor=blue!55!black}
+
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Hc}{\mathcal{H}}
+\newcommand{\vq}{\mathbf{q}}
+\newcommand{\vk}{\mathbf{k}}
+
+\title{Massive-neutrino free-streaming approximation in CAMB:\\ linear response with a two-exponential kernel}
+\author{Implementation note for the late-time massive-neutrino perturbations}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Well inside the neutrino free-streaming scale, the perturbations of non-relativistic neutrinos have forgotten their
+initial conditions and are the linear response of a collisionless thermal gas to the gravitational potential. This note
+derives that response, shows how approximating its kernel by two exponentials turns it into two ordinary differential
+equations per mass eigenstate, and describes how CAMB switches from the momentum hierarchies to these equations: the
+gauge transformation, the matching at the switch, the treatment of fast (stiff) relaxation at high $k$, and when the
+approximation is used. It replaces the full hierarchy (three momenta, $\ell\le 4$) that was previously evolved to the
+present for every mode above $k\sim 0.02\,\mathrm{Mpc}^{-1}$.
+\end{abstract}
+
+\tableofcontents
+
+\section{Motivation}
+
+CAMB evolves massive neutrinos with a Boltzmann hierarchy in comoving momentum $q$ and multipole $\ell$. Once the
+neutrinos are non-relativistic before a mode is far inside the horizon, a velocity-moment truncation
+(\code{MassiveNuApprox}) is accurate. On smaller scales the neutrinos are still relativistic as the mode enters, and the
+hierarchy was evolved to the present. At high $k$ these hierarchies are the only remaining oscillating variables after
+the radiation-streaming approximation has removed the photon and massless-neutrino multipoles, so they set the step
+size: in a default run they accounted for about half of all derivative evaluations. Moreover, with the default three
+momenta the hierarchy's neutrino density is itself $3$--$18\%$ low for $k=0.01$--$0.5\,\mathrm{Mpc}^{-1}$ at late times.
+
+Inside the free-streaming scale the neutrino perturbations are much smaller than those of the cold matter, and their
+dynamics is simple: they are the response of a collisionless gas to a slowly varying external potential, which is
+set by the cold matter. The approximation below is the massive analogue of the radiation-streaming approximation
+used for photons and massless neutrinos.
+
+\section{Response of a collisionless gas to the potential}\label{sec:response}
+
+\subsection{Equations of motion}
+
+We work in the conformal Newtonian gauge,
+$\dd s^2 = a^2[-(1+2\psi)\dd\tau^2 + (1-2\phi)\dd\mathbf{x}^2]$, and neglect the neutrino anisotropic stress in the
+potentials, $\phi=\psi$. Neutrinos have comoving momentum $\vq$ (in units of the present neutrino temperature $T_{\nu 0}$),
+mass $m$ (in the same units) and energy $\eps=\sqrt{q^2+a^2m^2}$. Geodesic motion gives
+\begin{equation}
+  \frac{\dd\mathbf{x}}{\dd\tau}=\frac{\vq}{\eps},\qquad
+  \frac{\dd\vq}{\dd\tau} = q\,\dot\phi\,\hat\vq-\eps\nabla\psi .
+\end{equation}
+For non-relativistic neutrinos, $\eps\simeq am$. It is then convenient to use the time variable $s$ with
+\begin{equation}
+  \dd s=\frac{\dd\tau}{a},
+\end{equation}
+in which
+\begin{equation}
+  \frac{\dd\mathbf{x}}{\dd s}=\frac{\vq}{m},\qquad \frac{\dd\vq}{\dd s}= -\,m\nabla\left(a^2\psi\right) + a q\dot\phi\,\hat\vq .
+  \label{eq:orbits}
+\end{equation}
+Free particles move on straight lines with constant comoving velocity $\vq/m$ in $s$, and the force is that of the
+effective potential $m a^2\psi$. The last term, the energy change in a time-varying potential, is smaller than the
+gradient term by a factor of order $q\,\dot\phi/(am\,k\psi)\sim (q/am)(\Hc/k)$, which is small inside the
+free-streaming scale (and $\dot\phi$ vanishes in matter domination); we neglect it.
+
+Linearising the Vlasov equation about the Fermi--Dirac distribution $f_0(q)=1/(e^q+1)$, the perturbation
+$\delta f(\vk,\vq,s)$ obeys
+\begin{equation}
+  \frac{\partial\,\delta f}{\partial s} + \frac{i\,\vk\cdot\vq}{m}\,\delta f
+  = i\,m a^2\psi\;\vk\cdot\frac{\partial f_0}{\partial \vq}.
+\end{equation}
+Its solution is the free-streaming of the initial perturbation plus the response to the force,
+\begin{equation}
+  \delta f(\vk,\vq,s) = \delta f(\vk,\vq,s_i)\,e^{-i\vk\cdot\vq(s-s_i)/m}
+  + \int_{s_i}^{s}\dd s'\,e^{-i\vk\cdot\vq(s-s')/m}\,i\,k\mu\, f_0'(q)\, m\,a^2(s')\psi(s'),
+\end{equation}
+with $\mu=\hat\vk\cdot\hat\vq$. Integrated over momenta, the first term phase-mixes away once $k q (s-s_i)/m\gg 1$ for
+typical $q$, i.e.\ once the neutrinos have free-streamed many wavelengths since $s_i$. The approximation assumes this has
+happened.
+
+\subsection{Density response and kernel}
+
+The angular integral is $\int\dd\Omega\, i\mu\, e^{-i\mu y}=4\pi j_1(y)$. Writing $x=k(s-s')/m$ and the number density
+contrast $\delta=\int\dd^3q\,\delta f/\int\dd^3q\,f_0$,
+\begin{equation}
+  \delta(s) = -\int_0^\infty \dd x\; m^2 a^2(s')\,\psi(s')\,
+  \frac{\int\dd q\, q^2\,(-f_0'(q))\,j_1(qx)}{\int\dd q\, q^2 f_0(q)},\qquad s'=s-\frac{xm}{k}.
+\end{equation}
+Integrating by parts, using $\dd[q^2 j_1(qx)]/\dd q = x q^2 j_0(qx)$,
+\begin{equation}
+  \int\dd q\, q^2(-f_0')\,j_1(qx) = x\int \dd q\, q^2 f_0\, j_0(qx) \equiv x\,F(x)\int\dd q\,q^2 f_0,
+\end{equation}
+where $F(x)=\langle j_0(qx)\rangle$ is the characteristic function of the momentum distribution. For Fermi--Dirac,
+expanding $f_0=\sum_n(-1)^{n+1}e^{-nq}$,
+\begin{equation}
+  F(x)=\frac{4}{3\zeta(3)}\sum_{n=1}^\infty \frac{(-1)^{n+1}\,n}{(n^2+x^2)^2}.
+\end{equation}
+Since $\int_0^\infty x\,j_0(qx)\,\dd x=q^{-2}$ (Abel-regularised, i.e.\ as the limit of $\int x\,j_0(qx)e^{-\epsilon x}\dd x$), $\int_0^\infty xF(x)\,\dd x=\langle q^{-2}\rangle\equiv\int\dd q\,f_0/\int\dd q\,
+q^2f_0=\ln 2/(\tfrac32\zeta(3))\simeq 0.3844$. Defining the normalized kernel and the static response
+\begin{equation}
+  g(x)=\frac{x F(x)}{\langle q^{-2}\rangle},\quad \int_0^\infty g\,\dd x=1,\qquad
+  R(am) = \langle q^{-2}\rangle\,(am)^2 ,
+\end{equation}
+and $X\equiv-\psi$, the density is
+\begin{equation}
+  \boxed{\;\delta_N(s) = \int_0^\infty\dd x\; g(x)\,\big[R X\big]\!\left(s-\frac{x\,m}{k}\right)\;}
+  \label{eq:response}
+\end{equation}
+(subscript $N$ for the Newtonian gauge). When $RX$ changes little over the lag this is the static (Boltzmann) response
+$\delta_N = R X$: particles accumulate in potential wells. (A constant potential is not enough: $R\propto a^2$ still
+grows.) The kernel $g$ peaks at $x\simeq 0.54$ and falls off as $1/(2\ln 2\,x^3)$; its mean is
+$\langle x\rangle\simeq 1.13$, so the density lags the potential by roughly the time taken to
+free-stream one wavelength, $\Delta s\sim m/k$.
+
+\subsection{Static response at all masses}
+
+For a static potential the equilibrium distribution is a function of the conserved energy $\eps(1+\psi)$, so
+$\delta f = f_0'(q)\,\eps^2\psi/q$ and the energy-density contrast is $\delta=-R\psi$ with
+\begin{equation}
+  R(am)=\frac{\int\dd q\, q\,\eps^3(-f_0')}{\int\dd q\, q^2\eps f_0}
+       = 4+(am)^2\,\frac{\int\dd q\,\eps f_0}{\int\dd q\, q^2\eps f_0},
+  \label{eq:Rfull}
+\end{equation}
+which is $4$ for relativistic particles (as for photons) and $\langle q^{-2}\rangle(am)^2$ when non-relativistic. CAMB
+uses Eq.~\eqref{eq:Rfull} in Eq.~\eqref{eq:response}, so that the static limit is exact for any mass and the energy
+density (which is what the hierarchy and the Einstein equations use) is returned. The kernel itself is the
+non-relativistic one; it is only used once $am\ge 1$ for every eigenstate, and errors from semi-relativistic
+neutrinos just after the switch are discussed in Sec.~\ref{sec:accuracy}. $\ln R$ is tabulated once on a grid in
+$\ln(am)$ (Simpson integration, \code{nu\_stream\_init\_table}) and linearly interpolated; $\dd\ln R/\dd\ln(am)$,
+used in Sec.~\ref{sec:stiff}, is the secant of the table interval.
+
+\subsection{The potential}
+
+With the potentials equal, the Poisson equation in terms of gauge-invariant (comoving) densities gives
+\begin{equation}
+  X=-\psi=\frac{1}{2k^2}\left(\delta\rho_{\rm g}+\frac{3\Hc}{k}\,\delta q_{\rm g}\right),
+\end{equation}
+where $\delta\rho_{\rm g}=\sum_i 8\pi G a^2\rho_i\delta_i$ and $\delta q_{\rm g}=\sum_i 8\pi G a^2(\rho_i+p_i)v_i$ are
+CAMB's \code{dgrho} and \code{dgq} in the synchronous gauge (in non-flat models the left-hand side is
+$(k^2-3K)X$). CAMB evaluates
+\begin{equation}
+  2k^2X=\sum_{i=b,c}8\pi Ga^2\rho_i\delta_i+\sum_\nu 8\pi Ga^2\rho_\nu\delta_{\nu N}+\frac{3\Hc}{k}\,8\pi Ga^2\rho_b v_b ,
+\end{equation}
+where the synchronous-gauge terms of the neutrino density and momentum cancel in the gauge-invariant combination,
+leaving the Newtonian density; the Newtonian neutrino momentum $3\Hc(\rho_\nu+p_\nu)v_{\nu N}/k$ is omitted, as it
+depends on the response itself and is smaller than $\rho_\nu\delta_{\nu N}$ by a factor of order $(\Hc/k)^2$.
+Photons and massless neutrinos are not included: the switch is only made after the massless-neutrino multipoles
+have been dropped by the radiation-streaming approximation, and the photon perturbations, whether or not still
+evolved, are negligible after recombination on these scales. Dark-energy perturbations are not included, so the approximation is only used for a cosmological
+constant or for dark-energy models that declare scale-independent late-time growth
+(\code{assume\_scale\_indep\_lowz\_growth}); for a fluid with low sound speed the neutrinos would miss the
+dark-energy contribution to the potential (with $w=-0.5$, $c_s^2=0$, $m_\nu=1\,$eV this gave a $0.7\%$ error in the
+total matter transfer function).
+
+\section{Two-exponential kernel}\label{sec:kernel}
+
+Eq.~\eqref{eq:response} is non-local in time. If the kernel were a single exponential, it would be equivalent to one
+relaxation equation. Write the Laplace transform
+\begin{equation}
+  G(p)=\int_0^\infty g(x)\,e^{-px}\,\dd x .
+\end{equation}
+For a source growing exponentially in $s$, $RX\propto e^{\gamma s}$, Eq.~\eqref{eq:response} gives exactly
+$\delta_N = G(\gamma m/k)\,RX$. The relevant argument is therefore
+\begin{equation}
+  p=\frac{\gamma m}{k} = n\,\frac{\Hc\, am}{k},\qquad n=\frac{\dd\ln(RX)}{\dd\ln a},
+\end{equation}
+the ratio of the free-streaming time to the growth time. Inside the free-streaming scale $p\lesssim 1$; at the
+lowest $k$ where the approximation is used ($k\tau_0\simeq m$) it reaches $p\sim 5$ today, where $G$ is small.
+
+We approximate $G$ by a two-pole rational function, equivalently $g$ by two exponentials,
+\begin{equation}
+  G(p)\simeq\sum_{j=1}^2 \frac{w_j b_j}{b_j+p},\qquad g(x)\simeq\sum_{j=1}^2 w_j b_j e^{-b_j x},\qquad w_1+w_2=1,
+\end{equation}
+fitting $G$ on $0\le p\le 10$ (least squares in $(G_{\rm fit}-G)/(G+0.02)$):
+\begin{equation}
+  b=(1.51101071,\ 2.95135882),\qquad w=(2.12164761,\ -1.12164761).
+\end{equation}
+The fit preserves the normalization $G(0)=1$ exactly, so the static limit is exact. Its accuracy is:
+
+\begin{center}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+$p$ & 0.05 & 0.1 & 0.2 & 0.5 & 1 & 2 & 3 & 5 & 10\\
+$G(p)$ & 0.947 & 0.900 & 0.818 & 0.633 & 0.441 & 0.246 & 0.155 & 0.075 & 0.023\\
+fit error & $+0.35\%$ & $+0.52\%$ & $+0.62\%$ & $+0.27\%$ & $-0.42\%$ & $-0.67\%$ & $-0.14\%$ & $+0.88\%$ & $-1.9\%$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A single exponential cannot reproduce both the small-$p$ slope (the mean lag) and the large-$p$ fall-off: with the
+same objective the best one pole is $26\%$ off for $p\le2$, and even the minimax one-pole fit on $0\le p\le 2$ alone is
+$7\%$ off. Three poles halve the error of the two-pole fit ($0.35\%$ for $p\le 2$,
+$0.5\%$ to $p=10$), which is below the accuracy of the other approximations here, at the cost of another variable per
+eigenstate. The fit uses only the shape of the Fermi--Dirac
+distribution; there are no parameters tuned to CAMB output.
+
+With $S\equiv RX$ and
+\begin{equation}
+  Y_j(s)=\int_0^\infty \dd x\; b_j e^{-b_j x}\,S\!\left(s-\frac{xm}{k}\right),
+\end{equation}
+differentiation gives the relaxation equations, here in conformal time,
+\begin{equation}
+  \boxed{\;\frac{\dd Y_j}{\dd\tau} = r_j\,(S-Y_j),\qquad r_j=\frac{k\,b_j}{am},\qquad
+  \delta_N=w_1Y_1+w_2Y_2 .\;}
+  \label{eq:relax}
+\end{equation}
+These are the two variables per mass eigenstate that replace the hierarchy (\code{y(nu\_ix)}, \code{y(nu\_ix+1)}).
+
+\section{Heat flux and synchronous gauge}\label{sec:gauge}
+
+CAMB evolves the synchronous gauge comoving with the cold dark matter, with $z=\dot h/(2k)$ and $\eta$. The neutrino
+heat flux $q_\nu=(1+w_\nu)v_\nu$ follows from the Newtonian-gauge continuity equation,
+$kq_N=-\dot\delta_N+3(1+w)\dot\phi+3\Hc(w\delta_N-\delta p_N/\rho)$, neglecting the $\dot\phi$ term as above and the
+pressure terms (non-relativistic neutrinos),
+\begin{equation}
+  q_N = -\frac{\dot\delta_N}{k} = -\frac{1}{k}\sum_j w_j\dot Y_j .
+\end{equation}
+Anisotropic stress is neglected.
+
+The gauge transformation (Ma \& Bertschinger 1995) is a time shift $\alpha=(\dot h+6\dot\eta)/(2k^2)=\sigma/k$:
+\begin{equation}
+  \delta_{\rm syn}=\delta_N+3\Hc(1+w)\,\alpha,\qquad q_{\rm syn} = q_N-(1+w)\,k\alpha .
+\end{equation}
+(With the full continuity equations, including the $\dot\phi$ and pressure terms, the synchronous one follows from
+the Newtonian one using $\phi=\eta-\Hc\alpha$; with the closure above it holds only up to the neglected terms.)
+CAMB uses $z$ in place of $\sigma=z+3\dot\eta/k=z+\tfrac32\delta q_{\rm g}/k^2$. The difference is the total momentum
+density in the cold-dark-matter frame, smaller than $z$ by a factor of order $(\Hc/k)^2$ times the ratio of the
+baryon and neutrino peculiar velocities to that of the cold dark matter. The density gauge term,
+of order $(\Hc/k)^2\delta_c$, matters only for $am\sim 1$ shortly after the switch, when $\delta_\nu$ itself is of that
+order. The flux gauge term, of order $(\Hc/k)\delta_c$, dominates the synchronous-gauge neutrino flux at all times
+(on these scales the neutrinos move with the cold dark matter much more than they cluster). So
+\begin{equation}
+  \delta_{\nu,\rm syn}=w_1Y_1+w_2Y_2+3\Hc(1+w_\nu)\frac{z}{k},\qquad
+  q_{\nu,\rm syn}=-(1+w_\nu)\,z-\frac{1}{k}\sum_jw_j\dot Y_j .
+\end{equation}
+
+Since $z$ is computed from the total density through the $00$ Einstein equation,
+$z=(\tfrac12\delta\rho_{\rm g}/k+k\eta)/\Hc$, and $\delta\rho_{\rm g}$ contains the neutrino gauge term proportional to
+$z$, the two are solved together:
+\begin{equation}
+  z=\frac{\tfrac12\,\delta\rho'_{\rm g}/k+k\eta}{\Hc\,\big(1-\tfrac32\sum_\nu 8\pi Ga^2\rho_\nu(1+w_\nu)/k^2\big)},
+\end{equation}
+where $\delta\rho'_{\rm g}$ is the matter density (cold dark matter, baryons, Newtonian neutrino density) without the
+neutrino gauge terms. Radiation and dark-energy perturbations are not included in this $z$, which is only used for the
+neutrino gauge terms (the final $z$ is then recomputed from the full constraint). The potential source $X$ uses the
+gauge-invariant combination $\delta\rho_{\rm g}+3\Hc\delta q_{\rm g}/k$, so it does not depend on this split.
+
+\section{Fast relaxation at high \texorpdfstring{$k$}{k}}\label{sec:stiff}
+
+The rates $r_j=kb_j/(am)$ grow with $k$: for $k\gg \Hc am$ the variables relax almost instantly to the source,
+and the equations become stiff, which would force the explicit integrator to take steps of order $1/r_j$. In this
+regime only the quasi-static solution matters. For $\dot Y=r(S-Y)$ with $r$ large it is
+\begin{equation}
+  Y = S - \frac{\dot S}{r} + O(r^{-2}).
+\end{equation}
+CAMB limits the rate to $r_c=\min(r,\,r_{\max}\Hc)$ with $r_{\max}=100$, and relaxes instead towards a target
+advanced in time,
+\begin{equation}
+  \dot Y_j = r_{c,j}\,(T_j-Y_j),\qquad T_j=S+\Delta_j\,\dot S,\qquad \Delta_j=\frac1{r_{c,j}}-\frac1{r_j}\ \ (\ge 0),
+\end{equation}
+whose quasi-static solution $T_j-\dot T_j/r_{c,j}=S-\dot S/r_j+O(r_c^{-2})$ is the same to first order. With an
+exact $\dot S$ the remaining error is second order in $1/r_c$, of order $(\dot S/S)^2/(r_{\max}\Hc)^2\sim 10^{-4}$
+(a scaling estimate). An error $E$ in $\dot S$ enters at first order, as $\Delta_j E$. The derivative
+$\dot S = R\,(\dot X + \Hc X\,\dd\ln R/\dd\ln a)$ uses $\dot X$ from the cold-matter continuity equations,
+$\dot X=-[kz(\rho_b+\rho_c)+kv_b\rho_b+\Hc(\rho_b\delta_b+\rho_c\delta_c)]\,8\pi Ga^2/(2k^2)$, neglecting the
+neutrino and momentum-density contributions to $\dot X$; relative to $\dot X$ these are of order the neutrino density
+fraction and $(\Hc/k)^2$, so the resulting error is at most of order $f_\nu/r_{\max}$. With the cap the cost does not grow with $k$; without it
+transfer functions to $k_{\max}=100$--$1000\,\mathrm{Mpc}^{-1}$ were $7$--$9\%$ slower.
+
+\section{Switching from the hierarchy}\label{sec:switch}
+
+\subsection{When}
+
+The approximation is used for a mode when
+\begin{itemize}[nosep]
+  \item \code{DoLateRadTruncation} is set, \code{MassiveNuMethod} is not \code{Nu\_int}, and accurate massive-neutrino
+    transfers are not requested;
+  \item the dark energy is a cosmological constant or has scale-independent late-time growth (Sec.~\ref{sec:response});
+  \item $k\tau_0> m_{\max}$ (masses in units of $T_{\nu0}$; $k>0.025\,\mathrm{Mpc}^{-1}$ for a $0.06\,$eV state), so
+    that the mode is inside the free-streaming scale today;
+\end{itemize}
+and it starts at the later of $k\tau=100$ and the time when $am=1$ for the lightest eigenstate, once the
+massless-neutrino multipoles have been dropped. The $k$ and $k\tau$ thresholds scale with
+\code{AccuracyBoost}$\times$\code{TimeSwitchBoost}.
+
+\subsection{Matching}
+
+At the switch the response variables are set so that the Newtonian-gauge density and heat flux of each eigenstate are
+continuous. With offsets $o_j=T_j-Y_j$ from the targets (Sec.~\ref{sec:stiff}; $T_j=S$ without the cap),
+\begin{equation}
+  \sum_j w_j o_j=\sum_j w_jT_j-\delta_N,\qquad \sum_j w_j r_{c,j}\, o_j = \dot\delta_N = -k q_N ,
+\end{equation}
+where $\delta_N$ and $q_N$ are obtained from the hierarchy's synchronous-gauge values by the transformation of
+Sec.~\ref{sec:gauge}. When both rates are capped they are equal and the system is singular; for
+$r_{c,1}>0.75\,r_{c,2}$ only the density is matched ($o_1=o_2$), the heat flux then relaxing on the short time
+$1/(r_{\max}\Hc)$. Matching only the density (equal $Y_j$) at lower $k$ gave transients of $\sim 20\%$ in $\delta_\nu$.
+
+\section{Accuracy and cost}\label{sec:accuracy}
+
+Neutrino transfer function against a deep hierarchy (\code{Nu\_int}, \code{lAccuracyBoost=3},
+\code{neutrino\_q\_boost=5}, accurate massive-neutrino transfers, no late-time truncation), itself converged to about
+$0.3$--$1\%$ (increasing with $k$):
+
+\begin{center}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+Model & $k$ ($\mathrm{Mpc}^{-1}$) & $z=0$--$5$ & $z=100$\\
+\midrule
+$m_\nu=0.06\,$eV & 0.03--0.2 & 0.2--0.8\% & 0.5--4\%\\
+$m_\nu=0.06\,$eV & 0.5--4 & 1.2--2.6\% & 1--6\%\\
+$m_\nu=0.3\,$eV, 3 degenerate & 0.05--4 & 0.1--2.4\% & 1.5--3\%\\
+$m_\nu=1\,$eV, 3 degenerate & 0.2--4 & 0.1--1.5\% & 0.5--2\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+At high $k$ the differences are in the direction in which the reference is still converging. The default hierarchy
+used before is $3$--$18\%$ low at $k=0.01$--$0.5\,\mathrm{Mpc}^{-1}$, so the neutrino transfer function still steps by
+several percent in $k$ where the approximation starts; that step is the error of the default hierarchy below the
+switch. Closed and open models ($\Omega_K=\pm0.05$) and $w_0w_a$ (PPF) dark energy are as accurate as flat
+$\Lambda$CDM.
+
+Against the full default hierarchy at otherwise identical settings (lensed $\ell_{\max}=4000$, matter power to
+$k_{\max}=5\,\mathrm{Mpc}^{-1}$), the largest fractional differences are $\le4\times10^{-5}$ in $C_\ell^{TT}$ and
+$C_\ell^{EE}$, $6\times10^{-5}$ ($0.06\,$eV) to $3.5\times10^{-4}$ ($0.3\,$eV) in $C_\ell^{\phi\phi}$, and
+$\le1.6\times10^{-4}$ in the total matter power. At \code{lAccuracyBoost=3} against a deep reference these differences are
+no larger than with the hierarchy kept to much higher $k$: they are mostly the default hierarchy's own error.
+
+\paragraph{Early times.} The kernel assumes non-relativistic neutrinos whose initial perturbation has free-streamed
+away. Just after the switch, while $am\simeq1$--$2$ ($z\approx200$--$350$ for a $0.06\,$eV state), the neutrino
+transfer function can be off by up to about $20\%$ for a short time around $k=0.1$--$0.2\,\mathrm{Mpc}^{-1}$, partly
+because the three-momentum hierarchy it starts from is itself noisy there. Neutrinos contribute negligibly to the total
+perturbation at those redshifts, so total matter and the CMB are unaffected. If the neutrino transfer function itself
+is needed to percent accuracy at $z>100$, use accurate massive-neutrino transfers (with raised accuracy settings):
+the default hierarchy (\code{Nu\_int}) is itself several percent off.
+
+\paragraph{Cost.} Single-thread run times are unchanged from the earlier high-$k$-only form within $2\%$; against the full
+hierarchy, lensed $\ell_{\max}=4000$ takes $0.74\,$s instead of $0.85\,$s and transfer functions to $k_{\max}=100$
+$1.6\,$s instead of $3.1\,$s.
+
+\section{Possible improvements}
+
+\begin{itemize}[nosep]
+  \item \emph{Semi-relativistic kernel.} The lag of the non-relativistic kernel is too long for $am\sim1$, where the
+    typical speed is $q/\eps$ rather than $q/am$. In an idealised test (expanding matter-dominated background, single
+    mode), correcting the relaxation rates using the first moment of the relativistic kernel reduced the
+    synchronous-gauge density error at $am=1.5$ from $1\%$ to $0.3\%$ but increased it at $am=5$ from $0.3\%$ to $0.5\%$,
+    so a correction would need to be confined to the transition region. It would not change total-matter or CMB
+    results measurably.
+  \item \emph{A third pole} would reduce the kernel error from $0.7\%$ to $0.35\%$ for $p\le2$, at the cost of one more
+    variable per eigenstate; at present the reference hierarchy is not converged well enough to show the difference.
+  \item \emph{The $\dot\phi$ and pressure terms} in the heat flux, and the Newtonian neutrino momentum in the source,
+    are suppressed by $(\Hc/k)$ factors and could be included if a measurable effect is found.
+\end{itemize}
+
+\section{Implementation map}
+
+\begin{itemize}[nosep]
+  \item \code{equations.f90}: parameters \code{nu\_stream\_*} (thresholds, $b_j$, $w_j$, $r_{\max}$, table);
+    \code{nu\_stream\_init\_table} and \code{nu\_stream\_response} ($R$ and $\dd\ln R/\dd\ln(am)$);
+    \code{nu\_stream\_relaxation} ($r_{c,j}$ and $\Delta_j$); switch time in \code{initial};
+    \code{SwitchToNuStreaming} (matching); variable layout in \code{SetupScalarArrayIndices} and
+    \code{CopyScalarVariableArray}.
+  \item \code{equations\_scalar.f90} (\code{derivs}, shared by the single-mode and batched integrators): the
+    streaming block computing $\delta_N$, the self-consistent $z$, $X$, $\dot X$, the relaxation equations and the
+    synchronous-gauge density and heat flux.
+  \item \code{equations\_batch.f90}: modes are only batched together if they are in the same streaming state.
+\end{itemize}
+
+\end{document}
