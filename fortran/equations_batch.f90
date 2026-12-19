@@ -414,14 +414,16 @@
     type(EvolutionVars) EV
     integer m
 
-    if (B%uniform .and. size(sources, 2) <= 3 .and. num_custom_sources == 0) then
-        ! Standard CMB and lensing sources
+    if (B%uniform .and. num_custom_sources == 0 .and. &
+        .not. CP%SourceTerms%line_reionization .and. .not. CP%SourceTerms%line_phot_quadrupole) then
+        ! Standard CMB, lensing, and redshift window sources
         if (.not. allocated(B%yprime)) allocate(B%yprime(batch_width*B%lane(1)%nvar))
+        B%lane(1)%OutputStep = j
         B%OutputSources => sources
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
         nullify(B%OutputSources)
     else
-        ! Anything else (redshift windows, custom sources, modes with different variables) mode by mode
+        ! Custom sources, 21cm line_reionization/line_phot_quadrupole, or modes with different variables
         allocate(ylane(B%lane(1)%nvar))
         do m = 1, B%nmodes
             call LaneView(B, y, m, EV, ylane)
