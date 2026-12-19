@@ -652,11 +652,11 @@
         P%WantTensors .and. P%Max_l_tensor < P%Min_l) &
         call GlobalError('max_l must be at least min_l', error_unsupported_params)
     if (P%WantScalars .and. P%DoLensing) then
-        ! lensed spectra are output up to max_l - lens_output_margin
+        ! lensed spectra are calculated up to at most max_l - (lens_output_margin - lens_convolution_gap)
         if (P%lens_output_margin < 0) &
             call GlobalError('lens_output_margin must not be negative', error_unsupported_params)
-        if (P%Max_l - P%lens_output_margin < P%Min_l .or. P%Max_l <= P%Min_l) &
-            call GlobalError('max_l must be at least min_l + lens_output_margin (and above min_l) with DoLensing', &
+        if (P%Max_l - (P%lens_output_margin - lens_convolution_gap) < P%Min_l .or. P%Max_l <= P%Min_l) &
+            call GlobalError('max_l is too small for lensed spectra (see lens_output_margin)', &
             error_unsupported_params)
     end if
     non_flat = abs(P%omk) > OmegaKFlat
