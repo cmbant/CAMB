@@ -5,6 +5,11 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+Together, the December 2026 changes (#227-#237) make a default lensed CMB run
+to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
+models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
+`kmax = 10` (single-thread timings).
+
 ## Accuracy Defaults And Diagnostics
 
 - CAMB now enables targeted accuracy improvements by default with the internal
