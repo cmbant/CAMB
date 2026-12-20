@@ -73,9 +73,18 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 
 ## Lensing Calculations
 
-- CAMB has a new optimized lensing method selector. It keeps the long-standing
-  fast curved-sky method for ordinary runs and uses a full Gauss-Legendre
-  curved-sky correlation method when `AccurateBB=True`.
+- CAMB has a new optimized lensing method selector (the default,
+  `lensing_method_optimized`). It now uses the Gauss-Legendre curved-sky
+  correlation method (`lensing_method_curv_corr_full`) for all runs: over the
+  full angular range when `AccurateBB=True`, and otherwise over small angles
+  only, with a taper. That method was rewritten around a shared vectorized
+  kernel and is 2-3 times faster than before; without `AccurateBB` it is
+  also about 3 times faster than the long-standing curved-sky method
+  (`lensing_method_curv_corr`, still available), with equal or smaller errors
+  in TT, EE and TE and much smaller errors in BB at L > 500. Compared to that
+  method, default lensed spectra without `AccurateBB` change by up to ~1e-4
+  for `lmax = 2500` and 5e-4 (TT) for `lmax = 4500`, and BB by up to a few
+  1e-3. See `docs/changelog/2026-12-18-lensing-shared-kernel-default.md`.
 - The direct curved-sky lensing implementation can also be selected explicitly,
   and Python calls such as `get_lensed_cls_with_spectrum` can temporarily
   override the lensing method for comparisons.
@@ -128,6 +137,12 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   derived the same way. CAMB previously returned minus both corrected spectra;
   the other six columns are unchanged. The full-sky spectra use the same
   conventions.
+- New `get_lensed_gradient_gradient_cls` returns twelve lensed spectra of the
+  remapped gradients of the unlensed fields on both legs (the second-order
+  lensing response of the lensed CMB covariance, for temperature and
+  polarization), on the full sky or in the flat-sky approximation.
+  `correlations.lensed_gradient_gradient_cls` is a Python reference
+  implementation. See `docs/changelog/2026-12-18-lensed-gradient-gradient-cls.md`.
 
 ## Matter Power And Non-Linear Modelling
 

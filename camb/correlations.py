@@ -1031,22 +1031,22 @@ def lensed_gradient_gradient_cls(
     :math:`\kappa^\pm_{L,s}` (:math:`\pm\sqrt{L(L+1)-s(s\pm1)}` for :math:`\eth` and :math:`\bar\eth` of a spin-s
     field), so that it equals the given unlensed spectrum without lensing:
 
-    ===  ==========  ======================================  ============
-    ix   (u, v)      V, W                                    unlensed
-    ===  ==========  ======================================  ============
-    0    (1, 1)      :math:`\eth T`, :math:`\eth T`          TT
-    1    (1, -1)     :math:`\eth T`, :math:`\bar\eth T`      TT
-    2    (-1, -1)    :math:`\eth P^*`, :math:`\eth P^*`      EE+BB
+    ===  ==========  ==========================================  ============
+    ix   (u, v)      V, W                                        unlensed
+    ===  ==========  ==========================================  ============
+    0    (1, 1)      :math:`\eth T`, :math:`\eth T`              TT
+    1    (1, -1)     :math:`\eth T`, :math:`\bar\eth T`          TT
+    2    (-1, -1)    :math:`\eth P^*`, :math:`\eth P^*`          EE+BB
     3    (-3, -3)    :math:`\bar\eth P^*`, :math:`\bar\eth P^*`  EE+BB
-    4    (-1, -3)    :math:`\eth P^*`, :math:`\bar\eth P^*`  EE+BB
-    5    (-1, 1)     :math:`\eth P^*`, :math:`\bar\eth P`    EE-BB
-    6    (-1, 3)     :math:`\eth P^*`, :math:`\eth P`        EE-BB
-    7    (-3, 3)     :math:`\bar\eth P^*`, :math:`\eth P`    EE-BB
-    8    (-1, -1)    :math:`\eth P^*`, :math:`\bar\eth T`    TE
-    9    (-1, 1)     :math:`\eth P^*`, :math:`\eth T`        TE
-    10   (-3, -1)    :math:`\bar\eth P^*`, :math:`\bar\eth T`  TE
-    11   (-3, 1)     :math:`\bar\eth P^*`, :math:`\eth T`    TE
-    ===  ==========  ======================================  ============
+    4    (-1, -3)    :math:`\eth P^*`, :math:`\bar\eth P^*`      EE+BB
+    5    (-1, 1)     :math:`\eth P^*`, :math:`\bar\eth P`        EE-BB
+    6    (-1, 3)     :math:`\eth P^*`, :math:`\eth P`            EE-BB
+    7    (-3, 3)     :math:`\bar\eth P^*`, :math:`\eth P`        EE-BB
+    8    (-1, -1)    :math:`\eth P^*`, :math:`\bar\eth T`        TE
+    9    (-1, 1)     :math:`\eth P^*`, :math:`\eth T`            TE
+    10   (-3, -1)    :math:`\bar\eth P^*`, :math:`\bar\eth T`    TE
+    11   (-3, 1)     :math:`\bar\eth P^*`, :math:`\eth T`        TE
+    ===  ==========  ==========================================  ============
 
     Columns 0 and 1 are the :math:`(\nabla T)^2` and :math:`\nabla T\nabla T` columns of
     :func:`lensed_gradient_cls`. The other orderings of the derivatives and legs are equal to these by complex
