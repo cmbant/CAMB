@@ -317,6 +317,8 @@
         max_bessels_l_index = ThisCT%ls%nl
         max_bessels_etak = maximum_qeta
 
+        ! window_qmax is only set by GetLimberTransfers: do not leave that of an earlier scalar calculation
+        if (allocated(window_qmax)) deallocate(window_qmax)
         if (CP%WantScalars) call GetLimberTransfers(ThisCT)
         ThisCT%max_index_nonlimber = max_bessels_l_index
 
@@ -490,7 +492,6 @@
     type(LimberRec), pointer :: LimbRec
 
     call Init_Limber(ThisCT, State)
-    if (allocated(window_qmax)) deallocate(window_qmax)
 
     if (.not. CP%SourceTerms%limber_windows .or. State%num_redshiftwindows == 0 &
         .and. CP%SourceTerms%limber_phi_lmin == 0) return
