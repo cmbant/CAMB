@@ -941,48 +941,84 @@
 
     subroutine Gauss_Legendre(x, w, n)
     ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! (called directly from python, so keep this interface)
+    use constants, only: dl
+    integer, intent(in) :: n
+    real(dl), intent(out) :: x(n), w(n)
+
+    call Gauss_Legendre_Outer(x, w, n, -1._dl)
+
+    end subroutine Gauss_Legendre
+
+    subroutine Gauss_Legendre_Outer(x, w, n, xmin)
+    ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! If xmin > 0, only the nodes with |x| >= xmin are calculated (with a margin of
+    ! a few nodes); the others are returned as x = w = 0.
+    ! Each node is found by Newton iteration, evaluating P_n by its three-term recurrence (O(n) per node).
+    ! Blocks of nblock nodes are iterated together, so the recurrences are independent and vectorize.
 
     use constants, only: dl, const_pi
     implicit none
 
     integer, intent(in) :: n
     real(dl), intent(out) :: x(n), w(n)
+    real(dl), intent(in) :: xmin
 
     real(dl), parameter :: tol = 1.0e-15_dl
     integer, parameter :: max_iter = 50
+    integer, parameter :: nblock = 8
 
-    integer  :: i, j, k, m, iter
-    real(dl) :: p1, p2, p3, pp, z, dz, wi
-    logical  :: failed
+    integer :: i, i0, j, k, m, mcalc, iter, nb
+    real(dl), dimension(nblock) :: p1, p2, p3, pp, z, dz
+    logical :: done(nblock)
+    real(dl), allocatable :: rec_a(:), rec_b(:)
+    logical :: failed
 
     if (n < 1) error stop "Gauss_Legendre: n must be positive"
 
     m = (n + 1)/2
+    mcalc = m
+    if (xmin > 0._dl) then
+        ! root i is at angle close to pi*(i - 0.25)/(n + 0.5)
+        mcalc = min(m, int(acos(min(xmin, 1._dl))*(n + 0.5_dl)/const_pi + 0.25_dl) + 3)
+        x = 0._dl
+        w = 0._dl
+    end if
     failed = .false.
 
-!$OMP PARALLEL DO DEFAULT(NONE), SCHEDULE(STATIC), IF(n >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
-!$OMP PRIVATE(i, j, k, iter, p1, p2, p3, pp, z, dz, wi) &
-!$OMP SHARED(x, w, n, m, failed)
-    do i = 1, m
+    ! P_j(z) = rec_a(j) z P_{j-1}(z) - rec_b(j) P_{j-2}(z)
+    allocate(rec_a(n), rec_b(n))
+    do j = 1, n
+        rec_a(j) = real(2*j - 1, dl)/j
+        rec_b(j) = real(j - 1, dl)/j
+    end do
 
-        z = cos(const_pi*(real(i, dl) - 0.25_dl)/ &
-            (real(n, dl) + 0.5_dl))
+!$OMP PARALLEL DO DEFAULT(NONE), SCHEDULE(STATIC), IF(n >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
+!$OMP PRIVATE(i, i0, j, k, iter, nb, p1, p2, p3, pp, z, dz, done) &
+!$OMP SHARED(x, w, n, mcalc, failed, rec_a, rec_b)
+    do i0 = 1, mcalc, nblock
+        nb = min(nblock, mcalc - i0 + 1)
+        ! lanes beyond nb repeat the last node (results discarded)
+        do k = 1, nblock
+            z(k) = cos(const_pi*(real(i0 + min(k, nb) - 1, dl) - 0.25_dl)/(real(n, dl) + 0.5_dl))
+        end do
+        done = .false.
 
         do iter = 1, max_iter
             p1 = 1._dl
             p2 = 0._dl
-
             do j = 1, n
                 p3 = p2
                 p2 = p1
-                p1 = ((2*j - 1)*z*p2 - (j - 1)*p3)/j
+                p1 = rec_a(j)*z*p2 - rec_b(j)*p3
             end do
 
             pp = real(n, dl)*(z*p1 - p2)/(z*z - 1._dl)
             dz = p1/pp
-            z = z - dz
-
-            if (abs(dz) <= tol) exit
+            ! each node stops at its own convergence, as when found on its own
+            where (.not. done) z = z - dz
+            where (abs(dz) <= tol) done = .true.
+            if (all(done)) exit
         end do
 
         ! cannot error stop inside the parallel region, so flag and stop after it
@@ -991,21 +1027,21 @@
             failed = .true.
         end if
 
-        k = n + 1 - i
-        wi = 2._dl/((1._dl - z*z)*pp*pp)
-
-        x(i) = -z
-        x(k) = z
-        w(i) = wi
-        w(k) = wi
-
-        if (i == k) x(i) = 0._dl
+        do k = 1, nb
+            i = i0 + k - 1
+            x(i) = -z(k)
+            x(n + 1 - i) = z(k)
+            ! pp is P_n' at the node, or within tol of it
+            w(i) = 2._dl/((1._dl - z(k)*z(k))*pp(k)*pp(k))
+            w(n + 1 - i) = w(i)
+            if (i == n + 1 - i) x(i) = 0._dl
+        end do
     end do
 !$OMP END PARALLEL DO
 
     if (failed) error stop "Gauss_Legendre: Newton iteration failed"
 
-    end subroutine Gauss_Legendre
+    end subroutine Gauss_Legendre_Outer
 
     subroutine Legendre_Table(x, P, dP, lmax, npoints)
     ! Legendre polynomials P_l(x_i) and derivatives dP_l(x_i)/dx for all 0 <= l <= lmax
