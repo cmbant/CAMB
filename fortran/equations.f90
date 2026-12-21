@@ -1548,7 +1548,7 @@
     real(dl) s(0:10), t(0:10)
     real(dl) counts_radial_source, counts_velocity_source, counts_density_source, counts_ISW_source, &
         counts_redshift_source, counts_timedelay_source, counts_potential_source
-    integer w_ix, lineoff, lineoffpol
+    integer w_ix, lineoff, lineoffpol, lix
     real(dl) Delta_TCMB
     integer j
     real(dl) Tmat, Trad, Delta_source, Delta_source2
@@ -1646,6 +1646,13 @@
                     + counts_ISW_source + counts_velocity_source
 
                 sources(3 + w_ix) = sources(3 + w_ix)/w%Fq
+
+                if (w%limber_dens_index > 0) then
+                    ! density source alone, for the next-order Limber correction (kept after all other sources)
+                    lix = 3 + State%num_redshiftwindows + State%num_extra_redshiftwindows + &
+                        CP%CustomSources%num_custom_sources + w%limber_dens_index
+                    if (size(sources) >= lix) sources(lix) = counts_density_source/w%Fq
+                end if
 
                 if (CP%SourceTerms%counts_lensing) &
                     sources(3 + w%mag_index + State%num_redshiftwindows) = phi*w%win_lens(j)*(2 - 5*w%Window%dlog10Ndm)
@@ -1802,7 +1809,8 @@
     EV%OutputSources => sources
     EV%OutputStep = j
     if (num_custom_sources > 0) &
-        EV%CustomSources => sources(State%CLdata%CTransScal%NumSources - num_custom_sources + 1:)
+        EV%CustomSources => sources(State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
+        State%CLdata%CTransScal%NumSources)
     call derivs(EV, EV%ScalEqsToPropagate, tau, y, yprime)
     nullify(EV%OutputSources, EV%CustomSources)
 

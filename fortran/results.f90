@@ -47,6 +47,12 @@
     integer, parameter :: nthermo_derived = 13
     real(dl), parameter :: near_flat_scale_tol = 0.03_dl
     real(dl), parameter :: template_shift_scale_tol = 0.01_dl
+    ! Limber switch for number counts with the next-order Limber approximation, in units of chi0/sigma_chi
+    ! (first-order Limber uses 12; next order is 2-4 times more accurate at 6-8 than first order at 12)
+    real(dl), parameter :: limber_next_order_switch = 7._dl
+    ! Largest sigma_tau^3 max|W'''|/max|W| of a window (1.4 for a Gaussian, 2.4 for a top hat with tanh edges,
+    ! 6.6 for a Tukey window) for next-order Limber; sharper windows (e.g. with kinks) use first-order Limber
+    real(dl), parameter :: limber_next_order_max_sharpness = 10._dl
     integer, parameter :: arr_omp_min_n = 128
     integer, parameter :: redshift_arr_omp_min_n = 256
     ! Fiducial r_s(zdrag)/D_M from inifiles/planck_2018.ini, matching the high-l template cosmology.
@@ -125,6 +131,9 @@
         integer n1, n2 ! corresponding time step array indices
         real(dl), dimension(:), allocatable :: k
         real(dl), dimension(:), allocatable :: Source
+        ! next-order Limber correction (number counts density term), if used: C_l is the sum over n of
+        ! P(k) [Source Source' - Source Source2' - Source2 Source']
+        real(dl), dimension(:), allocatable :: Source2
     end type LimberRec
 
     type ClTransferData
@@ -253,6 +262,8 @@
 
         integer :: num_redshiftwindows = 0
         integer :: num_extra_redshiftwindows = 0
+        ! number of density-only sources kept (after the others) for next-order Limber
+        integer :: num_limber_dens_sources = 0
         type(TRedWin), allocatable :: Redshift_W(:)
         real(dl), dimension(:), allocatable :: optical_depths_for21cm
 
@@ -598,6 +609,14 @@
                 Win%mag_index = this%num_extra_redshiftwindows
             end if
             !$OMP END CRITICAL
+        end do
+        ! (assigned in order, so that saved time sources match a later calculation with the same windows)
+        this%num_limber_dens_sources = 0
+        do nu_i = 1, this%num_redshiftwindows
+            if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
+                this%num_limber_dens_sources = this%num_limber_dens_sources + 1
+                this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
+            end if
         end do
         if (eta_k /= this%CP%Max_eta_k .and. FeedbackLevel > 0) &
             write(*, *) 'source max_eta_k: ', this%CP%Max_eta_k, 'kmax = ', this%CP%Max_eta_k/this%tau0
@@ -3310,10 +3329,25 @@
 
     end subroutine Free_Limber
 
-    function Win_Limber_ell(W, CP, lmax) result(ell_limb)
+    logical function Win_NextOrderLimber(W, CP)
+    ! Whether number counts use the next-order (O(1/nu^2), LoVerde & Afshordi 2008) Limber approximation, which
+    ! allows a lower Limber switch. The correction is applied to the density term only (other terms are
+    ! smaller by (aH/k)^2 or, for redshift distortions, already O(1/nu^2) relative to it).
+    type(TRedWin), intent(in) :: W
+    class(CAMBParams), intent(in) :: CP
+
+    Win_NextOrderLimber = AccuracyTarget > 0 .and. CP%SourceTerms%limber_windows .and. &
+        W%kind == window_counts .and. CP%SourceTerms%counts_density
+
+    end function Win_NextOrderLimber
+
+    function Win_Limber_ell(W, CP, lmax, next_order) result(ell_limb)
+    ! Limber switch L; with next_order (default false), the lower switch of next-order Limber where it is used.
+    ! The time steps and k sampling follow the first-order switch, so that only window results change with it.
     type(TRedWin) :: W
     type(CAMBParams) :: CP
     integer, intent(in) :: lmax
+    logical, intent(in), optional :: next_order
     integer ell_limb
     real(dl) LimBoost
 
@@ -3324,8 +3358,13 @@
             ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(50*LimBoost))
         else
             ! First-order Limber is about 1% off at L = 6 chi/sigma_chi, ~1e-3 at twice that
-            ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
-                nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*W%chi0/W%sigma_tau))
+            if (PresentDefault(.false., next_order) .and. Win_NextOrderLimber(W, CP)) then
+                ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
+                    nint(LimBoost*limber_next_order_switch*W%chi0/W%sigma_tau))
+            else
+                ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
+                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*W%chi0/W%sigma_tau))
+            end if
         end if
     else
         ell_limb = lmax

@@ -101,6 +101,13 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   slower (magnification, from its larger `k` range) to 1.6 times faster than
   before them. See
   `docs/changelog/2026-12-21-redshift-window-accuracy.md`.
+- Number count windows use the next-order (`O(1/nu^2)`, LoVerde & Afshordi 2008)
+  Limber approximation, applied to the density term, and switch to Limber at
+  `7 chi/sigma_chi` instead of `12 chi/sigma_chi` (windows with kinks keep first-order
+  Limber at `12 chi/sigma_chi`). Window spectra are 2-4 times more accurate at the
+  switch (max error in the tests 1e-3 instead of 2.8-3.5e-3 of `sqrt(C_ii C_jj)`),
+  and runs with narrow number count windows are about 1.1-1.35 times faster. CMB
+  spectra are unchanged. See `docs/changelog/2026-12-22-next-order-limber.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 

@@ -152,4 +152,4 @@ high `k` up to about 1.2 times slower than without the high-`k` step fix.
   (used only for their crosses with T and E) is not safe: those correlations reach 1e-3 at
   `L > 300` for high-redshift windows.
 - A next-order Limber approximation, which could let number counts switch to Limber earlier
-  again, was not tried.
+  again, was not tried here (see `2026-12-22-next-order-limber.md`).

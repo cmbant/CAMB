@@ -1980,6 +1980,25 @@ class CambTest(unittest.TestCase):
         ref = camb.get_results(pars).get_source_cls_dict(lmax=2000)["W1xW1"]
         self.assertLess(np.max(np.abs(cl[30:] / ref[30:] - 1)), 3e-3)  # was 4.4e-2
 
+    def testNextOrderLimber(self):
+        # number counts use next-order Limber above 7 chi/sigma_chi (here L >= 800); compare with no Limber
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1200, DoLensing=False)
+        pars.Want_CMB = False
+        pars.SourceWindows = [
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.005),
+            GaussianSourceWindow(redshift=0.51, source_type="counts", bias=1.5, sigma=0.005),
+        ]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        pars.SourceTerms.limber_windows = False
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        ls = np.arange(800, 1201)
+        for key in ["W1xW1", "W1xW2", "W2xW2"]:
+            a, b = key.split("x")
+            norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
+            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 6e-4)  # 2.8e-4; 1.2e-2 first order
+
     def testMassiveNuStreamingResponse(self):
         # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy
         def transfers(accurate, **kwargs):

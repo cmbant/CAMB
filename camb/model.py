@@ -233,7 +233,9 @@ class SourceTermParams(CAMB_Structure):
             "limber_windows",
             c_bool,
             "Use Limber approximation where appropriate. CMB lensing uses Limber even if limber_window is false, "
-            + "but method is changed to be consistent with other sources if limber_windows is true",
+            + "but method is changed to be consistent with other sources if limber_windows is true. "
+            + "Number counts use the next-order Limber approximation above 7 chi/sigma_chi (12 chi/sigma_chi with "
+            + "first-order Limber for sharp windows, or with counts_density off or AccuracyTarget = 0: 6 chi/sigma_chi)",
         ),
         (
             "limber_phi_lmin",
