@@ -786,9 +786,9 @@ def _derivative_weights(lfacs, s, sign):
 
 
 # Lensed spin channels: (u, v) spins of the two remapped fields V and W, the unlensed source spectrum
-# (0: TT, 1: EE-BB, 2: EE+BB, 3: TE as <(P^*)^* Y> for P^* = _{-2}P = E - iB), and the derivatives applied
-# to each leg as (s, sign) with sign +1 for eth, -1 for ethbar, 0 for none; nu^{(1)}_l nu^{(2)}_l C_l is the
-# unlensed spectrum <V^*_{lm} W_{lm}>.
+# (0: TT, 1: EE-BB, 2: EE+BB, 3: TE as <(P^*)^* Y> for P^* = -(Q - iU), with harmonic coefficients E - iB), and the
+# derivatives applied to each leg as (s, sign) with sign +1 for eth, -1 for ethbar, 0 for none; nu^{(1)}_l nu^{(2)}_l
+# C_l is the unlensed spectrum <V^*_{lm} W_{lm}>.
 # Nine gradient channels: eth T with T, (eth, ethbar) of P^* with P (v=2) and P^* (v=-2), (eth, ethbar) of P^*
 # with T, and eth T with eth T and with ethbar T.
 _gradient_channels = (
@@ -949,9 +949,10 @@ def lensed_gradient_cls(
     :math:`\kappa^\pm_{\ell s}X_{\ell m}` with :math:`\kappa^+_{\ell s}=\sqrt{\ell(\ell+1)-s(s+1)}` and
     :math:`\kappa^-_{\ell s}=-\sqrt{\ell(\ell+1)-s(s-1)}`. Their lensed cross-spectra with Y (both lensed by the
     same deflection), divided by :math:`\kappa_L`, give :math:`C^\pm_L`, and :math:`C^\parallel=(C^++C^-)/2`,
-    :math:`C^\perp=(C^--C^+)/2` for :math:`X=T` and the spin -2 polarization :math:`P^*=Q-iU` (with the sign of
-    Eq. C20 of `1101.2234 <https://arxiv.org/abs/1101.2234>`_ corrected). The last two columns are the lensed
-    spectra of :math:`\eth T` with :math:`\eth T` and with :math:`\bar\eth T` divided by L(L+1) and -L(L+1).
+    :math:`C^\perp=(C^--C^+)/2` for :math:`X=T` and the spin -2 polarization :math:`P^*=-(Q-iU)`, with harmonic
+    coefficients :math:`E-iB` for the CAMB/HEALPix sign of E and B (and with the sign of Eq. C20 of
+    `1101.2234 <https://arxiv.org/abs/1101.2234>`_ corrected). The last two columns are the lensed spectra of
+    :math:`\eth T` with :math:`\eth T` and with :math:`\bar\eth T` divided by L(L+1) and -L(L+1).
     At L = 2 the spin -3 field :math:`\bar\eth P^*` has no modes (:math:`\kappa^-_{2,-2}=0`), so its spectra are
     set equal to those of :math:`\eth P^*`: :math:`C^\parallel=C^+` and :math:`C^\perp=0` there (:math:`C^-_2`
     only enters responses multiplied by :math:`\kappa^-_{2,-2}`). Polarization columns are zero at L < 2.
@@ -1025,7 +1026,8 @@ def lensed_gradient_gradient_cls(
     :meth:`.results.CAMBdata.get_lensed_gradient_gradient_cls` with ``full_sky=True`` (same columns, units and
     curved-sky approximation as :func:`lensed_gradient_cls`).
 
-    For :math:`P^*=Q-iU` (spin -2, harmonic coefficients :math:`E-iB`), :math:`P=Q+iU` and :math:`T`, each column
+    For :math:`P^*=-(Q-iU)` (spin -2, harmonic coefficients :math:`E-iB` with the CAMB/HEALPix sign of E and B),
+    :math:`P=-(Q+iU)` and :math:`T`, each column
     is the lensed spectrum :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle` of the remapped derivative fields
     :math:`V` and :math:`W` (spins u, v), divided by the product of their derivative weights
     :math:`\kappa^\pm_{L,s}` (:math:`\pm\sqrt{L(L+1)-s(s\pm1)}` for :math:`\eth` and :math:`\bar\eth` of a spin-s

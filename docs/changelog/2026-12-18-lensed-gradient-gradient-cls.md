@@ -8,11 +8,12 @@ polarization. They give the non-perturbative response of the lensed CMB covarian
 modes, as the lensed gradient spectra do for one; in the flat-sky limit they are the angular harmonics
 of the lens-averaged Hessian of the unlensed correlation functions at the lensed separation.
 
-Each column is a spin channel (u, v): the lensed cross-spectrum of eth or ethbar of T or P^* = Q-iU on
-the first leg with eth or ethbar of T, P^* or P = Q+iU on the second, divided by the product of the
-harmonic derivative weights so that it is the unlensed TT, EE+BB, EE-BB or TE spectrum without lensing
-(table in the docstring). The other orderings follow by complex conjugation and parity. Columns 0 and
-1 are the temperature `(grad T)^2` and `grad T grad T` columns of `get_lensed_gradient_cls`.
+Each column is a spin channel (u, v): the lensed cross-spectrum of eth or ethbar of T or P^* = -(Q-iU)
+(harmonic coefficients E-iB with the CAMB/HEALPix sign of E and B) on the first leg with eth or ethbar of T,
+P^* or P = -(Q+iU) on the second, divided by the product of the harmonic derivative weights so that it
+is the unlensed TT, EE+BB, EE-BB or TE spectrum without lensing (table in the docstring). The other
+orderings follow by complex conjugation and parity. Columns 0 and 1 are the temperature `(grad T)^2` and
+`grad T grad T` columns of `get_lensed_gradient_cls`.
 
 - Full sky (`GetFullSkyCGradGrads`): the twelve channels through the shared kernel
   `LensedSpinCorrelationTransforms`, with the same approximation, truncation and accuracy as the
