@@ -648,6 +648,17 @@
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)
+    if ((P%WantScalars .or. P%WantVectors) .and. P%Max_l < P%Min_l .or. &
+        P%WantTensors .and. P%Max_l_tensor < P%Min_l) &
+        call GlobalError('max_l must be at least min_l', error_unsupported_params)
+    if (P%WantScalars .and. P%DoLensing) then
+        ! lensed spectra are calculated up to at most max_l - (lens_output_margin - lens_convolution_gap)
+        if (P%lens_output_margin < 0) &
+            call GlobalError('lens_output_margin must not be negative', error_unsupported_params)
+        if (P%Max_l - (P%lens_output_margin - lens_convolution_gap) < P%Min_l .or. P%Max_l <= P%Min_l) &
+            call GlobalError('max_l is too small for lensed spectra (see lens_output_margin)', &
+            error_unsupported_params)
+    end if
     non_flat = abs(P%omk) > OmegaKFlat
     if (P%WantVectors) then
         if (P%Num_Nu_massive /= 0 .and. P%omnuh2 >= 1.e-7_dl) &
@@ -1140,7 +1151,7 @@
 
         if ((Params%NonLinear == NonLinear_Lens .or. &
             Params%NonLinear == NonLinear_both) .and. &
-            (Params%DoLensing .or. this%num_redshiftwindows > 0)) then
+            Params%WantLateTimeSources()) then
 
             if (Params%Do21cm) then
 
@@ -1612,6 +1623,7 @@
     integer lind, lvar, step, top, bot, lmin_log
     integer, allocatable :: ls(:)
     real(dl) AScale, growth
+    logical shift_penultimate
 
     allocate(ls(max_l))
     if (allocated(this%l)) deallocate(this%l)
@@ -1641,36 +1653,20 @@
             return
         end if
 
+        ! Each block appends only values up to max_l; top always holds the nominal end of the last block,
+        ! so once a block has been cut off at max_l the later blocks are empty.
         lind = 0
-        do lvar = lmin, 10
-            lind = lind + 1
-            ls(lind) = lvar
-        end do
+        call AddRange(lmin, 10, 1)
 
         if (Accuracy%AccurateReionization) then
-            do lvar = 11, 14
-                lind = lind + 1
-                ls(lind) = lvar
-            end do
+            call AddRange(11, 14, 1)
             if (Accuracy%lSampleBoost > 1) then
-                do lvar = 15, 37, 1
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
+                call AddRange(15, 37, 1)
             else if (AccuracyTarget > 0 .and. State%CP%WantScalars) then
-                do lvar = 15, 18, 1
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
-                do lvar = 19, 37, 2
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
+                call AddRange(15, 18, 1)
+                call AddRange(19, 37, 2)
             else
-                do lvar = 15, 37, 2
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
+                call AddRange(15, 37, 2)
             end if
 
             step = max(nint(5*AScale), 2)
@@ -1678,28 +1674,19 @@
             top = bot + step*10
         else
             if (Accuracy%lSampleBoost > 1) then
-                do lvar = 11, 15
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
+                call AddRange(11, 15, 1)
             else
-                lind = lind + 1
-                ls(lind) = 12
-                lind = lind + 1
-                ls(lind) = 15
+                call AddRange(12, 15, 3)
             end if
             step = max(nint(10*AScale), 3)
             bot = 15 + max(step/2, 2)
             top = bot + step*7
         end if
-
-        do lvar = bot, top, step
-            lind = lind + 1
-            ls(lind) = lvar
-        end do
+        call AddRange(bot, top, step)
 
         if (State%CP%Log_lvalues) then
             ! Useful for generating smooth things like 21cm to high l
+            lvar = top + step
             step = max(nint(20*AScale), 4)
             do
                 lvar = lvar + step
@@ -1708,100 +1695,98 @@
                 ls(lind) = lvar
                 step = nint(step*1.2) ! log spacing
             end do
+            ! Always end exactly at max_l
+            if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
         else
             step = max(nint(20*AScale), 4)
-            bot = ls(lind) + step
+            bot = top + step
             top = bot + step*2
+            call AddRange(bot, top, step)
+            ! Not in flat case so interpolation table is the same when using lower l_max
+            shift_penultimate = .not. State%flat .and. max_l <= lmin_log .and. top < max_l
 
-            do lvar = bot, top, step
-                lind = lind + 1
-                ls(lind) = lvar
-            end do
-
-            if (ls(lind) >= max_l) then
-                do lvar = lind, 1, -1
-                    if (ls(lvar) <= max_l) exit
-                end do
-                lind = lvar
-                if (ls(lind) < max_l) then
-                    lind = lind + 1
-                    ls(lind) = max_l
-                end if
-            else
+            if (top < max_l) then
                 step = max(nint(25*AScale), 4)
                 ! Get EE right around l=200 by putting extra point at 175
-                bot = ls(lind) + step
+                bot = top + step
                 top = bot + step
+                call AddRange(bot, top, step)
+            end if
 
-                do lvar = bot, top, step
-                    lind = lind + 1
-                    ls(lind) = lvar
-                end do
-
-                if (ls(lind) >= max_l) then
-                    do lvar = lind, 1, -1
-                        if (ls(lvar) <= max_l) exit
-                    end do
-                    lind = lvar
-                    if (ls(lind) < max_l) then
-                        lind = lind + 1
-                        ls(lind) = max_l
-                    end if
+            if (top < max_l) then
+                if (.not. this%use_spline_template) then
+                    step = max(nint(42*AScale), 7)
                 else
-                    if (.not. this%use_spline_template) then
-                        step = max(nint(42*AScale), 7)
-                    else
-                        step = max(nint(50*AScale), 7)
-                    end if
-                    bot = ls(lind) + step
-                    top = min(lmin_log, max_l)
+                    step = max(nint(50*AScale), 7)
+                end if
+                bot = top + step
+                call AddRange(bot, lmin_log, step)
 
-                    do lvar = bot, top, step
+                if (max_l > lmin_log) then
+                    ! Above lmin_log the unlensed C_L are smoothly damping. The default initial
+                    ! step ~ 400 with 1.5x growth produces few, widely-spaced samples just above
+                    ! lmin_log where the unlensed is not yet exponentially small, driving lensed
+                    ! C_L interpolation errors. Use a smaller initial step and slower growth
+                    ! when AccuracyTarget is on for lensed scalar CMB.
+                    if (AccuracyTarget > 0 .and. State%CP%Want_CMB .and. State%CP%WantScalars) then
+                        step = max(nint(100*AScale), 50)
+                        growth = 1.1_dl
+                    else
+                        step = max(nint(400*AScale), 50)
+                        growth = 1.5_dl
+                    end if
+                    lvar = ls(lind)
+                    do
+                        lvar = lvar + step
+                        if (lvar > max_l) exit
                         lind = lind + 1
                         ls(lind) = lvar
+                        step = nint(step*growth) ! log spacing
                     end do
-
-                    if (max_l > lmin_log) then
-                        ! Above lmin_log the unlensed C_L are smoothly damping. The default initial
-                        ! step ~ 400 with 1.5x growth produces few, widely-spaced samples just above
-                        ! lmin_log where the unlensed is not yet exponentially small, driving lensed
-                        ! C_L interpolation errors. Use a smaller initial step and slower growth
-                        ! when AccuracyTarget is on for lensed scalar CMB.
-                        if (AccuracyTarget > 0 .and. State%CP%Want_CMB .and. State%CP%WantScalars) then
-                            step = max(nint(100*AScale), 50)
-                            growth = 1.1_dl
-                        else
-                            step = max(nint(400*AScale), 50)
-                            growth = 1.5_dl
-                        end if
-                        lvar = ls(lind)
-                        do
-                            lvar = lvar + step
-                            if (lvar > max_l) exit
-                            lind = lind + 1
-                            ls(lind) = lvar
-                            step = nint(step*growth) ! log spacing
-                        end do
-                        if (ls(lind) < max_l - (State%CP%lens_output_margin - lens_convolution_gap)) then
-                            ! Try to keep lensed spectra up to specified lmax
-                            lind = lind + 1
-                            ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
-                        else if (ls(lind) - ls(lind - 1) > State%CP%lens_output_margin - lens_convolution_gap) then
-                            ls(lind) = max_l - (State%CP%lens_output_margin - lens_convolution_gap)
-                        end if
+                    ! (never above max_l, for lens_output_margin < lens_convolution_gap)
+                    lvar = min(max_l, max_l - (State%CP%lens_output_margin - lens_convolution_gap))
+                    if (ls(lind) < lvar) then
+                        ! Try to keep lensed spectra up to specified lmax
+                        lind = lind + 1
+                        ls(lind) = lvar
+                    else if (ls(lind) - ls(lind - 1) > State%CP%lens_output_margin - lens_convolution_gap) then
+                        ls(lind) = lvar
                     end if
-                end if ! log_lvalues
-                if (ls(lind) /= max_l) then
-                    lind = lind + 1
-                    ls(lind) = max_l
                 end if
-                if (.not. State%flat .and. max_l <= lmin_log) ls(lind - 1) = int(max_l + ls(lind - 2))/2
-                ! Not in flat case so interpolation table is the same when using lower l_max
+            end if
+            ! Always end exactly at max_l
+            if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
+            if (shift_penultimate) ls(lind - 1) = int(max_l + ls(lind - 2))/2
+            if (top <= max_l .and. State%CP%WantScalars .and. .not. State%CP%DoLensing) then
+                ! Unlensed spectra are output right up to max_l, where the natural spline end condition is only
+                ! accurate for the oscillating C_l if the last intervals are short
+                step = max(nint(15*AScale), 2)
+                lind = lind - 1
+                do lvar = max_l - 2*step, max_l - step, step
+                    if (lvar > ls(lind) + step/2) call AddRange(lvar, lvar, 1)
+                end do
+                ! (when both are too close to the sample below them, the last interval is still too long)
+                if (max_l - ls(lind) > step) call AddRange((ls(lind) + max_l)/2, (ls(lind) + max_l)/2, 1)
+                call AddRange(max_l, max_l, 1)
             end if
         end if
     end associate
     this%nl = lind
     allocate(this%l, source=ls(1:lind))
+
+    contains
+
+    subroutine AddRange(first, last, step)
+    ! Append first, first+step, ... up to last, dropping any values above max_l
+    integer, intent(in) :: first, last, step
+    integer l
+
+    do l = first, min(last, max_l), step
+        lind = lind + 1
+        ls(lind) = l
+    end do
+
+    end subroutine AddRange
 
     end subroutine lSamples_init
 
@@ -1819,6 +1804,12 @@
     max_ind = PresentDefault(lSet%nl, max_index)
 
     if (max_ind > lSet%nl) call MpiStop('Wrong max_ind in InterpolateClArr')
+
+    if (max_ind == 1) then
+        ! Single sample (max_l = lmin), nothing to interpolate
+        all_Cl(lSet%lmin) = iCl(1)
+        return
+    end if
 
     xl = real(lSet%l(1:lSet%nl), dl)
     call cubic_spline_second_derivs(xl, iCl, max_ind, ddCl)

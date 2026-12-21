@@ -6,7 +6,8 @@ from ctypes import POINTER, byref, c_double, c_int
 import numpy as np
 
 import camb
-from camb.baseconfig import camblib
+from camb import reionization
+from camb.baseconfig import CAMBError, camblib
 
 _test_derivs = camblib.__handles_MOD_cambdata_testbatchedderivs
 _test_derivs.restype = c_int
@@ -37,14 +38,34 @@ class BatchedEvolutionTest(unittest.TestCase):
     def tearDown(self):
         camb.config.batched_k_evolution = self.batched
 
+    @staticmethod
+    def _kernel_errors(data, q, taus):
+        # Returns (batchable, err_derivs, err_sources, regimes); raises CAMBError for invalid input or failed evolution
+        P = POINTER(c_double)
+        n = len(taus)
+        err_derivs, err_sources = np.zeros(n), np.zeros(n)
+        regimes = np.zeros((n, len(REGIMES)), dtype=np.int32)
+        batchable = c_int(0)
+        error = _test_derivs(
+            byref(data),
+            q.ctypes.data_as(P),
+            taus.ctypes.data_as(P),
+            byref(c_int(n)),
+            err_derivs.ctypes.data_as(P),
+            err_sources.ctypes.data_as(P),
+            regimes.ctypes.data_as(POINTER(c_int)),
+            byref(batchable),
+        )
+        if error:
+            camb.config.check_global_error("TestBatchedDerivs")
+        return bool(batchable.value), err_derivs, err_sources, regimes
+
     def test_kernel(self):
         # The scalar equations (equations_scalar.f90) are compiled for W = batch_width modes (derivs_batch) and
         # for W = 1 (derivs). Evolve batches of nearby modes and check the two give the same derivatives and sources
         # for each mode at many times, covering all approximation regimes
-        P = POINTER(c_double)
         width = _batch_width()
         taus = np.concatenate([np.geomspace(1, 300, 30), np.linspace(310, 13000, 30)])
-        n = len(taus)
         seen = np.zeros(len(REGIMES), dtype=bool)
         non_uniform = False
         tested = 0
@@ -53,19 +74,9 @@ class BatchedEvolutionTest(unittest.TestCase):
             data = camb.get_background(pars)
             for q0 in (0.0005, 0.003, 0.03, 0.1, 0.5, 1, 3):
                 q = q0 * (1 + 0.01 * np.arange(width))
-                err_derivs, err_sources = np.zeros(n), np.zeros(n)
-                regimes = np.zeros((n, len(REGIMES)), dtype=np.int32)
-                fail = _test_derivs(
-                    byref(data),
-                    q.ctypes.data_as(P),
-                    taus.ctypes.data_as(P),
-                    byref(c_int(n)),
-                    err_derivs.ctypes.data_as(P),
-                    err_sources.ctypes.data_as(P),
-                    regimes.ctypes.data_as(POINTER(c_int)),
-                )
-                if fail:
-                    continue  # modes not batchable together
+                batchable, err_derivs, err_sources, regimes = self._kernel_errors(data, q, taus)
+                if not batchable:
+                    continue  # modes that would not be evolved together
                 tested += 1
                 msg = f"mnu={mnu}, q={q0}"
                 self.assertLess(err_derivs.max(), 1e-13, msg)
@@ -75,6 +86,32 @@ class BatchedEvolutionTest(unittest.TestCase):
         self.assertGreater(tested, 15)
         self.assertTrue(np.all(seen), [r for r, s in zip(REGIMES, seen) if not s])
         self.assertTrue(non_uniform)
+
+    def test_kernel_errors(self):
+        # invalid input to the kernel test is an error, not an incompatible group of modes
+        width = _batch_width()
+        q = 0.1 * (1 + 0.01 * np.arange(width))
+        taus = np.geomspace(1, 300, 5)
+        data = camb.get_background(camb.set_params(lmax=2500, **_pars))
+        self.assertTrue(self._kernel_errors(data, q, taus)[0])
+        nan = np.array([np.nan])
+        for bad_q, bad_taus in [
+            (q, taus[::-1]),
+            (q, taus[:0]),
+            (q, taus * 1000),
+            (-q[::-1], taus),
+            (q[::-1], taus),
+            (q, np.array([0.0005])),  # before the start of the evolution
+            (q, nan),
+            (q * nan, taus),
+            (q, np.append(taus[:1], np.inf)),
+        ]:
+            with self.assertRaises(CAMBError):
+                self._kernel_errors(data, bad_q.copy(), bad_taus.copy())
+        # models that are not evolved in batches
+        data = camb.get_background(camb.set_params(lmax=2500, w=-0.9, **_pars))
+        with self.assertRaises(CAMBError):
+            self._kernel_errors(data, q, taus)
 
     def _results(self, batched, pars):
         camb.config.batched_k_evolution = batched
@@ -125,6 +162,23 @@ class BatchedEvolutionTest(unittest.TestCase):
             for cl in cls:
                 self.assertTrue(np.all(np.isfinite(cl)) and np.all(cl > 0), accuracy)
             np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3, err_msg=str(accuracy))
+
+    def test_switch_times(self):
+        # Each mode makes its switches at its own times: stopping for a switch of another mode of the batch must not
+        # move them (previously 1e-3 errors in single modes with switch times close together)
+        pars = camb.set_params(mnu=0.06, WantCls=False, redshifts=[0], kmax=2, **dict(_pars, ombh2=0.05, omch2=0.1))
+        pars.Accuracy.TimeSwitchBoost = 0.05
+        trans = [self._results(b, pars).get_matter_transfer_data().transfer_data[6, :, 0] for b in (False, True)]
+        np.testing.assert_allclose(trans[1], trans[0], rtol=1e-5)
+        # The photon hierarchy is kept until each mode's own tight coupling ends, also for modes given the variables
+        # without tight coupling because another mode of the batch has ended it (reionization starting early)
+        pars = camb.set_params(lmax=1500, DoLensing=False, **dict(_pars, ombh2=0.05, omch2=0.1))
+        pars.Reion = reionization.TanhReionization(use_optical_depth=False, redshift=10.0, delta_redshift=155.0)
+        pars.Accuracy.TimeSwitchBoost = 0.05
+        data = camb.get_background(pars)
+        regimes = self._kernel_errors(data, 0.07 * (1 + 0.04 * np.arange(_batch_width())), np.linspace(150, 400, 60))[3]
+        tight, no_phot = REGIMES.index("tight coupling"), REGIMES.index("no_phot_multpoles")
+        self.assertFalse(np.any(regimes[:, tight] & regimes[:, no_phot]))
 
     def test_fallback(self):
         # Models not supported by the batched code must give identical results
