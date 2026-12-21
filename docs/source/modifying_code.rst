@@ -99,14 +99,17 @@ The `CAMB notes <https://cosmologist.info/notes/CAMB.pdf>`_ provide some guidanc
 
 The scalar perturbation equations (time derivatives, line-of-sight sources and transfer outputs) are in
 `equations_scalar.f90`, which is not compiled on its own but included twice: in `derivs` (`equations.f90`) for a single
-`k` mode, and in `derivs_batch` (`equations_batch.f90`) for a group of adjacent modes. For flat models with a cosmological
-constant, the scalar perturbations of groups of four adjacent modes are by default evolved together this way so that the
-equations vectorize. The equations are written for `W` modes, where the including routine defines `W` (1 or the batch width):
+`k` mode, and in `derivs_batch` (`equations_batch.f90`) for a group of adjacent modes. The scalar perturbations of groups
+of four adjacent modes are by default evolved together this way so that the equations vectorize. The equations are written for `W` modes, where the including routine defines `W` (1 or the batch width):
 quantities that depend on `k` are arrays over the modes, with the mode index first (e.g. `ay(:, ix_clxc)`, `k(:)`), and
 quantities that depend only on time are scalars. A change to the equations made there applies to both, following this
-convention. Calls to model routines that take scalar arguments (e.g. dark energy) are made in loops over the modes;
+convention. Calls to model routines that take scalar arguments (e.g. recombination) are made in loops over the modes;
 code for models that batches do not support only needs to be correct for `W = 1` (see the comments at the top of the file).
-Models that the batched code does not support (non-flat, other dark energy models, 21cm) always evolve single modes;
+Dark energy perturbations are evaluated by the `PerturbedStressEnergyModes` and `PerturbationEvolveModes` methods of the
+dark energy class, which by default call `PerturbedStressEnergy` and `PerturbationEvolve` for each mode. With several modes,
+`PerturbedStressEnergy` is passed copies of just the dark energy variables (so it must only use `ay(w_ix:)` and
+`ayprime(w_ix:)`); a class can override the `Modes` versions to calculate quantities that depend only on time once.
+Models that the batched code does not support (21cm, evolved recombination perturbations) always evolve single modes;
 if you add a new model option that changes the scalar equations, make sure that `BatchedEvolutionSupported` returns false for
 it (or that the batched equations support it). The unit test `camb.tests.batched_evolution_test` checks that the batched and
 single-mode compilations give the same derivatives and results. Set `camb.config.batched_k_evolution = False`

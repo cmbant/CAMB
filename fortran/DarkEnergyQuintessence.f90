@@ -57,6 +57,8 @@
     procedure :: Init => TQuintessence_Init
     procedure :: PerturbedStressEnergy => TQuintessence_PerturbedStressEnergy
     procedure :: PerturbationEvolve => TQuintessence_PerturbationEvolve
+    procedure :: PerturbedStressEnergyModes => TQuintessence_PerturbedStressEnergyModes
+    procedure :: PerturbationEvolveModes => TQuintessence_PerturbationEvolveModes
     procedure :: BackgroundDensityAndPressure => TQuintessence_BackgroundDensityAndPressure
     procedure :: EvolveBackground
     procedure :: EvolveBackgroundLog
@@ -302,13 +304,70 @@
     real(dl), intent(in) :: ay(*)
     real(dl), intent(inout) :: ayprime(*)
     integer, intent(in) :: w_ix
-    real(dl) phi, phidot, clxq, vq, z, a2
+    real(dl) phi, phidot, V1, V2
+    integer approx
 
-    select case (this%LatePerturbationApprox(a, k))
+    approx = this%LatePerturbationApprox(a, k)
+    if (approx /= perturb_neglect) call this%ValsAta(a, phi, phidot)
+    if (approx == perturb_evolve) then
+        V1 = this%VofPhi(phi, 1)
+        V2 = this%VofPhi(phi, 2)
+    end if
+    call QuintessenceModePerturbation(approx, phidot, V1, V2, a, dgrho, etak, adotoa, k, &
+        ay(w_ix:w_ix + 1), ayprime(w_ix:w_ix + 1), dgrhoe, dgqe)
+
+    end subroutine TQuintessence_PerturbedStressEnergy
+
+    subroutine TQuintessence_PerturbedStressEnergyModes(this, dgrhoe, dgqe, &
+        a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
+    ! As TQuintessence_PerturbedStressEnergy for several modes, with the background field values only
+    ! calculated once
+    class(TQuintessence), intent(inout) :: this
+    real(dl), intent(out) :: dgrhoe(:), dgqe(:)
+    real(dl), intent(in) :: a, dgq(:), dgrho(:), grho, grhov_t, w, gpres_noDE, etak(:), adotoa, k(:), kf1(:)
+    real(dl), intent(in) :: ay(:, :)
+    real(dl), intent(inout) :: ayprime(:, :)
+    integer, intent(in) :: w_ix
+    real(dl) phi, phidot, V1, V2, y(2), yprime(2)
+    integer m, approx
+    logical have_phi, have_V
+
+    have_phi = .false.
+    have_V = .false.
+    do m = 1, size(k)
+        approx = this%LatePerturbationApprox(a, k(m))
+        if (approx /= perturb_neglect .and. .not. have_phi) then
+            call this%ValsAta(a, phi, phidot)
+            have_phi = .true.
+        end if
+        if (approx == perturb_evolve .and. .not. have_V) then
+            V1 = this%VofPhi(phi, 1)
+            V2 = this%VofPhi(phi, 2)
+            have_V = .true.
+        end if
+        y = ay(m, w_ix:w_ix + 1)
+        call QuintessenceModePerturbation(approx, phidot, V1, V2, a, dgrho(m), etak(m), adotoa, k(m), &
+            y, yprime, dgrhoe(m), dgqe(m))
+        ayprime(m, w_ix:w_ix + 1) = yprime
+    end do
+
+    end subroutine TQuintessence_PerturbedStressEnergyModes
+
+    subroutine QuintessenceModePerturbation(approx, phidot, V1, V2, a, dgrho, etak, adotoa, k, y, yprime, &
+        dgrhoe, dgqe)
+    ! Field perturbation equations for one mode: y = (clxq, vq) and their derivatives yprime. phidot is the
+    ! background field derivative (unless approx is perturb_neglect), V1, V2 the first and second derivatives of
+    ! the potential (if approx is perturb_evolve).
+    integer, intent(in) :: approx
+    real(dl), intent(in) :: phidot, V1, V2, a, dgrho, etak, adotoa, k, y(2)
+    real(dl), intent(out) :: yprime(2), dgrhoe, dgqe
+    real(dl) clxq, vq, z, a2
+
+    select case (approx)
     case (perturb_neglect)
         dgrhoe = 0
         dgqe = 0
-        ayprime(w_ix:w_ix + 1) = 0
+        yprime = 0
         return
     case (perturb_subhorizon)
         ! Stop evolving the field perturbation, which oscillates rapidly for large k, and use the solution
@@ -316,25 +375,23 @@
         ! field oscillation rates. This neglects the (decaying) freely oscillating part of the perturbation.
         ! The density perturbation follows from the time derivative of this solution, using the background field
         ! equation and z' = -adotoa*z - dgrho/(2k) in matter domination.
-        call this%ValsAta(a, phi, phidot)
         z = (0.5_dl*dgrho/k + etak)/adotoa
         dgqe = -phidot**2*z
         dgrhoe = phidot**2*(3*adotoa*z + 0.5_dl*dgrho/k)/k
-        ayprime(w_ix:w_ix + 1) = 0
+        yprime = 0
         return
     end select
-    call this%ValsAta(a, phi, phidot)
     a2 = a**2
-    clxq = ay(w_ix)
-    vq = ay(w_ix + 1)
-    dgrhoe = phidot*vq + clxq*a2*this%VofPhi(phi, 1)
+    clxq = y(1)
+    vq = y(2)
+    dgrhoe = phidot*vq + clxq*a2*V1
     dgqe = k*phidot*clxq
     ! z = h'/(2k) from the constraint equation, including the field
     z = (0.5_dl*(dgrho + dgrhoe)/k + etak)/adotoa
-    ayprime(w_ix) = vq
-    ayprime(w_ix + 1) = -2*adotoa*vq - k*z*phidot - k**2*clxq - a2*clxq*this%VofPhi(phi, 2)
+    yprime(1) = vq
+    yprime(2) = -2*adotoa*vq - k*z*phidot - k**2*clxq - a2*clxq*V2
 
-    end subroutine TQuintessence_PerturbedStressEnergy
+    end subroutine QuintessenceModePerturbation
 
     subroutine TQuintessence_PerturbationEvolve(this, ayprime, w, w_ix, &
         a, adotoa, k, z, y)
@@ -345,6 +402,14 @@
     integer, intent(in) :: w_ix
 
     end subroutine TQuintessence_PerturbationEvolve
+
+    subroutine TQuintessence_PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
+    class(TQuintessence), intent(in) :: this
+    real(dl), intent(inout) :: ayprime(:, :)
+    real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
+    integer, intent(in) :: w_ix
+
+    end subroutine TQuintessence_PerturbationEvolveModes
 
     function TQuintessence_LatePerturbationApprox(this, a, k) result(approx)
     ! How to treat the field perturbations for wavenumber k at scale factor a:

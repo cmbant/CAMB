@@ -16,6 +16,10 @@
     procedure :: diff_rhopi_Add_Term
     procedure :: PerturbationInitial
     procedure :: PerturbationEvolve
+    ! Versions of PerturbedStressEnergy and PerturbationEvolve for several k modes at once (batched evolution);
+    ! by default calling the single-mode procedures for each mode, but can be overridden for speed
+    procedure :: PerturbedStressEnergyModes
+    procedure :: PerturbationEvolveModes
     procedure :: PrintFeedback
     ! do not have to implement w_de or grho_de if BackgroundDensityAndPressure is inherited directly
     procedure :: w_de => TDarkEnergyModel_w_de
@@ -140,6 +144,51 @@
     dgqe = 0
 
     end subroutine PerturbedStressEnergy
+
+    subroutine PerturbedStressEnergyModes(this, dgrhoe, dgqe, &
+        a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
+    ! PerturbedStressEnergy for W = size(k) modes: arguments depending on k are arrays over the modes, ay(m, i) and
+    ! ayprime(m, i) are variable i of mode m. For W > 1 PerturbedStressEnergy is given contiguous copies of just
+    ! the dark energy variables of each mode (with w_ix = 1), so the single-mode PerturbedStressEnergy must only
+    ! use the elements w_ix:w_ix + num_perturb_equations - 1 of ay and ayprime.
+    class(TDarkEnergyModel), intent(inout) :: this
+    real(dl), intent(out) :: dgrhoe(:), dgqe(:)
+    real(dl), intent(in) :: a, dgq(:), dgrho(:), grho, grhov_t, w, gpres_noDE, etak(:), adotoa, k(:), kf1(:)
+    real(dl), intent(in) :: ay(:, :)
+    real(dl), intent(inout) :: ayprime(:, :)
+    integer, intent(in) :: w_ix
+    real(dl) y(this%num_perturb_equations), yprime(this%num_perturb_equations)
+    integer m, n
+
+    if (size(k) == 1) then
+        call this%PerturbedStressEnergy(dgrhoe(1), dgqe(1), a, dgq(1), dgrho(1), grho, grhov_t, w, gpres_noDE, &
+            etak(1), adotoa, k(1), kf1(1), ay(1, :), ayprime(1, :), w_ix)
+        return
+    end if
+    n = this%num_perturb_equations
+    do m = 1, size(k)
+        y = ay(m, w_ix:w_ix + n - 1)
+        yprime = ayprime(m, w_ix:w_ix + n - 1)
+        call this%PerturbedStressEnergy(dgrhoe(m), dgqe(m), a, dgq(m), dgrho(m), grho, grhov_t, w, gpres_noDE, &
+            etak(m), adotoa, k(m), kf1(m), y, yprime, 1)
+        ayprime(m, w_ix:w_ix + n - 1) = yprime
+    end do
+
+    end subroutine PerturbedStressEnergyModes
+
+    subroutine PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
+    ! PerturbationEvolve for W = size(k) modes, ayprime(m, :), k(m), z(m), y(m, :) being those of mode m
+    class(TDarkEnergyModel), intent(in) :: this
+    real(dl), intent(inout) :: ayprime(:, :)
+    real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
+    integer, intent(in) :: w_ix
+    integer m
+
+    do m = 1, size(k)
+        call this%PerturbationEvolve(ayprime(m, :), w, w_ix, a, adotoa, k(m), z(m), y(m, :))
+    end do
+
+    end subroutine PerturbationEvolveModes
 
     function diff_rhopi_Add_Term(this, dgrhoe, dgqe, grho, gpres, w, grhok, adotoa, &
         Kf1, k, grhov_t, z, k2, yprime, y, w_ix) result(ppiedot)

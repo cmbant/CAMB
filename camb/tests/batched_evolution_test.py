@@ -30,6 +30,26 @@ REGIMES = [
 
 _pars = {"H0": 67.5, "ombh2": 0.022, "omch2": 0.122, "tau": 0.055, "As": 2e-9, "ns": 0.965}
 
+# Dark energy and curvature models evolved in batches (with the dark energy perturbations of each mode evolved by the
+# dark energy class, and k-dependent curvature factors in the hierarchies)
+_models = {
+    "ppf w0wa": {"dark_energy_model": "ppf", "w": -0.9, "wa": 0.1},
+    "fluid cs2=0.1": {"dark_energy_model": "fluid", "w": -0.9, "wa": 0.05, "cs2": 0.1},
+    "EDE": {
+        "dark_energy_model": "EarlyQuintessence",
+        "m": 8e-53,
+        "f": 0.05,
+        "n": 3,
+        "theta_i": 3.1,
+        "use_zc": True,
+        "zc": 3500,
+        "fde_zc": 0.1,
+    },
+    "omk=0.05": {"omk": 0.05},
+    "omk=-0.01": {"omk": -0.01},
+    "omk=-0.05": {"omk": -0.05},
+}
+
 
 class BatchedEvolutionTest(unittest.TestCase):
     def setUp(self):
@@ -87,6 +107,32 @@ class BatchedEvolutionTest(unittest.TestCase):
         self.assertTrue(np.all(seen), [r for r, s in zip(REGIMES, seen) if not s])
         self.assertTrue(non_uniform)
 
+    def test_kernel_models(self):
+        # As test_kernel, for dark energy and non-flat models
+        width = _batch_width()
+        taus = np.concatenate([np.geomspace(1, 300, 12), np.linspace(310, 13000, 12)])
+        for name, extra in _models.items():
+            pars = camb.set_params(mnu=0.06, lmax=2500, **_pars, **extra)
+            data = camb.get_background(pars)
+            tested = 0
+            if pars.omk < 0:
+                # closed: q R = nu is an integer; for nu = 3 the hierarchies stop at l=2 and the modes are not batched
+                q = np.sqrt(data.curv) * (3 + np.arange(width))
+                self.assertFalse(self._kernel_errors(data, q, taus)[0], name)
+            for q0 in (0.0005, 0.003, 0.03, 0.1, 0.5, 2):
+                q = q0 * (1 + 0.01 * np.arange(width))
+                if pars.omk < 0:
+                    # consecutive allowed values of nu (not batchable if the hierarchy lengths differ)
+                    q = np.sqrt(data.curv) * (max(4, round(q0 / np.sqrt(data.curv))) + np.arange(width))
+                batchable, err_derivs, err_sources, _ = self._kernel_errors(data, q, taus)
+                if not batchable:
+                    continue
+                tested += 1
+                msg = f"{name}, q={q0}"
+                self.assertLess(err_derivs.max(), 1e-13, msg)
+                self.assertLess(err_sources.max(), 1e-9, msg)
+            self.assertGreaterEqual(tested, 4, name)
+
     def test_kernel_errors(self):
         # invalid input to the kernel test is an error, not an incompatible group of modes
         width = _batch_width()
@@ -109,7 +155,9 @@ class BatchedEvolutionTest(unittest.TestCase):
             with self.assertRaises(CAMBError):
                 self._kernel_errors(data, bad_q.copy(), bad_taus.copy())
         # models that are not evolved in batches
-        data = camb.get_background(camb.set_params(lmax=2500, w=-0.9, **_pars))
+        pars = camb.set_params(lmax=2500, **_pars)
+        pars.Evolve_delta_xe = True
+        data = camb.get_background(pars)
         with self.assertRaises(CAMBError):
             self._kernel_errors(data, q, taus)
 
@@ -180,12 +228,23 @@ class BatchedEvolutionTest(unittest.TestCase):
         tight, no_phot = REGIMES.index("tight coupling"), REGIMES.index("no_phot_multpoles")
         self.assertFalse(np.any(regimes[:, tight] & regimes[:, no_phot]))
 
+    def test_results_models(self):
+        # Batched and single-mode results for dark energy and non-flat models
+        for name, extra in _models.items():
+            pars = camb.set_params(mnu=0.06, lmax=2000, **_pars, **extra)
+            pars.set_matter_power(redshifts=[0, 1], kmax=2)
+            res = [self._results(b, pars) for b in (False, True)]
+            # early quintessence results are sensitive at ~5e-5 to the integration steps (also without batching)
+            self._compare_cmb(res, 2000, rtol=1e-4 if name == "EDE" else 1e-5)
+            pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=1.5, npoints=50)[2] for r in res]
+            np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4 if name == "EDE" else 1e-5, err_msg=name)
+
     def test_fallback(self):
         # Models not supported by the batched code must give identical results
-        for extra in ({"omk": -0.01}, {"dark_energy_model": "ppf", "w": -0.9, "wa": 0.1}):
-            pars = camb.set_params(mnu=0.06, lmax=1500, **_pars, **extra)
-            cls = [self._results(b, pars).get_unlensed_scalar_cls() for b in (False, True)]
-            self.assertTrue(np.array_equal(cls[0], cls[1]), extra)
+        pars = camb.set_params(mnu=0.06, lmax=1500, **_pars)
+        pars.Evolve_delta_xe = True
+        cls = [self._results(b, pars).get_unlensed_scalar_cls() for b in (False, True)]
+        self.assertTrue(np.array_equal(cls[0], cls[1]))
 
 
 if __name__ == "__main__":

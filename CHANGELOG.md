@@ -66,12 +66,17 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   neutrino transfer function is within about 1-2% of converged results there,
   where the default 3-momentum hierarchy was 3-18% low. See
   `docs/changelog/2026-12-18-massive-nu-streaming-approx.md`.
-- For flat models with a cosmological constant the scalar perturbations of
-  groups of four adjacent `k` modes are now evolved together so that the
-  equations vectorize over modes. The perturbation evolution is about twice as
-  fast for CMB runs (1.7 times with matter power to `kmax = 10`, 1.2 times for
-  transfer functions only), with spectra changed by under 5e-5. Other models
-  use the single-mode code as before. The scalar equations are now in
+- The scalar perturbations of groups of four adjacent `k` modes are now
+  evolved together so that the equations vectorize over modes, for flat and
+  non-flat models with any dark energy model. The perturbation evolution is
+  about twice as fast for CMB runs (1.7 times with matter power to
+  `kmax = 10`, 1.2 times for transfer functions only), with spectra changed by
+  under 5e-5. Models with evolved recombination or 21cm perturbations use the
+  single-mode code as before. Dark energy classes have new
+  `PerturbedStressEnergyModes`/`PerturbationEvolveModes` methods for several
+  modes, by default calling the single-mode methods for each mode (which must
+  then only use their own variables, `ay(w_ix:)`, of the arrays passed to
+  `PerturbedStressEnergy`). The scalar equations are now in
   `fortran/equations_scalar.f90`, a single source compiled for one mode and for
   a batch of modes; anyone modifying the scalar equations should read the note
   in `docs/source/modifying_code.rst`. Set `camb.config.batched_k_evolution =
