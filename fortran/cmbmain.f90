@@ -2056,6 +2056,7 @@
         if (scalar_lens) then
             if (j_limber == 0 .and. UseLimber(l)) j_limber = j
             ! Only do the integral if any useful contribution to the CMB, or large scale effects
+            ! (the Bessel table is capped at this range in TimeSourcesToCl: change both together)
             if (IV%q >= max(850, l)*3*BessIntBoost/State%tau0*1.2) then
                 j_first = j + 1
                 cycle

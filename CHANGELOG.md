@@ -9,7 +9,9 @@ Flat runs with CMB lensing are about 2x faster again (default `lmax = 4000`: 1.4
 0.7s single thread, with 3x less memory and a faster first call): the Bessel integration
 loop is vectorized over multipoles, the recombination time step no longer follows the
 lensing `max_eta_k`, and the Bessel table only covers the range integrated. Results change
-by up to 1e-4.
+by up to 1e-4. `camb.set_params(..., DoLensing=False)` now sets the accuracy for an
+unlensed run (no lensing margin or lensing `kmax`), as `set_for_lmax` already did when
+`DoLensing` was set beforehand, so such runs are about 5x faster.
 See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
