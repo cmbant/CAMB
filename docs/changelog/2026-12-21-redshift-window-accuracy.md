@@ -5,8 +5,8 @@
 At default settings (`AccuracyTarget > 0`) redshift-window spectra were up to about 1% of
 `sqrt(C_ii C_jj)` off for number count, magnification and lensing windows. Three changes bring
 the largest errors at `L >= 30` in the test cases to 0.1-0.4%; further changes then remove most
-of the extra cost, so window runs are about as fast as before (narrow number count windows up
-to 1.3 times slower, lensing windows 1.5 times faster).
+of the extra cost, so window runs are about as fast as before (from 1.3 times slower with
+magnification to 1.6 times faster with lensing windows).
 
 ## Accuracy changes
 
@@ -91,16 +91,23 @@ reference, 1.2e-2 before).
 
 ## Speed
 
-Wall time in seconds, `lmax = 2000`, first call discarded, best of 3 (and of two rounds), on an
-otherwise idle 4-core machine:
+Wall time in seconds, `lmax = 2000` (`lmax = 1000` for the last two), first call discarded, best
+of 3 and of two rounds, on an otherwise idle 4-core machine. "Before" is master, "accuracy only"
+the accuracy changes without the speed changes (timed earlier on the same machine):
 
-| case | before, 1 thread | accuracy only | with speed | before, 4 threads | accuracy only | with speed |
+| case | before, 1 thread | accuracy only | now | before, 4 threads | accuracy only | now |
 | --- | --- | --- | --- | --- | --- | --- |
-| narrow | 1.53 | 3.09 | 1.79 | 0.45 | 0.93 | 0.60 |
-| medium | 2.17 | 3.30 | 1.73 | 0.62 | 0.94 | 0.52 |
-| lensing | 3.93 | 7.11 | 2.58 | 1.10 | 2.01 | 0.78 |
-| magnif | 1.10 | 1.80 | 1.11 | 0.36 | 0.53 | 0.38 |
-| highz | 0.88 | 1.45 | 0.85 | 0.30 | 0.46 | 0.33 |
+| narrow | 1.54 | 3.09 | 1.69 | 0.53 | 0.93 | 0.50 |
+| medium | 2.05 | 3.30 | 1.65 | 0.64 | 0.94 | 0.51 |
+| lensing | 3.92 | 7.11 | 2.46 | 1.13 | 2.01 | 0.74 |
+| magnif | 0.97 | 1.80 | 1.30 | 0.33 | 0.53 | 0.42 |
+| highz | 0.98 | 1.45 | 0.83 | 0.28 | 0.46 | 0.28 |
+| 21cm `z = 40` + lensing `z = 0.5` | 3.80 | | 4.29 | 1.12 | | 1.32 |
+| counts `z = 10` + lensing `z = 0.5` | 2.49 | | 2.60 | 0.79 | | 0.73 |
+
+The `magnif` case is slower than before because the magnification source is now integrated to
+the `k` its lensing kernel needs (about 4.5 times higher), which fixes errors of up to 1.8e-2
+(see below).
 
 The medium case without Limber (4 threads) takes 191 s before, 372 s with the accuracy changes
 alone and 180 s with the speed changes.
@@ -133,10 +140,9 @@ potential x window, `L >= 30` unless stated) before and after them:
 The five test cases above are unchanged (`narrow`, `medium` and `lensing` window spectra are
 identical; `magnif` and `highz` change by < 3.5e-4 and < 1e-5, with the same accuracy). Runs
 without windows are bit-identical. Not integrating the CMB at the added samples makes the narrow
-case about 1.2 times faster; the magnification `k` range makes the `magnif` case about 1.2 times
+case about 1.2 times faster; the magnification `k` range makes the `magnif` case about 1.3 times
 slower, and runs with number count or 21cm windows beyond `z ~ 3.7` with other windows reaching
-high `k` up to about 1.2 times slower than without the high-`k` step fix (rough timings on a
-loaded machine).
+high `k` up to about 1.2 times slower than without the high-`k` step fix.
 
 ## Not done
 
