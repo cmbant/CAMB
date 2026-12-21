@@ -1421,20 +1421,6 @@ class CambTest(unittest.TestCase):
             # TT, EE, TE, BB, PP
             self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [3e-4, 1.5e-3, 1e-3, 5e-4, 1.5e-3]))
 
-    def testNonFlatLanes(self):
-        # Upward non-flat integrations are done for several l together: with every l sampled, each number of
-        # l values left over at the end (lmax = 40..43) must give the same spectra
-        pars = camb.set_params(H0=67.5, omk=-0.05, DoLensing=False, lSampleBoost=50)
-        ref = None
-        for lmax in [43, 42, 41, 40]:
-            pars.set_for_lmax(lmax, lens_potential_accuracy=0)
-            cls = camb.get_results(pars).get_total_cls(lmax, raw_cl=True)[2:41]
-            self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls[:, :2] > 0))
-            if ref is None:
-                ref = cls
-            else:
-                self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < 2e-4))
-
     def testNonFlatClosedNearPi(self):
         # strongly closed model with the last scattering surface near chi = pi
         pars = camb.set_params(H0=37.5, omk=-0.85, lmax=100, DoLensing=False)

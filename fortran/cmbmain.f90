@@ -83,8 +83,6 @@
         real(dl), dimension(:, :), pointer :: Source_q
         ! Interpolated sources for this k
         integer SourceSteps ! number of steps up to where source is zero
-        ! Work space for phi at the source time steps (non-flat DoRangeInt, DoRangeIntLanes)
-        real(dl), dimension(:, :), pointer :: phi_work => null()
     end type IntegrationVars
 
     real(dl), dimension(:, :), allocatable :: iCl_scalar, iCl_vector, iCl_tensor
@@ -121,8 +119,6 @@
     real(dl), parameter :: numerov_nu_dchi = 0.525_dl
     ! Closed upward ranges ending past pi - chiDisp - closed_cutoff_margin need the Numerov cut-off tests
     real(dl), parameter :: closed_cutoff_margin = 1.e-10_dl
-    ! Number of l integrated together in the upward non-flat Numerov integration (DoRangeIntLanes), for SIMD
-    integer, parameter :: numerov_lanes = 4
 
     type(TTimeSources), pointer :: ThisSources => null()
     type(TTimeSources), allocatable, target :: TempSources
@@ -622,7 +618,6 @@
 
     allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum))
     ! phi work arrays for the non-flat scalar Numerov and direct Olver integrations
-    if (.not. State%flat .and. CP%WantScalars) allocate(IV%phi_work(State%TimeSteps%npoints, numerov_lanes))
 
     call IntegrationVars_Init(IV)
 
@@ -635,7 +630,6 @@
     call DoSourceIntegration(IV, ThisCT)
 
     deallocate(IV%Source_q)
-    if (associated(IV%phi_work)) deallocate(IV%phi_work)
 
     end subroutine SourceToTransfers
 
@@ -1911,7 +1905,7 @@
     subroutine DoSourceIntegration(IV, ThisCT) ! for particular wave number q
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
-    integer j, ll, llmax, n_lanes, lane_js(numerov_lanes)
+    integer j, ll, llmax
     real(dl) nu, chi_full_max
     real(dl) :: near_flat_boost
     real(dl) :: sixpibynu
@@ -1941,7 +1935,6 @@
     if (State%flat) then
         call DoFlatIntegration(IV, ThisCT, llmax)
     else
-        n_lanes = 0
         do j = 1, ThisCT%ls%nl
             ll = ThisCT%ls%l(j)
             if (ll > llmax) exit
@@ -1967,18 +1960,11 @@
                         near_flat_chi(1:IV%SourceSteps))
                 end if
             else if (CP%WantScalars) then
-                ! Integrate numerov_lanes values of l together
-                n_lanes = n_lanes + 1
-                lane_js(n_lanes) = j
-                if (n_lanes == numerov_lanes) then
-                    call IntegrateScalarSourcesBessels(IV, ThisCT, lane_js, n_lanes, nu)
-                    n_lanes = 0
-                end if
+                call IntegrateScalarSourcesBessels(IV, ThisCT, j, ll, nu)
             else
                 call IntegrateTensorSourcesBessels(IV, ThisCT, j, ll, nu)
             end if
         end do ! j loop
-        if (n_lanes > 0) call IntegrateScalarSourcesBessels(IV, ThisCT, lane_js(1:n_lanes), n_lanes, nu)
     end if
 
     end subroutine DoSourceIntegration
@@ -2969,55 +2955,45 @@
 
     end subroutine BesselIntegrationStart
 
-    subroutine IntegrateScalarSourcesBessels(IV, ThisCT, js, nlanes, nu)
-    ! Non-flat scalar source integrals for the l = ThisCT%ls%l(js(1:nlanes)) at this k (nlanes <= numerov_lanes):
-    ! Numerov integration of the hyperspherical Bessel equation from near the turning point down into the
-    ! dissipative region and up into the oscillatory region, plus Limber for lensing at high l. The upward
-    ! integrations of the different l are done together by DoRangeIntLanes.
+    subroutine IntegrateScalarSourcesBessels(IV, ThisCT, j, l, nu)
+    ! Non-flat scalar source integrals for l = ThisCT%ls%l(j) at this k: Numerov integration of the
+    ! hyperspherical Bessel equation (DoRangeInt) from near the turning point down into the dissipative
+    ! region and up into the oscillatory region, plus Limber for lensing at high l.
+    ! Integrating 4 values of l together as SIMD lanes in the upward Numerov integration was tried: it
+    ! reached 3.6-4x lane occupancy but saved only about 10-15% of the non-flat line-of-sight time for
+    ! omk = +/-0.05 (Numerov stepping is about a third of the time) and nothing measurable for omk = +/-0.01,
+    ! for about 300 extra lines, so it was removed as not worth the complexity.
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
-    integer, intent(in) :: nlanes, js(nlanes)
+    integer, intent(in) :: j, l
     real(dl), intent(in) :: nu
-    ! (local arrays have fixed sizes, as automatic arrays would be allocated on the heap)
-    integer, parameter :: max_sources = 3
-    integer :: lane, l, K, nstart, ntop, nbot, nrange, nnow, ns
-    integer, dimension(numerov_lanes) :: ls, nstarts, nnows, nmin_osc, nbot_eff
-    logical, dimension(numerov_lanes) :: DoInt, up_active, in_range, y1_is_olver
-    real(dl) :: BessIntBoost, qmax_int, miny1, xlmax1, tmin, xf, chi, y1
-    real(dl), dimension(numerov_lanes) :: ChiDissipative, ChiStart, y1dis, chis, y1s
-    real(dl) :: sums(max_sources, numerov_lanes), outs(max_sources, numerov_lanes), out_arr(max_sources)
-    type(OlverMode) :: modes(numerov_lanes)
+    logical :: DoInt
+    integer :: K, nstart, ntop, nbot, nrange, nnow, nmin_osc, nbot_eff
+    real(dl) :: ChiDissipative, ChiStart, y1, y1dis, chi, miny1, xlmax1, tmin, xf, qmax_int, BessIntBoost
+    real(dl) :: sums(ThisSources%SourceNum), out_arr(ThisSources%SourceNum)
+    type(OlverMode) :: mode
 
-    ns = ThisSources%SourceNum
-    if (ns > max_sources) call MpiStop('Non-flat not implemented for extra sources')
-
+    if (ThisSources%SourceNum > 3) call MpiStop('Non-flat not implemented for extra sources')
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
-    K = merge(1, -1, State%closed)
+    ! Scalar lensing at high q only uses the Limber approximation below
+    qmax_int = max(850, l)*3*BessIntBoost/State%DMt0*1.2
+    DoInt = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
     sums = 0
-    up_active = .false.
-    in_range = .false.
 
-    do lane = 1, nlanes
-        l = ThisCT%ls%l(js(lane))
-        ls(lane) = l
-        ! Scalar lensing at high q only uses the Limber approximation below
-        qmax_int = max(850, l)*3*BessIntBoost/State%DMt0*1.2
-        DoInt(lane) = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
-        if (.not. DoInt(lane)) cycle
-
-        call BesselIntegrationStart(l, nu, ChiDissipative(lane), ChiStart(lane), nstart)
-        nstarts(lane) = nstart
-        modes(lane) = olver_mode(l, K, nu)
-        y1dis(lane) = u_olver_mode(modes(lane), ChiStart(lane))
+    if (DoInt) then
+        call BesselIntegrationStart(l, nu, ChiDissipative, ChiStart, nstart)
+        K = merge(1, -1, State%closed)
+        mode = olver_mode(l, K, nu)
+        y1dis = u_olver_mode(mode, ChiStart)
 
         ! Integrate chi down in dissipative region
         ! cuts off when phi gets small
         ! Fix for phi discontinuity in near-flat models - adaptive formula provides superior performance
         ! Adaptive formula for Omega_k discontinuity fix, see https://github.com/cmbant/CAMB/pull/185
         miny1 = 0.5d-4/(l + max(0, 30 - l))/BessIntBoost
-        if ((nstart < min(State%TimeSteps%npoints - 1, IV%SourceSteps)) .and. (y1dis(lane) > miny1)) then
-            chi = ChiStart(lane)
-            y1 = y1dis(lane)
+        if ((nstart < min(State%TimeSteps%npoints - 1, IV%SourceSteps)) .and. (y1dis > miny1)) then
+            chi = ChiStart
+            y1 = y1dis
             nnow = nstart
             do nrange = 1, State%TimeSteps%count
                 if (nrange == State%TimeSteps%count) then
@@ -3026,89 +3002,72 @@
                     ntop = State%TimeSteps%R(nrange + 1)%start_index
                 end if
                 if (nnow < ntop) then
-                    call DoRangeInt(IV, chi, ChiDissipative(lane), nnow, ntop, State%TimeSteps%R(nrange)%delta, &
-                        nu, js(lane), l, modes(lane), y1, out_arr(1:ns), nnow == nstart)
-                    sums(1:ns, lane) = sums(1:ns, lane) + out_arr(1:ns)
+                    call DoRangeInt(IV, chi, ChiDissipative, nnow, ntop, State%TimeSteps%R(nrange)%delta, &
+                        nu, j, l, mode, y1, out_arr, nnow == nstart)
+                    sums = sums + out_arr
                     nnow = ntop
                     if (chi == 0) exit ! small enough to cut off
                 end if
             end do
         end if ! integrate down chi
 
-        ! Integrate chi up in oscillatory region (below), but optionally cut off very high-x tail
+        ! Integrate chi up in oscillatory region, but optionally cut off very high-x tail
         if (nstart > 2) then
+            y1 = y1dis
+            chi = ChiStart
+            nnow = nstart
+
             if (full_bessel_integration .or. do_bispectrum) then
-                nmin_osc(lane) = 2
+                nmin_osc = 2
             else
                 xlmax1 = 80._dl*l*BessIntBoost
-                if (State%num_redshiftwindows > 0 .and. CP%WantScalars) then
-                    xlmax1 = xlmax1*8._dl
-                end if
+                if (State%num_redshiftwindows > 0) xlmax1 = xlmax1*8._dl
 
                 tmin = State%tau0 - xlmax1/IV%q
                 tmin = max(State%TimeSteps%points(2), tmin)
 
                 if (tmin >= State%TimeSteps%points(nstart)) then
-                    nmin_osc(lane) = nstart
+                    nmin_osc = nstart
                 else
-                    nmin_osc(lane) = max(2, State%TimeSteps%IndexOf(tmin))
+                    nmin_osc = max(2, State%TimeSteps%IndexOf(tmin))
                 end if
             end if
-            up_active(lane) = nstart > nmin_osc(lane)
-            y1s(lane) = y1dis(lane)
-            chis(lane) = ChiStart(lane)
-            nnows(lane) = nstart
-        end if
-    end do
 
-    do nrange = State%TimeSteps%count, 1, -1
-        nbot = State%TimeSteps%R(nrange)%start_index
-        in_range = .false.
-        do lane = 1, nlanes
-            if (.not. up_active(lane)) cycle
-            if (nnows(lane) <= nmin_osc(lane)) then
-                up_active(lane) = .false.
-                cycle
-            end if
-            nbot_eff(lane) = max(nbot, nmin_osc(lane))
-            in_range(lane) = nnows(lane) > nbot_eff(lane)
-            y1_is_olver(lane) = nnows(lane) == nstarts(lane)
-        end do
-        if (.not. any(up_active)) exit
-        if (any(in_range)) call DoRangeIntLanes(IV, nlanes, in_range, js, ls, modes, ChiDissipative, nnows, &
-            nbot_eff, State%TimeSteps%R(nrange)%delta, nu, chis, y1s, outs(1:ns, :), y1_is_olver)
-        do lane = 1, nlanes
-            if (.not. up_active(lane)) cycle
-            if (in_range(lane)) then
-                sums(1:ns, lane) = sums(1:ns, lane) + outs(1:ns, lane)
-                if (chis(lane) == 0) then ! small for remaining region
-                    up_active(lane) = .false.
-                    cycle
-                end if
-                nnows(lane) = nbot_eff(lane)
-            end if
-            if (nnows(lane) == nmin_osc(lane)) up_active(lane) = .false.
-        end do
-    end do
+            if (nstart > nmin_osc) then
+                do nrange = State%TimeSteps%count, 1, -1
+                    if (nnow <= nmin_osc) exit
 
-    do lane = 1, nlanes
-        l = ls(lane)
-        if (ThisSources%SourceNum == 3 .and. (.not. DoInt(lane) .or. UseLimber(l))) then
-            ! Limber approximation for small scale lensing (better than poor version of above integral)
-            xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
-            if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
-                nbot = State%TimeSteps%IndexOf(xf)
-                xf = (xf - State%TimeSteps%points(nbot))/ &
-                    (State%TimeSteps%points(nbot + 1) - State%TimeSteps%points(nbot))
-                sums(3, lane) = (IV%Source_q(nbot, 3)*(1 - xf) + xf*IV%Source_q(nbot + 1, 3))* &
-                    sqrt(const_pi/2/(l + 0.5_dl)/sqrt(1 - State%Ksign*real(l**2, dl)/nu**2))/IV%q
-            else
-                sums(3, lane) = 0
+                    nbot = State%TimeSteps%R(nrange)%start_index
+                    nbot_eff = max(nbot, nmin_osc)
+                    if (nnow > nbot_eff) then
+                        call DoRangeInt(IV, chi, ChiDissipative, nnow, nbot_eff, &
+                            State%TimeSteps%R(nrange)%delta, nu, j, l, mode, y1, out_arr, nnow == nstart)
+                        sums = sums + out_arr
+                        if (chi == 0) exit ! small for remaining region
+                        nnow = nbot_eff
+                    end if
+
+                    if (nnow == nmin_osc) exit
+                end do
             end if
         end if
+    end if ! DoInt
 
-        ThisCT%Delta_p_l_k(:, js(lane), IV%q_ix) = ThisCT%Delta_p_l_k(:, js(lane), IV%q_ix) + sums(1:ns, lane)
-    end do
+    if (ThisSources%SourceNum == 3 .and. (.not. DoInt .or. UseLimber(l))) then
+        ! Limber approximation for small scale lensing (better than poor version of above integral)
+        xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
+        if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
+            nbot = State%TimeSteps%IndexOf(xf)
+            xf = (xf - State%TimeSteps%points(nbot))/ &
+                (State%TimeSteps%points(nbot + 1) - State%TimeSteps%points(nbot))
+            sums(3) = (IV%Source_q(nbot, 3)*(1 - xf) + xf*IV%Source_q(nbot + 1, 3))* &
+                sqrt(const_pi/2/(l + 0.5_dl)/sqrt(1 - State%Ksign*real(l**2, dl)/nu**2))/IV%q
+        else
+            sums(3) = 0
+        end if
+    end if
+
+    ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums
 
     end subroutine IntegrateScalarSourcesBessels
 
@@ -3414,7 +3373,7 @@
 
     real(dl), parameter :: MINPHI1 = 0.5e-4_dl
 
-    real(dl), pointer :: phi_vals(:)
+    real(dl) :: phi_vals(abs(nstart - nend) + 1)
 
     logical :: use_shifted_nu_near_flat
     logical :: check_cutoff, y_now_is_olver
@@ -3426,7 +3385,6 @@
     near_flat_boost = max(IntAccuracyBoost, 1._dl)
 
     if (nend == nstart) return
-    phi_vals => IV%phi_work(1:abs(nstart - nend) + 1, 1)
 
     if (nstart > IV%SourceSteps .and. nend > IV%SourceSteps) then
         y1 = 0._dl
@@ -3620,204 +3578,6 @@
     call AddRangeSources(IV, phi_vals, last_ix, start_n, isgn, dchisource, out)
 
     end subroutine DoRangeInt
-
-    subroutine DoRangeIntLanes(IV, nlanes, in_range, js, ls, modes, chiDisps, nstarts, nends, dtau, nu, chis, y1s, &
-        outs, y1_is_olver)
-    ! DoRangeInt going up in chi (nstarts > nends) for the lanes with in_range, with the same results to rounding.
-    ! Lanes that use the plain Numerov integration (no near-flat or direct Olver evaluation, and no cut-off tests)
-    ! are integrated together: they share the chi grid, S_K(chi) and the Numerov coefficients except for the l(l+1)
-    ! term, so each substep is done for all lanes in vector operations. Each lane keeps its own start and end
-    ! steps, its own re-seeds from Olver (at the same substeps as DoRangeInt) and source sums.
-    type(IntegrationVars), intent(in) :: IV
-    integer, intent(in) :: nlanes, js(:), ls(:), nstarts(:), nends(:)
-    logical, intent(in) :: in_range(:), y1_is_olver(:)
-    type(OlverMode), intent(in) :: modes(:)
-    real(dl), intent(in) :: chiDisps(:), dtau, nu
-    real(dl), intent(inout) :: chis(:), y1s(:)
-    real(dl), intent(inout) :: outs(:, :)
-    integer, parameter :: never = ishft(huge(1), -1)
-    integer :: lane, g, n_top, n_bot, nsteps, nSubSteps, sub_left, n_run, step_ix, m, next_event
-    integer :: g_start(numerov_lanes), g_end(numerov_lanes), interval(numerov_lanes)
-    integer :: plain_left(numerov_lanes), done(numerov_lanes)
-    logical :: fast(numerov_lanes), use_shifted_nu_near_flat, y_olv(numerov_lanes), reseed(numerov_lanes)
-    real(dl) :: IntAccuracyBoost, near_flat_boost, dchisource, chi_end, delchi, h2_12, chi0, chi_g
-    real(dl) :: num_a, num_e, num_e12, sh, dsh, alpha_sh, s2, a_s2, e_s2
-    real(dl), dimension(numerov_lanes) :: num_b, num_b12, d_num, c_now, w1, w_prev, w_next, w_seed, y_now
-    real(dl), pointer :: phi_lane(:, :)
-
-    IntAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%NonFlatIntAccuracyBoost
-    near_flat_boost = max(IntAccuracyBoost, 1._dl)
-    dchisource = dtau/State%curvature_radius
-    nSubSteps = NumerovSubSteps(dchisource, nu, IntAccuracyBoost)
-
-    ! Lanes DoRangeInt would integrate with plain Numerov steps and no cut-off tests
-    fast = .false.
-    if (nSubSteps < direct_olver_min_substeps) then
-        do lane = 1, nlanes
-            if (.not. in_range(lane) .or. nstarts(lane) > IV%SourceSteps) cycle
-            if (RangeIntSkipped(ls(lane), nu, dchisource, IntAccuracyBoost)) cycle
-            chi_end = chis(lane) + real(nstarts(lane) - nends(lane), dl)*dchisource
-            if (RangeUsesNearFlat(ls(lane), nu, max(abs(chis(lane)), abs(chi_end)), near_flat_boost, &
-                use_shifted_nu_near_flat)) cycle
-            if (State%closed) then
-                if (chi_end > const_pi - chiDisps(lane) - closed_cutoff_margin) cycle
-            end if
-            fast(lane) = .true.
-        end do
-    end if
-    if (count(fast) < 2) fast = .false.
-    do lane = 1, nlanes
-        if (in_range(lane) .and. .not. fast(lane)) &
-            call DoRangeInt(IV, chis(lane), chiDisps(lane), nstarts(lane), nends(lane), dtau, nu, js(lane), &
-            ls(lane), modes(lane), y1s(lane), outs(:, lane), y1_is_olver(lane))
-    end do
-    if (.not. any(fast)) return
-
-    ! Steps g = 0..nsteps from source time step n_top down to n_bot; lane runs from g_start to g_end
-    n_top = maxval(nstarts(1:nlanes), mask=fast(1:nlanes))
-    n_bot = minval(nends(1:nlanes), mask=fast(1:nlanes))
-    nsteps = n_top - n_bot
-    phi_lane(0:, 1:) => IV%phi_work(1:nsteps + 1, :)
-    delchi = dchisource/real(nSubSteps, dl)
-    h2_12 = delchi*delchi/12._dl
-    num_e = h2_12*nu*nu
-    num_a = 1._dl + num_e
-    num_e12 = 12._dl*num_e
-    ! Lanes not in use (before g_start or from g_end) stay at w = 0 with num_b = 0, so their Numerov
-    ! denominator num_a*s2 - num_b stays positive, and are not re-seeded
-    g_start = never
-    g_end = never
-    num_b = 0._dl
-    num_b12 = 0._dl
-    interval = 1
-    do lane = 1, nlanes
-        if (.not. fast(lane)) cycle
-        g_start(lane) = n_top - nstarts(lane)
-        g_end(lane) = n_top - nends(lane)
-        interval(lane) = NumerovRebootstrapInterval(ls(lane), nu, IntAccuracyBoost)
-    end do
-    plain_left = never
-    done = 0
-    y_olv = .false.
-    y_now = 0._dl
-    w1 = 0._dl
-    w_prev = 0._dl
-    c_now = 2._dl
-
-    chi0 = (State%tau0 - State%TimeSteps%points(n_top))/State%curvature_radius
-    call SinKStepInit(chi0, delchi, sh, dsh, alpha_sh)
-    s2 = sh*sh
-    d_num = 1._dl/(num_a*s2 - num_b)
-
-    m = 0 ! substeps done from chi0
-    next_event = minval(g_start)
-    do g = 0, nsteps
-        if (g == next_event) then
-            chi_g = chi0 + m*delchi
-            next_event = never
-            do lane = 1, nlanes
-                if (g == g_start(lane)) then
-                    ! Start as DoRangeInt, re-seeding from Olver at the first substep
-                    num_b(lane) = h2_12*real(ls(lane), dl)*real(ls(lane) + 1, dl)
-                    num_b12(lane) = 12._dl*num_b(lane)
-                    if (y1_is_olver(lane)) then
-                        y_now(lane) = y1s(lane)
-                    else
-                        y_now(lane) = u_olver_mode(modes(lane), chi_g, abs(sh))
-                    end if
-                    phi_lane(g, lane) = y_now(lane)/sh
-                    y_olv(lane) = .true.
-                    plain_left(lane) = 0
-                    done(lane) = 0
-                else if (g == g_end(lane)) then
-                    if (y_olv(lane)) then
-                        y1s(lane) = y_now(lane)
-                    else
-                        y1s(lane) = w1(lane)*s2*d_num(lane)
-                    end if
-                    chis(lane) = chi_g
-                    plain_left(lane) = never
-                    num_b(lane) = 0._dl
-                    num_b12(lane) = 0._dl
-                    w1(lane) = 0._dl
-                    w_prev(lane) = 0._dl
-                end if
-                if (g < g_start(lane)) then
-                    next_event = min(next_event, g_start(lane))
-                else if (g < g_end(lane)) then
-                    next_event = min(next_event, g_end(lane))
-                end if
-            end do
-        end if
-        if (g == nsteps) exit
-
-        sub_left = nSubSteps
-        do while (sub_left > 0)
-            n_run = min(sub_left, minval(plain_left))
-            if (n_run > 0) then
-                ! Plain Numerov substeps for all lanes (see DoRangeInt)
-                do step_ix = 1, n_run
-                    dsh = dsh + alpha_sh*sh
-                    sh = sh + dsh
-                    s2 = sh*sh
-                    a_s2 = num_a*s2
-                    e_s2 = num_e12*s2
-                    d_num = 1._dl/(a_s2 - num_b)
-                    w_next = c_now*w1 - w_prev
-                    w_prev = w1
-                    w1 = w_next
-                    c_now = 2._dl + (num_b12 - e_s2)*d_num
-                end do
-                m = m + n_run
-                plain_left = plain_left - n_run
-                done = done + n_run
-                y_olv = .false.
-                sub_left = sub_left - n_run
-            else
-                ! One substep, re-seeding the lanes due from Olver at the current and next chi
-                reseed = plain_left == 0
-                do lane = 1, nlanes
-                    if (.not. reseed(lane)) cycle
-                    if (.not. y_olv(lane)) y_now(lane) = u_olver_mode(modes(lane), chi0 + m*delchi, abs(sh))
-                    w_seed(lane) = y_now(lane)*(num_a*s2 - num_b(lane))/s2
-                end do
-                dsh = dsh + alpha_sh*sh
-                sh = sh + dsh
-                s2 = sh*sh
-                a_s2 = num_a*s2
-                e_s2 = num_e12*s2
-                d_num = 1._dl/(a_s2 - num_b)
-                w_next = c_now*w1 - w_prev
-                w_prev = w1
-                w1 = w_next
-                c_now = 2._dl + (num_b12 - e_s2)*d_num
-                m = m + 1
-                done = done + 1
-                do lane = 1, nlanes
-                    if (reseed(lane)) then
-                        w_prev(lane) = w_seed(lane)
-                        y_now(lane) = u_olver_mode(modes(lane), chi0 + m*delchi, abs(sh))
-                        y_olv(lane) = .true.
-                        w1(lane) = y_now(lane)*(num_a*s2 - num_b(lane))/s2
-                        ! as DoRangeInt
-                        plain_left(lane) = (done(lane)/interval(lane) + 1)*interval(lane) - done(lane) - 1
-                    else
-                        plain_left(lane) = plain_left(lane) - 1
-                        y_olv(lane) = .false.
-                    end if
-                end do
-                sub_left = sub_left - 1
-            end if
-        end do
-        phi_lane(g + 1, :) = w1*sh*d_num
-    end do
-
-    do lane = 1, nlanes
-        if (fast(lane)) call AddRangeSources(IV, phi_lane(g_start(lane):g_end(lane), lane), &
-            g_end(lane) - g_start(lane) + 1, nstarts(lane), 1, dchisource, outs(:, lane))
-    end do
-
-    end subroutine DoRangeIntLanes
 
     logical function RangeIntSkipped(l, nu, dchisource, IntAccuracyBoost)
     ! Whether DoRangeInt skips a range: source time steps too coarse for the mode, and it only
