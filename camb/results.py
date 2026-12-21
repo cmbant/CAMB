@@ -1543,9 +1543,10 @@ class CAMBdata(F2003Class):
         :math:`C_{{\rm gl},2}` to second order. Lensed power spectra must be already calculated.
 
         Each column is the lensed spectrum :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle` of spin-raised or lowered
-        derivatives V and W (spins u, v) of :math:`T`, :math:`P^*=Q-iU` (spin -2, harmonic coefficients
-        :math:`E-iB`) and :math:`P=Q+iU`, divided by their harmonic derivative weights
-        :math:`\pm\sqrt{L(L+1)-s(s\pm1)}`, so that without lensing it is the unlensed spectrum given:
+        derivatives V and W (spins u, v) of :math:`T`, :math:`P^*=-(Q-iU)` (spin -2, harmonic coefficients
+        :math:`E-iB` with the CAMB/HEALPix sign of E and B) and :math:`P=-(Q+iU)`, divided by their harmonic
+        derivative weights :math:`\pm\sqrt{L(L+1)-s(s\pm1)}`, so that without lensing it is the unlensed spectrum
+        given:
 
         ===  ==========  ==========================================  ============
         ix   (u, v)      V, W                                        unlensed
