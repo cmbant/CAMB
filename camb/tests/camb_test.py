@@ -1194,7 +1194,13 @@ class CambTest(unittest.TestCase):
             clpp, lmax=2500, lensing_method=camb.lensing_method_curv_corr
         )
         cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_curv[2:, :], rtol=1e-7)
+        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
+        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1 agrees to ~1e-4
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1e-2)
+        te_scale = np.sqrt(cls_lensed_curv[2:, 0] * cls_lensed_curv[2:, 1])
+        self.assertLess(np.max(np.abs(cls_lensed_optimized[2:, 3] - cls_lensed_curv[2:, 3]) / te_scale), 1e-3)
         self.assertEqual(camb.config.lensing_method, original_method)
 
         corr, xvals, weights = correlations.gauss_legendre_correlation(cls["lensed_scalar"])
@@ -1254,6 +1260,171 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[2:, 0:2], cls2[2:, 0:2], rtol=1e-4)
         np.testing.assert_allclose(cls2[1, 0], 1.303942e-10, rtol=3e-3)
         self.assertAlmostEqual(cls[1, 0], 0)
+
+    def testLensedGradientCls(self):
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=2000, lens_potential_accuracy=1
+        )
+        data = camb.get_results(pars)
+        full = data.get_lensed_gradient_cls(1800, full_sky=True)
+        flat = data.get_lensed_gradient_cls(1800)
+        ell = np.arange(100, 1801)
+        # flat sky is accurate to a few 1e-3 where there is an unlensed part; about 1% for the lensing-only spectra
+        for i in (0, 1, 6, 7):
+            self.assertLess(np.max(np.abs(flat[ell, i] / full[ell, i] - 1)), 5e-3)
+        te_scale = np.sqrt(full[ell, 0] * full[ell, 1])
+        self.assertLess(np.max(np.abs(flat[ell, 4] - full[ell, 4]) / te_scale), 2e-3)
+        self.assertLess(np.max(np.abs(flat[ell, 2] / full[ell, 2] - 1)), 0.02)
+        # the transverse spectra have the same sign conventions; TP_perp crosses zero, so compare to TE scale
+        self.assertLess(np.max(np.abs(flat[ell, 3] / full[ell, 3] - 1)), 0.05)
+        self.assertLess(np.max(np.abs(flat[ell, 5] - full[ell, 5]) / te_scale), 3e-5)
+
+        # Signs of the transverse spectra, from the definitions (Eqs. C16, C17 of 1101.2234, eps_12 = +1) at first
+        # order in C^phiphi, where only the cross term <(grad phi.grad grad_i P) (grad phi.grad P')> is transverse:
+        # PP_perp = -int d^2l1/(2pi)^2 [(L-l1).l1]^2 C^phiphi_|L-l1| C^EE_l1 l1 sin(phi) sin(4 phi)/L, TP_perp with
+        # C^TE and sin(2 phi). Agrees with the non-perturbative result to about 1% (e.g. 1101.2234 printed C20
+        # with the wrong sign, and CAMB before 2.0.6 had the opposite sign for both).
+        unlensed_raw = data.get_unlensed_scalar_cls(data.Params.max_l, raw_cl=True)
+        phi_raw = data.get_lens_potential_cls(data.Params.max_l, raw_cl=True)[:, 0]
+        full_raw = data.get_lensed_gradient_cls(1800, raw_cl=True, full_sky=True)
+        flat_raw = data.get_lensed_gradient_cls(1800, raw_cl=True)
+        l1, dl1 = np.linspace(1, 1950, 800, retstep=True)
+        phi, dphi = np.linspace(0, 2 * np.pi, 256, endpoint=False, retstep=True)
+        l1, phi = np.meshgrid(l1, phi, indexing="ij")
+        for L in (300, 600):  # well below lmax, so the l1 integral is complete
+            l1x, l1y = l1 * np.cos(phi), l1 * np.sin(phi)
+            kernel = ((L - l1x) * l1x - l1y**2) ** 2 * np.interp(
+                np.hypot(L - l1x, l1y), np.arange(len(phi_raw)), phi_raw
+            )
+            kernel *= -l1 * dl1 * dphi / (2 * np.pi) ** 2 * l1y / L
+            pp_perp = np.sum(kernel * np.sin(4 * phi) * np.interp(l1, np.arange(len(unlensed_raw)), unlensed_raw[:, 1]))
+            tp_perp = np.sum(kernel * np.sin(2 * phi) * np.interp(l1, np.arange(len(unlensed_raw)), unlensed_raw[:, 3]))
+            for res in (full_raw, flat_raw):
+                self.assertAlmostEqual(res[L, 3] / pp_perp, 1, delta=0.05)
+                self.assertAlmostEqual(res[L, 5] / tp_perp, 1, delta=0.05)
+
+        # L=2: no spin -3 modes, so the transverse spectra vanish; the others are close to flat sky
+        self.assertEqual(full[2, 3], 0)
+        self.assertEqual(full[2, 5], 0)
+        self.assertAlmostEqual(full[2, 1] / flat[2, 1], 1, delta=1e-3)
+        self.assertAlmostEqual(full[2, 4] / flat[2, 4], 1, delta=1e-3)
+
+        # Python reference implementation, same inputs and high-L template extension as the Fortran
+        unlensed = data.get_unlensed_scalar_cls(data.Params.max_l)
+        clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
+        out_lmax = data.Params.max_l - data.Params.lens_output_margin
+        lens_lmax = min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400))))
+        python = correlations.lensed_gradient_cls(
+            unlensed,
+            clpp,
+            lmax=lens_lmax,
+            lmax_lensed=1800,
+            theta_max=np.pi / 32,
+            low_l_ee_taper=True,
+            use_lensing_template=True,
+            template_l_scale=data.lensing_template_l_scale(),
+        )
+        ell = np.arange(2, 1801)
+        scale = np.abs(full[ell, :]).copy()
+        scale[:, 2:4] = full[ell, 1:2]
+        scale[:, 4:6] = np.sqrt(full[ell, 0:1] * full[ell, 1:2])
+        self.assertLess(np.max(np.abs(python[ell, :] - full[ell, :]) / scale), 1e-9)
+
+        # with min_l=1 the temperature columns are also calculated at L=1
+        pars1 = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1000, lens_potential_accuracy=1, min_l=1
+        )
+        data1 = camb.get_results(pars1)
+        full1 = data1.get_lensed_gradient_cls(800, full_sky=True)
+        out_lmax = data1.Params.max_l - data1.Params.lens_output_margin
+        python1 = correlations.lensed_gradient_cls(
+            data1.get_unlensed_scalar_cls(data1.Params.max_l),
+            data1.get_lens_potential_cls(data1.Params.max_l)[:, 0],
+            lmax=min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400)))),
+            lmax_lensed=800,
+            theta_max=np.pi / 32,
+            low_l_ee_taper=True,
+            use_lensing_template=True,
+            template_l_scale=data1.lensing_template_l_scale(),
+        )
+        self.assertGreater(full1[1, 0], 0)
+        np.testing.assert_allclose(python1[1], full1[1], rtol=1e-8)
+
+        # no lensing: unlensed spectra and vanishing transverse spectra
+        nolens = data.get_lensed_gradient_cls(1800, clpp=np.zeros(data.Params.max_l + 1), full_sky=True)
+        cls = data.get_unlensed_scalar_cls(1800)
+        np.testing.assert_allclose(nolens[ell][:, [0, 1, 4, 6, 7]], cls[ell][:, [0, 1, 3, 0, 0]], rtol=1e-10)
+        self.assertEqual(np.max(np.abs(nolens[:, [2, 3, 5]])), 0)
+
+        # asking for more L than were lensed gives zeros above the lensed lmax, with a warning saying where
+        lmax_lensed = data.get_lensed_scalar_cls().shape[0] - 1
+        with self.assertLogs("camb.results", level="WARNING") as log:
+            lensed = data.get_lensed_scalar_cls(data.Params.max_l)
+        self.assertIn(f"only calculated to L={lmax_lensed}", log.output[0])
+        self.assertEqual(np.max(np.abs(lensed[lmax_lensed + 1 :])), 0)
+
+    def testLensedGradientGradientCls(self):
+        pars = def_set_params(
+            H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=2000, lens_potential_accuracy=1
+        )
+        data = camb.get_results(pars)
+        full = data.get_lensed_gradient_gradient_cls(1800, full_sky=True)
+        flat = data.get_lensed_gradient_gradient_cls(1800)
+        grads = data.get_lensed_gradient_cls(1800, full_sky=True)
+        # the temperature columns are those of the gradient spectra
+        np.testing.assert_allclose(full[1:, :2], grads[1:, 6:8], rtol=1e-12)
+
+        def scale(cl):
+            # TT, EE+BB and TE scales of the twelve columns
+            s = np.abs(cl).copy()
+            s[:, 2:8] = np.abs(cl[:, 2:3])
+            s[:, 8:] = np.sqrt(np.abs(cl[:, 0:1] * cl[:, 2:3]))
+            return s
+
+        ell = np.arange(100, 1801)
+        self.assertLess(np.max(np.abs(flat[ell] - full[ell]) / scale(full)[ell]), 5e-3)
+        # on the flat sky the channels depend only on v - u and the unlensed spectrum
+        np.testing.assert_array_equal(flat[:, 3], flat[:, 2])
+        np.testing.assert_array_equal(flat[:, 10], flat[:, 9])  # also at L=2 (no substitution on the flat sky)
+        # L=2: spin +-3 channels replaced by the spin +-1 ones
+        np.testing.assert_array_equal(full[2, [3, 4, 6, 7, 10, 11]], full[2, [2, 2, 5, 5, 8, 9]])
+        self.assertEqual(np.max(np.abs(full[:2, 2:])), 0)
+
+        # Python reference implementation
+        unlensed = data.get_unlensed_scalar_cls(data.Params.max_l)
+        clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
+        out_lmax = data.Params.max_l - data.Params.lens_output_margin
+        lens_lmax = min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400))))
+        python = correlations.lensed_gradient_gradient_cls(
+            unlensed,
+            clpp,
+            lmax=lens_lmax,
+            lmax_lensed=1800,
+            theta_max=np.pi / 32,
+            low_l_ee_taper=True,
+            use_lensing_template=True,
+            template_l_scale=data.lensing_template_l_scale(),
+        )
+        ell = np.arange(2, 1801)
+        self.assertLess(np.max(np.abs(python[ell] - full[ell]) / scale(full)[ell]), 1e-8)
+
+        # no lensing: the unlensed spectra
+        zero = np.zeros(data.Params.max_l + 1)
+        cls = data.get_unlensed_scalar_cls(1800)
+        expected = np.hstack([cls[:, [0, 0]], np.repeat(cls[:, 1:2], 6, axis=1), np.repeat(cls[:, 3:4], 4, axis=1)])
+        for sky in (True, False):
+            nolens = data.get_lensed_gradient_gradient_cls(1800, clpp=zero, full_sky=sky)
+            np.testing.assert_allclose(nolens[ell], expected[ell], rtol=1e-10)
+        # no lensing with unlensed BB, Python: EE+BB and EE-BB columns
+        cls = cls[:301].copy()
+        cls[2:, 2] = 0.1 * cls[2:, 1]
+        nolens = correlations.lensed_gradient_gradient_cls(cls, np.zeros(301))
+        ebp, ebm = cls[:, 1] + cls[:, 2], cls[:, 1] - cls[:, 2]
+        expected = np.hstack([cls[:, [0, 0]], np.repeat(ebp[:, None], 3, 1), np.repeat(ebm[:, None], 3, 1)])
+        np.testing.assert_allclose(nolens[2:, :8], expected[2:], rtol=1e-10)
+        # extrapolated inputs: the unlensed spectra added back are the extended ones
+        lensed = correlations.lensed_gradient_cls(cls, clpp[:301], lmax=400, use_lensing_template=True)
+        self.assertEqual(lensed.shape, (401, 8))
 
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)

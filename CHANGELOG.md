@@ -73,6 +73,16 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   False` to turn batching off. See
   `docs/changelog/2026-12-18-batched-k-evolution.md`.
 
+- Massive-neutrino perturbations far inside the free-streaming scale are now
+  set algebraically from the potential at late times, instead of evolving their
+  momentum hierarchies (with `DoLateRadTruncation`, for `k > 0.4/Mpc` at
+  `mnu = 0.06`). The scalar evolution is about 20% faster for typical light
+  masses, with CMB spectra changed by under 1e-5 and total matter power by
+  under 1e-4. The high-`k` neutrino transfer function changes by 15-30% and is
+  more accurate (within about 3% of converged results, where the default
+  3-momentum hierarchy was 13-23% low). See
+  `docs/changelog/2026-12-18-massive-nu-streaming-approx.md`.
+
 ## Non-Flat Models And Hyperspherical Bessel Functions
 
 - Non-flat scalar line-of-sight integration has been substantially refactored
@@ -100,9 +110,18 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 
 ## Lensing Calculations
 
-- CAMB has a new optimized lensing method selector. It keeps the long-standing
-  fast curved-sky method for ordinary runs and uses a full Gauss-Legendre
-  curved-sky correlation method when `AccurateBB=True`.
+- CAMB has a new optimized lensing method selector (the default,
+  `lensing_method_optimized`). It now uses the Gauss-Legendre curved-sky
+  correlation method (`lensing_method_curv_corr_full`) for all runs: over the
+  full angular range when `AccurateBB=True`, and otherwise over small angles
+  only, with a taper. That method was rewritten around a shared vectorized
+  kernel and is 2-3 times faster than before; without `AccurateBB` it is
+  also about 3 times faster than the long-standing curved-sky method
+  (`lensing_method_curv_corr`, still available), with equal or smaller errors
+  in TT, EE and TE and much smaller errors in BB at L > 500. Compared to that
+  method, default lensed spectra without `AccurateBB` change by up to ~1e-4
+  for `lmax = 2500` and 5e-4 (TT) for `lmax = 4500`, and BB by up to a few
+  1e-3. See `docs/changelog/2026-12-18-lensing-shared-kernel-default.md`.
 - The direct curved-sky lensing implementation can also be selected explicitly,
   and Python calls such as `get_lensed_cls_with_spectrum` can temporarily
   override the lensing method for comparisons.
@@ -137,6 +156,33 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   effect on lensed spectra there. Requests near the template's negative-EE region
   no longer give large EE errors, and an unrealistically large lensing potential
   above `max_l` is an error rather than stopping the program.
+- `get_lensed_gradient_cls(..., full_sky=True)` calculates the lensed gradient
+  spectra on the full sky, with the curved-sky correlation-function method and
+  accuracy of the lensed power spectra (full angular range if `AccurateBB`). It
+  returns the same eight columns as the flat-sky calculation and is much faster
+  (similar to the lensed spectra; the flat-sky code takes a few seconds). The
+  flat-sky approximation has errors of a few 1e-3 in the spectra with an unlensed
+  part, and about 1% (more at low L) in the lensing-generated `B grad B`,
+  `PP_perp` and `TP_perp`. `correlations.lensed_gradient_cls` is a Python
+  reference implementation.
+- **Sign change in 2.0.6:** the two transverse ("perp") columns returned by
+  `get_lensed_gradient_cls`, `PP_perp` and `TP_perp` (columns 3 and 5, zero
+  based), have their overall sign flipped so that both follow the appendix C
+  definitions of [1101.2234](https://arxiv.org/abs/1101.2234). The printed
+  Eq. (C20) there has a sign typo: projecting Eq. (C13) on the transverse
+  direction gives an overall `-2pi`, not `+2pi`, matching Eq. (C22), which is
+  derived the same way. CAMB previously returned minus both corrected spectra:
+  `PP_perp` followed the printed Eq. (C20), and `TP_perp` had a separate sign
+  error in the code (the paper's Eq. (C22) is correct). Both signs are now
+  checked against a direct first-order calculation from the definitions
+  (Eqs. C16, C17). The other six columns are unchanged. The full-sky spectra use the same
+  conventions.
+- New `get_lensed_gradient_gradient_cls` returns twelve lensed spectra of the
+  remapped gradients of the unlensed fields on both legs (the second-order
+  lensing response of the lensed CMB covariance, for temperature and
+  polarization), on the full sky or in the flat-sky approximation.
+  `correlations.lensed_gradient_gradient_cls` is a Python reference
+  implementation. See `docs/changelog/2026-12-18-lensed-gradient-gradient-cls.md`.
 
 ## Matter Power And Non-Linear Modelling
 
@@ -175,6 +221,12 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   rounding error. The halo-model tables also no longer compute the `sigma_V(100)`
   and `sigma_8(z)` integrals that the selected HMcode version does not use (about
   1% of the HMcode step, results unchanged).
+- The HMcode `sigma(R)` look-up table is now a sum over a fixed grid in `ln k`
+  with a single precomputed top-hat kernel, rather than an adaptive integral
+  for each `R`. The table is about 30 times faster and more accurate (about
+  1e-5 rather than 1e-4); the HMcode step is about twice as fast, saving
+  about 0.04s (single thread) in a default non-linear lensed run. Non-linear
+  ratios change by less than 1e-4.
 - `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
   matter transfer functions, so a default call is over twice as fast. Results
   change by up to about 5e-4 (3e-4 in flat models), within the default accuracy.
