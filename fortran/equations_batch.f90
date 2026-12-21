@@ -62,8 +62,6 @@
         ! Tight coupling photon anisotropic stress and derivative from the last derivatives (EV%pig, EV%pigdot
         ! of each mode, copied to the mode at its switches)
         real(dl) :: pig(batch_width), pigdot(batch_width)
-        ! Massive neutrino streaming approximation density and heat flux, set by derivs_batch
-        real(dl) :: clxnu_stream(batch_width, max_nu), qnu_stream(batch_width, max_nu)
         ! If associated, derivs_batch also calculates the CMB sources (mode index first)
         real(dl), pointer :: OutputSources(:, :) => null()
         ! Workspace for derivatives when calculating sources
@@ -234,12 +232,12 @@
                     if (.not. EV%TightCoupling) same = same .and. EV2%polind == EV%polind
                 end if
                 if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
+                if (same .and. CP%Num_Nu_massive /= 0) same = all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig))
                 if (same .and. CP%Num_Nu_massive /= 0 .and. .not. EV%nu_streaming_approx) then
                     same = (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
                         all(EV2%nq(1:neig) == EV%nq(1:neig)) .and. &
                         all(EV2%lmaxnu_tau(1:neig) == EV%lmaxnu_tau(1:neig)) .and. &
-                        all(EV2%MassiveNuApprox(1:neig) .eqv. EV%MassiveNuApprox(1:neig)) .and. &
-                        all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig))
+                        all(EV2%MassiveNuApprox(1:neig) .eqv. EV%MassiveNuApprox(1:neig))
                     if (same .and. EV%has_nu_relativistic) same = EV2%nu_pert_ix == EV%nu_pert_ix .and. &
                         EV2%lmaxnu_pert == EV%lmaxnu_pert
                 end if
@@ -480,8 +478,7 @@
     nullify(OutputTransfer)
     ! The names used by the equations
     associate(EV => B%lane(1), k => B%k, k2 => B%k2, denlk => B%denlk, denlk2 => B%denlk2, polfack => B%polfack, &
-        Kf => B%Kf, G11 => B%G11, G30 => B%G30, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot, &
-        clxnu_stream => B%clxnu_stream, qnu_stream => B%qnu_stream)
+        Kf => B%Kf, G11 => B%G11, G30 => B%G30, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot)
 
         include "equations_scalar.f90"
 

@@ -16,7 +16,6 @@
     !   tight(W): modes using the tight coupling equations
     !   pig_tc, pigdot_tc (W): set if any mode is tightly coupled, the tight coupling photon anisotropic stress and
     !     its derivative (EV%pig, EV%pigdot)
-    !   clxnu_stream, qnu_stream (W, max_nu): set in the massive neutrino streaming approximation
     !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :)): if associated, the
     !     sources or transfer outputs are calculated for each mode
     !   custom_sources_func: a procedure(TSource_func) pointer variable (declared there, as gfortran 13 fails
@@ -72,7 +71,9 @@
         real(dl), dimension(W) :: slip, clxgdot, clxcdot, clxbdot, clxrdot, etak
         real(dl), dimension(W) :: dgq, sigma, polter, qgdot, qrdot, pigdot, pirdot, vbdot, dgrho
         real(dl), dimension(W) :: z, clxc, clxb, vb, clxg, qg, pig, clxr, qr, pir, E2
-        real(dl), dimension(W) :: dgs, sigmadot, dz, resp
+        real(dl), dimension(W) :: dgs, sigmadot, dz, nu_stream_src, nu_stream_srcdot, nu_stream_relax, nu_stream_advance
+        real(dl) resp, dlnresp, am, nu_stream_gauge
+        real(dl) :: clxnu_stream(W, max_nu), qnu_stream(W)
         real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu, dgrho_nu_stream, vbdot_tc
         real(dl), dimension(W) :: Delta_TM, Delta_TCMB, delta_p_b, Delta_source2, polter_line, Delta_xe
         ! Variables for source calculation
@@ -157,25 +158,45 @@
         end if
 
         if (EV%nu_streaming_approx) then
-            ! Massive neutrino analogue of the RSA approximation below. Far inside the free-streaming scale the
-            ! distribution is the static response to the potential, psi = -dgrho/(2 k^2) from the other matter:
-            ! in the Newtonian gauge delta = -R psi with no heat flux, where R = int dq q eps^3 (-df/dq)/(rho a^4)
-            ! is 4 when relativistic and ~ (am)^2 ln2/1.803 when non-relativistic. Transforming to the
-            ! synchronous gauge adds 3*adotoa*(1+w)*z/k to delta and gives a heat flux -(1+w)*z.
-            z = (0.5_dl*dgrho_matter/k + etak)/adotoa
+            ! Massive neutrinos well inside the free-streaming scale, the analogue of the RSA approximation below.
+            ! The Newtonian gauge density is the linear response to the potential -X = -dgrho_N/(2 k^2),
+            ! delta_N(s) = int dx g(x) [R X](s - x m/k) in terms of ds = dtau/a, where R is the static response
+            ! (4 when relativistic, ~ (am)^2 ln2/1.803 when non-relativistic) and g is the normalized kernel
+            ! for a thermal distribution. Approximating g by two exponentials gives two relaxation equations
+            ! per eigenstate. The heat flux follows from the continuity equation.
+            ! Transforming to the synchronous gauge adds 3*adotoa*(1+w)*z/k to delta and -(1+w)*z to the heat flux
             dgrho_nu_stream = 0
+            nu_stream_gauge = 0
             do nu_i = 1, State%CP%Nu_mass_eigenstates
-                resp = nu_stream_response(a*State%nu_masses(nu_i), rhonu_arr(nu_i))
-                ! The slowest neutrinos lag the static response: first-order correction in k_fs/k,
-                ! where (k_fs/k)^2 = resp*(grhob_t+grhoc_t)/(2 k^2) is the static delta_nu/delta_cb
-                resp = resp/(1 + nu_stream_lag*sqrt(resp*(grhob_t + grhoc_t)/(2*k2)))**2
-                clxnu_stream(:, nu_i) = resp*dgrho_matter/(2*k2) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
-                qnu_stream(:, nu_i) = -(1 + wnu_arr(nu_i))*z
+                off_ix = EV%nu_ix(nu_i)
                 grhonu_i = State%grhormass(nu_i)/a2*rhonu_arr(nu_i)
+                clxnu_stream(:, nu_i) = nu_stream_wt(1)*ay(:, off_ix) + nu_stream_wt(2)*ay(:, off_ix + 1)
                 dgrho_nu_stream = dgrho_nu_stream + grhonu_i*clxnu_stream(:, nu_i)
-                dgq = dgq + grhonu_i*qnu_stream(:, nu_i)
+                nu_stream_gauge = nu_stream_gauge + grhonu_i*(1 + wnu_arr(nu_i))
             end do
             dgrho_matter = dgrho_matter + dgrho_nu_stream
+            ! z from the total density, including the gauge term in the neutrino density
+            z = (0.5_dl*dgrho_matter/k + etak)/(adotoa*(1 - 1.5_dl*nu_stream_gauge/k2))
+            ! Minus the potential (neglecting anisotropic stress), and its time derivative when needed below
+            nu_stream_src = (dgrho_matter + 3*adotoa*dgq/k)/(2*k2*Kf(:, 1))
+            nu_stream_srcdot = -(k*z*(grhob_t + grhoc_t) + k*vb*grhob_t + adotoa*(grhob_t*clxb + grhoc_t*clxc)) &
+                /(2*k2*Kf(:, 1))
+            do nu_i = 1, State%CP%Nu_mass_eigenstates
+                off_ix = EV%nu_ix(nu_i)
+                am = a*State%nu_masses(nu_i)
+                call nu_stream_response(am, resp, dlnresp)
+                do i = 1, 2
+                    call nu_stream_relaxation(i, k, am, adotoa, nu_stream_relax, nu_stream_advance)
+                    ayprime(:, off_ix + i - 1) = nu_stream_relax*(resp*(nu_stream_src &
+                        + nu_stream_advance*(dlnresp*adotoa*nu_stream_src + nu_stream_srcdot)) - ay(:, off_ix + i - 1))
+                end do
+                qnu_stream = -(1 + wnu_arr(nu_i))*z &
+                    - (nu_stream_wt(1)*ayprime(:, off_ix) + nu_stream_wt(2)*ayprime(:, off_ix + 1))/k
+                clxnu_stream(:, nu_i) = clxnu_stream(:, nu_i) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
+                grhonu_i = State%grhormass(nu_i)/a2*rhonu_arr(nu_i)
+                dgrho_matter = dgrho_matter + grhonu_i*3*adotoa*(1 + wnu_arr(nu_i))*z/k
+                dgq = dgq + grhonu_i*qnu_stream
+            end do
         end if
 
         dgrho = dgrho_matter
