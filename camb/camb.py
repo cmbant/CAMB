@@ -209,6 +209,10 @@ def set_params(cp=None, verbose=False, **params):
     do_set(cp.Reion.set_extra_params)
     do_set(cp.set_cosmology)
     do_set(cp.set_matter_power)
+    if "DoLensing" in params:
+        # set_for_lmax depends on whether lensing is wanted
+        cp.DoLensing = params["DoLensing"]
+        used_params.add("DoLensing")
     do_set(cp.set_for_lmax)
     do_set(cp.InitPower.set_params)
     do_set(cp.NonLinearModel.set_params)

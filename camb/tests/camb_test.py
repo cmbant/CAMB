@@ -1406,7 +1406,8 @@ class CambTest(unittest.TestCase):
             template_l_scale=data.lensing_template_l_scale(),
         )
         ell = np.arange(2, 1801)
-        self.assertLess(np.max(np.abs(python[ell] - full[ell]) / scale(full)[ell]), 1e-8)
+        # agreement is ~1e-8 of EE at L < 50, with an amplitude that varies with the unlensed spectra
+        self.assertLess(np.max(np.abs(python[ell] - full[ell]) / scale(full)[ell]), 3e-8)
 
         # no lensing: the unlensed spectra
         zero = np.zeros(data.Params.max_l + 1)

@@ -289,12 +289,16 @@
                     temp = maxval(abs(y(1:n))/settings%error_floor)
                     settings%weighted_norm_y = min(temp, 1._dl)
                 case default
-                    ! (explicit loop so the max reduction vectorizes; the result is the same as maxval)
+                    ! Early exit once >= 1 (clamped to 1 anyway; almost always triggers on the first element)
                     temp = 0
                     do i = 1, n
                         temp = max(temp, abs(y(i)))
+                        if (temp >= 1._dl) then
+                            temp = 1._dl
+                            exit
+                        end if
                     end do
-                    settings%weighted_norm_y = min(temp, 1._dl)
+                    settings%weighted_norm_y = temp
                 end select
 
                 settings%computed_min_step_size = 10._dl*max( &
@@ -401,21 +405,25 @@
 
             settings%function_evaluations = settings%function_evaluations + 6
 
-            w(1:n, 2) = dp_e1*w(1:n, 1) + dp_e3*w(1:n, 3) + dp_e4*w(1:n, 4) + &
-                dp_e5*w(1:n, 5) + dp_e6*w(1:n, 6) + dp_e7*w(1:n, 7)
-
             select case (settings%error_control)
             case (RK45ErrorAbsolute)
+                w(1:n, 2) = dp_e1*w(1:n, 1) + dp_e3*w(1:n, 3) + dp_e4*w(1:n, 4) + &
+                    dp_e5*w(1:n, 5) + dp_e6*w(1:n, 6) + dp_e7*w(1:n, 7)
                 temp = maxval(abs(w(1:n, 2)))
             case (RK45ErrorRelative)
+                w(1:n, 2) = dp_e1*w(1:n, 1) + dp_e3*w(1:n, 3) + dp_e4*w(1:n, 4) + &
+                    dp_e5*w(1:n, 5) + dp_e6*w(1:n, 6) + dp_e7*w(1:n, 7)
                 temp = maxval(abs(w(1:n, 2)/y(1:n)))
             case (RK45ErrorRelativeFloor)
+                w(1:n, 2) = dp_e1*w(1:n, 1) + dp_e3*w(1:n, 3) + dp_e4*w(1:n, 4) + &
+                    dp_e5*w(1:n, 5) + dp_e6*w(1:n, 6) + dp_e7*w(1:n, 7)
                 temp = maxval(abs(w(1:n, 2))/max(settings%error_floor, abs(y(1:n))))
             case default
-                ! (explicit loop so the max reduction vectorizes; the result is the same as maxval)
+                ! Fuse error combination and max-norm reduction into one vectorized pass without writing w(:, 2)
                 temp = 0
                 do i = 1, n
-                    temp = max(temp, abs(w(i, 2))/max(1._dl, abs(y(i))))
+                    temp = max(temp, abs(dp_e1*w(i, 1) + dp_e3*w(i, 3) + dp_e4*w(i, 4) + &
+                        dp_e5*w(i, 5) + dp_e6*w(i, 6) + dp_e7*w(i, 7))/max(1._dl, abs(y(i))))
                 end do
             end select
 
