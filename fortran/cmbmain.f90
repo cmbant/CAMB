@@ -56,7 +56,7 @@
     use Interpolation, only: cubic_spline_second_derivs
     use GaugeInterface
     use GaugeInterfaceBatch
-    use HypersphericalBesselOlver, only: u_olver, phi_olver
+    use HypersphericalBesselOlver, only: u_olver, OlverMode, olver_mode, u_olver_mode, phi_olver_mode
     use SpherBessels
     use MassiveNu
     use InitialPower
@@ -2923,6 +2923,7 @@
     real(dl) xf, x, chi, miny1, xlmax1, tmin
     real(dl) sums(ThisSources%SourceNum), out_arr(ThisSources%SourceNum), qmax_int
     real(dl) BessIntBoost
+    type(OlverMode) :: mode
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
 
@@ -2959,7 +2960,8 @@
 
         ! Get values at ChiStart
         K = merge(1, -1, State%closed)
-        y1dis = u_olver(l, K, nu, ChiStart)
+        mode = olver_mode(l, K, nu)
+        y1dis = u_olver_mode(mode, ChiStart)
 
         nstart = nDissipative
         chi = ChiStart
@@ -2985,7 +2987,7 @@
                     end if
                     if (nnow < ntop) then
                         call DoRangeInt(IV, chi, ChiDissipative, nnow, ntop, State%TimeSteps%R(nrange)%delta, &
-                            nu, j, l, y1, out_arr, nnow == nstart)
+                            nu, j, l, mode, y1, out_arr, nnow == nstart)
                         sums = sums + out_arr
                         nnow = ntop
                         if (chi == 0) exit ! small enough to cut off
@@ -3024,8 +3026,8 @@
                         nbot = State%TimeSteps%R(nrange)%start_index
                         nbot_eff = max(nbot, nmin_osc)
                         if (nnow > nbot_eff) then
-                            call DoRangeInt(IV, chi, ChiDissipative, nnow, nbot_eff, State%TimeSteps%R(nrange)%delta, &
-                                nu, j, l, y1, out_arr, nnow == nstart)
+                            call DoRangeInt(IV, chi, ChiDissipative, nnow, nbot_eff, &
+                                State%TimeSteps%R(nrange)%delta, nu, j, l, mode, y1, out_arr, nnow == nstart)
                             sums = sums + out_arr
                             if (chi == 0) exit ! small for remaining region
                             nnow = nbot_eff
@@ -3302,7 +3304,7 @@
 
     end subroutine FillSmallChiPhiVals
 
-    subroutine DoRangeInt(IV, chi, chiDisp, nstart, nend, dtau, nu, j, l, y1, out, y1_is_olver)
+    subroutine DoRangeInt(IV, chi, chiDisp, nstart, nend, dtau, nu, j, l, mode, y1, out, y1_is_olver)
     ! Non-flat version.
     !
     ! Returns chi at the end of the integral, where the integral stops, not
@@ -3314,6 +3316,7 @@
     ! would be needed. dtau is the spacing of the equally spaced time steps.
     ! y1_is_olver: the incoming y1 is already u_olver(l, K, nu, chi) at the incoming chi
     ! (the first range from ChiStart), so the Numerov seed need not be re-evaluated.
+    ! mode = olver_mode(l, K, nu) for the Olver evaluations.
 
     use precision
     implicit none
@@ -3321,6 +3324,7 @@
     type(IntegrationVars), intent(in) :: IV
 
     integer, intent(in) :: nstart, nend, j, l
+    type(OlverMode), intent(in) :: mode
     real(dl), intent(in) :: chiDisp, dtau, nu
     real(dl), intent(inout) :: chi, y1
     real(dl), intent(out) :: out(ThisSources%SourceNum)
@@ -3329,7 +3333,6 @@
     integer :: i, isgn, step_ix, src_ix
     integer :: start_n, nIntSteps, nSubSteps, last_ix
     integer :: rebootstrap_interval, substeps_done, plain_left, sub_left, n_run
-    integer :: K
 
     real(dl) :: IntAccuracyBoost, near_flat_boost
     real(dl) :: num1, num2, scalel
@@ -3374,7 +3377,6 @@
 
     num1 = 1._dl/nu
     scalel = real(l, dl)/State%scale
-    K = merge(1, -1, State%closed)
 
     if (scalel >= 2400._dl) then
         num2 = 2.5_dl*num1
@@ -3461,7 +3463,7 @@
         ! Evaluate both Numerov seeds directly (the second one below). Reusing the
         ! propagated y1 would pair a value carrying Numerov drift with a freshly mapped
         ! one, and the resulting slope error grows when integrating into the evanescent region.
-        if (.not. (y1_is_olver .and. start_n == nstart)) y1 = u_olver(l, K, nu, chi)
+        if (.not. (y1_is_olver .and. start_n == nstart)) y1 = u_olver_mode(mode, chi, abs(sh))
 
         phi = y1/sh
         phi_vals(1) = phi
@@ -3469,7 +3471,7 @@
         nSubSteps = max(1, ceiling(dchisource/dchimax))
 
         if (nSubSteps >= direct_olver_min_substeps) then
-            call FillDirectOlverPhiVals(l, K, nu, dchisource, sgn, isgn, nIntSteps, &
+            call FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
                 chiDispTop, minphi, chi, y1, phi_vals, last_ix)
 
         else
@@ -3537,7 +3539,7 @@
                 do while (sub_left > 0)
                     if (plain_left == 0) then
                         ! Re-seed: u from Olver at chi_now (unless y_now already is) and at the next chi
-                        if (.not. y_now_is_olver) y_now = u_olver(l, K, nu, chi_now)
+                        if (.not. y_now_is_olver) y_now = u_olver_mode(mode, chi_now, abs(sh))
                         w_prev = y_now*(num_a*s2 - num_b)/s2
                         y_prev = y_now
                         substeps_done = substeps_done + 1
@@ -3546,7 +3548,7 @@
                         sh = sh + dsh
                         s2 = sh*sh
                         d_num = 1._dl/(num_a*s2 - num_b)
-                        y_now = u_olver(l, K, nu, chi_now)
+                        y_now = u_olver_mode(mode, chi_now, abs(sh))
                         y_now_is_olver = .true.
                         w1 = y_now*(num_a*s2 - num_b)/s2
                         c_now = 2._dl + (num_b12 - num_e12*s2)*d_num
@@ -3661,25 +3663,30 @@
 
     end function NumerovCutOff
 
-    subroutine FillDirectOlverPhiVals(l, K, nu, dchisource, sgn, isgn, nIntSteps, &
+    subroutine FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
         chiDispTop, minphi, chi, y1, phi_vals, last_ix)
     ! Fill phi at each source time step by direct Olver evaluation, rather than Numerov
     ! stepping the hyperspherical Bessel ODE on a finer chi grid. The caller has already
     ! set phi_vals(1) from y1 at the incoming chi; chi=0 on exit signals the cut-off.
     ! The Numerov loop's derivative-sign test is not needed here (it guarded against
     ! Numerov instability in the dissipative tail); the smallness cut alone suffices.
-    integer, intent(in) :: l, K, isgn, nIntSteps
-    real(dl), intent(in) :: nu, dchisource, sgn, chiDispTop, minphi
+    type(OlverMode), intent(in) :: mode
+    integer, intent(in) :: isgn, nIntSteps
+    real(dl), intent(in) :: dchisource, sgn, chiDispTop, minphi
     real(dl), intent(inout) :: chi
     real(dl), intent(out) :: y1
     real(dl), intent(out) :: phi_vals(:)
     integer, intent(out) :: last_ix
     integer i
-    real(dl) phi
+    real(dl) phi, sh, dsh, alpha_sh
 
+    ! S_K(chi) at the source steps for the Olver map (see SinKStepInit)
+    call SinKStepInit(chi, dchisource*sgn, sh, dsh, alpha_sh)
     do i = 1, nIntSteps
         chi = chi + dchisource*sgn
-        phi = phi_olver(l, K, nu, chi)
+        dsh = dsh + alpha_sh*sh
+        sh = sh + dsh
+        phi = phi_olver_mode(mode, chi, abs(sh))
         if (((isgn < 0) .or. (chi > chiDispTop)) .and. (abs(phi) < minphi)) then
             chi = 0._dl
             exit ! break when getting exponentially small in dissipative region
@@ -3690,11 +3697,7 @@
 
     if (chi /= 0._dl) then
         ! u value at the final chi for Numerov continuation into the next range
-        if (State%closed) then
-            y1 = phi*sin(chi)
-        else
-            y1 = phi*sinh(chi)
-        end if
+        y1 = phi*sh
     else
         y1 = 0._dl
     end if

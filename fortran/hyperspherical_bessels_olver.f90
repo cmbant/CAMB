@@ -35,7 +35,18 @@
     integer, parameter :: AIRY_FALLBACK_OPEN_L_MIN = 100
     real(dl), parameter :: AIRY_FALLBACK_OPEN_NU_MIN = 7._dl
 
+    ! Quantities that depend only on the mode (l, K, nu), for repeated evaluation of the same mode
+    type, public :: OlverMode
+        integer :: l = 0, K = 0
+        real(dl) :: nu = 0._dl
+        real(dl) :: alpha_gate = 0._dl ! nu/l
+        real(dl) :: ell = 0._dl, alpha = 0._dl, turn_z = 0._dl, turn_chi = 0._dl ! sqrt(l(l+1)), nu/ell, 1/alpha
+        logical :: closed_endpoint = .false. ! use_closed_endpoint_mode(l, K, nu)
+        logical :: open_below_alpha_cut = .false. ! K = -1 and alpha_gate < open_alpha_cut(l)
+    end type OlverMode
+
     public :: phi_olver, u_olver, use_closed_endpoint_mode
+    public :: olver_mode, u_olver_mode, phi_olver_mode
 
     contains
 
@@ -67,7 +78,7 @@
     real(dl), intent(in) :: nu, chi
     real(dl) :: phi
 
-    phi = olver_value(l, K, nu, chi, reduced=.false.)
+    phi = olver_value(olver_mode(l, K, nu), chi, reduced=.false.)
 
     end function phi_olver
 
@@ -77,92 +88,141 @@
     real(dl), intent(in) :: nu, chi
     real(dl) :: u
 
-    u = olver_value(l, K, nu, chi, reduced=.true.)
+    u = olver_value(olver_mode(l, K, nu), chi, reduced=.true.)
 
     end function u_olver
 
-    function olver_value(l, K, nu, chi, reduced) result(val)
+    function phi_olver_mode(mode, chi, sin_k) result(phi)
+    ! phi_olver for the mode set up by olver_mode; optional sin_k = |S_K(chi)| if already known
+    type(OlverMode), intent(in) :: mode
+    real(dl), intent(in) :: chi
+    real(dl), intent(in), optional :: sin_k
+    real(dl) :: phi
+
+    phi = olver_value(mode, chi, reduced=.false., sin_k_in=sin_k)
+
+    end function phi_olver_mode
+
+    function u_olver_mode(mode, chi, sin_k) result(u)
+    ! u_olver for the mode set up by olver_mode; optional sin_k = |S_K(chi)| if already known
+    type(OlverMode), intent(in) :: mode
+    real(dl), intent(in) :: chi
+    real(dl), intent(in), optional :: sin_k
+    real(dl) :: u
+
+    u = olver_value(mode, chi, reduced=.true., sin_k_in=sin_k)
+
+    end function u_olver_mode
+
+    pure function olver_mode(l, K, nu) result(mode)
+    ! Set up the mode-dependent quantities used by olver_value
+    integer, intent(in) :: l, K
+    real(dl), intent(in) :: nu
+    type(OlverMode) :: mode
+
+    mode%l = l
+    mode%K = K
+    mode%nu = nu
+    if (K == 0 .or. l <= 2) return
+    mode%closed_endpoint = use_closed_endpoint_mode(l, K, nu)
+    mode%alpha_gate = nu/real(l, dl)
+    mode%ell = sqrt(real(l, dl)*real(l + 1, dl))
+    mode%alpha = nu/mode%ell
+    mode%turn_z = mode%ell/nu
+    if (K == -1 .or. mode%ell < nu) mode%turn_chi = turning_point(mode%ell, nu, K)
+    if (K == -1) mode%open_below_alpha_cut = mode%alpha_gate < open_alpha_cut(l)
+
+    end function olver_mode
+
+    function olver_value(mode, chi, reduced, sin_k_in) result(val)
     ! Shared driver for phi_olver/u_olver: fold chi into the fundamental domain,
     ! dispatch the special cases, and convert between phi and u using the single
-    ! S_K(achi) evaluation that the Olver map needs anyway.
-    integer, intent(in) :: l, K
-    real(dl), intent(in) :: nu, chi
+    ! S_K(achi) evaluation that the Olver map needs anyway (or sin_k_in if present).
+    type(OlverMode), intent(in) :: mode
+    real(dl), intent(in) :: chi
     logical, intent(in) :: reduced
+    real(dl), intent(in), optional :: sin_k_in
     real(dl) :: val
     real(dl) :: achi, symm, sin_k, j_l
 
-    call normalize_chi(l, K, nu, chi, achi, symm)
+    associate(l => mode%l, K => mode%K, nu => mode%nu)
+        call normalize_chi(l, K, nu, chi, achi, symm)
 
-    if (K == 0) then
-        call BJL(l, nu*achi, j_l)
-        if (reduced) then
-            val = achi*j_l
-        else
-            val = j_l
+        if (K == 0) then
+            call BJL(l, nu*achi, j_l)
+            if (reduced) then
+                val = achi*j_l
+            else
+                val = j_l
+            end if
+            return
         end if
-        return
-    end if
 
-    if (l <= 2) then
-        val = symm*phi_recurs(l, K, nu, achi)
-        if (reduced) val = val*curved_radius(K, achi)
-        return
-    end if
+        if (l <= 2) then
+            val = symm*phi_recurs(l, K, nu, achi)
+            if (reduced) val = val*curved_radius(K, achi)
+            return
+        end if
 
-    if (achi <= CACHE_EPS) then
-        val = 0._dl
-        return
-    end if
+        if (achi <= CACHE_EPS) then
+            val = 0._dl
+            return
+        end if
 
-    sin_k = curved_radius(K, achi)
-    val = olver_reduced(l, K, nu, achi, sin_k, symm)
-    if (.not. reduced) val = val/sin_k
+        if (present(sin_k_in)) then
+            sin_k = sin_k_in
+        else
+            sin_k = curved_radius(K, achi)
+        end if
+        val = olver_reduced(mode, achi, sin_k, symm)
+        if (.not. reduced) val = val/sin_k
+    end associate
 
     end function olver_value
 
-    function olver_reduced(l, K, nu, achi, sin_k, symm) result(u)
+    function olver_reduced(mode, achi, sin_k, symm) result(u)
     ! Reduced u for K = +-1 and l >= 3: pick the near-flat small-chi map, the
     ! recurrence-class fallback, or the leading Olver map, then map the flat
     ! solution z j_l(nu z) back with the Liouville-Green amplitude.
-    integer, intent(in) :: l, K
-    real(dl), intent(in) :: nu, achi, sin_k, symm
+    type(OlverMode), intent(in) :: mode
+    real(dl), intent(in) :: achi, sin_k, symm
     real(dl) :: u
-    real(dl) :: alpha_gate, z, amp, j_l
+    real(dl) :: z, amp, j_l
 
-    if (use_closed_endpoint_mode(l, K, nu)) then
-        u = symm*closed_endpoint_u(l, nint(nu), achi, sin_k)
-        return
-    end if
-
-    alpha_gate = nu/real(l, dl)
-
-    if (use_smallchi_map(l, nu, achi, alpha_gate)) then
-        call compute_olver_z_amp_smallchi(l, K, nu, achi, z, amp)
-        if (amp <= 0._dl) then
-            u = 0._dl
+    associate(l => mode%l, K => mode%K, nu => mode%nu, alpha_gate => mode%alpha_gate)
+        if (mode%closed_endpoint) then
+            u = symm*closed_endpoint_u(l, nint(nu), achi, sin_k)
             return
         end if
-    else
-        ! Below the calibrated alpha cutoff, restrict leading Olver to
-        ! chi/(2 nu) <= OLVER_GATE_OPEN_EPS. That is fine relative to the peak, but
-        ! at low l and small chi the map can be wrong by O(1) relative to the tiny
-        ! local value, which CAMB uses to seed outward Numerov integration. The
-        ! low-l fallback there is the O(l) recurrence, so use it at all chi.
-        ! The map also fails as nu -> 0, so modes below the Airy threshold use the
-        ! fallback (mostly the small-nu K_{i nu} form) at all chi.
-        if (K == -1) then
-            if ((achi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < AIRY_FALLBACK_OPEN_L_MIN .or. &
-                nu < AIRY_FALLBACK_OPEN_NU_MIN) .and. alpha_gate < open_alpha_cut(l)) then
-                u = open_fallback_u(l, nu, achi, sin_k)
+
+        if (use_smallchi_map(l, nu, achi, alpha_gate)) then
+            call compute_olver_z_amp_smallchi(l, K, nu, achi, z, amp)
+            if (amp <= 0._dl) then
+                u = 0._dl
                 return
             end if
+        else
+            ! Below the calibrated alpha cutoff, restrict leading Olver to
+            ! chi/(2 nu) <= OLVER_GATE_OPEN_EPS. That is fine relative to the peak, but
+            ! at low l and small chi the map can be wrong by O(1) relative to the tiny
+            ! local value, which CAMB uses to seed outward Numerov integration. The
+            ! low-l fallback there is the O(l) recurrence, so use it at all chi.
+            ! The map also fails as nu -> 0, so modes below the Airy threshold use the
+            ! fallback (mostly the small-nu K_{i nu} form) at all chi.
+            if (K == -1) then
+                if ((achi > 2*nu*OLVER_GATE_OPEN_EPS .or. l < AIRY_FALLBACK_OPEN_L_MIN .or. &
+                    nu < AIRY_FALLBACK_OPEN_NU_MIN) .and. mode%open_below_alpha_cut) then
+                    u = open_fallback_u(l, nu, achi, sin_k)
+                    return
+                end if
+            end if
+
+            call compute_olver_z_amp(mode, achi, sin_k, z, amp)
         end if
 
-        call compute_olver_z_amp(l, K, nu, achi, sin_k, z, amp)
-    end if
-
-    call BJL(l, nu*z, j_l)
-    u = symm*amp*z*j_l
+        call BJL(l, nu*z, j_l)
+        u = symm*amp*z*j_l
+    end associate
 
     end function olver_reduced
 
@@ -280,28 +340,30 @@
 
     end function use_smallchi_map
 
-    pure subroutine compute_olver_z_amp(l, K, nu, achi, sin_k, z, amp)
+    pure subroutine compute_olver_z_amp(mode, achi, sin_k, z, amp)
     ! Leading Olver map chi -> z: the flat coordinate whose Liouville-Green
     ! action from the turning point matches the curved one, with the amplitude
     ! amp = (dz/dchi)^(-1/2) so that u(chi) = amp * z j_l(nu z).
     ! sin_k = S_K(achi) is supplied by the caller, which needs it anyway.
-    integer, intent(in) :: l, K
-    real(dl), intent(in) :: nu, achi, sin_k
+    type(OlverMode), intent(in) :: mode
+    real(dl), intent(in) :: achi, sin_k
     real(dl), intent(out) :: z
     real(dl), intent(out), optional :: amp
 
     real(dl) :: ell, alpha, turn_z, turn_chi, action, eps, c1, c2, turn_scale
+    integer :: K
 
+    K = mode%K
     if (K == 0) then
         z = achi
         if (present(amp)) amp = 1._dl
         return
     end if
 
-    ell = sqrt(real(l, dl)*real(l + 1, dl))
-    alpha = nu/ell
-    turn_z = ell/nu
-    turn_chi = turning_point(ell, nu, K)
+    ell = mode%ell
+    alpha = mode%alpha
+    turn_z = mode%turn_z
+    turn_chi = mode%turn_chi
 
     if (achi <= min(1.0e-6_dl, 1.0e-4_dl*max(turn_chi, 1._dl))) then
         ! z -> chi only up to a factor 1 + O(K/alpha^2); wherever that factor is

@@ -1360,6 +1360,40 @@ class CambTest(unittest.TestCase):
         cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
         self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
 
+    def testNonFlatBesselTableReuse(self):
+        # near-flat non-flat models use the flat Bessel table (and an l-last copy of it), which is reused,
+        # regenerated or extended between runs: results must not depend on what was run before
+        def get_cls(omk, **kwargs):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=omk, lmax=100, **kwargs)
+            results = camb.get_results(pars)
+            return np.hstack([results.get_total_cls(100, raw_cl=True)[2:], results.get_lens_potential_cls(100)[2:]])
+
+        # (near-flat; flat with a regenerated table; near-flat with the other sign; extended table)
+        runs = [
+            (0.001, {"lens_potential_accuracy": 0}),
+            (0, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
+            (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
+            (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 1}),
+        ]
+        try:
+            sequence = [get_cls(omk, **kwargs) for omk, kwargs in runs]
+            for (omk, kwargs), cls in zip(runs[1:], sequence[1:]):
+                if omk:
+                    camb.free_global_memory()
+                    np.testing.assert_allclose(cls, get_cls(omk, **kwargs), rtol=1e-5, atol=1e-30)
+        finally:
+            camb.free_global_memory()
+
+    def testNonFlatLowL(self):
+        # low-l scalar and tensor spectra of open and closed models are stable to the non-flat integration accuracy
+        for omk in [0.05, -0.05]:
+            pars = camb.set_params(H0=67.5, omk=omk, lmax=60, r=0.1, WantTensors=True, DoLensing=False)
+            cls = camb.get_results(pars).get_total_cls(60, raw_cl=True)[2:, :3]
+            pars.Accuracy.NonFlatIntAccuracyBoost = 2
+            ref = camb.get_results(pars).get_total_cls(60, raw_cl=True)[2:, :3]
+            self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
+            np.testing.assert_allclose(cls, ref, rtol=2e-3)
+
     def testVectorTransfers(self):
         # vector mode sources have their own k*eta cutoff: fixed values where the transfers are sensitive to it
         pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, WantScalars=False, WantVectors=True)
