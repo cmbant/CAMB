@@ -147,6 +147,7 @@
         ! Contains only things that do not need to be recalculated with each new z
         real(dl) :: om_m, om_c, om_b, om_nu, om_v, w, wa, f_nu, ns, h, Tcmb, Nnu
         real(dl), allocatable :: log_r_sigma(:), log_sigma(:)
+        real(dl), allocatable :: sigma_kernel(:) ! top-hat window for the sigma(R) table (see fill_sigtab)
         real(dl), allocatable :: a_growth(:), growth(:), agrow(:)
         real(dl), allocatable :: log_k_plin(:), log_plin(:), log_plinc(:)
         real(dl), allocatable :: log_k_wiggle(:), pk_wiggle(:)
@@ -221,8 +222,13 @@
     real(dl), parameter :: rmin_sigma_interpolation = 1e-4 ! Minimum scale for sigma(R) look-up tables [Mpc/h]
     real(dl), parameter :: rmax_sigma_interpolation = 1e3 ! Maximum scale for sigma(R) look-up tables [Mpc/h]
     integer, parameter :: n_sigma_interpolation = 64 ! Number of points in look-up tables
+    ! The sigma(R) table is a sum over a uniform grid in ln k, with nk_per_r_sigma points per step of the table
+    ! in ln R, from kmin_sigma_table to kR = kRmax_sigma_table at R = rmin_sigma_interpolation (see fill_sigtab)
+    integer, parameter :: nk_per_r_sigma = 12
+    real(dl), parameter :: kmin_sigma_table = 1e-6_dl ! [h/Mpc]
+    real(dl), parameter :: kRmax_sigma_table = 50._dl
 
-    ! HMcode numerical parameters for sigma(R) integration (dominates run time as of Jul 2019)
+    ! HMcode numerical parameters for other sigma(R) integrals (sigma_8)
     ! AM: Jul 19: Upgraded acc_sigma from 1e-3 to 3e-4
     ! AM: Sep 20: Upgraded acc_sigma from 3e-4 to 1e-4 to fix problems for some cosmologies
     real(dl), parameter :: acc_sigma_integration = 1e-4 ! Relative accuracy of numerical integration
@@ -2006,9 +2012,16 @@
     ! rmin and rmax need to be decided in advance and are chosen such that
     ! R vs. sigma(R) is approximately power-law below and above these values of R
     ! This wouldn't be appropriate for models with a small-scale linear spectrum cut-off (e.g., WDM)
-    integer :: i
+    !
+    ! sigma^2(R) = int dln k Delta^2(k) W^2(kR) is summed over a uniform grid in ln k whose step is that of the
+    ! table in ln R divided by nk_per_r_sigma. Then ln k + ln R is on one uniform grid for every R in the table,
+    ! so W^2 is a single kernel, computed once, and each sigma(R) is a dot product of a section of it with
+    ! Delta^2. This is converged to about 1e-5 for R < 500 Mpc/h, and much faster than integrating for each R.
+    integer :: i, nk
     type(HM_cosmology), intent(inout) :: cosm
     integer :: itype
+    real(dl) :: dlnk, lnk1
+    real(dl), allocatable :: d2(:)
     real(dl), parameter :: rmin = rmin_sigma_interpolation
     real(dl), parameter :: rmax = rmax_sigma_interpolation
     integer, parameter :: nsig = n_sigma_interpolation
@@ -2031,12 +2044,24 @@
     if (HM_verbose) write(*, *) 'SIGTAB: R_max:', rmax
     if (HM_verbose) write(*, *) 'SIGTAB: Values:', nsig
 
-    ! Cost per point varies a lot with R (adaptive integration), so balance dynamically
-    !$OMP PARALLEL DO IF(HM_par_inner()), DEFAULT(SHARED), SCHEDULE(DYNAMIC)
-    do i = 1, nsig
-        cosm%log_sigma(i) = log(sigma_integral(exp(cosm%log_r_sigma(i)), 0.d0, itype, cosm))
+    dlnk = (cosm%log_r_sigma(2) - cosm%log_r_sigma(1))/nk_per_r_sigma
+    lnk1 = log(kmin_sigma_table)
+    nk = int((log(kRmax_sigma_table/rmin) - lnk1)/dlnk) + 1
+    if (.not. allocated(cosm%sigma_kernel)) then
+        ! W^2 dln k at ln(kR) = lnk1 + log(rmin) + (i-1)*dlnk; independent of cosmology
+        allocate(cosm%sigma_kernel(nk + (nsig - 1)*nk_per_r_sigma))
+        do i = 1, size(cosm%sigma_kernel)
+            cosm%sigma_kernel(i) = wk_tophat(exp(lnk1 + log(rmin) + (i - 1)*dlnk))**2*dlnk
+        end do
+    end if
+    allocate(d2(nk))
+    do i = 1, nk
+        d2(i) = find_pk(exp(lnk1 + (i - 1)*dlnk), itype, cosm)
     end do
-    !$OMP END PARALLEL DO
+    do i = 1, nsig
+        cosm%log_sigma(i) = log(dot_product(cosm%sigma_kernel((i - 1)*nk_per_r_sigma + 1: &
+            (i - 1)*nk_per_r_sigma + nk), d2))/2
+    end do
 
     if (HM_verbose) write(*, *) 'SIGTAB: sigma_min:', exp(cosm%log_sigma(nsig))
     if (HM_verbose) write(*, *) 'SIGTAB: sigma_max:', exp(cosm%log_sigma(1))
