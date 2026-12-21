@@ -20,6 +20,8 @@
     ! by default calling the single-mode procedures for each mode, but can be overridden for speed
     procedure :: PerturbedStressEnergyModes
     procedure :: PerturbationEvolveModes
+    ! Whether the perturbations of several k modes can be evolved together (see SupportsBatchedEvolution)
+    procedure :: SupportsBatchedEvolution
     procedure :: PrintFeedback
     ! do not have to implement w_de or grho_de if BackgroundDensityAndPressure is inherited directly
     procedure :: w_de => TDarkEnergyModel_w_de
@@ -133,6 +135,14 @@
 
     subroutine PerturbedStressEnergy(this, dgrhoe, dgqe, &
         a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
+    ! Dark energy density and heat flux perturbations dgrhoe, dgqe of a mode, and optionally the derivatives of its
+    ! own variables ayprime(w_ix:w_ix + num_perturb_equations - 1) (otherwise set in PerturbationEvolve).
+    ! Only the dark energy variables ay(w_ix:w_ix + num_perturb_equations - 1) and ayprime(w_ix:...) may be used:
+    ! when several modes are evolved together (batched evolution, see SupportsBatchedEvolution) this is called by
+    ! PerturbedStressEnergyModes with copies of just those variables (so with w_ix = 1).
+    ! A subclass of a class supporting batched evolution that overrides this or PerturbationEvolve must also
+    ! override PerturbedStressEnergyModes and PerturbationEvolveModes if the parent class overrides them (as
+    ! TQuintessence and TDarkEnergyPPF do), or else override SupportsBatchedEvolution to return false.
     class(TDarkEnergyModel), intent(inout) :: this
     real(dl), intent(out) :: dgrhoe, dgqe
     real(dl), intent(in) :: a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1
@@ -147,10 +157,11 @@
 
     subroutine PerturbedStressEnergyModes(this, dgrhoe, dgqe, &
         a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
-    ! PerturbedStressEnergy for W = size(k) modes: arguments depending on k are arrays over the modes, ay(m, i) and
-    ! ayprime(m, i) are variable i of mode m. For W > 1 PerturbedStressEnergy is given contiguous copies of just
-    ! the dark energy variables of each mode (with w_ix = 1), so the single-mode PerturbedStressEnergy must only
-    ! use the elements w_ix:w_ix + num_perturb_equations - 1 of ay and ayprime.
+    ! PerturbedStressEnergy for size(k) > 1 modes (only used if SupportsBatchedEvolution): arguments depending on k
+    ! are arrays over the modes, ay(m, i) and ayprime(m, i) are variable i of mode m. PerturbedStressEnergy is given
+    ! contiguous copies of just the dark energy variables of each mode (with w_ix = 1), so it must only use the
+    ! elements w_ix:w_ix + num_perturb_equations - 1 of ay and ayprime. (A single mode calls PerturbedStressEnergy
+    ! directly with all its variables.)
     class(TDarkEnergyModel), intent(inout) :: this
     real(dl), intent(out) :: dgrhoe(:), dgqe(:)
     real(dl), intent(in) :: a, dgq(:), dgrho(:), grho, grhov_t, w, gpres_noDE, etak(:), adotoa, k(:), kf1(:)
@@ -160,11 +171,6 @@
     real(dl) y(this%num_perturb_equations), yprime(this%num_perturb_equations)
     integer m, n
 
-    if (size(k) == 1) then
-        call this%PerturbedStressEnergy(dgrhoe(1), dgqe(1), a, dgq(1), dgrho(1), grho, grhov_t, w, gpres_noDE, &
-            etak(1), adotoa, k(1), kf1(1), ay(1, :), ayprime(1, :), w_ix)
-        return
-    end if
     n = this%num_perturb_equations
     do m = 1, size(k)
         y = ay(m, w_ix:w_ix + n - 1)
@@ -177,7 +183,8 @@
     end subroutine PerturbedStressEnergyModes
 
     subroutine PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
-    ! PerturbationEvolve for W = size(k) modes, ayprime(m, :), k(m), z(m), y(m, :) being those of mode m
+    ! PerturbationEvolve for size(k) > 1 modes (only used if SupportsBatchedEvolution), ayprime(m, :), k(m), z(m),
+    ! y(m, :) being those of mode m
     class(TDarkEnergyModel), intent(in) :: this
     real(dl), intent(inout) :: ayprime(:, :)
     real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
@@ -189,6 +196,18 @@
     end do
 
     end subroutine PerturbationEvolveModes
+
+    function SupportsBatchedEvolution(this) result(OK)
+    ! Whether the perturbations of groups of k modes can be evolved together, calling PerturbedStressEnergyModes
+    ! and PerturbationEvolveModes (see PerturbedStressEnergy for the requirements). False by default so that
+    ! other dark energy classes are evolved one mode at a time unless they are checked and opt in (CAMB's own
+    ! classes override this to return true). Not used for a cosmological constant (no perturbations).
+    class(TDarkEnergyModel), intent(in) :: this
+    logical OK
+
+    OK = .false.
+
+    end function SupportsBatchedEvolution
 
     function diff_rhopi_Add_Term(this, dgrhoe, dgqe, grho, gpres, w, grhok, adotoa, &
         Kf1, k, grhov_t, z, k2, yprime, y, w_ix) result(ppiedot)

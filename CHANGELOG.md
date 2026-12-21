@@ -68,11 +68,16 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   `docs/changelog/2026-12-18-massive-nu-streaming-approx.md`.
 - The scalar perturbations of groups of four adjacent `k` modes are now
   evolved together so that the equations vectorize over modes, for flat and
-  non-flat models with any dark energy model. The perturbation evolution is
+  non-flat models with CAMB's dark energy models. The perturbation evolution is
   about twice as fast for CMB runs (1.7 times with matter power to
-  `kmax = 10`, 1.2 times for transfer functions only), with spectra changed by
-  under 5e-5. Models with evolved recombination or 21cm perturbations use the
-  single-mode code as before. Dark energy classes have new
+  `kmax = 10`, 1.2 times for transfer functions only). At the default CMB-only
+  accuracy CMB spectra change by up to 5e-5 for ΛCDM and 1e-4 for other models
+  (early quintessence: 1.5e-3 in `EE` at `l ~ 60`, within the 5e-3 integration
+  error of the single-mode result there); with matter power, which tightens the
+  integration tolerance, by about 1e-6 (1e-5 for early quintessence). Models
+  with evolved recombination or 21cm perturbations use the single-mode code as
+  before. Dark energy classes have new `SupportsBatchedEvolution` (false by
+  default, so other classes are evolved singly unless they opt in) and
   `PerturbedStressEnergyModes`/`PerturbationEvolveModes` methods for several
   modes, by default calling the single-mode methods for each mode (which must
   then only use their own variables, `ay(w_ix:)`, of the arrays passed to

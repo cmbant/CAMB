@@ -75,7 +75,8 @@
 
     function BatchedEvolutionSupported() result(OK)
     ! Whether the current model can use batched evolution: derivs_batch has the equations for flat and non-flat
-    ! models with any dark energy (its perturbation routines are called for each mode in turn), but not evolved
+    ! models with dark energy classes that support it (SupportsBatchedEvolution, true for CAMB's classes; their
+    ! perturbations are evaluated by PerturbedStressEnergyModes and PerturbationEvolveModes), but not evolved
     ! recombination or 21cm perturbations (that part of equations_scalar.f90 is only compiled for single modes).
     ! In closed models, modes with hierarchies stopping at l=2 are not batched (ScalarBatchKey).
     ! (Tensor and vector Cls are computed in separate passes with WantScalars false, so they are never batched; the
@@ -83,6 +84,7 @@
     logical OK
 
     OK = batched_k_evolution .and. CP%WantScalars .and. &
+        (CP%DarkEnergy%is_cosmological_constant .or. CP%DarkEnergy%SupportsBatchedEvolution()) .and. &
         .not. (CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts)
 
     end function BatchedEvolutionSupported
@@ -372,7 +374,8 @@
     end subroutine GaugeInterface_EvolveScalBatch
 
     subroutine derivs_lanes(B, neq, tau, ay, ayprime)
-    ! Derivatives mode by mode with the scalar code, used when the modes have different variables
+    ! Derivatives mode by mode with the scalar code, used when the modes have different variables. Lanes beyond
+    ! B%nmodes repeat the last mode, so are copied rather than evaluated again.
     type(TEvolutionBatch) B
     integer, intent(in) :: neq
     real(dl), intent(in) :: tau, ay(batch_width, neq)
@@ -382,10 +385,10 @@
     type(EvolutionVars) EV
     integer m, n
 
-    yfull = 0
     yfull(:, 1:neq) = ay
+    yfull(:, neq + 1:) = 0
     yprime = 0
-    do m = 1, batch_width
+    do m = 1, B%nmodes
         if (B%tight(m) .and. .not. B%lane(m)%TightCoupling) then
             call LaneView(B, yfull, m, EV, ylane)
             call derivs(EV, EV%ScalEqsToPropagate, tau, ylane, yprime)
@@ -400,6 +403,11 @@
             B%pigdot(m) = B%lane(m)%pigdot
         end if
         ayprime(m, :) = yprime_full(1:neq)
+    end do
+    do m = B%nmodes + 1, batch_width
+        ayprime(m, :) = ayprime(B%nmodes, :)
+        B%pig(m) = B%pig(B%nmodes)
+        B%pigdot(m) = B%pigdot(B%nmodes)
     end do
 
     end subroutine derivs_lanes
@@ -593,6 +601,13 @@
         call GlobalError('Batched evolution test: q must be positive and not decreasing', error_unsupported_params)
         return
     end if
+    if (State%closed) then
+        ! scalar modes of closed models have nu = q R >= 3 (also needed for k^2 = q^2 - curv > 0)
+        if (any(nint(q*State%curvature_radius) < 3)) then
+            call GlobalError('Batched evolution test: closed model requires q*R >= 3', error_unsupported_params)
+            return
+        end if
+    end if
     if (taus(1) < minval([(TestTauStart(q(m)), m=1, batch_width)])) then
         call GlobalError('Batched evolution test: taus must not be before the start of the evolution', &
             error_unsupported_params)
@@ -639,8 +654,8 @@
     else
         TestTauStart = min(0.001_dl/sqrt(q**2 - State%curv), 0.1_dl)
     end if
-    if (CP%Num_Nu_massive > 0) TestTauStart = min(TestTauStart, &
-        1.d-3/maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))/State%adotrad)
+    if (CP%Num_Nu_massive > 0 .and. any(State%nu_masses(1:CP%Nu_mass_eigenstates) /= 0)) &
+        TestTauStart = min(TestTauStart, 1.d-3/maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))/State%adotrad)
     TestTauStart = max(TestTauStart, State%ThermoData%tauminn*1.1_dl)
 
     end function TestTauStart

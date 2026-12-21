@@ -65,7 +65,9 @@
     procedure, private :: phidot_start => TQuintessence_phidot_start
     procedure, private :: SetSplines => TQuintessence_SetSplines
     procedure :: LatePerturbationApprox => TQuintessence_LatePerturbationApprox
+    procedure :: LatePerturbationApproxModes => TQuintessence_LatePerturbationApproxModes
     procedure :: assume_scale_indep_lowz_growth => TQuintessence_assume_scale_indep_lowz_growth
+    procedure :: SupportsBatchedEvolution => TQuintessence_SupportsBatchedEvolution
     end type TQuintessence
 
     ! Specific implementation for early quintessence + cosmologial constant, assuming the early component
@@ -108,6 +110,7 @@
     procedure, private :: ZcFdeResidual
     procedure, private :: SetPerturbationSwitch
     procedure :: LatePerturbationApprox => TEarlyQuintessence_LatePerturbationApprox
+    procedure :: LatePerturbationApproxModes => TEarlyQuintessence_LatePerturbationApproxModes
     procedure :: assume_scale_indep_lowz_growth => TEarlyQuintessence_assume_scale_indep_lowz_growth
 
     end type TEarlyQuintessence
@@ -307,6 +310,9 @@
     real(dl) phi, phidot, V1, V2
     integer approx
 
+    phidot = 0
+    V1 = 0
+    V2 = 0
     approx = this%LatePerturbationApprox(a, k)
     if (approx /= perturb_neglect) call this%ValsAta(a, phi, phidot)
     if (approx == perturb_evolve) then
@@ -321,7 +327,8 @@
     subroutine TQuintessence_PerturbedStressEnergyModes(this, dgrhoe, dgqe, &
         a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
     ! As TQuintessence_PerturbedStressEnergy for several modes, with the background field values only
-    ! calculated once
+    ! calculated once. (A subclass overriding PerturbedStressEnergy must also override this, see
+    ! TDarkEnergyModel's PerturbedStressEnergy.)
     class(TQuintessence), intent(inout) :: this
     real(dl), intent(out) :: dgrhoe(:), dgqe(:)
     real(dl), intent(in) :: a, dgq(:), dgrho(:), grho, grhov_t, w, gpres_noDE, etak(:), adotoa, k(:), kf1(:)
@@ -329,24 +336,20 @@
     real(dl), intent(inout) :: ayprime(:, :)
     integer, intent(in) :: w_ix
     real(dl) phi, phidot, V1, V2, y(2), yprime(2)
-    integer m, approx
-    logical have_phi, have_V
+    integer m, approx(size(k))
 
-    have_phi = .false.
-    have_V = .false.
+    phidot = 0
+    V1 = 0
+    V2 = 0
+    call this%LatePerturbationApproxModes(a, k, approx)
+    if (any(approx /= perturb_neglect)) call this%ValsAta(a, phi, phidot)
+    if (any(approx == perturb_evolve)) then
+        V1 = this%VofPhi(phi, 1)
+        V2 = this%VofPhi(phi, 2)
+    end if
     do m = 1, size(k)
-        approx = this%LatePerturbationApprox(a, k(m))
-        if (approx /= perturb_neglect .and. .not. have_phi) then
-            call this%ValsAta(a, phi, phidot)
-            have_phi = .true.
-        end if
-        if (approx == perturb_evolve .and. .not. have_V) then
-            V1 = this%VofPhi(phi, 1)
-            V2 = this%VofPhi(phi, 2)
-            have_V = .true.
-        end if
         y = ay(m, w_ix:w_ix + 1)
-        call QuintessenceModePerturbation(approx, phidot, V1, V2, a, dgrho(m), etak(m), adotoa, k(m), &
+        call QuintessenceModePerturbation(approx(m), phidot, V1, V2, a, dgrho(m), etak(m), adotoa, k(m), &
             y, yprime, dgrhoe(m), dgqe(m))
         ayprime(m, w_ix:w_ix + 1) = yprime
     end do
@@ -404,6 +407,7 @@
     end subroutine TQuintessence_PerturbationEvolve
 
     subroutine TQuintessence_PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
+    ! Nothing to do (as TQuintessence_PerturbationEvolve)
     class(TQuintessence), intent(in) :: this
     real(dl), intent(inout) :: ayprime(:, :)
     real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
@@ -422,6 +426,29 @@
     approx = perturb_evolve
 
     end function TQuintessence_LatePerturbationApprox
+
+    subroutine TQuintessence_LatePerturbationApproxModes(this, a, k, approx)
+    ! LatePerturbationApprox for each of the wavenumbers k (used by batched evolution). A subclass overriding
+    ! LatePerturbationApprox must also override this if its parent class does (as TEarlyQuintessence does).
+    class(TQuintessence), intent(in) :: this
+    real(dl), intent(in) :: a, k(:)
+    integer, intent(out) :: approx(:)
+    integer m
+
+    do m = 1, size(k)
+        approx(m) = this%LatePerturbationApprox(a, k(m))
+    end do
+
+    end subroutine TQuintessence_LatePerturbationApproxModes
+
+    function TQuintessence_SupportsBatchedEvolution(this) result(OK)
+    ! Batched evolution uses PerturbedStressEnergyModes, PerturbationEvolveModes and LatePerturbationApproxModes
+    class(TQuintessence), intent(in) :: this
+    logical OK
+
+    OK = .true.
+
+    end function TQuintessence_SupportsBatchedEvolution
 
     function TQuintessence_assume_scale_indep_lowz_growth(this)
     ! The canonical field perturbation equation above has unit rest-frame sound speed, so
@@ -793,6 +820,25 @@
     end if
 
     end function TEarlyQuintessence_LatePerturbationApprox
+
+    subroutine TEarlyQuintessence_LatePerturbationApproxModes(this, a, k, approx)
+    ! As TEarlyQuintessence_LatePerturbationApprox for each k, finding the log a bin once
+    class(TEarlyQuintessence), intent(in) :: this
+    real(dl), intent(in) :: a, k(:)
+    integer, intent(out) :: approx(:)
+    integer bin
+
+    approx = perturb_evolve
+    if (a > this%a_perturb_off) then
+        bin = min(int((log(a) - this%log_astart)/this%dloga) + 1, this%nbins)
+        if (this%k2_perturb_off(bin) == 0) then
+            approx = perturb_neglect
+        else
+            where (k**2 > this%k2_perturb_off(bin)) approx = perturb_subhorizon
+        end if
+    end if
+
+    end subroutine TEarlyQuintessence_LatePerturbationApproxModes
 
     logical function fde_peak(this, loga_lo, y_lo, loga_hi, a_c, fde_c)
     ! Find the peak of the early dark energy density fraction between loga_lo, where the field variables are y_lo,

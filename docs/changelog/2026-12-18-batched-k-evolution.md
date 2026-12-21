@@ -3,7 +3,7 @@
 ## Summary
 
 The scalar perturbation equations are now integrated for groups of four adjacent `k`
-modes together (flat and non-flat models, any dark energy model). The variables are
+modes together (flat and non-flat models, all of CAMB's dark energy models). The variables are
 stored mode-first, `y(4, nvar)`, and the derivative routine works on all four modes
 at once so that the compiler vectorizes over modes (one 256-bit register of doubles).
 Background and thermodynamic quantities are computed once per group rather than once
@@ -20,20 +20,26 @@ files), default true. Setting it false uses the single-mode code for everything.
   scalars. It is included (Fortran `include`) with `W = 1` in `derivs`
   (`equations.f90`), used for all models, and with `W = 4` in `derivs_batch`
   (`equations_batch.f90`). Model routines with scalar arguments (recombination, 21cm,
-  dark energy source terms) are called for each mode in turn. Dark energy
-  perturbations use `PerturbedStressEnergyModes` and `PerturbationEvolveModes` of
-  the dark energy class, which take arrays over modes; the default implementations
-  in `TDarkEnergyModel` call the single-mode `PerturbedStressEnergy` and
-  `PerturbationEvolve` for each mode, so other dark energy classes work unchanged
-  (as long as `PerturbedStressEnergy` only uses the dark energy variables
-  `ay(w_ix:)`, `ayprime(w_ix:)`, as all classes in CAMB do: for several modes it is
-  passed contiguous copies of just these, since copying whole rows of the mode-first
-  arrays would cost more than the derivatives). Quintessence overrides the mode
-  version to interpolate the background field and potential once per time rather
+  dark energy source terms) are called for each mode in turn. For batches, dark
+  energy perturbations use `PerturbedStressEnergyModes` and
+  `PerturbationEvolveModes` of the dark energy class, which take arrays over modes;
+  single modes call `PerturbedStressEnergy` and `PerturbationEvolve` as before. The
+  default mode versions in `TDarkEnergyModel` call the single-mode methods for each
+  mode, which then must only use the dark energy variables `ay(w_ix:)`,
+  `ayprime(w_ix:)`, as all classes in CAMB do: for several modes they are passed
+  contiguous copies of just these, since copying whole rows of the mode-first
+  arrays would cost more than the derivatives. Batches are only used if the dark
+  energy class's `SupportsBatchedEvolution` returns true, which is false by default
+  and true for CAMB's classes (so also for classes extending them, which must
+  override the mode versions too if they change the single-mode methods that the
+  parent class has mode versions of; see `docs/source/modifying_code.rst`). Other
+  classes are evolved singly until they are checked (e.g. with
+  `camb.tests.batched_evolution_test`) and opt in. Quintessence overrides the mode
+  versions to interpolate the background field and potential once per time rather
   than once per mode (the per-mode calls were about a third of the batched evolution
-  time for early dark energy). For the fluid and PPF models calling the scalar
-  methods twice per mode adds under 3% to the evolution time, so they are not
-  overridden. Code for model features that
+  time for early dark energy). PPF overrides `PerturbationEvolveModes` to do
+  nothing. For the fluid models calling the scalar methods twice per mode adds under
+  3% to the evolution time, so they are not overridden. Code for model features that
   batches do not support is constant-false and removed for `W > 1`. At `W = 1` the
   arrays have one element and the code compiles to the same scalar code as before
   (the single-mode evolution speed is unchanged, and results change only through
@@ -66,8 +72,9 @@ files), default true. Setting it false uses the single-mode code for everything.
   `omk = 0.05` at `lmax = 2500`), so their overall speed-up is small.
 - 21cm and evolved recombination perturbations use the single-mode code as before,
   with identical results.
-  Non-standard sources (windows, custom sources) use the batched evolution with the
-  single-mode `output`.
+  Redshift window sources are calculated by the batched derivatives; custom sources
+  and the 21cm `line_reionization`/`line_phot_quadrupole` terms use the batched
+  evolution with the single-mode `output` for each mode.
 
 ## Fixes
 
@@ -91,7 +98,7 @@ Single thread, time of the perturbation evolution, lensed `lmax = 4000` unless s
 
 Other models, lensed `lmax = 2500` with matter power not requested, `mnu = 0.06`,
 time of the perturbation evolution (source calculation) and of the whole run, single
-thread / four threads:
+thread / four threads (largest change: see the accuracy table below):
 
 | Case | Evolution 1 thread | Whole run 1 thread | Whole run 4 threads | Largest change (with P(k)) |
 | --- | --- | --- | --- | --- |
@@ -102,8 +109,32 @@ thread / four threads:
 | `omk = 0.05` | 0.44 → 0.23 s | 1.80 → 1.63 s | 0.67 → 0.55 s | EE 5e-7 |
 | `omk = -0.01` | 0.32 → 0.22 s | 1.21 → 1.13 s | 0.54 → 0.45 s | TE 6e-7 |
 
-Early quintessence results are sensitive to the integration steps also without
-batching (changing `IntTolBoost` from 1 to 1.02 changes `TT` by 6e-5).
+Largest relative change of the unlensed CMB spectra (`l < 2000`, single thread,
+`mnu = 0.06`, `TE` as `|ΔTE|/sqrt(TT EE)`) from batching, at the default CMB-only
+accuracy and with matter power (`z = 0, 1`, `kmax = 2`, which sets
+`Transfer.high_precision` and so a 100 times smaller integration tolerance):
+
+| Model | CMB only TT / EE / TE | with P(k) TT / EE / TE | P(k) |
+| --- | --- | --- | --- |
+| ΛCDM | 3.4e-5 / 4.5e-5 / 4.2e-5 | 7.2e-7 / 5.8e-7 / 7.9e-7 | 2.8e-7 |
+| PPF `w0 = -0.9, wa = 0.1` | 2.9e-5 / 3.7e-5 / 5.0e-5 | 5.6e-7 / 5.3e-7 / 6.5e-7 | 2.9e-7 |
+| PPF `w0 = -0.8, wa = -0.6` (crossing -1) | 4.8e-5 / 3.8e-5 / 5.5e-5 | 7.8e-7 / 5.2e-7 / 8.4e-7 | 3.1e-7 |
+| fluid `w0 = -0.9, wa = 0.05, cs2 = 0.1` | 1.0e-4 / 4.4e-5 / 1.1e-4 | 6.4e-7 / 5.3e-7 / 7.2e-7 | 2.2e-7 |
+| early quintessence (`fde_zc = 0.1`) | 4.1e-5 / 1.5e-3 / 1.1e-4 | 1.3e-5 / 6.0e-6 / 7.4e-6 | 1.1e-6 |
+| axion effective fluid (`w_n = 0.5`) | 2.9e-5 / 3.3e-5 / 2.8e-5 | 3.7e-7 / 9.2e-7 / 4.1e-7 | 2.4e-7 |
+| `omk = 0.05` | 2.7e-5 / 3.5e-5 / 1.7e-5 | 4.6e-7 / 5.5e-7 / 4.1e-7 | 2.3e-7 |
+| `omk = -0.01` | 2.7e-5 / 4.2e-5 / 5.3e-5 | 5.6e-7 / 5.8e-7 / 6.0e-7 | 2.3e-7 |
+| `omk = -0.05` | 3.2e-5 / 4.3e-5 / 2.1e-5 | 3.1e-7 / 5.1e-7 / 4.0e-7 | 2.1e-7 |
+| PPF crossing -1, `omk = -0.05` | 3.2e-5 / 3.5e-5 / 2.0e-5 | 3.4e-7 / 5.2e-7 / 3.4e-7 | 2.8e-7 |
+| fluid `cs2 = 0.1`, `omk = -0.05` | 2.8e-5 / 3.7e-5 / 1.3e-5 | 5.3e-7 / 5.8e-7 / 5.5e-7 | 2.1e-7 |
+| early quintessence, `omk = 0.05` | 8.8e-5 / 1.5e-3 / 1.1e-4 | 1.3e-5 / 7.0e-6 / 8.5e-6 | 1.3e-6 |
+
+The lensed spectra and lensing potential change by similar or smaller amounts. Early
+quintessence results are sensitive to the integration steps also without batching:
+at the default CMB-only accuracy the single-mode `EE` differs by 4.9e-3 (at `l = 31`)
+from a result with `IntTolBoost = 2` (batched: 4.8e-3), and changing `IntTolBoost`
+from 1 to 1.02 changes it by 6.5e-4 (and `TT` by 6.5e-5); the batched and
+single-mode results with `IntTolBoost = 2` agree to 1.5e-5.
 
 The changes are about ten times smaller than the difference between default and
 high-accuracy settings, and are neither closer to nor further from a high-accuracy
