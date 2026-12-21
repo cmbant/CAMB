@@ -7,7 +7,7 @@ With `AccuracyTarget > 0` and `limber_windows`, number count windows use the nex
 density term, and switch to Limber at `7 chi/sigma_chi` instead of `12 chi/sigma_chi`. In the
 tests the window spectra are 2-4 times more accurate than with first-order Limber at
 `12 chi/sigma_chi` (largest errors about 1e-3 of `sqrt(C_ii C_jj)` instead of 2.8-3.5e-3), and
-runs with narrow number count windows are about 1.1-1.35 times faster. CMB spectra, and runs
+runs with narrow number count windows are about 5-15% faster. CMB spectra, and runs
 without windows or with `AccuracyTarget = 0`, are unchanged (bit-identical).
 
 ## Method
@@ -93,8 +93,8 @@ magnification).
 The largest errors are now mostly at `L = 2000` and the same with and without Limber (in `highz`
 and `z3` a smooth error growing to 3.6e-3 at `L = 2000` that the non-Limber part has too). The
 error added at the switch is about 2-4e-4 (8e-4 at `6 chi/sigma_chi`, 1.3e-2 for first-order
-Limber at `6 chi/sigma_chi`). At `8 chi/sigma_chi` the largest errors are within 1e-5 of these; at `6 chi/sigma_chi` the largest errors are 1.1-1.2e-3 (`narrow`,
-`z0.3`, `z0.5`, `top hat`).
+Limber at `6 chi/sigma_chi`). At `8 chi/sigma_chi` the largest errors are within 1e-5 of these; at
+`6 chi/sigma_chi` they are 1.1-1.2e-3 (`narrow`, `z0.3`, `z0.5`, `top hat`).
 
 Against next-order Limber at `12 chi/sigma_chi` (Limber error only): `narrow` 3.5e-4 (2.0e-3
 before), `z0.5` 2.3e-4 (2.0e-3), `z1` 2.6e-4 (2.4e-3), `magnif` 1.1e-3 (3.4e-3), and the `z1`
@@ -109,20 +109,20 @@ Runs without windows (lensed with tensors, non-flat, matter power) and window ru
 
 ## Speed
 
-Wall time in seconds, `lmax = 2000`, one thread, best of 3 after a discarded first call, on a
-shared machine (rough):
+Wall time in seconds on an idle 4-core machine, best of 3 after a discarded first call, over
+two alternated rounds:
 
-| case | before | now |
-| --- | --- | --- |
-| narrow | 1.83 | 1.51 |
-| medium | 1.84 | 1.77 |
-| lensing | 3.01 | 2.67 |
-| magnif | 1.40 | 1.21 |
-| highz | 1.07 | 0.91 |
-| z0.5 | 1.19 | 1.02 |
-| z0.3 | 1.59 | 1.39 |
-| z1 with magnification | 3.42 | 2.53 |
-| top hat | 1.58 | 1.31 |
+| case | before, 1 thread | now, 1 thread | before, 4 threads | now, 4 threads |
+| --- | --- | --- | --- | --- |
+| narrow | 1.70 | 1.48 | 0.49 | 0.45 |
+| medium | 1.75 | 1.79 | 0.49 | 0.53 |
+| lensing | 2.65 | 2.58 | 0.73 | 0.71 |
+| magnif | 1.35 | 1.25 | 0.39 | 0.36 |
+| highz | 0.98 | 0.90 | 0.29 | 0.27 |
+| ten counts windows | 3.01 | 2.83 | 0.78 | 0.81 |
+| 21cm (unchanged code) | 4.74 | 4.82 | 1.40 | 1.37 |
+
+The gain is 5-15% for narrow windows, and within the noise otherwise.
 
 The cost of the correction itself (splines over the evolved `k` and window time steps) is
 negligible.
