@@ -46,6 +46,16 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   percent of run time); spectra change by about 1e-6. See
   `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
 
+- Massive-neutrino perturbations far inside the free-streaming scale are now
+  set algebraically from the potential at late times, instead of evolving their
+  momentum hierarchies (with `DoLateRadTruncation`, for `k > 0.4/Mpc` at
+  `mnu = 0.06`). The scalar evolution is about 20% faster for typical light
+  masses, with CMB spectra changed by under 1e-5 and total matter power by
+  under 1e-4. The high-`k` neutrino transfer function changes by 15-30% and is
+  more accurate (within about 3% of converged results, where the default
+  3-momentum hierarchy was 13-23% low). See
+  `docs/changelog/2026-12-18-massive-nu-streaming-approx.md`.
+
 ## Non-Flat Models And Hyperspherical Bessel Functions
 
 - Non-flat scalar line-of-sight integration has been substantially refactored
