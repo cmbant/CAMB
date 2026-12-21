@@ -1505,7 +1505,8 @@ class CAMBdata(F2003Class):
                  The two transverse spectra :math:`PP_\perp` and :math:`TP_\perp` follow the appendix C
                  definitions with the sign of the printed Eq. (C20) corrected (it should be
                  :math:`-2\pi`, as in Eq. (C22), which is derived identically). Both had the opposite
-                 overall sign before CAMB 2.0.6; the other six columns are unchanged.
+                 overall sign before CAMB 2.0.6: :math:`PP_\perp` followed the printed Eq. (C20), and
+                 :math:`TP_\perp` had a separate sign error in the code. The other six columns are unchanged.
                  The full-sky spectra use the same conventions (in the flat-sky limit, with
                  :math:`\epsilon_{12}=+1`). At L=2, where the spin -3 derivative of the polarization has no
                  modes, the full-sky transverse spectra are zero and the other polarization columns use only the

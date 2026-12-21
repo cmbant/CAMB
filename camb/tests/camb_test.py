@@ -1279,6 +1279,30 @@ class CambTest(unittest.TestCase):
         self.assertLess(np.max(np.abs(flat[ell, 3] / full[ell, 3] - 1)), 0.05)
         self.assertLess(np.max(np.abs(flat[ell, 5] - full[ell, 5]) / te_scale), 3e-5)
 
+        # Signs of the transverse spectra, from the definitions (Eqs. C16, C17 of 1101.2234, eps_12 = +1) at first
+        # order in C^phiphi, where only the cross term <(grad phi.grad grad_i P) (grad phi.grad P')> is transverse:
+        # PP_perp = -int d^2l1/(2pi)^2 [(L-l1).l1]^2 C^phiphi_|L-l1| C^EE_l1 l1 sin(phi) sin(4 phi)/L, TP_perp with
+        # C^TE and sin(2 phi). Agrees with the non-perturbative result to about 1% (e.g. 1101.2234 printed C20
+        # with the wrong sign, and CAMB before 2.0.6 had the opposite sign for both).
+        unlensed_raw = data.get_unlensed_scalar_cls(data.Params.max_l, raw_cl=True)
+        phi_raw = data.get_lens_potential_cls(data.Params.max_l, raw_cl=True)[:, 0]
+        full_raw = data.get_lensed_gradient_cls(1800, raw_cl=True, full_sky=True)
+        flat_raw = data.get_lensed_gradient_cls(1800, raw_cl=True)
+        l1, dl1 = np.linspace(1, 1950, 800, retstep=True)
+        phi, dphi = np.linspace(0, 2 * np.pi, 256, endpoint=False, retstep=True)
+        l1, phi = np.meshgrid(l1, phi, indexing="ij")
+        for L in (300, 600):  # well below lmax, so the l1 integral is complete
+            l1x, l1y = l1 * np.cos(phi), l1 * np.sin(phi)
+            kernel = ((L - l1x) * l1x - l1y**2) ** 2 * np.interp(
+                np.hypot(L - l1x, l1y), np.arange(len(phi_raw)), phi_raw
+            )
+            kernel *= -l1 * dl1 * dphi / (2 * np.pi) ** 2 * l1y / L
+            pp_perp = np.sum(kernel * np.sin(4 * phi) * np.interp(l1, np.arange(len(unlensed_raw)), unlensed_raw[:, 1]))
+            tp_perp = np.sum(kernel * np.sin(2 * phi) * np.interp(l1, np.arange(len(unlensed_raw)), unlensed_raw[:, 3]))
+            for res in (full_raw, flat_raw):
+                self.assertAlmostEqual(res[L, 3] / pp_perp, 1, delta=0.05)
+                self.assertAlmostEqual(res[L, 5] / tp_perp, 1, delta=0.05)
+
         # L=2: no spin -3 modes, so the transverse spectra vanish; the others are close to flat sky
         self.assertEqual(full[2, 3], 0)
         self.assertEqual(full[2, 5], 0)

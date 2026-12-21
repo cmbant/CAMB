@@ -134,8 +134,11 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   definitions of [1101.2234](https://arxiv.org/abs/1101.2234). The printed
   Eq. (C20) there has a sign typo: projecting Eq. (C13) on the transverse
   direction gives an overall `-2pi`, not `+2pi`, matching Eq. (C22), which is
-  derived the same way. CAMB previously returned minus both corrected spectra;
-  the other six columns are unchanged. The full-sky spectra use the same
+  derived the same way. CAMB previously returned minus both corrected spectra:
+  `PP_perp` followed the printed Eq. (C20), and `TP_perp` had a separate sign
+  error in the code (the paper's Eq. (C22) is correct). Both signs are now
+  checked against a direct first-order calculation from the definitions
+  (Eqs. C16, C17). The other six columns are unchanged. The full-sky spectra use the same
   conventions.
 - New `get_lensed_gradient_gradient_cls` returns twelve lensed spectra of the
   remapped gradients of the unlensed fields on both legs (the second-order

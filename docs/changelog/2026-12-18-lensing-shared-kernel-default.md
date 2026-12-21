@@ -27,6 +27,13 @@ Without `AccurateBB` only the Gauss-Legendre nodes inside the truncated range ar
 of them made the first call in a process about 0.2 s (lmax 4500) to 0.3 s (lmax 6000) slower; the
 nodes are cached for later calls. `Gauss_Legendre`, which python calls directly, is unchanged.
 
+The Newton iterations for the nodes now run on blocks of eight nodes at once, with precomputed
+recurrence coefficients, so the O(npoints) Legendre recurrence vectorizes (about 11x faster single
+threaded; nodes unchanged to 1 ulp, weights closer to their exact values). This matters at higher
+`LensingBoost`, where both npoints and the truncated range grow: the first call at lmax 2500 with
+`LensingBoost = 4` (single thread) went from 3.3 s to 0.5 s (the method 1 lensing took 0.8 s), and at
+lmax 4500 from 8.7 s to 1.3 s (method 1: 3.1 s). Lensed spectra change by less than 1e-9.
+
 ## Timing
 
 Four threads, isolated lensing (`get_lensed_cls_with_spectrum`):

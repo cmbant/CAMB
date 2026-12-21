@@ -1216,7 +1216,8 @@
     ! Projecting (C13) and (C14) on that direction gives an overall -2pi in both (C20) and
     ! (C22); the printed (C20) has +2pi, which is a typo (it is inconsistent with (C22),
     ! which is derived identically). Both perp outputs here follow the corrected
-    ! Appendix C definitions. Before CAMB 2.0.6 both columns had the opposite overall sign.
+    ! Appendix C definitions. Before CAMB 2.0.6 both columns had the opposite overall sign: PP\perp
+    ! followed the printed (C20), and TP\perp had an extra minus sign in the code (corr(5), corr(6) below).
     type(CAMBdata), target :: State
     real(dl), intent(in) :: CPP(0:State%CP%Max_l)
     integer, intent(in) :: lmax
