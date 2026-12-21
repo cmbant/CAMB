@@ -14,10 +14,9 @@ unlensed run (no lensing margin or lensing `kmax`), as `set_for_lmax` already di
 `DoLensing` was set beforehand, so such runs are about 5x faster.
 See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
-Non-flat CMB runs are about 1.8x faster in the line-of-sight integration (single
-thread, `lmax = 2500`: `omk = +0.05` 1.3s to 0.7s, `omk = -0.05` 8.4s to 4.8s), from a
-cheaper Numerov recurrence, cached and partly vectorized uniform-approximation
-evaluations, and faster near-flat Bessel lookups. Results change only at
+Non-flat CMB runs are about 1.7x faster in the line-of-sight integration (single
+thread, `lmax = 2500`: `omk = +0.05` 1.4s to 0.8s, `omk = -0.05` 9.1s to 5.5s), from a
+cheaper Numerov recurrence, cached terms in the uniform-approximation evaluations, and faster near-flat Bessel lookups. Results change only at
 rounding level (< 1e-10 at `lmax = 2500`); flat models are unchanged.
 See `docs/changelog/2026-12-21-nonflat-los-speed.md`.
 

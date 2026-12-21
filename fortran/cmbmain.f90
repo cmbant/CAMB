@@ -56,8 +56,7 @@
     use Interpolation, only: cubic_spline_second_derivs
     use GaugeInterface
     use GaugeInterfaceBatch
-    use HypersphericalBesselOlver, only: u_olver, OlverMode, olver_mode, u_olver_mode, phi_olver_mode_block, &
-        olver_block
+    use HypersphericalBesselOlver, only: u_olver, OlverMode, olver_mode, u_olver_mode, phi_olver_mode
     use SpherBessels
     use MassiveNu
     use InitialPower
@@ -3731,7 +3730,9 @@
     ! set phi_vals(1) from y1 at the incoming chi; chi=0 on exit signals the cut-off.
     ! The Numerov loop's derivative-sign test is not needed here (it guarded against
     ! Numerov instability in the dissipative tail); the smallness cut alone suffices.
-    ! Blocks of olver_block steps are evaluated together by phi_olver_mode_block.
+    ! Evaluating blocks of source steps in vectorizable loops (including the j_l) was tried: it saved only about
+    ! 3% of the line-of-sight time for omk = +0.05 and 8% for omk = -0.05 (20% for omk = -0.85), for about 270
+    ! extra lines, so it was removed as not worth the complexity.
     type(OlverMode), intent(in) :: mode
     integer, intent(in) :: isgn, nIntSteps
     real(dl), intent(in) :: dchisource, sgn, chiDispTop, minphi
@@ -3739,36 +3740,30 @@
     real(dl), intent(out) :: y1
     real(dl), intent(out) :: phi_vals(:)
     integer, intent(out) :: last_ix
-    integer :: i, k, nb
-    real(dl) :: sh, dsh, alpha_sh
-    real(dl) :: chis(olver_block), abs_sh(olver_block), phis(olver_block)
+    integer i
+    real(dl) phi, sh, dsh, alpha_sh
 
     ! S_K(chi) at the source steps for the Olver map (see SinKStepInit)
     call SinKStepInit(chi, dchisource*sgn, sh, dsh, alpha_sh)
-    y1 = 0._dl
-    do i = 0, nIntSteps - 1, olver_block
-        nb = min(olver_block, nIntSteps - i)
-        do k = 1, nb
-            chi = chi + dchisource*sgn
-            dsh = dsh + alpha_sh*sh
-            sh = sh + dsh
-            chis(k) = chi
-            abs_sh(k) = abs(sh)
-        end do
-        call phi_olver_mode_block(mode, nb, chis, abs_sh, phis)
-        do k = 1, nb
-            if (((isgn < 0) .or. (chis(k) > chiDispTop)) .and. (abs(phis(k)) < minphi)) then
-                ! break when getting exponentially small in dissipative region
-                chi = 0._dl
-                last_ix = i + k
-                return
-            end if
-            phi_vals(i + k + 1) = phis(k)
-        end do
+    do i = 1, nIntSteps
+        chi = chi + dchisource*sgn
+        dsh = dsh + alpha_sh*sh
+        sh = sh + dsh
+        phi = phi_olver_mode(mode, chi, abs(sh))
+        if (((isgn < 0) .or. (chi > chiDispTop)) .and. (abs(phi) < minphi)) then
+            chi = 0._dl
+            exit ! break when getting exponentially small in dissipative region
+        end if
+        phi_vals(i + 1) = phi
     end do
-    last_ix = nIntSteps + 1
-    ! u value at the final chi for Numerov continuation into the next range
-    y1 = phis(nb)*sh
+    last_ix = i
+
+    if (chi /= 0._dl) then
+        ! u value at the final chi for Numerov continuation into the next range
+        y1 = phi*sh
+    else
+        y1 = 0._dl
+    end if
 
     end subroutine FillDirectOlverPhiVals
 

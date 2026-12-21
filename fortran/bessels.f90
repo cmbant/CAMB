@@ -49,10 +49,7 @@
     type(TRanges), save :: BessRanges
 
     public bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
-    public BJL, BJL_block, Bessels_Free, BJL_recurrence, bessel_horner_by_l, MakeBesselHornerByL
-
-    ! Branches of BJL that BJL_block evaluates in vectorizable loops
-    integer, parameter :: BJL_BRANCH_OTHER = 0, BJL_BRANCH_FAR_X = 1, BJL_BRANCH_DEBYE = 2
+    public BJL, Bessels_Free, BJL_recurrence, bessel_horner_by_l, MakeBesselHornerByL
 
     contains
 
@@ -536,7 +533,14 @@
             *(1.0_dl - AX2/(12.0_dl*NU + 36.0_dl))))
     else if ((real(L, dl)**2/AX) < 1.2_dl) then
         ! Far past the peak: oscillatory large-x expansion.
-        JL = BJL_far_x(L, AX)
+        ! At the q = l^2/x = 1.2 gate the truncation error is < ~6e-6 of peak
+        ! for l <= 15, < 3e-6 for l >= 25, falling rapidly with l and with x.
+        BETA = AX - PID2*real(L + 1, dl)
+        JL = (cos(BETA)*(1.0_dl - (NU2 - 0.25_dl)*(NU2 - 2.25_dl)/8.0_dl/AX2 &
+            *(1.0_dl - (NU2 - 6.25_dl)*(NU2 - 12.25_dl)/48.0_dl/AX2)) &
+            - sin(BETA)*(NU2 - 0.25_dl)/2.0_dl/AX &
+            *(1.0_dl - (NU2 - 2.25_dl)*(NU2 - 6.25_dl)/24.0_dl/AX2 &
+            *(1.0_dl - (NU2 - 12.25_dl)*(NU2 - 20.25_dl)/80.0_dl/AX2)))/AX
     else if (AX > 1.5_dl*NU .and. (L > BJL_recurrence_MAX_L .or. AX > 2.5_dl*NU)) then
         ! Well past the turning point every classification below lands in the
         ! post-peak Debye branch, so skip the slow nu**0.325 eta normalization.
@@ -609,79 +613,6 @@
 
     end subroutine BJL
 
-    elemental integer function BJL_branch(L, X) result(branch)
-    ! The branch of BJL used for j_L(X): BJL_BRANCH_FAR_X (BJL_far_x), BJL_BRANCH_DEBYE (BJL_postpeak_debye
-    ! well past the turning point) or BJL_BRANCH_OTHER. Must use the same tests as BJL.
-    integer, intent(in) :: L
-    real(dl), intent(in) :: X
-    real(dl) :: NU
-
-    branch = BJL_BRANCH_OTHER
-    NU = real(L, dl) + 0.5_dl
-    if (L < 7 .or. X < 1.0e-40_dl) return
-    if ((X**2/real(L, dl)) < 5.0e-1_dl) return
-    if ((real(L, dl)**2/X) < 1.2_dl) then
-        branch = BJL_BRANCH_FAR_X
-    else if (X > 1.5_dl*NU .and. (L > BJL_recurrence_MAX_L .or. X > 2.5_dl*NU)) then
-        branch = BJL_BRANCH_DEBYE
-    end if
-
-    end function BJL_branch
-
-    subroutine BJL_block(L, n, X, JL)
-    ! JL(i) = j_L(X(i)) as BJL(L, X(i), JL(i)) for i = 1..n, the same to rounding. Runs of points using
-    ! the far-x or post-peak Debye forms are evaluated in loops without branches, which the compiler can
-    ! vectorize (including the vector cos/sin of libmvec where available).
-    integer, intent(in) :: L, n
-    real(dl), intent(in) :: X(n)
-    real(dl), intent(out) :: JL(n)
-    integer :: i, j, k, branch
-
-    i = 1
-    do while (i <= n)
-        branch = BJL_branch(L, X(i))
-        j = i
-        do while (j < n)
-            if (BJL_branch(L, X(j + 1)) /= branch) exit
-            j = j + 1
-        end do
-        select case (branch)
-        case (BJL_BRANCH_FAR_X)
-            do k = i, j
-                JL(k) = BJL_far_x(L, X(k))
-            end do
-        case (BJL_BRANCH_DEBYE)
-            call BJL_postpeak_debye_osc(real(L, dl) + 0.5_dl, j - i + 1, X(i:j), JL(i:j))
-        case default
-            do k = i, j
-                call BJL(L, X(k), JL(k))
-            end do
-        end select
-        i = j + 1
-    end do
-
-    end subroutine BJL_block
-
-    elemental real(dl) function BJL_far_x(L, AX) result(JL)
-    ! Oscillatory large-x expansion of j_L(AX), used by BJL far past the peak (L**2/AX < 1.2).
-    ! At the q = l^2/x = 1.2 gate the truncation error is < ~6e-6 of peak
-    ! for l <= 15, < 3e-6 for l >= 25, falling rapidly with l and with x.
-    integer, intent(in) :: L
-    real(dl), intent(in) :: AX
-    real(dl), parameter :: PID2 = 1.5707963267948966192313217_dl
-    real(dl) :: NU2, AX2, BETA
-
-    NU2 = (real(L, dl) + 0.5_dl)**2
-    AX2 = AX**2
-    BETA = AX - PID2*real(L + 1, dl)
-    JL = (cos(BETA)*(1.0_dl - (NU2 - 0.25_dl)*(NU2 - 2.25_dl)/8.0_dl/AX2 &
-        *(1.0_dl - (NU2 - 6.25_dl)*(NU2 - 12.25_dl)/48.0_dl/AX2)) &
-        - sin(BETA)*(NU2 - 0.25_dl)/2.0_dl/AX &
-        *(1.0_dl - (NU2 - 2.25_dl)*(NU2 - 6.25_dl)/24.0_dl/AX2 &
-        *(1.0_dl - (NU2 - 12.25_dl)*(NU2 - 20.25_dl)/80.0_dl/AX2)))/AX
-
-    end function BJL_far_x
-
     elemental subroutine BJL_postpeak_debye(nu, ax, jl)
     ! Oscillatory Debye asymptotic above the turning point, valid above the
     ! Airy band (u = ax/nu - 1 > 0.42, or eta above the gates in BJL).
@@ -692,31 +623,14 @@
     ! accepted domain, so the expansion error is < ~1e-9), and
     ! nu*acos(cosb) = nu*(pi/2 - asin(cosb)) evaluated via a polynomial fit
     ! of asin(c)/c in c^2 on [0, 0.4975] (max |asin error| 3.7e-11) when in
-    ! range, i.e. for ax > ~1.42*nu (BJL_postpeak_debye_osc); acos is only
-    ! called close to the turning point.
+    ! range, i.e. for ax > ~1.42*nu; acos is only called close to the
+    ! turning point.
     implicit none
     real(dl), intent(in) :: nu, ax
     real(dl), intent(out) :: jl
-    real(dl) :: sx, cb, jl_n(1)
 
-    cb = nu/ax
-    if (cb*cb < 0.4975_dl) then
-        call BJL_postpeak_debye_osc(nu, 1, [ax], jl_n)
-        jl = jl_n(1)
-    else
-        sx = sqrt(ax*ax - nu*nu)
-        jl = debye_corrected(nu, ax, sx, sx - nu*acos(cb), .false.)
-    end if
-
-    end subroutine BJL_postpeak_debye
-
-    pure subroutine BJL_postpeak_debye_osc(nu, n, ax, jl)
-    ! jl(i) from BJL_postpeak_debye(nu, ax(i), jl(i)) for (nu/ax(i))**2 < 0.4975, in a loop without branches
-    real(dl), intent(in) :: nu
-    integer, intent(in) :: n
-    real(dl), intent(in) :: ax(n)
-    real(dl), intent(out) :: jl(n)
     real(dl), parameter :: pid2 = 1.5707963267948966192313217_dl
+    real(dl), parameter :: pid4 = 0.78539816339744830961566084582_dl
     real(dl), parameter :: a(0:10) = [ &
         +1.00000000003854628e+00_dl, +1.66666648374737825e-01_dl, &
         +7.50014285476487963e-02_dl, +4.45995913792991625e-02_dl, &
@@ -724,53 +638,55 @@
         +4.97790102349004449e-02_dl, -9.71772607183009063e-02_dl, &
         +2.46755256321489758e-01_dl, -2.76229262323224423e-01_dl, &
         +1.68861570948557360e-01_dl]
-    real(dl) :: sx, cb, s, p, p_tail
-    integer :: i
+    real(dl) :: sx, cotb, trigarg, expterm, h, h2, w
+    real(dl) :: cb, s, p
+    integer :: k
     logical :: far_tail
 
-    do i = 1, n
-        sx = sqrt(ax(i)*ax(i) - nu*nu)
-        cb = nu/ax(i)
-        s = cb*cb
-        far_tail = nu > real(BJL_recurrence_MAX_L, dl) + 0.5_dl .and. ax(i) >= 3.0_dl*nu
+    sx = sqrt(ax*ax - nu*nu)
 
-        ! In the far post-peak tail (see debye_corrected) cb = nu/ax <= 1/3, so a
-        ! short asin(cb)/cb series is accurate enough.
-        p_tail = 1.0_dl + s*(1.0_dl/6.0_dl + s*(3.0_dl/40.0_dl + s*(5.0_dl/112.0_dl &
+    cb = nu/ax
+    s = cb*cb
+    far_tail = nu > real(BJL_recurrence_MAX_L, dl) + 0.5_dl .and. ax >= 3.0_dl*nu
+
+    if (far_tail) then
+        ! In the far post-peak tail the first phase correction dominates the
+        ! remaining Debye terms.  For L >= 26 and ax >= 3*nu this stays below
+        ! 5e-6 peak-normalized error, improving rapidly with ax/nu.
+        ! Here cb = nu/ax <= 1/3, so a short asin(cb)/cb series is accurate
+        ! enough and faster than the broad-domain polynomial used below.
+        p = 1.0_dl + s*(1.0_dl/6.0_dl + s*(3.0_dl/40.0_dl + s*(5.0_dl/112.0_dl &
             + s*(35.0_dl/1152.0_dl + s*(63.0_dl/2816.0_dl + s*(231.0_dl/13312.0_dl))))))
-        p = (((((((((a(10)*s + a(9))*s + a(8))*s + a(7))*s + a(6))*s + a(5))*s + a(4))*s + a(3))*s + a(2))*s &
-            + a(1))*s + a(0)
-        p = merge(p_tail, p, far_tail)
-        jl(i) = debye_corrected(nu, ax(i), sx, sx + nu*(cb*p - pid2), far_tail)
-    end do
-
-    end subroutine BJL_postpeak_debye_osc
-
-    elemental real(dl) function debye_corrected(nu, ax, sx, trigarg0, far_tail) result(jl)
-    ! Post-peak Debye j_l from the leading phase trigarg0 = sx - nu*acos(nu/ax), sx = sqrt(ax**2 - nu**2).
-    ! In the far post-peak tail (far_tail: L >= 26 and ax >= 3*nu) the first phase correction dominates
-    ! the remaining Debye terms, which are dropped (error below 5e-6 peak-normalized, improving rapidly
-    ! with ax/nu).
-    real(dl), intent(in) :: nu, ax, sx, trigarg0
-    logical, intent(in) :: far_tail
-    real(dl), parameter :: pid4 = 0.78539816339744830961566084582_dl
-    real(dl) :: trigarg, expterm, h, h2, w, cotb
+        trigarg = sx + nu*(cb*p - pid2)
+    else if (s < 0.4975_dl) then
+        p = a(10)
+        do k = 9, 0, -1
+            p = p*s + a(k)
+        end do
+        trigarg = sx + nu*(cb*p - pid2)
+    else
+        trigarg = sx - nu*acos(cb)
+    end if
 
     ! Express the Debye corrections using h=1/sx and w=(nu/sx)**2,
     ! eliminating reciprocal secant factors and repeated divisions.
     h = 1.0_dl/sx
     cotb = nu*h
     w = cotb*cotb
-    trigarg = trigarg0 - pid4 - h*(3.0_dl + 5.0_dl*w)/24.0_dl
+    trigarg = trigarg - pid4 - h*(3.0_dl + 5.0_dl*w)/24.0_dl
+
+    if (far_tail) then
+        jl = cos(trigarg)/sqrt(sx*ax)
+        return
+    end if
 
     h2 = h*h
+    trigarg = trigarg + h*h2*(375.0_dl + w*(4779.0_dl + w*(9945.0_dl + 5525.0_dl*w)))/5760.0_dl
     expterm = h2*(1.0_dl + w)*((1.0_dl + 5.0_dl*w)/16.0_dl &
         - h2*(13.0_dl + w*(271.0_dl + w*(791.0_dl + 565.0_dl*w)))/128.0_dl)
-    trigarg = merge(trigarg, trigarg + h*h2*(375.0_dl + w*(4779.0_dl + w*(9945.0_dl + 5525.0_dl*w)))/5760.0_dl, &
-        far_tail)
-    jl = merge(1.0_dl, 1.0_dl - expterm*(1.0_dl - 0.5_dl*expterm), far_tail)*cos(trigarg)/sqrt(sx*ax)
+    jl = (1.0_dl - expterm*(1.0_dl - 0.5_dl*expterm))*cos(trigarg)/sqrt(sx*ax)
 
-    end function debye_corrected
+    end subroutine BJL_postpeak_debye
 
     elemental subroutine BJL_uniform_airy_fast(l, x, nu23, jl)
     ! Two-term corrected Olver uniform Airy approximation:

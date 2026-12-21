@@ -8,7 +8,7 @@
     real(dp), parameter :: CACHE_EPS = 1.0e-12_dp
 
     public :: dp, CACHE_EPS
-    public :: normalize_chi, turning_point, curved_radius, qintegral_exact, qintegral_osc_block
+    public :: normalize_chi, turning_point, curved_radius, qintegral_exact
 
     contains
 
@@ -105,7 +105,9 @@
 
     case (-1)
         if (x > one) then
-            q = qintegral_osc(sin_K, alpha, K)
+            r1 = sqrt(x2 - one)
+            r2 = sqrt(x2 + a2)
+            q = alpha*asinh(r1/sqrt(one + a2)) - atan2(alpha*r1, r2)
         else
             u = sqrt(max(zero, one - x2))
             r2 = sqrt(x2 + a2)
@@ -116,7 +118,10 @@
 
     case default
         if (x > one) then
-            q = qintegral_osc(sin_K, alpha, K)
+            r1 = sqrt(x2 - one)
+            r2 = sqrt(max(zero, a2 - x2))
+            q = ha*atan2(two*r1*r2, a2 + one - two*x2) &
+                - atan2(alpha*r1, r2)
         else
             m = a2 - one
             if (m > CACHE_EPS) then
@@ -129,42 +134,6 @@
     end select
 
     end function qintegral_exact
-
-    elemental real(dp) function qintegral_osc(sin_K, alpha, K) result(q)
-    ! qintegral_exact for K = +-1 on the oscillatory side x = alpha*sin_K > 1
-    real(dp), intent(in) :: sin_K, alpha
-    integer, intent(in) :: K
-    real(dp), parameter :: zero = 0.0_dp, one = 1.0_dp, two = 2.0_dp, half = 0.5_dp
-    real(dp) :: x, x2, a2, r1, r2
-
-    x = alpha*sin_K
-    x2 = x*x
-    a2 = alpha*alpha
-    r1 = sqrt(x2 - one)
-    if (K == -1) then
-        r2 = sqrt(x2 + a2)
-        q = alpha*asinh(r1/sqrt(one + a2)) - atan2(alpha*r1, r2)
-    else
-        r2 = sqrt(max(zero, a2 - x2))
-        q = half*alpha*atan2(two*r1*r2, a2 + one - two*x2) &
-            - atan2(alpha*r1, r2)
-    end if
-
-    end function qintegral_osc
-
-    pure subroutine qintegral_osc_block(n, sin_K, alpha, K, q)
-    ! q(i) = qintegral_exact(sin_K(i), alpha, K) for K = +-1 and alpha*sin_K(i) > 1, in a loop the
-    ! compiler can vectorize
-    integer, intent(in) :: n, K
-    real(dp), intent(in) :: sin_K(n), alpha
-    real(dp), intent(out) :: q(n)
-    integer :: i
-
-    do i = 1, n
-        q(i) = qintegral_osc(sin_K(i), alpha, K)
-    end do
-
-    end subroutine qintegral_osc_block
 
     elemental real(dp) function atanh_minus_self(y, x) result(res)
     ! atanh(y) - y for y = sqrt(1 - x^2) with x > 0.  Since (1 + y)(1-y) = x^2,

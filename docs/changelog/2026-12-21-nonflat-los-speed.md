@@ -26,15 +26,6 @@ level, and flat models are bit-identical.
   (`IntegrateScalarSourcesBessels`, `IntegrateTensorSourcesBessels`), with shared helpers
   for the start point and the range logic (`BesselIntegrationStart`, `RangeIntSkipped`,
   `RangeUsesNearFlat`, `NumerovRebootstrapInterval`, `AddRangeSources`).
-- Direct-Olver ranges (`FillDirectOlverPhiVals`, used when a source step would need many
-  Numerov substeps) evaluate phi in blocks of 16 source steps (`phi_olver_mode_block`).
-  Points that use the small-chi map, and points on the oscillatory side of the turning
-  point that use the leading Olver map (away from the turning point and `chi = 0`), are
-  mapped in loops without branches. Their `j_l` are evaluated by `BJL_block`, which does runs
-  of points in the far-x and post-peak Debye branches of `BJL` in loops without branches.
-  Other points are evaluated one at a time as before. The formulas are shared with the
-  scalar code, so results only change where the compiler uses vector math functions
-  (glibc `libmvec` `cos`, `sin`, `atan2`, `asinh`, `pow`) instead of the scalar ones.
 - Olver seeds: the per-mode invariants of the uniform approximation (turning point,
   `alpha`, endpoint flags) are computed once per `(l, k)` in an `OlverMode`
   (`olver_mode`, `u_olver_mode`, `phi_olver_mode` in `hyperspherical_bessels_olver.f90`).
@@ -109,17 +100,16 @@ Non-flat models with source windows are not supported (as before).
 
 Single thread, `lmax = 2500`, default accuracy. The time is for `power_spectra_from_transfer`,
 which recomputes the `C_l` from saved time sources and is mostly the line-of-sight
-integration. Each time is the best of 5 after a discarded first call, with builds
-alternated over 3 rounds on a shared, loaded 4-core VM. These are rough (about +/-10%) and
-are to be remeasured on an idle machine:
+integration. Wall time, best of 3 (1 thread) or 4 (4 threads) after a discarded first call,
+with the builds alternated over 2 rounds on an otherwise idle 4-core VM:
 
-| model | before | after |
-| --- | --- | --- |
-| omk = +0.05 | 1.31 s | 0.72 s |
-| omk = +0.01 | 0.94 s | 0.53 s |
-| omk = -0.01 | 0.90 s | 0.51 s |
-| omk = -0.05 | 8.42 s | 4.77 s |
-| flat | 0.18 s | 0.17 s (unchanged code) |
+| model | before, 1 thread | after, 1 thread | before, 4 threads | after, 4 threads |
+| --- | --- | --- | --- | --- |
+| omk = +0.05 | 1.38 s | 0.82 s | 0.48 s | 0.29 s |
+| omk = +0.01 | 0.92 s | 0.57 s | | |
+| omk = -0.01 | 0.90 s | 0.53 s | 0.27 s | 0.21 s |
+| omk = -0.05 | 9.08 s | 5.48 s | 2.69 s | 1.52 s |
+| flat (unchanged code) | 0.17 s | 0.17 s | 0.05 s | 0.05 s |
 
 ## Notes
 
@@ -129,9 +119,10 @@ are to be remeasured on an idle machine:
 - Tried: integrating four `l` values together as SIMD lanes in the upward Numerov pass. It
   saved only about 10-15% for `omk = +/-0.05` and nothing measurable for `+/-0.01`, for about
   300 extra lines, so it was removed.
-- The blocked direct-Olver evaluation gains less than the SIMD width because the remaining
-  work is mostly divisions, square roots and `cos`, whose vector forms have about the same
-  throughput per value as the scalar ones on current x86 CPUs.
+- Tried: evaluating the direct-Olver ranges in blocks of 16 source steps with loops that
+  vectorize (including the `j_l`). It saved about 3% for `omk = +0.05`, 8% for `-0.05` and
+  20% for `-0.85`, for about 270 extra lines, so it was removed. The work is mostly
+  divisions, square roots and `cos`, which gain little from vector forms on current x86 CPUs.
 - In the strongly closed case, direct uniform-approximation evaluations (for ranges with
   many substeps) and the Olver re-seeds of the Numerov integration are still a large part
   of the remaining time. Changing the switch-over between them would
