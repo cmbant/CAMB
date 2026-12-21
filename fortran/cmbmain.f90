@@ -116,6 +116,10 @@
     ! once a single time step would need at least this many Numerov substeps (one u_olver
     ! evaluation costs about the same as 13 substeps, and avoids accumulated phase drift).
     integer, parameter :: direct_olver_min_substeps = 10
+    ! Numerov substep in chi is at most numerov_nu_dchi/nu (divided by the accuracy boost), see NumerovSubSteps
+    real(dl), parameter :: numerov_nu_dchi = 0.525_dl
+    ! Closed upward ranges ending past pi - chiDisp - closed_cutoff_margin need the Numerov cut-off tests
+    real(dl), parameter :: closed_cutoff_margin = 1.e-10_dl
     ! Number of l integrated together in the upward non-flat Numerov integration (DoRangeIntLanes), for SIMD
     integer, parameter :: numerov_lanes = 4
 
@@ -616,7 +620,8 @@
     type(IntegrationVars) :: IV
 
     allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum))
-    if (.not. State%flat) allocate(IV%phi_work(State%TimeSteps%npoints, numerov_lanes))
+    ! phi work arrays for the non-flat scalar Numerov and direct Olver integrations
+    if (.not. State%flat .and. CP%WantScalars) allocate(IV%phi_work(State%TimeSteps%npoints, numerov_lanes))
 
     call IntegrationVars_Init(IV)
 
@@ -3395,12 +3400,11 @@
     integer :: rebootstrap_interval, substeps_done, plain_left, sub_left, n_run
 
     real(dl) :: IntAccuracyBoost, near_flat_boost
-    real(dl) :: num1
-    real(dl) :: dchisource, dchimax, delchi, sgndelchi, sgn
+    real(dl) :: dchisource, delchi, sgndelchi, sgn
     real(dl) :: nu2, ap1, minphi
     real(dl) :: chi_end, chi_max_range, chiDispTop
 
-    real(dl) :: sh, ch, dsh, alpha_sh
+    real(dl) :: sh, dsh, alpha_sh
     real(dl) :: h2_12
     real(dl) :: phi
     real(dl) :: num_a, num_b, num_e, num_b12, num_e12, s2, d_num, c_now
@@ -3431,8 +3435,6 @@
 
     dchisource = dtau/State%curvature_radius
 
-    num1 = 1._dl/nu
-
     if (RangeIntSkipped(l, nu, dchisource, IntAccuracyBoost)) then
         y1 = 0._dl
         chi = (State%tau0 - State%TimeSteps%points(nend))/State%curvature_radius
@@ -3459,12 +3461,6 @@
     nu2 = nu*nu
     ap1 = real(l, dl)*real(l + 1, dl)
 
-    ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
-    ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
-    ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
-    ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
-    dchimax = 0.525_dl*num1/IntAccuracyBoost
-
     chi_end = chi + real(nIntSteps, dl)*dchisource*sgn
     chi_max_range = max(abs(chi), abs(chi_end))
 
@@ -3482,13 +3478,7 @@
         last_ix = nIntSteps + 1
 
     else
-        if (State%closed) then
-            sh = sin(chi)
-            ch = cos(chi)
-        else
-            sh = sinh(chi)
-            ch = cosh(chi)
-        end if
+        sh = State%rofChi(chi)
 
         ! Evaluate both Numerov seeds directly (the second one below). Reusing the
         ! propagated y1 would pair a value carrying Numerov drift with a freshly mapped
@@ -3498,7 +3488,7 @@
         phi = y1/sh
         phi_vals(1) = phi
 
-        nSubSteps = max(1, ceiling(dchisource/dchimax))
+        nSubSteps = NumerovSubSteps(dchisource, nu, IntAccuracyBoost)
 
         if (nSubSteps >= direct_olver_min_substeps) then
             call FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
@@ -3510,14 +3500,8 @@
             h2_12 = sgndelchi*sgndelchi/12._dl
 
             ! Step sh = S(chi) by the second-difference recurrence dsh = dsh + alpha_sh*sh; sh = sh + dsh, with
-            ! S = sin (closed) or sinh (open), to avoid sin/sinh calls in the hot loop (see SinKStepInit)
-            if (State%closed) then
-                alpha_sh = -4._dl*sin(0.5_dl*sgndelchi)**2
-                dsh = -0.5_dl*alpha_sh*sh + ch*sin(sgndelchi)
-            else
-                alpha_sh = 4._dl*sinh(0.5_dl*sgndelchi)**2
-                dsh = -0.5_dl*alpha_sh*sh + ch*sinh(sgndelchi)
-            end if
+            ! S = sin (closed) or sinh (open), to avoid sin/sinh calls in the hot loop
+            call SinKStepInit(chi, sgndelchi, sh, dsh, alpha_sh)
 
             ! Numerov for u'' = q u, q = ap1/sh**2 - nu2, is stepped in w = (1 - h2_12*q) u, for which
             ! w_{m+1} = c_m w_m - w_{m-1}, with c_m = 2 + 12*h2_12*q_m*r_m, u_m = r_m w_m and
@@ -3536,7 +3520,7 @@
             rebootstrap_interval = NumerovRebootstrapInterval(l, nu, IntAccuracyBoost)
 
             ! The cut-off tests can only trigger going down in chi, or past chiDispTop when closed
-            check_cutoff = isgn < 0 .or. chi_end > chiDispTop - 1.e-10_dl
+            check_cutoff = isgn < 0 .or. chi_end > chiDispTop - closed_cutoff_margin
 
             ! Substep m (counted from 1 over the whole range) re-seeds both Numerov values from Olver at m = 1
             ! and at multiples of rebootstrap_interval; between them are runs of plain substeps.
@@ -3566,6 +3550,8 @@
                         w1 = y_now*(num_a*s2 - num_b)/s2
                         c_now = 2._dl + (num_b12 - num_e12*s2)*d_num
                         sub_left = sub_left - 1
+                        ! Plain substeps before the next re-seed at the next multiple of rebootstrap_interval
+                        ! (interval - 2 after substep 1, then interval - 1; none if the interval is 1)
                         plain_left = (substeps_done/rebootstrap_interval + 1)*rebootstrap_interval &
                             - substeps_done - 1
                         if (check_cutoff) then
@@ -3648,20 +3634,20 @@
     real(dl), intent(in) :: chiDisps(:), dtau, nu
     real(dl), intent(inout) :: chis(:), y1s(:)
     real(dl), intent(inout) :: outs(:, :)
-    integer, parameter :: never = huge(1)/2
+    integer, parameter :: never = ishft(huge(1), -1)
     integer :: lane, g, n_top, n_bot, nsteps, nSubSteps, sub_left, n_run, step_ix, m, next_event
     integer :: g_start(numerov_lanes), g_end(numerov_lanes), interval(numerov_lanes)
     integer :: plain_left(numerov_lanes), done(numerov_lanes)
     logical :: fast(numerov_lanes), use_shifted_nu_near_flat, y_olv(numerov_lanes), reseed(numerov_lanes)
     real(dl) :: IntAccuracyBoost, near_flat_boost, dchisource, chi_end, delchi, h2_12, chi0, chi_g
-    real(dl) :: num_a, num_e, num_e12, sh, ch, dsh, alpha_sh, s2, a_s2, e_s2
+    real(dl) :: num_a, num_e, num_e12, sh, dsh, alpha_sh, s2, a_s2, e_s2
     real(dl), dimension(numerov_lanes) :: num_b, num_b12, d_num, c_now, w1, w_prev, w_next, w_seed, y_now
     real(dl), pointer :: phi_lane(:, :)
 
     IntAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%NonFlatIntAccuracyBoost
     near_flat_boost = max(IntAccuracyBoost, 1._dl)
     dchisource = dtau/State%curvature_radius
-    nSubSteps = max(1, ceiling(dchisource/(0.525_dl*(1._dl/nu)/IntAccuracyBoost))) ! as DoRangeInt
+    nSubSteps = NumerovSubSteps(dchisource, nu, IntAccuracyBoost)
 
     ! Lanes DoRangeInt would integrate with plain Numerov steps and no cut-off tests
     fast = .false.
@@ -3673,7 +3659,7 @@
             if (RangeUsesNearFlat(ls(lane), nu, max(abs(chis(lane)), abs(chi_end)), near_flat_boost, &
                 use_shifted_nu_near_flat)) cycle
             if (State%closed) then
-                if (chi_end > const_pi - chiDisps(lane) - 1.e-10_dl) cycle
+                if (chi_end > const_pi - chiDisps(lane) - closed_cutoff_margin) cycle
             end if
             fast(lane) = .true.
         end do
@@ -3696,19 +3682,19 @@
     num_e = h2_12*nu*nu
     num_a = 1._dl + num_e
     num_e12 = 12._dl*num_e
-    ! Lanes not in use stay at w = 0 and are never re-seeded
+    ! Lanes not in use (before g_start or from g_end) stay at w = 0 with num_b = 0, so their Numerov
+    ! denominator num_a*s2 - num_b stays positive, and are not re-seeded
     g_start = never
     g_end = never
     num_b = 0._dl
+    num_b12 = 0._dl
     interval = 1
     do lane = 1, nlanes
         if (.not. fast(lane)) cycle
         g_start(lane) = n_top - nstarts(lane)
         g_end(lane) = n_top - nends(lane)
-        num_b(lane) = h2_12*real(ls(lane), dl)*real(ls(lane) + 1, dl)
         interval(lane) = NumerovRebootstrapInterval(ls(lane), nu, IntAccuracyBoost)
     end do
-    num_b12 = 12._dl*num_b
     plain_left = never
     done = 0
     y_olv = .false.
@@ -3718,17 +3704,7 @@
     c_now = 2._dl
 
     chi0 = (State%tau0 - State%TimeSteps%points(n_top))/State%curvature_radius
-    if (State%closed) then
-        sh = sin(chi0)
-        ch = cos(chi0)
-        alpha_sh = -4._dl*sin(0.5_dl*delchi)**2
-        dsh = -0.5_dl*alpha_sh*sh + ch*sin(delchi)
-    else
-        sh = sinh(chi0)
-        ch = cosh(chi0)
-        alpha_sh = 4._dl*sinh(0.5_dl*delchi)**2
-        dsh = -0.5_dl*alpha_sh*sh + ch*sinh(delchi)
-    end if
+    call SinKStepInit(chi0, delchi, sh, dsh, alpha_sh)
     s2 = sh*sh
     d_num = 1._dl/(num_a*s2 - num_b)
 
@@ -3741,6 +3717,8 @@
             do lane = 1, nlanes
                 if (g == g_start(lane)) then
                     ! Start as DoRangeInt, re-seeding from Olver at the first substep
+                    num_b(lane) = h2_12*real(ls(lane), dl)*real(ls(lane) + 1, dl)
+                    num_b12(lane) = 12._dl*num_b(lane)
                     if (y1_is_olver(lane)) then
                         y_now(lane) = y1s(lane)
                     else
@@ -3758,6 +3736,10 @@
                     end if
                     chis(lane) = chi_g
                     plain_left(lane) = never
+                    num_b(lane) = 0._dl
+                    num_b12(lane) = 0._dl
+                    w1(lane) = 0._dl
+                    w_prev(lane) = 0._dl
                 end if
                 if (g < g_start(lane)) then
                     next_event = min(next_event, g_start(lane))
@@ -3816,6 +3798,7 @@
                         y_now(lane) = u_olver_mode(modes(lane), chi0 + m*delchi, abs(sh))
                         y_olv(lane) = .true.
                         w1(lane) = y_now(lane)*(num_a*s2 - num_b(lane))/s2
+                        ! as DoRangeInt
                         plain_left(lane) = (done(lane)/interval(lane) + 1)*interval(lane) - done(lane) - 1
                     else
                         plain_left(lane) = plain_left(lane) - 1
@@ -3878,6 +3861,18 @@
     end if
 
     end function RangeUsesNearFlat
+
+    integer function NumerovSubSteps(dchisource, nu, IntAccuracyBoost) result(nSubSteps)
+    ! Numerov substeps per source time step of dchisource in DoRangeInt (direct Olver if >= direct_olver_min_substeps).
+    ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
+    ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
+    ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
+    ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
+    real(dl), intent(in) :: dchisource, nu, IntAccuracyBoost
+
+    nSubSteps = max(1, ceiling(dchisource/(numerov_nu_dchi*(1._dl/nu)/IntAccuracyBoost)))
+
+    end function NumerovSubSteps
 
     integer function NumerovRebootstrapInterval(l, nu, IntAccuracyBoost) result(rebootstrap_interval)
     ! Numerov substeps between re-seeds from Olver in DoRangeInt
