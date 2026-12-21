@@ -42,6 +42,8 @@
         real(dl) :: alpha_gate = 0._dl ! nu/l
         real(dl) :: ell = 0._dl, alpha = 0._dl, turn_z = 0._dl, turn_chi = 0._dl ! sqrt(l(l+1)), nu/ell, 1/alpha
         logical :: closed_endpoint = .false. ! use_closed_endpoint_mode(l, K, nu)
+        ! For closed_endpoint (see closed_endpoint_norm), the only fields set after closed_endpoint
+        real(dl) :: endpoint_norm = 0._dl, endpoint_inv_b_scale_sq = 0._dl
         logical :: open_below_alpha_cut = .false. ! K = -1 and alpha_gate < open_alpha_cut(l)
     end type OlverMode
 
@@ -125,6 +127,10 @@
     mode%nu = nu
     if (K == 0 .or. l <= 2) return
     mode%closed_endpoint = use_closed_endpoint_mode(l, K, nu)
+    if (mode%closed_endpoint) then
+        call closed_endpoint_norm(l, nint(nu), mode%endpoint_norm, mode%endpoint_inv_b_scale_sq)
+        return
+    end if
     mode%alpha_gate = nu/real(l, dl)
     mode%ell = sqrt(real(l, dl)*real(l + 1, dl))
     mode%alpha = nu/mode%ell
@@ -191,7 +197,7 @@
 
     associate(l => mode%l, K => mode%K, nu => mode%nu, alpha_gate => mode%alpha_gate)
         if (mode%closed_endpoint) then
-            u = symm*closed_endpoint_u(l, nint(nu), achi, sin_k)
+            u = symm*closed_endpoint_u(l, nint(nu), achi, sin_k, mode%endpoint_norm, mode%endpoint_inv_b_scale_sq)
             return
         end if
 
@@ -245,20 +251,16 @@
 
     end function open_fallback_u
 
-    pure real(dl) function closed_endpoint_u(l, inu, chi, sin_k) result(u)
-    ! Start at the normalized sectoral mode and step down only inu-l-1
-    ! orders. Factor out sin(chi)**(j+1) at each order j so the starting
-    ! value cannot underflow even when the requested result is representable.
+    pure subroutine closed_endpoint_norm(l, inu, norm, inv_b_scale_sq)
+    ! Mode-dependent constants for closed_endpoint_u: the sectoral normalization divided by
+    ! the product of the scaled recurrence coefficients, and the coefficient scale.
     integer, intent(in) :: l, inu
-    real(dl), intent(in) :: chi, sin_k
-    real(dl) :: nu, x, s2, inv_nu, gamma_ratio, norm, p_hi, p, next, b_sq, b_hi_sq, p_norm_sq
-    real(dl) :: log_scale, radius, inv_b_scale_sq
-    real(dl), parameter :: rescale = 1.e150_dl
+    real(dl), intent(out) :: norm, inv_b_scale_sq
+    real(dl) :: nu, inv_nu, gamma_ratio, p_norm_sq
     integer :: j, n
 
     nu = real(inu, dl)
     n = inu - l - 1
-    s2 = sin_k*sin_k
     inv_nu = 1._dl/nu
     ! The sectoral normalization contains Gamma(nu)/Gamma(nu+1/2).
     if (inu < 16) then
@@ -271,11 +273,32 @@
     ! the steps use squared b coefficients. Scaling b by sqrt(2*nu*n)
     ! keeps their squared product between n!/(2*n)**n and 1.
     inv_b_scale_sq = 0.5_dl*inv_nu/max(1, n)
+    p_norm_sq = 1._dl
+    do j = inu - 1, l + 1, -1
+        p_norm_sq = p_norm_sq*((inu - j)*(nu + j)*inv_b_scale_sq)
+    end do
+    norm = norm/sqrt(p_norm_sq)
+
+    end subroutine closed_endpoint_norm
+
+    pure real(dl) function closed_endpoint_u(l, inu, chi, sin_k, norm, inv_b_scale_sq) result(u)
+    ! Start at the normalized sectoral mode and step down only inu-l-1
+    ! orders. Factor out sin(chi)**(j+1) at each order j so the starting
+    ! value cannot underflow even when the requested result is representable.
+    ! norm and inv_b_scale_sq are from closed_endpoint_norm(l, inu).
+    integer, intent(in) :: l, inu
+    real(dl), intent(in) :: chi, sin_k, norm, inv_b_scale_sq
+    real(dl) :: nu, x, s2, p_hi, p, next, b_sq, b_hi_sq
+    real(dl) :: log_scale, radius
+    real(dl), parameter :: rescale = 1.e150_dl
+    integer :: j
+
+    nu = real(inu, dl)
+    s2 = sin_k*sin_k
     x = cos(chi)*sqrt(inv_b_scale_sq)
     p_hi = 0._dl
     p = 1._dl
     b_hi_sq = 0._dl
-    p_norm_sq = 1._dl
     log_scale = 0._dl
     do j = inu - 1, l + 1, -1
         b_sq = (inu - j)*(nu + j)*inv_b_scale_sq
@@ -283,14 +306,12 @@
         p_hi = p
         p = next
         b_hi_sq = b_sq
-        p_norm_sq = p_norm_sq*b_sq
         if (abs(p) > rescale) then
             p = p/rescale
             p_hi = p_hi/rescale
             log_scale = log_scale + log(rescale)
         end if
     end do
-    norm = norm/sqrt(p_norm_sq)
     radius = sin_k**(l + 1)
     if (log_scale == 0._dl) then
         ! Without rescaling, |p| <= 1e150 and the normalization is below
