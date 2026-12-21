@@ -394,6 +394,33 @@
 
     end function CAMBdata_CalcBackgroundTheory
 
+    function CAMBdata_TestBatchedDerivs(Data, q, taus, ntau, err_derivs, err_sources, regimes) result(error)
+    ! Testing: compare the batched scalar derivative kernel with derivs for batch_width modes q evolved together
+    ! (requires calc_background to have been called for Data)
+    use GaugeInterface, only: SetActiveState
+    use GaugeInterfaceBatch, only: TestBatchedDerivs, batch_width, test_num_regimes
+    type(CAMBdata), target :: Data
+    integer, intent(in) :: ntau
+    real(dl), intent(in) :: q(batch_width), taus(ntau)
+    real(dl), intent(out) :: err_derivs(ntau), err_sources(ntau)
+    integer, intent(out) :: regimes(test_num_regimes, ntau)
+    integer error
+
+    global_error_flag = 0
+    call SetActiveState(Data)
+    call TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes)
+    error = global_error_flag
+
+    end function CAMBdata_TestBatchedDerivs
+
+    function CAMB_BatchWidth() result(width)
+    use GaugeInterfaceBatch, only: batch_width
+    integer width
+
+    width = batch_width
+
+    end function CAMB_BatchWidth
+
     subroutine CAMBdata_GetSigma8(Data, s8, i)
     type(CAMBdata) :: Data
     integer i

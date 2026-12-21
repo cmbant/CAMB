@@ -15,6 +15,9 @@
     logical :: enable_near_flat_smallchi_integration = .true.
     logical :: enable_shifted_nu_scalar_approx = .true.
     logical :: enable_olver_source_integration = .false.
+    ! Evolve groups of neighbouring scalar k modes together, vectorizing over modes (equations_batch.f90).
+    ! Results differ from evolving each mode separately at about the level of the integration tolerance.
+    logical :: batched_k_evolution = .true.
 
     logical :: output_file_headers = .true.
 
