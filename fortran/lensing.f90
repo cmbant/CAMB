@@ -71,8 +71,9 @@
     real(dl), dimension(:, :), allocatable :: Bess, ddBess
 
     ! Gradient-gradient channels (GetFullSkyCGradGrads): spins (u, v) of the remapped derivative fields V and W, and
-    ! the unlensed spectrum <V^*_lm W_lm>/(nu^(1)_l nu^(2)_l): 1 TT, 2 EE-BB, 3 EE+BB, 4 TE (fields T, P^* = Q-iU with
-    ! spin -2 and P = Q+iU with spin 2; the first leg is T for TT and P^* otherwise, the second T, P, P^* or T by kind).
+    ! the unlensed spectrum <V^*_lm W_lm>/(nu^(1)_l nu^(2)_l): 1 TT, 2 EE-BB, 3 EE+BB, 4 TE (fields T, P^* = -(Q-iU)
+    ! with spin -2 and harmonic coefficients E-iB, and P = -(Q+iU) with spin 2; the first leg is T for TT and P^*
+    ! otherwise, the second T, P, P^* or T by kind).
     integer, parameter :: n_gradgrad = 12
     integer, parameter :: gradgrad_u(n_gradgrad) = [1, 1, -1, -3, -1, -1, -1, -3, -1, -1, -3, -3]
     integer, parameter :: gradgrad_v(n_gradgrad) = [1, -1, -1, -3, -3, 1, 3, 3, -1, 1, -1, 1]
@@ -1716,12 +1717,12 @@
     ! For a spin-s field X, the spin-raised and lowered derivatives eth X and ethbar X have spins s+1 and s-1 and
     ! harmonic coefficients kappa^+_{l,s} X_lm and kappa^-_{l,s} X_lm, with kappa^+_{l,s} = sqrt(l(l+1)-s(s+1)) and
     ! kappa^-_{l,s} = -sqrt(l(l+1)-s(s-1)). Remapped by the deflection of X, their lensed cross-spectra with Y,
-    ! divided by kappa_L, give C^+_L and C^-_L, for X = T and the spin -2 polarization P^* = Q-iU (eth P^* has
-    ! spin -1, ethbar P^* spin -3). Then C_par = (C^+ + C^-)/2 and C_perp = (C^- - C^+)/2 are the full-sky versions
-    ! of the Appendix C spectra of 1101.2234 (C_perp with the sign of the printed Eq. C20 corrected, as in
-    ! GetFlatSkyCGradsWithSpectrum). The last two columns are the lensed spectra of eth T with eth T (trace) and
-    ! with ethbar T (symmetric trace-free part), divided by L(L+1) and -L(L+1) respectively, as in Appendix B of
-    ! 1906.08760.
+    ! divided by kappa_L, give C^+_L and C^-_L, for X = T and the spin -2 polarization P^* = -(Q-iU) (harmonic
+    ! coefficients E-iB; eth P^* has spin -1, ethbar P^* spin -3). Then C_par = (C^+ + C^-)/2 and
+    ! C_perp = (C^- - C^+)/2 are the full-sky versions of the Appendix C spectra of 1101.2234 (C_perp with the sign
+    ! of the printed Eq. C20 corrected, as in GetFlatSkyCGradsWithSpectrum). The last two columns are the lensed
+    ! spectra of eth T with eth T (trace) and with ethbar T (symmetric trace-free part), divided by L(L+1) and
+    ! -L(L+1) respectively, as in Appendix B of 1906.08760.
     !
     ! Each lensed spectrum is a lensed spin correlation function chi_uv (u, v the spins of the two fields with
     ! the sign convention of CorrFuncFullSky) transformed with d^L_{uv}; the lensed-minus-unlensed part is
