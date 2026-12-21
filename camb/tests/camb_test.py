@@ -1925,6 +1925,61 @@ class CambTest(unittest.TestCase):
         # (AccuracyBoost=2 gives 1.0908e-4; before the window k range followed the doubled Limber switch, 1.0966e-4)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001092, places=6)
 
+    def testWindowCMBSamples(self):
+        # multipoles added to resolve the BAO in window spectra are not used for the CMB outputs
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1825)
+        results = camb.get_results(pars)
+        cls = results.get_lensed_scalar_cls()
+        L = results.get_cmb_transfer_data().L
+        pars.SourceWindows = [GaussianSourceWindow(redshift=3.0, source_type="counts", bias=2, sigma=0.05)]
+        results = camb.get_results(pars)
+        cls_win = results.get_lensed_scalar_cls()
+        self.assertEqual(cls.shape, cls_win.shape)
+        np.testing.assert_allclose(cls_win[2:, 0], cls[2:, 0], rtol=2e-3)
+        data = results.get_cmb_transfer_data()
+        self.assertGreater(len(data.L), len(L))
+        np.testing.assert_array_equal(data.L[data.cmb_ix], L)
+        self.assertEqual(data.num_window_sources, 1)
+        L_cmb, _, delta = data.get_transfer(0)
+        np.testing.assert_array_equal(L_cmb, L[: len(L_cmb)])
+        self.assertTrue(np.all(np.any(delta != 0, axis=1)))
+        window_only = np.setdiff1d(np.arange(data.delta_p_l_k.shape[1]), data.cmb_ix)
+        self.assertFalse(np.any(data.delta_p_l_k[0:2, window_only, :]))
+        self.assertEqual(len(data.get_transfer(3)[0]), len(data.L))
+
+    def testWindowMagnificationKRange(self):
+        # magnification has the lensing kernel of the window, and needs its higher k range without Limber
+        from camb.sources import GaussianSourceWindow
+
+        def source_cls(KmaxBoost):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=400)
+            pars.SourceWindows = [
+                GaussianSourceWindow(redshift=2.0, source_type="counts", bias=2, sigma=0.3, dlog10Ndm=0.0)
+            ]
+            pars.SourceTerms.counts_lensing = True
+            pars.Accuracy.KmaxBoost = KmaxBoost
+            return camb.get_results(pars).get_source_cls_dict(lmax=400)
+
+        cls, ref = source_cls(1), source_cls(3)
+        ls = np.arange(10, 401)
+        for key in ["W1xW1", "PxW1"]:
+            a, b = key.split("x")
+            norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
+            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3)  # was 1.2e-2
+
+    def testHighRedshiftWindowkSteps(self):
+        # high-k steps must not alias the oscillation (period pi/chi) of narrow distant windows
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=2000, DoLensing=False)
+        pars.SourceWindows = [GaussianSourceWindow(redshift=37.6, source_type="21cm", sigma=5e-6)]
+        cl = camb.get_results(pars).get_source_cls_dict(lmax=2000)["W1xW1"]
+        pars.Accuracy.IntkAccuracyBoost = 2
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=2000)["W1xW1"]
+        self.assertLess(np.max(np.abs(cl[30:] / ref[30:] - 1)), 3e-3)  # was 4.4e-2
+
     def testMassiveNuStreamingResponse(self):
         # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy
         def transfers(accurate, **kwargs):

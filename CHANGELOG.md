@@ -83,18 +83,23 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   0.8-1.2% to 0.1-0.4% of `sqrt(C_ii C_jj)`. Multipoles are sampled finely
   enough to follow the projected BAO wiggles of number count and 21cm windows,
   number counts switch to Limber at `12 chi/sigma_chi` instead of
-  `6 chi/sigma_chi`, and lensing windows (and magnification) are integrated to
-  twice the `k` below their Limber switch, while counts windows are no longer
-  integrated to the higher `k` of other windows. The extra multipoles are only
-  used for window and lensing-potential x window spectra: CMB spectra (and
-  their crosses with windows) use the same multipoles as without windows and
-  are not integrated at the others (so `get_cmb_transfer_data` CMB transfer
-  functions are zero there). Window runs also integrate less: window sources
-  only up to the multipoles where some window is not yet Limber, recombination
-  time steps as for the CMB alone, and coarser high-`k` steps where only window
-  sources remain. Window runs are 1.4-2.8 times faster than with the accuracy
-  changes alone, and from 1.3 times slower (narrow windows) to 1.5 times faster
-  than before them. See `docs/changelog/2026-12-21-redshift-window-accuracy.md`.
+  `6 chi/sigma_chi`, lensing windows are integrated to twice the `k` below
+  their Limber switch, and the magnification source of number counts to the
+  `k` its lensing kernel needs, while counts windows are no longer integrated
+  to the higher `k` of other windows. The extra multipoles are only used for
+  window and lensing-potential x window spectra: CMB spectra (and their crosses
+  with windows) and lensed CMB arrays use the same multipoles as without
+  windows, and the CMB is not integrated at the others.
+  `ClTransferData.cmb_ix` gives the CMB samples (`get_transfer` returns only
+  these for CMB and custom sources; the CMB transfer functions are zero at the
+  others). Window runs also integrate less: window sources only up to the
+  multipoles where some window is not yet Limber, recombination time steps as
+  for the CMB alone, and coarser high-`k` steps (up to twice the CMB step for
+  number count and 21cm windows, depending on their distance, and four times
+  more where only lensing windows and magnification remain). Window runs are
+  1.4-2.8 times faster than with the accuracy changes alone, and from 1.3 times
+  slower (narrow windows) to 1.5 times faster than before them. See
+  `docs/changelog/2026-12-21-redshift-window-accuracy.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 

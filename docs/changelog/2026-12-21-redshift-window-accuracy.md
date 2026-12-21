@@ -18,17 +18,27 @@ to 1.3 times slower, lensing windows 1.5 times faster).
   is about 1% off at the old switch).
 - **Lensing windows and magnification** are integrated without Limber to twice the `k`
   (`WindowKmaxNonLimber`); number count windows keep the `k` range they had, and window sources
-  above their own limit are zeroed (`window_qmax`).
+  above their own limit are zeroed (`window_qmax`). The magnification source of a number count
+  window has the lensing kernel of the window: it is integrated to the `k` a lensing window at
+  the same distance would need at the counts Limber switch (`36 L/chi0`), not to the counts
+  `k` range (which left it up to 2% of `sqrt(C_ii C_jj)` off for a broad `z = 2` window at
+  `lmax = 400` without other lensing windows). `max_eta_k` (the `k` range of the sources) also
+  covers `WindowKmaxNonLimber` at the Limber switch, so lensing windows at low `lmax` get their
+  full range too.
 
 ## Speed changes
 
 - **CMB multipoles unchanged.** The samples added for the BAO are recorded (`lSamples%cmb_ix`
-  lists the others). CMB spectra, custom-source spectra and their crosses with windows are
-  interpolated from the samples they would have without windows, and the CMB and custom sources
-  are not integrated at the added samples. Only window x window and lensing potential x window
-  spectra use all samples. (`get_cmb_transfer_data` CMB transfer functions are zero at the added
-  samples.) The CMB spectra of window runs are then within 1e-4 of those before the accuracy
-  changes, and the long-test reference `params_counts_1bin` matches again.
+  lists the others). CMB spectra, custom-source spectra and their crosses with windows, and the
+  lensed spectra (including the size of the lensed arrays, `lmax_lensed`) use the samples they
+  would have without windows. The CMB and custom sources are not integrated at the added samples;
+  the lensing potential only where it is not Limber (below `limber_phi_lmin`), for its crosses
+  with windows. Only window x window and lensing potential x window spectra use all samples. In
+  Python, `ClTransferData.cmb_ix` gives the indices of the CMB samples in `L`, and
+  `ClTransferData.get_transfer` returns only these for the CMB and custom sources (the CMB transfer
+  functions in `delta_p_l_k` are zero at the added samples). The CMB spectra of window runs are
+  then within 1e-4 of those before the accuracy changes, and the long-test reference
+  `params_counts_1bin` matches again.
 - **Window sources only where used.** At each `k` the window sources are integrated only up to
   the last multipole at which one of the windows whose sources are non-zero at that `k`, or the
   lensing potential, is not yet Limber (window x window spectra use the transfer functions of both
@@ -40,16 +50,25 @@ to 1.3 times slower, lensing windows 1.5 times faster).
   lensing windows have their own time steps), except with 21cm windows or custom sources. The
   test cases have 1.4-2 times fewer time steps in total; CMB `C_l` change by up to 1e-4 (their
   error against a high-accuracy reference is unchanged) and window spectra by under 5e-6.
-- **High-`k` steps.** Above `max_k_dk` window runs used the CMB's `dk` (set by oscillations with
-  period `2 pi/chi_*`); window transfer functions oscillate more slowly, and twice `dk` changes
-  window `C_l` by under 3e-4 of `sqrt(C_ii C_jj)` without changing their accuracy (three times:
-  6e-4 for the `z = 1.5` narrow window). Above the `k` of the CMB and of the number count windows
-  only lensing windows and magnification remain, whose transfer functions are smooth in `k`: the
-  step there is four times larger again (changes below 1e-6; 40 times larger changes 1e-4).
+- **High-`k` steps.** Above `max_k_dk` window runs used the CMB's `dk`. The `C_l` integrand of a
+  narrow window at distance `chi0` oscillates in `k` with period `pi/chi0` (`j_l(k chi0)^2`), and
+  the trapezoid sum aliases it to a constant when the step is a multiple of the period; `dk` is at
+  most 0.6 of the period for any `chi0 < tau0`. Up to the `k` of the number count and 21cm
+  windows the step is now up to twice `dk`, at most 0.6 of the period for the most distant of
+  them (so twice `dk` for `z` below about 3.7, falling to `dk` near `chi0 = tau0`; with custom
+  sources `dk`). Twice `dk` changes window `C_l` at `z <= 1.5` by under 3e-4 of `sqrt(C_ii C_jj)`
+  without changing their accuracy. Above that only lensing windows, magnification and smooth CMB
+  sources remain, with twice `dk`, and above the `k` of the CMB and of the number count windows
+  only lensing windows and magnification, whose transfer functions are smooth in `k`: the step
+  there is four times larger again (changes below 1e-6; 40 times larger changes 1e-4). (A fixed
+  twice `dk` aliased for 21cm windows at `z` 35-50, where `2 chi0 dk` is close to `2 pi`: 4-8%
+  errors at `z` 37.6 and 40 with a `z = 0.5` lensing window at `lmax = 1000`, against 3e-4 now.)
 
 `DoFlatIntegration` (windows and custom sources) already loops over time outside and multipoles
 inside, with unit-stride vectorized Bessel evaluation, so the loop structure is unchanged; the
-multipole list it integrates is now compacted to the samples needed at each `k`.
+multipole list it integrates is now compacted to the samples needed at each `k`, with the CMB
+sources integrated over the CMB samples only (reusing the Bessel functions evaluated for the
+windows where both are integrated).
 
 ## Accuracy
 
@@ -92,6 +111,32 @@ alone and 180 s with the speed changes.
   without redshift windows (lensed, unlensed, tensor, non-flat, matter power) are bit-identical.
 - `camb.tests.camb_test` and `camb.tests.batched_evolution_test` pass.
 - `params_counts_1bin` matches its long-test reference (unlensed TT within 1e-5).
+- Unit tests: lensed array sizes, CMB samples and CMB transfer functions with an added window
+  (`testWindowCMBSamples`), the magnification `k` range (`testWindowMagnificationKRange`) and
+  the high-`k` step for a distant 21cm window (`testHighRedshiftWindowkSteps`).
+
+## Review follow-up
+
+Changes after an external review, with max `|dC|/sqrt(C_ii C_jj)` (window x window and lensing
+potential x window, `L >= 30` unless stated) before and after them:
+
+| case | reference | master | before | after |
+| --- | --- | --- | --- | --- |
+| 21cm `z = 37.6` + lensing `z = 0.5`, `lmax = 1000` | `IntkAccuracyBoost = 2` | 8.6e-4 | 8.3e-2 | 8.6e-4 |
+| 21cm `z = 40` + lensing `z = 0.5`, `lmax = 1000` | `IntkAccuracyBoost = 2` | 2.8e-4 | 4.1e-2 | 3.1e-4 |
+| 21cm `z = 37.6`, `lmax = 2000` | `IntkAccuracyBoost = 2` | 9.4e-4 | 4.4e-2 | 9.4e-4 |
+| counts `z = 10` (`sigma_z` 0.005), `lmax = 1000` | `IntkAccuracyBoost = 2` | 2.7e-4 | 8.1e-4 | 2.9e-4 |
+| counts + magnification `z = 2` (0.3), `lmax = 400`, `L >= 10` | high accuracy | 4.5e-3 | 1.8e-2 | 3.3e-3 |
+| counts + magnification `z = 1` (0.05), `lmax = 400`, `L >= 10` | high accuracy | 9.6e-3 | 4.7e-3 | 2.3e-3 |
+| lensing `z = 0.5` (0.05), `lmax = 95`, `L >= 10` | high accuracy | 8.9e-4 | 8.9e-4 | 2.1e-4 |
+
+The five test cases above are unchanged (`narrow`, `medium` and `lensing` window spectra are
+identical; `magnif` and `highz` change by < 3.5e-4 and < 1e-5, with the same accuracy). Runs
+without windows are bit-identical. Not integrating the CMB at the added samples makes the narrow
+case about 1.2 times faster; the magnification `k` range makes the `magnif` case about 1.2 times
+slower, and runs with number count or 21cm windows beyond `z ~ 3.7` with other windows reaching
+high `k` up to about 1.2 times slower than without the high-`k` step fix (rough timings on a
+loaded machine).
 
 ## Not done
 

@@ -31,6 +31,9 @@
         type(c_ptr) Delta_p_l_k
         integer l_size
         type(c_ptr) ls
+        integer cmb_ix_size
+        type(c_ptr) cmb_ix
+        integer num_window_sources
         ! skip limber for now...
     end type c_ClTransferData
 
@@ -501,6 +504,7 @@
 
     if (i == 0) then
         call Convert_ClTransferData(Data%CLdata%CTransScal, cData)
+        cData%num_window_sources = Data%num_redshiftwindows + Data%num_extra_redshiftwindows
     else if (i == 1) then
         call Convert_ClTransferData(Data%CLdata%CTransVec, cData)
     else if (i == 2) then
@@ -530,6 +534,13 @@
     end if
     cData%l_size = CTrans%ls%nl
     cData%ls = c_loc(CTrans%ls%l)
+    if (allocated(CTrans%ls%cmb_ix)) then
+        cData%cmb_ix_size = size(CTrans%ls%cmb_ix)
+        cData%cmb_ix = c_loc(CTrans%ls%cmb_ix)
+    else
+        cData%cmb_ix_size = 0
+    end if
+    cData%num_window_sources = 0
 
     end subroutine Convert_ClTransferData
 

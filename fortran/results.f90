@@ -66,6 +66,7 @@
     contains
     procedure :: Init => lSamples_init
     procedure :: IndexOf => lSamples_indexOf
+    procedure :: CMBSamples => lSamples_CMBSamples
     procedure :: InterpolateClArr
     procedure :: InterpolateClArrTemplated
     end type lSamples
@@ -588,6 +589,9 @@
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
             !$OMP CRITICAL
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxForL(Win, this%CP, this%CP%Max_l))
+            ! k used without Limber below the switch (more than the above for lensing at low Max_l)
+            this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
+                min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
             if (Win%Window%source_type == window_21cm) this%CP%Do21cm = .true.
             if (Win%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
                 this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
@@ -1605,16 +1609,41 @@
 
     function WindowKmaxNonLimber(W, CP, ell) result(res)
     ! k to which a window is integrated without Limber below its switch L = ell. Lensing kernels reach small
-    ! chi, where k ~ l/chi: 18 l/chi0 left lensing C_l about 1% low just below the switch.
+    ! chi, where k ~ l/chi: 18 l/chi0 left lensing C_l about 1% low just below the switch. The magnification
+    ! source of number counts has the lensing kernel of the window (and only it goes beyond WindowKmaxForL).
     class(CAMBParams), intent(in) :: CP
     type(TRedWin), intent(in) :: W
     integer, intent(in) :: ell
     real(dl) res
 
     res = WindowKmaxForL(W, CP, ell)
-    if (W%kind == window_lensing .and. AccuracyTarget > 0) res = 2*res
+    if (AccuracyTarget > 0) then
+        if (W%kind == window_lensing) then
+            res = 2*res
+        else if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
+            res = max(res, 2*CP%Accuracy%AccuracyBoost*CP%Accuracy%KmaxBoost*18*ell/W%chi0)
+        end if
+    end if
 
     end function WindowKmaxNonLimber
+
+    function lSamples_CMBSamples(this) result(lCMB)
+    ! The samples used for the CMB spectra: all, or those listed in cmb_ix when samples were added for windows
+    class(lSamples), intent(in) :: this
+    type(lSamples) :: lCMB
+
+    lCMB%lmin = this%lmin
+    lCMB%use_spline_template = this%use_spline_template
+    lCMB%template_l_scale = this%template_l_scale
+    if (allocated(this%cmb_ix)) then
+        lCMB%nl = size(this%cmb_ix)
+        lCMB%l = this%l(this%cmb_ix)
+    else
+        lCMB%nl = this%nl
+        lCMB%l = this%l
+    end if
+
+    end function lSamples_CMBSamples
 
     function lSamples_indexOf(lSet, l)
     class(lSamples) :: lSet
@@ -3267,6 +3296,7 @@
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     if (allocated(CTrans%ls%l)) deallocate(CTrans%ls%l)
+    if (allocated(CTrans%ls%cmb_ix)) deallocate(CTrans%ls%cmb_ix)
     call CTrans%q%Free()
     call Free_Limber(CTrans)
 
