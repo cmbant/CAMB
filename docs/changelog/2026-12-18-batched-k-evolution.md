@@ -90,24 +90,24 @@ Single thread, time of the perturbation evolution, lensed `lmax = 4000` unless s
 
 | Case | Single-mode | Batched | Speed-up | Largest change |
 | --- | --- | --- | --- | --- |
-| `mnu = 0.06` | 0.632 s | 0.321 s | 1.97 | EE 3.6e-5 |
-| with matter power to `kmax = 10` | 0.984 s | 0.582 s | 1.69 | P(k) 4e-6 |
-| `mnu = 0` | 0.421 s | 0.207 s | 2.03 | EE 3.9e-5 |
-| `AccuracyBoost = 2` | 4.75 s | 2.12 s | 2.24 | EE 5e-6 |
-| transfer functions only, `kmax = 10` | 0.358 s | 0.304 s | 1.18 | P(k) 4e-7 |
+| `mnu = 0.06` | 0.632 s | 0.321 s | 1.97 |
+| with matter power to `kmax = 10` | 0.984 s | 0.582 s | 1.69 |
+| `mnu = 0` | 0.421 s | 0.207 s | 2.03 |
+| `AccuracyBoost = 2` | 4.75 s | 2.12 s | 2.24 |
+| transfer functions only, `kmax = 10` | 0.358 s | 0.304 s | 1.18 |
 
 Other models, lensed `lmax = 2500` with matter power not requested, `mnu = 0.06`,
 time of the perturbation evolution (source calculation) and of the whole run, single
-thread / four threads (largest change: see the accuracy table below):
+thread / four threads (changes: see the accuracy table below):
 
-| Case | Evolution 1 thread | Whole run 1 thread | Whole run 4 threads | Largest change (with P(k)) |
-| --- | --- | --- | --- | --- |
-| LCDM | 0.44 → 0.21 s | 0.61 → 0.39 s | 0.23 → 0.13 s | TT 7e-7 |
-| PPF `w0 = -0.9, wa = 0.1` | 0.72 → 0.40 s | 0.94 → 0.54 s | 0.35 → 0.18 s | TT 6e-7 |
-| fluid `w0 = -0.9, wa = 0.05, cs2 = 0.1` | 1.00 → 0.55 s | 1.27 → 0.70 s | 0.51 → 0.32 s | TE 7e-7 |
-| early quintessence (`fde_zc = 0.1`) | 1.21 → 0.59 s | 1.54 → 0.72 s | 0.54 → 0.28 s | TT 1.3e-5 |
-| `omk = 0.05` | 0.44 → 0.23 s | 1.80 → 1.63 s | 0.67 → 0.55 s | EE 5e-7 |
-| `omk = -0.01` | 0.32 → 0.22 s | 1.21 → 1.13 s | 0.54 → 0.45 s | TE 6e-7 |
+| Case | Evolution 1 thread | Whole run 1 thread | Whole run 4 threads |
+| --- | --- | --- | --- |
+| LCDM | 0.44 → 0.21 s | 0.61 → 0.39 s | 0.23 → 0.13 s |
+| PPF `w0 = -0.9, wa = 0.1` | 0.72 → 0.40 s | 0.94 → 0.54 s | 0.35 → 0.18 s |
+| fluid `w0 = -0.9, wa = 0.05, cs2 = 0.1` | 1.00 → 0.55 s | 1.27 → 0.70 s | 0.51 → 0.32 s |
+| early quintessence (`fde_zc = 0.1`) | 1.21 → 0.59 s | 1.54 → 0.72 s | 0.54 → 0.28 s |
+| `omk = 0.05` | 0.44 → 0.23 s | 1.80 → 1.63 s | 0.67 → 0.55 s |
+| `omk = -0.01` | 0.32 → 0.22 s | 1.21 → 1.13 s | 0.54 → 0.45 s |
 
 Largest relative change of the unlensed CMB spectra (`l < 2000`, single thread,
 `mnu = 0.06`, `TE` as `|ΔTE|/sqrt(TT EE)`) from batching, at the default CMB-only

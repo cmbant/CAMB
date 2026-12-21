@@ -16,8 +16,9 @@
     !
     ! derivs_batch and the single-mode derivs (equations.f90) use the same source for the equations,
     ! equations_scalar.f90, included with the number of modes W = batch_width and W = 1 respectively. Batches are
-    ! used for flat and non-flat models with any dark energy model, but not with extra source equations (evolved
-    ! recombination or 21cm; see BatchedEvolutionSupported), so the code for those is only compiled for W = 1.
+    ! used for flat and non-flat models with a cosmological constant or a dark energy class that supports them
+    ! (SupportsBatchedEvolution), but not with extra source equations (evolved recombination or 21cm; see
+    ! BatchedEvolutionSupported), so the code for those is only compiled for W = 1.
     ! camb/tests/batched_evolution_test.py checks the two agree on states from real evolutions in each regime.
     use precision
     use config

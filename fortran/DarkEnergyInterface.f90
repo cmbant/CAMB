@@ -224,6 +224,8 @@
     end function diff_rhopi_Add_Term
 
     subroutine PerturbationEvolve(this, ayprime, w, w_ix, a, adotoa, k, z, y)
+    ! Derivatives of the dark energy perturbation variables for one mode. Batched evolution calls
+    ! PerturbationEvolveModes instead (see PerturbedStressEnergy and SupportsBatchedEvolution).
     class(TDarkEnergyModel), intent(in) :: this
     real(dl), intent(inout) :: ayprime(:)
     real(dl), intent(in) :: a, adotoa, k, z, y(:), w
