@@ -58,6 +58,9 @@
         integer :: nl = 0
         integer :: lmin = 2
         integer, allocatable :: l(:)
+        ! When samples are added only for redshift windows (ResolveWindowBAO), the indices in l of the samples
+        ! used for the CMB spectra (the multipoles there would be without the windows)
+        integer, allocatable :: cmb_ix(:)
         logical :: use_spline_template = .true.
         real(dl) :: template_l_scale = 1._dl
     contains
@@ -1640,6 +1643,7 @@
 
     allocate(ls(max_l))
     if (allocated(this%l)) deallocate(this%l)
+    if (allocated(this%cmb_ix)) deallocate(this%cmb_ix)
     this%lmin = lmin
     this%use_spline_template = State%CP%use_cl_spline_template
     this%template_l_scale = 1._dl
@@ -1795,10 +1799,12 @@
     ! 2 pi chi/r_s (chi the window distance), out to l ~ k chi where the BAO in P(k) have damped away.
     ! Subdivide longer gaps so each period has about six samples (spline error ~1e-3 of the BAO amplitude).
     real(dl), parameter :: r_bao = 147._dl, k_bao_max = 0.35_dl
-    integer, allocatable :: old(:)
+    integer, allocatable :: old(:), cmb_ix(:)
     integer i, j, n, cap
 
     old = ls(1:lind)
+    allocate(cmb_ix(size(old)))
+    cmb_ix(1) = 1
     lind = 1
     do i = 2, size(old)
         cap = huge(cap)
@@ -1813,7 +1819,9 @@
             lind = lind + 1
             ls(lind) = old(i - 1) + (j*(old(i) - old(i - 1)))/n
         end do
+        cmb_ix(i) = lind
     end do
+    if (lind > size(old)) call move_alloc(cmb_ix, this%cmb_ix)
 
     end subroutine ResolveWindowBAO
 
