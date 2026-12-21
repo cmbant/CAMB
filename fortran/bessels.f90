@@ -173,6 +173,8 @@
         12.248737_dl]
 
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Generating flat Bessels...'
+    ! The l-last copy is remade from the new table when needed; free it first to save peak memory
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
 
     file_l = lSamp
 
@@ -265,6 +267,7 @@
     real(dl), parameter :: final_range_start = 150._dl
 
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Extending flat Bessels to x_max', requested_xmax
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
 
 ! Need a valid existing final interval to preserve.
     if (old_num_xx < 2) then
@@ -368,6 +371,9 @@
     integer, parameter :: block_size = 64
     integer :: i, i_block, j
 
+    if (.not. allocated(bessel_horner)) call MpiStop('MakeBesselHornerByL: bessel_horner not allocated')
+    if (any(ubound(bessel_horner) < [max_ix, 4, num_xx - 1])) &
+        call MpiStop('MakeBesselHornerByL: bessel_horner smaller than the current table')
     if (allocated(bessel_horner_by_l) .and. bessel_horner_by_l_version == bessel_horner_version) then
         if (all(ubound(bessel_horner_by_l) == [4, num_xx - 1, max_ix])) return
     end if
