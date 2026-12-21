@@ -22,12 +22,19 @@ level, and flat models are bit-identical.
   The three-term `S(chi + d) = 2 C(d) S(chi) - S(chi - d)` loses accuracy when `C(d)` is
   close to 1: its relative error over a range reaches `1e-6`, compared with `< 1e-11` for
   the form used.
-- Upward scalar passes integrate up to four `l` values together (same `k`) as SIMD lanes
-  (`DoRangeIntLanes`), on a shared chi grid and one `S_K` recurrence. Each lane has its
-  own start, end, re-seed interval and Numerov coefficient. Ranges that need near-flat,
-  Limber-skip or direct-Olver handling, or the closed-model cut-off near `chi = pi`, use
-  scalar `DoRangeInt`. The phi work arrays are allocated once per thread
-  (`IntegrationVars%phi_work`), so the inner loops do no heap allocation.
+- The non-flat driver is split into scalar and tensor routines
+  (`IntegrateScalarSourcesBessels`, `IntegrateTensorSourcesBessels`), with shared helpers
+  for the start point and the range logic (`BesselIntegrationStart`, `RangeIntSkipped`,
+  `RangeUsesNearFlat`, `NumerovRebootstrapInterval`, `AddRangeSources`).
+- Direct-Olver ranges (`FillDirectOlverPhiVals`, used when a source step would need many
+  Numerov substeps) evaluate phi in blocks of 16 source steps (`phi_olver_mode_block`).
+  Points that use the small-chi map, and points on the oscillatory side of the turning
+  point that use the leading Olver map (away from the turning point and `chi = 0`), are
+  mapped in loops without branches. Their `j_l` are evaluated by `BJL_block`, which does runs
+  of points in the far-x and post-peak Debye branches of `BJL` in loops without branches.
+  Other points are evaluated one at a time as before. The formulas are shared with the
+  scalar code, so results only change where the compiler uses vector math functions
+  (glibc `libmvec` `cos`, `sin`, `atan2`, `asinh`, `pow`) instead of the scalar ones.
 - Olver seeds: the per-mode invariants of the uniform approximation (turning point,
   `alpha`, endpoint flags) are computed once per `(l, k)` in an `OlverMode`
   (`olver_mode`, `u_olver_mode`, `phi_olver_mode` in `hyperspherical_bessels_olver.f90`).
@@ -38,6 +45,8 @@ level, and flat models are bit-identical.
   - Scalar lensing modes that only use the Limber approximation (high `q`) skip the
     Olver seed and the dissipative-point search. That is most `(l, k)` pairs in strongly
     closed models.
+  - For closed modes near the `chi = pi` endpoint (`closed_endpoint_u`), the
+    normalization of the recurrence is computed once per mode.
 - Near-flat integration (`DoNearFlatIntegration`, `DoNearFlatSmallChiIntegration`):
   - Bessel indices and weights are only set up for the time steps that are integrated.
   - The small-chi range ends are found by bisection on the monotonic `x = nu chi F(chi)`.
@@ -69,23 +78,23 @@ Default accuracy:
 
 | omk | TT | EE | TE | BB | PP |
 | --- | --- | --- | --- | --- | --- |
-| +0.1 | 9.9e-13 | 2.0e-11 | 8.7e-12 | 2.6e-13 | 6.3e-13 |
-| -0.1 | 3.8e-12 | 2.3e-11 | 4.8e-12 | 5.6e-12 | 2.8e-11 |
-| +0.05 | 2.5e-12 | 3.9e-12 | 2.1e-12 | 3.2e-13 | 5.8e-13 |
-| -0.05 | 7.1e-12 | 1.9e-11 | 4.3e-12 | 1.1e-12 | 8.4e-12 |
-| +0.01 | 1.1e-12 | 2.0e-12 | 1.6e-12 | 4.2e-13 | 2.2e-16 |
-| -0.01 | 1.5e-12 | 4.0e-12 | 2.0e-12 | 5.1e-13 | 0 |
+| +0.1 | 9.6e-13 | 2.0e-11 | 8.6e-12 | 4.4e-13 | 6.5e-13 |
+| -0.1 | 1.6e-12 | 2.3e-11 | 4.9e-12 | 4.6e-12 | 2.8e-11 |
+| +0.05 | 3.3e-12 | 4.1e-12 | 2.9e-12 | 4.8e-13 | 5.7e-13 |
+| -0.05 | 7.0e-12 | 1.9e-11 | 4.3e-12 | 1.0e-12 | 8.4e-12 |
+| +0.01 | 1.0e-12 | 1.4e-12 | 9.7e-13 | 3.5e-13 | 2.2e-16 |
+| -0.01 | 1.5e-12 | 2.0e-12 | 1.1e-12 | 6.8e-13 | 0 |
 | +/-0.001 | < 4e-16 | < 4e-16 | < 2e-16 | 0 | 0 |
 | +/-1e-6 | identical | identical | identical | identical | identical |
+| -0.85 (`H0 = 37.5`) | 1.5e-10 | 3.2e-11 | 7.9e-11 | 2.0e-10 | 3.0e-11 |
 
-`AccuracyBoost = 3`: all `omk = +/-0.01` to `+/-0.1` cases change by at most `6e-12`, and
-`+/-0.001` by at most `2e-16`.
+`AccuracyBoost = 3`: all `omk = +/-0.01` to `+/-0.1` cases and `omk = -0.85` change by at
+most `2e-11`, and `+/-0.001` by at most `2e-16`.
 
 `lmax = 6000`:
 
-- omk = +0.05: at most `9e-12`.
-- omk = -0.05: at most `5e-10`. This is in the lensed spectra at `L > 5000`; the unlensed
-  change is `< 1e-11`.
+- omk = +0.05: at most `6e-12`.
+- omk = -0.05: at most `5e-10`, in the lensed spectra at high `L`.
 
 Tensor `C_l` (`r = 0.1`, omk = +/-0.01, +/-0.05) change by at most `1.3e-14`.
 
@@ -101,24 +110,29 @@ Non-flat models with source windows are not supported (as before).
 Single thread, `lmax = 2500`, default accuracy. The time is for `power_spectra_from_transfer`,
 which recomputes the `C_l` from saved time sources and is mostly the line-of-sight
 integration. Each time is the best of 5 after a discarded first call, with builds
-alternated over 3 rounds on a shared 4-core VM (about +/-10%):
+alternated over 3 rounds on a shared, loaded 4-core VM. These are rough (about +/-10%) and
+are to be remeasured on an idle machine:
 
 | model | before | after |
 | --- | --- | --- |
-| omk = +0.05 | 1.36 s | 0.64 s |
-| omk = +0.01 | 0.83 s | 0.52 s |
-| omk = -0.01 | 0.83 s | 0.46 s |
-| omk = -0.05 | 7.78 s | 3.73 s |
-| flat | 0.15 s | 0.15 s (unchanged code) |
-
-4 threads (same models): +0.05 0.33 s -> 0.17 s; +0.01 0.23 s -> 0.14 s; -0.01 0.24 s -> 0.13 s;
--0.05 2.08 s -> 1.14 s; flat 0.05 s (unchanged).
+| omk = +0.05 | 1.31 s | 0.72 s |
+| omk = +0.01 | 0.94 s | 0.53 s |
+| omk = -0.01 | 0.90 s | 0.51 s |
+| omk = -0.05 | 8.42 s | 4.77 s |
+| flat | 0.18 s | 0.17 s (unchanged code) |
 
 ## Notes
 
 - Tried: OpenMP `SCHEDULE(DYNAMIC)` for the `q` loop. From the measured per-`q` costs,
   `STATIC, 4` is within 2% of ideal balance at 4 threads for open, closed and flat models,
   so it is unchanged.
+- Tried: integrating four `l` values together as SIMD lanes in the upward Numerov pass. It
+  saved only about 10-15% for `omk = +/-0.05` and nothing measurable for `+/-0.01`, for about
+  300 extra lines, so it was removed.
+- The blocked direct-Olver evaluation gains less than the SIMD width because the remaining
+  work is mostly divisions, square roots and `cos`, whose vector forms have about the same
+  throughput per value as the scalar ones on current x86 CPUs.
 - In the strongly closed case, direct uniform-approximation evaluations (for ranges with
-  few substeps) are about a third of the remaining time. Changing that switch-over would
+  many substeps) and the Olver re-seeds of the Numerov integration are still a large part
+  of the remaining time. Changing the switch-over between them would
   change results beyond rounding level.
