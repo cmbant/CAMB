@@ -5,9 +5,10 @@
     ! Precision target 1e-4 of peak, with max error < 2e-4.
     use precision
     use constants, only: const_pi
-    use FlatBessels, only: BJL
+    use FlatBessels, only: BJL, BJL_block
     use SpherBessels, only: phi_recurs
-    use HypersphericalBesselUtils, only: normalize_chi, turning_point, curved_radius, qintegral_exact, CACHE_EPS
+    use HypersphericalBesselUtils, only: normalize_chi, turning_point, curved_radius, qintegral_exact, &
+        qintegral_osc_block, CACHE_EPS
     use HypersphericalBesselAiry, only: open_airy_u
     use HypersphericalBesselSmallNu, only: open_smallnu_u, open_tail_u
     implicit none
@@ -34,6 +35,8 @@
     real(dl), parameter :: SMALLCHI_GATE_METRIC = 5.0e-2_dl
     integer, parameter :: AIRY_FALLBACK_OPEN_L_MIN = 100
     real(dl), parameter :: AIRY_FALLBACK_OPEN_NU_MIN = 7._dl
+    ! invert_flat_action switch from the oscillatory near-turning fit to the asymptotic form
+    real(dl), parameter :: Q_CUT_OSC_ACTION = 1.97_dl**3/3._dl
 
     ! Quantities that depend only on the mode (l, K, nu), for repeated evaluation of the same mode
     type, public :: OlverMode
@@ -48,7 +51,10 @@
     end type OlverMode
 
     public :: phi_olver, u_olver, use_closed_endpoint_mode
-    public :: olver_mode, u_olver_mode, phi_olver_mode
+    public :: olver_mode, u_olver_mode, phi_olver_mode, phi_olver_mode_block
+
+    ! Maximum number of points per phi_olver_mode_block call
+    integer, parameter, public :: olver_block = 16
 
     contains
 
@@ -115,6 +121,116 @@
     u = olver_value(mode, chi, reduced=.true., sin_k_in=sin_k)
 
     end function u_olver_mode
+
+    subroutine phi_olver_mode_block(mode, n, chi, sin_k, phi)
+    ! phi(i) = phi_olver_mode(mode, chi(i), sin_k(i)) for i = 1..n <= olver_block, the same to rounding.
+    ! The points using the small-chi map, and those on the oscillatory side of the turning point using the
+    ! leading Olver map, are mapped in loops without branches (which the compiler can vectorize) and their
+    ! j_l evaluated by BJL_block; other points are evaluated one by one.
+    type(OlverMode), intent(in) :: mode
+    integer, intent(in) :: n
+    real(dl), intent(in) :: chi(n), sin_k(n)
+    real(dl), intent(out) :: phi(n)
+    real(dl), dimension(olver_block) :: x, amp_z, j_l, achi, symm, q, p2, z, amp, sin_osc
+    logical :: fast(olver_block), amp_ok(olver_block), osc
+    real(dl) :: rk, h, h2, F, D, symm_fold, flat_term, curved_term, alpha2, amp_tol
+    integer :: i, j, ip, m, osc_ix(olver_block)
+    logical :: fold, smallchi_mode
+
+    associate(l => mode%l, K => mode%K, nu => mode%nu, alpha_gate => mode%alpha_gate, alpha => mode%alpha, &
+        turn_z => mode%turn_z, turn_chi => mode%turn_chi)
+        if (K == 0 .or. l <= 2 .or. mode%closed_endpoint .or. n > olver_block) then
+            do i = 1, n
+                phi(i) = phi_olver_mode(mode, chi(i), sin_k(i))
+            end do
+            return
+        end if
+
+        ! As olver_value: normalize_chi (for |chi| <= pi), then use_smallchi_map and compute_olver_z_amp_smallchi
+        smallchi_mode = alpha_gate > SMALLCHI_GATE_ALPHA .or. &
+            (l >= SMALLCHI_GATE_LOW_ALPHA_L_MIN .and. alpha_gate > 1._dl)
+        rk = real(K, dl)
+        h = rk*(real(l, dl)*real(l + 1, dl))/(nu*nu)
+        h2 = h*h
+        symm_fold = merge(-1._dl, 1._dl, mod(nint(nu) - l - 1, 2) /= 0)
+        do i = 1, n
+            achi(i) = abs(chi(i))
+            fold = K == 1 .and. achi(i) > const_pi/2._dl
+            achi(i) = merge(const_pi - achi(i), achi(i), fold)
+            symm(i) = merge(symm_fold, 1._dl, fold)
+            call smallchi_map_series(h, h2, rk*(achi(i)*achi(i)), F, D)
+            fast(i) = smallchi_mode .and. (K /= 1 .or. abs(chi(i)) <= const_pi) .and. achi(i) > CACHE_EPS .and. &
+                D >= tiny(D) .and. real(l, dl)**2*achi(i)**7/nu < SMALLCHI_GATE_METRIC
+            x(i) = nu*(achi(i)*F)
+            amp_z(i) = symm(i)*(1._dl/sqrt(max(D, tiny(D))))*(achi(i)*F)
+        end do
+
+        ! As compute_olver_z_amp for the other points on the oscillatory side, away from the turning point
+        ! and from chi = 0 (and in open models, where the open fallback is not used)
+        m = 0
+        if (K == 1 .or. .not. mode%open_below_alpha_cut) then
+            do i = 1, n
+                osc = .not. fast(i) .and. (K /= 1 .or. abs(chi(i)) <= const_pi) .and. &
+                    .not. use_smallchi_map(l, nu, achi(i), alpha_gate)
+                osc = osc .and. achi(i) > CACHE_EPS .and. achi(i) >= turn_chi .and. alpha*sin_k(i) > 1._dl .and. &
+                    achi(i) > min(1.0e-6_dl, 1.0e-4_dl*max(turn_chi, 1._dl)) .and. &
+                    abs(achi(i) - turn_chi) > 1.0e-4_dl*max(turn_chi, turn_z)
+                if (osc) then
+                    m = m + 1
+                    osc_ix(m) = i
+                    sin_osc(m) = sin_k(i)
+                end if
+            end do
+        end if
+        if (m > 0) then
+            ! As invert_flat_action and analytic_amplitude
+            call qintegral_osc_block(m, sin_osc, alpha, K, q)
+            do j = 1, m
+                q(j) = max(q(j), 0._dl)
+                p2(j) = (3._dl*q(j))**(2._dl/3._dl)
+            end do
+            alpha2 = alpha*alpha
+            amp_tol = 100._dl*CACHE_EPS*max(1._dl, alpha2)
+            do j = 1, m
+                z(j) = turn_z*merge(osc_action_u_near(p2(j)), osc_action_u_far(q(j)), q(j) < Q_CUT_OSC_ACTION)
+                call amplitude_terms(z(j), sin_osc(j), alpha2, flat_term, curved_term)
+                amp(j) = sqrt(sqrt(abs(flat_term/curved_term)))
+                ! Otherwise analytic_amplitude uses its turning-point value
+                amp_ok(j) = z(j) > 1.0e-8_dl .and. abs(flat_term) + abs(curved_term) > amp_tol
+            end do
+            do j = 1, m
+                i = osc_ix(j)
+                if (amp_ok(j) .and. achi(i) > 1.0e-8_dl .and. &
+                    abs(achi(i) - turn_chi) > 1.0e-10_dl*max(1._dl, turn_chi)) then
+                    fast(i) = .true.
+                    x(i) = nu*z(j)
+                    amp_z(i) = symm(i)*amp(j)*z(j)
+                end if
+            end do
+        end if
+
+        i = 1
+        do while (i <= n)
+            j = i
+            do while (j < n)
+                if (fast(j + 1) .neqv. fast(i)) exit
+                j = j + 1
+            end do
+            if (fast(i)) then
+                call BJL_block(l, j - i + 1, x(i:j), j_l(i:j))
+                do ip = i, j
+                    phi(ip) = amp_z(ip)*j_l(ip)/sin_k(ip)
+                end do
+            else
+                do ip = i, j
+                    phi(ip) = phi_olver_mode(mode, chi(ip), sin_k(ip))
+                end do
+            end if
+            i = j + 1
+        end do
+    end associate
+
+    end subroutine phi_olver_mode_block
 
     pure function olver_mode(l, K, nu) result(mode)
     ! Set up the mode-dependent quantities used by olver_value
@@ -445,12 +561,8 @@
     real(dl), intent(out) :: z, amp
 
     real(dl) :: ell2, nu2, chi2
-    real(dl) :: rk, h, h2, a, a2, ha
+    real(dl) :: rk, h, h2, a
     real(dl) :: F, D
-
-    real(dl), parameter :: c6 = 1._dl/6._dl
-    real(dl), parameter :: c360 = 1._dl/360._dl
-    real(dl), parameter :: c45360 = 1._dl/45360._dl
 
     if (K == 0 .or. abs(chi) <= CACHE_EPS) then
         z = chi
@@ -471,9 +583,33 @@
 
     ! a = h * t^2 = K * chi^2.
     a = rk*chi2
-    a2 = a*a
 
     h2 = h*h
+
+    call smallchi_map_series(h, h2, a, F, D)
+
+    z = chi*F
+
+    if (D > 0._dl) then
+        amp = 1._dl/sqrt(D)
+    else
+        amp = 0._dl
+    end if
+
+    end subroutine compute_olver_z_amp_smallchi
+
+    elemental subroutine smallchi_map_series(h, h2, a, F, D)
+    ! The series of compute_olver_z_amp_smallchi: z = chi*F and (dz/dchi)^(-1/2) = 1/sqrt(D),
+    ! for h = K/alpha^2 (h2 = h^2) and a = K chi^2
+    real(dl), intent(in) :: h, h2, a
+    real(dl), intent(out) :: F, D
+    real(dl) :: a2, ha
+
+    real(dl), parameter :: c6 = 1._dl/6._dl
+    real(dl), parameter :: c360 = 1._dl/360._dl
+    real(dl), parameter :: c45360 = 1._dl/45360._dl
+
+    a2 = a*a
     ha = h*a
 
     F = 1._dl - h*( &
@@ -486,15 +622,7 @@
         + c360*(12._dl*a + 13._dl*h) &
         + c45360*(240._dl*a2 + 444._dl*ha + 737._dl*h2))
 
-    z = chi*F
-
-    if (D > 0._dl) then
-        amp = 1._dl/sqrt(D)
-    else
-        amp = 0._dl
-    end if
-
-    end subroutine compute_olver_z_amp_smallchi
+    end subroutine smallchi_map_series
 
     elemental real(dl) function analytic_amplitude(chi, sin_k, z, K, alpha, turn_chi)
     ! Liouville-Green amplitude (dz/dchi)^(-1/2) = |(alpha^2 - 1/z^2)/(alpha^2 - 1/S_K^2)|^(1/4).
@@ -522,8 +650,7 @@
         return
     end if
 
-    flat_term = alpha2 - 1._dl/z**2
-    curved_term = alpha2 - 1._dl/sin_k**2
+    call amplitude_terms(z, sin_k, alpha2, flat_term, curved_term)
 
     if (abs(flat_term) + abs(curved_term) <= 100._dl*CACHE_EPS*max(1._dl, alpha2)) then
         analytic_amplitude = turning_scale(K, 1._dl/alpha)**(-1._dl/6._dl)
@@ -534,6 +661,16 @@
 
     end function analytic_amplitude
 
+    elemental subroutine amplitude_terms(z, sin_k, alpha2, flat_term, curved_term)
+    ! The two terms of the Liouville-Green amplitude ratio in analytic_amplitude
+    real(dl), intent(in) :: z, sin_k, alpha2
+    real(dl), intent(out) :: flat_term, curved_term
+
+    flat_term = alpha2 - 1._dl/z**2
+    curved_term = alpha2 - 1._dl/sin_k**2
+
+    end subroutine amplitude_terms
+
     elemental real(dl) function invert_flat_action(action, z_turn, below_turn)
     ! Invert the flat action q for u = z/z_turn: q = t - tanh(t), u = sech(t) below
     ! the turning point, q = tan(theta) - theta, u = sec(theta) above it.
@@ -542,14 +679,13 @@
 
     real(dl) :: q, s, u
     real(dl) :: A, e
-    real(dl) :: x, qplus, invqplus, invqplus2
+    real(dl) :: x
 
-    ! Branch cuts in q equivalent to p = (3q)^(1/3) < 1.72 and < 1.97, so the
+    ! Branch cuts in q equivalent to p = (3q)^(1/3) < 1.72 and < 1.97 (Q_CUT_OSC_ACTION), so the
     ! cube root is only taken on the near-turning polynomial branches.  Both are
     ! set where the polynomial fit and the asymptotic form have equal error
     ! against the exact inverse (worst 1.5e-6 evanescent, 8.5e-9 oscillatory).
     real(dl), parameter :: Q_CUT_EVAN = 1.72_dl**3/3._dl
-    real(dl), parameter :: Q_CUT_OSC = 1.97_dl**3/3._dl
 
     q = max(action, 0._dl)
 
@@ -592,31 +728,10 @@
         ! Uses a polynomial fit in p^2 near the turning point and a high-order
         ! asymptotic expansion in q + pi/2 farther out.
 
-        if (q < Q_CUT_OSC) then
-            s = (3._dl*q)**(2._dl/3._dl)
-
-            u = ((((((( &
-                3.4828644185221886e-07_dl*s &
-                - 8.3097833638549810e-06_dl)*s &
-                + 8.8500265224195657e-05_dl)*s &
-                - 4.8620948599887724e-04_dl)*s &
-                - 3.5056578112088423e-04_dl)*s &
-                + 7.4998103457285289e-02_dl)*s &
-                + 5.0000018483290443e-01_dl)*s &
-                + 1.0000000000000000_dl)
-
+        if (q < Q_CUT_OSC_ACTION) then
+            u = osc_action_u_near((3._dl*q)**(2._dl/3._dl))
         else
-            qplus = q + const_pi/2._dl
-            invqplus = 1._dl/qplus
-            invqplus2 = invqplus*invqplus
-
-            u = qplus - invqplus*( &
-                0.5_dl + invqplus2*( &
-                7._dl/24._dl + invqplus2*( &
-                83._dl/240._dl + invqplus2*( &
-                6949._dl/13440._dl + invqplus2*( &
-                23399._dl/26880._dl + invqplus2* &
-                266317._dl/168960._dl)))))
+            u = osc_action_u_far(q)
         end if
 
     end if
@@ -624,5 +739,40 @@
     invert_flat_action = z_turn*u
 
     end function invert_flat_action
+
+    elemental real(dl) function osc_action_u_near(s) result(u)
+    ! invert_flat_action oscillatory u for q < Q_CUT_OSC_ACTION: polynomial fit in s = p^2 = (3q)^(2/3)
+    real(dl), intent(in) :: s
+
+    u = ((((((( &
+        3.4828644185221886e-07_dl*s &
+        - 8.3097833638549810e-06_dl)*s &
+        + 8.8500265224195657e-05_dl)*s &
+        - 4.8620948599887724e-04_dl)*s &
+        - 3.5056578112088423e-04_dl)*s &
+        + 7.4998103457285289e-02_dl)*s &
+        + 5.0000018483290443e-01_dl)*s &
+        + 1.0000000000000000_dl)
+
+    end function osc_action_u_near
+
+    elemental real(dl) function osc_action_u_far(q) result(u)
+    ! invert_flat_action oscillatory u for q >= Q_CUT_OSC_ACTION: asymptotic expansion in q + pi/2
+    real(dl), intent(in) :: q
+    real(dl) :: qplus, invqplus, invqplus2
+
+    qplus = q + const_pi/2._dl
+    invqplus = 1._dl/qplus
+    invqplus2 = invqplus*invqplus
+
+    u = qplus - invqplus*( &
+        0.5_dl + invqplus2*( &
+        7._dl/24._dl + invqplus2*( &
+        83._dl/240._dl + invqplus2*( &
+        6949._dl/13440._dl + invqplus2*( &
+        23399._dl/26880._dl + invqplus2* &
+        266317._dl/168960._dl)))))
+
+    end function osc_action_u_far
 
     end module HypersphericalBesselOlver
