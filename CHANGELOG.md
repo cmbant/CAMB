@@ -14,6 +14,13 @@ is already false, now set the accuracy for an unlensed run by default (no lensin
 lensing `kmax` or non-linear lensing), so such runs are about 5x faster.
 See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
+Non-flat CMB runs are about 1.7x faster in the line-of-sight integration (single
+thread, `lmax = 2500`: `omk = +0.05` 1.4s to 0.8s, `omk = -0.05` 9.1s to 5.5s), from a
+cheaper Numerov recurrence, cached terms in the uniform-approximation evaluations, and
+faster near-flat Bessel lookups. Results change only at rounding level (< 1e-10 at
+`lmax = 2500`); flat models are unchanged.
+See `docs/changelog/2026-12-21-nonflat-los-speed.md`.
+
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
 to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
 models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
@@ -53,18 +60,19 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   tolerance. A default run needs 16% fewer derivative evaluations (a few
   percent of run time); spectra change by about 1e-6. See
   `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
-- Massive-neutrino perturbations inside the free-streaming scale are now
-  evolved at late times as the linear response to the potential (two relaxation
-  variables per mass state, with no tuned parameters), instead of their momentum
-  hierarchies (with `DoLateRadTruncation`, for `k > 0.025/Mpc` at `mnu = 0.06`).
-  Lensed runs are about 13% faster for typical light masses and transfer-only
-  runs to high `k` up to 2x, with CMB and lensing spectra changed by under 1e-4
-  (lensing 3.5e-4 for `mnu = 0.3`), and total matter power by up to 7e-4 for
-  `mnu = 0.3` (1e-4 for `mnu = 0.06`), within the existing numerical error of
-  matter power at default accuracy. The
-  neutrino transfer function is within about 1-2% of converged results there,
-  where the default 3-momentum hierarchy was 3-18% low. See
-  `docs/changelog/2026-12-18-massive-nu-streaming-approx.md`.
+- Massive-neutrino perturbations are now evolved as a fluid with four variables
+  per mass state once non-relativistic and well inside the horizon, instead of
+  their momentum hierarchies. The closure reproduces the
+  exact free-streaming response to 0.3% on all scales, so one scheme replaces the
+  earlier low-`k` velocity expansion and the hierarchy at higher `k`, for any dark
+  energy model and curvature. Neutrino transfer functions are accurate to about
+  0.2% at `z <= 1`, where the full hierarchy with default settings is up to about
+  15% low for light neutrinos. CMB, lensing and total matter spectra change by a
+  few 1e-4 or less for `mnu <= 1` (and for a single 6 eV state; up to 6e-4 in the
+  total matter for three 3.3 eV states). For `mnu = 0.06` lensed runs are about
+  14% faster than with the full hierarchy, and transfer-only runs to high `k` up to
+  1.8 times faster. See
+  `docs/changelog/2026-12-22-massive-nu-fluid.md`.
 - For flat models with a cosmological constant the scalar perturbations of
   groups of four adjacent `k` modes are now evolved together so that the
   equations vectorize over modes. The perturbation evolution is about twice as
