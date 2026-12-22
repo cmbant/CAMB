@@ -202,7 +202,7 @@
 
     ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
     ! Replaces the momentum hierarchy of an eigenstate once a*mass > nu_fluid_am (mass in units of the neutrino
-    ! temperature) and k*tau > max(nu_fluid_ktau, (mass - 400)/10), both scaled by the accuracy settings.
+    ! temperature) and k*tau > max(nu_fluid_ktau, 0.15*(mass - 400)), both scaled by the accuracy settings.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
     ! perturbations, and errors in their density matter more.
     real(dl), parameter :: nu_fluid_am = 1._dl, nu_fluid_ktau = 30._dl
@@ -1947,7 +1947,7 @@
     EV%NuFluidTime = State%tau0 + 1
     if (CP%MassiveNuMethod /= Nu_int) EV%NuFluidTime(1:CP%Nu_mass_eigenstates) = &
         max(nu_tau_fluid(1:CP%Nu_mass_eigenstates), &
-        max(nu_fluid_ktau, (State%nu_masses(1:CP%Nu_mass_eigenstates) - 400)/10) &
+        max(nu_fluid_ktau, 0.15_dl*(State%nu_masses(1:CP%Nu_mass_eigenstates) - 400)) &
         *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k)
 
     do nu_i = 1, CP%Nu_mass_eigenstates

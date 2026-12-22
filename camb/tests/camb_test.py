@@ -2191,7 +2191,7 @@ class CambTest(unittest.TestCase):
         # to be evolved as a fluid
         kwargs = {"mnu": 10.0, "num_massive_neutrinos": 3, "redshifts": [0], "k_per_logint": 50}
         tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
-        np.testing.assert_allclose(tot, tot_ref, rtol=6e-4, err_msg=str(kwargs))
+        np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
 
     def testNonlinearWindowsWithoutLensing(self):
         # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off
