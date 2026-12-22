@@ -414,8 +414,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 - The 21cm redshift-distortion source (`line_distortions`, on by default) did not include 21cm
   self-absorption, making 21cm window spectra about 1% too high at `z = 50` and 3% at `z = 100`,
   and `line_extra` dropped the self-absorption of the density term (1% to 5%).
-- Fixed the power spectrum columns of the sharp-shell 21cm output files (which were always 1), and
-  a crash for these with non-linear lensing.
+- The column labels of 21cm transfer function files were shifted by one from the monopole onwards.
+- Fixed the power spectrum columns of the sharp-shell 21cm output files (which were always 1; they
+  are now the dimensionless power at `k = L/chi`), and a crash for these with non-linear lensing.
 - 21cm transfer functions output at `z` above about 900, before the matter temperature is
   evolved separately, used an uninitialized CMB temperature (NaNs or arbitrary values).
 - Non-linear source windows or custom sources without CMB lensing now calculate the matter

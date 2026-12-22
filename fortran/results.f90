@@ -3543,7 +3543,7 @@
         ['CDM     ', 'baryon  ', 'photon  ', 'nu      ', 'mass_nu ', 'total   ', &
         'no_nu   ', 'total_de', 'Weyl    ', 'v_CDM   ', 'v_b     ', 'v_b-v_c ', 'Psi_N   ', 'Phi_N   ']
     character(len=name_tag_len) :: Transfer21cm_name_tags(Transfer_max - 1) = &
-        ['CDM      ', 'baryon   ', 'photon   ', 'monopole ', 'v_newt   ', 'delta_T_g', &
+        ['CDM      ', 'baryon   ', 'monopole ', 'v_newt   ', 'delta_T_g', 'total    ', &
         'no_nu    ', 'total_de ', 'Weyl     ', 'v_CDM    ', 'v_b      ', 'v_b-v_c  ', 'Psi_N    ', 'Phi_N    ']
 
     logical :: transfer_interp_matterpower = .true. ! output regular grid in log k
@@ -4595,7 +4595,7 @@
     type(MatterPowerData), target :: PK_data
     real(dl) tol, atol, chi, Cl
     integer l, lastl, unit
-    real(dl) k_min, k_max, k, avg_fac
+    real(dl) k_min, k_max, k, avg_fac, monopole, vv, vd
     type(Cl21cmVars) vars
     type(CAMBParams), pointer :: CP
 
@@ -4670,8 +4670,9 @@
                     Cl = exp(-2*State%optical_depths_for21cm(itf_PK))*const_fourpi*Cl* &
                         real(l, dl)*(l + 1)/const_twopi/1d10
 
-                    write(unit, '(1I8,3E15.5)') l, Cl, exp(PK_data%matpower(ik, 1))/1d10, &
-                        exp(PK_data%vvpower(ik, 1))/1d10
+                    ! Dimensionless power at k = l/chi, so results do not depend on the k sampling
+                    call MatterPower21cm_k(PK_data, l/chi, 1, monopole, vv, vd)
+                    write(unit, '(1I8,3E15.5)') l, Cl, monopole/1d10, vv/1d10
                 end if
             end do
 
