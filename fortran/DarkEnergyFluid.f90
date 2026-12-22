@@ -16,6 +16,7 @@
     procedure :: Init => TDarkEnergyFluid_Init
     procedure :: PerturbedStressEnergy => TDarkEnergyFluid_PerturbedStressEnergy
     procedure :: PerturbationEvolve => TDarkEnergyFluid_PerturbationEvolve
+    procedure :: SupportsBatchedEvolution => TDarkEnergyFluid_SupportsBatchedEvolution
     end type TDarkEnergyFluid
 
     ! Example implementation of fluid model using specific analytic form
@@ -39,6 +40,7 @@
     procedure :: PerturbedStressEnergy => TAxionEffectiveFluid_PerturbedStressEnergy
     procedure :: PerturbationEvolve => TAxionEffectiveFluid_PerturbationEvolve
     procedure :: assume_scale_indep_lowz_growth => TAxionEffectiveFluid_assume_scale_indep_lowz_growth
+    procedure :: SupportsBatchedEvolution => TAxionEffectiveFluid_SupportsBatchedEvolution
     end type TAxionEffectiveFluid
 
     contains
@@ -153,6 +155,14 @@
     end if
 
     end subroutine TDarkEnergyFluid_PerturbationEvolve
+
+    function TDarkEnergyFluid_SupportsBatchedEvolution(this) result(OK)
+    class(TDarkEnergyFluid), intent(in) :: this
+    logical OK
+
+    OK = .true.
+
+    end function TDarkEnergyFluid_SupportsBatchedEvolution
 
     subroutine TAxionEffectiveFluid_ReadParams(this, Ini)
     use IniObjects
@@ -323,6 +333,14 @@
     dgqe = ay(w_ix + 1)*grhov_t
 
     end subroutine TAxionEffectiveFluid_PerturbedStressEnergy
+
+    function TAxionEffectiveFluid_SupportsBatchedEvolution(this) result(OK)
+    class(TAxionEffectiveFluid), intent(in) :: this
+    logical OK
+
+    OK = .true.
+
+    end function TAxionEffectiveFluid_SupportsBatchedEvolution
 
     function TAxionEffectiveFluid_assume_scale_indep_lowz_growth(this)
     ! cs2 in TAxionEffectiveFluid_PerturbationEvolve is genuinely scale-dependent while the
