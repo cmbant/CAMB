@@ -27,6 +27,12 @@
     ! Single precision is ample for the cubic spline accuracy, and halves the memory and doubles the SIMD width
     integer, parameter :: bessel_kind = sp
     real(bessel_kind), dimension(:, :, :), allocatable :: bessel_horner
+    ! Copy with the l index last, bessel_horner_by_l(:, i, j) = bessel_horner(j, :, i), made on request by
+    ! MakeBesselHornerByL for loops over x at fixed l (non-flat near-flat integration), which would otherwise
+    ! touch four widely separated cache lines per x interval
+    real(bessel_kind), dimension(:, :, :), allocatable :: bessel_horner_by_l
+    ! Incremented whenever bessel_horner changes, so bessel_horner_by_l is only remade when needed
+    integer :: bessel_horner_version = 0, bessel_horner_by_l_version = -1
 
     integer num_xx, kmaxfile, max_ix
     type(lSamples), save :: file_l
@@ -43,7 +49,7 @@
     type(TRanges), save :: BessRanges
 
     public bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
-    public BJL, Bessels_Free, BJL_recurrence
+    public BJL, Bessels_Free, BJL_recurrence, bessel_horner_by_l, MakeBesselHornerByL
 
     contains
 
@@ -167,6 +173,8 @@
         12.248737_dl]
 
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Generating flat Bessels...'
+    ! The l-last copy is remade from the new table when needed; free it first to save peak memory
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
 
     file_l = lSamp
 
@@ -231,6 +239,7 @@
         end block
     end do
 !$OMP END PARALLEL DO
+    bessel_horner_version = bessel_horner_version + 1
 
     end subroutine GenerateBessels
 
@@ -258,6 +267,7 @@
     real(dl), parameter :: final_range_start = 150._dl
 
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Extending flat Bessels to x_max', requested_xmax
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
 
 ! Need a valid existing final interval to preserve.
     if (old_num_xx < 2) then
@@ -352,14 +362,46 @@
         end block
     end do
 !$OMP END PARALLEL DO
+    bessel_horner_version = bessel_horner_version + 1
 
     end subroutine ExtendBessels
+
+    subroutine MakeBesselHornerByL
+    ! Make (or keep, if bessel_horner is unchanged) the l-last copy bessel_horner_by_l of bessel_horner
+    integer, parameter :: block_size = 64
+    integer :: i, i_block, j
+
+    if (.not. allocated(bessel_horner)) call MpiStop('MakeBesselHornerByL: bessel_horner not allocated')
+    if (any(ubound(bessel_horner) < [max_ix, 4, num_xx - 1])) &
+        call MpiStop('MakeBesselHornerByL: bessel_horner smaller than the current table')
+    if (allocated(bessel_horner_by_l) .and. bessel_horner_by_l_version == bessel_horner_version) then
+        if (all(ubound(bessel_horner_by_l) == [4, num_xx - 1, max_ix])) return
+    end if
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
+    allocate(bessel_horner_by_l(4, num_xx - 1, max_ix))
+    ! Blocks of x intervals, so the cache lines read from bessel_horner are reused for all l
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(i, j)
+    do i_block = 1, num_xx - 1, block_size
+        do j = 1, max_ix
+            do i = i_block, min(i_block + block_size - 1, num_xx - 1)
+                bessel_horner_by_l(1, i, j) = bessel_horner(j, 1, i)
+                bessel_horner_by_l(2, i, j) = bessel_horner(j, 2, i)
+                bessel_horner_by_l(3, i, j) = bessel_horner(j, 3, i)
+                bessel_horner_by_l(4, i, j) = bessel_horner(j, 4, i)
+            end do
+        end do
+    end do
+    !$OMP END PARALLEL DO
+    bessel_horner_by_l_version = bessel_horner_version
+
+    end subroutine MakeBesselHornerByL
 
     subroutine Bessels_Free
     ! Release the module-level bessel table so the next InitSpherBessels call
     ! regenerates it from scratch (used e.g. when freeing memory between runs).
 
     if (allocated(bessel_horner)) deallocate(bessel_horner)
+    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
     if (allocated(file_l%l)) deallocate(file_l%l)
     file_l%nl = 0
 
