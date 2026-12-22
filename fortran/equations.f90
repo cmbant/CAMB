@@ -2142,14 +2142,15 @@
     real(dl) tau
     integer, parameter :: W = 1
     real(dl) pig(W), pigdot(W)
-    real(dl), pointer :: OutputSources(:, :)
+    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
     real, pointer :: OutputTransfer(:, :)
 
-    nullify(OutputSources, OutputTransfer)
+    nullify(OutputSources, CustomSources, OutputTransfer)
     if (associated(EV%OutputSources)) OutputSources(1:1, 1:size(EV%OutputSources)) => EV%OutputSources
+    if (associated(EV%CustomSources)) CustomSources(1:1, 1:size(EV%CustomSources)) => EV%CustomSources
     if (associated(EV%OutputTransfer)) OutputTransfer(1:1, 1:size(EV%OutputTransfer)) => EV%OutputTransfer
     call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
-        [EV%TightCoupling], pig, pigdot, OutputSources, OutputTransfer)
+        [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
     if (EV%TightCoupling) then
         EV%pig = pig(1)
         EV%pigdot = pigdot(1)
@@ -2158,7 +2159,7 @@
     contains
 
     subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
-        pig_tc, pigdot_tc, OutputSources, OutputTransfer)
+        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
     ! The arguments supply the names used by the equations (see equations_scalar.f90).
@@ -2177,7 +2178,7 @@
     logical, intent(in) :: tight(W)
     ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
     real(dl), intent(out) :: pig_tc(W), pigdot_tc(W)
-    real(dl), pointer, intent(in) :: OutputSources(:, :)
+    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)
     real, pointer, intent(in) :: OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
 

@@ -76,7 +76,7 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 - The scalar perturbations of groups of four adjacent `k` modes are now
   evolved together so that the equations vectorize over modes, for flat and
   non-flat models with CAMB's dark energy models, including evolved
-  recombination (`Evolve_delta_xe`) and 21cm perturbations. The perturbation evolution is
+  recombination (`Evolve_delta_xe`), 21cm perturbations and custom sources. The perturbation evolution is
   about twice as fast for CMB runs (1.7 times with matter power to
   `kmax = 10`, 1.2 times for transfer functions only). At the default CMB-only
   accuracy CMB spectra change by up to 1e-4; with matter power, which tightens
@@ -411,6 +411,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   when the gas and CMB temperatures are equal, or stops with the default `AccurateReionization`.
   The source from scattering at reionization used the derivative of the wrong line multipole
   (up to 1% in the 21cm spectrum), and anything but a single 21cm window now raises an error.
+- 21cm transfer functions output at `z` above about 900, before the matter temperature is
+  evolved separately, used an uninitialized CMB temperature (NaNs or arbitrary values).
 - Non-linear source windows or custom sources without CMB lensing now calculate the matter
   transfer functions they need rather than crashing.
 - Tensor modes with neutrinos heavy enough to be evolved in the tensor hierarchy (about

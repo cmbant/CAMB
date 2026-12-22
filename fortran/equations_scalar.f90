@@ -18,6 +18,7 @@
     !     its derivative (EV%pig, EV%pigdot)
     !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :)): if associated, the
     !     sources or transfer outputs are calculated for each mode
+    !   CustomSources (real(dl) pointer (W, :)): if associated (with OutputSources), where to put custom sources
     !   custom_sources_func: a procedure(TSource_func) pointer variable (declared there, as gfortran 13 fails
     !     to compile the block with it declared here)
     ! The including routine also uses MassiveNu, Recombination (CB1) and constants (barssc0, Compton_CT, line21_const).
@@ -27,7 +28,7 @@
     ! mode. Quantities depending only on time (a, opacity, adotoa, ...) are scalars. All modes have the variables,
     ! approximations and flags of EV (for a batch, those of its first mode). At W = 1 the arrays have one element
     ! and compile to the same scalar code as without arrays. Routines of models that take scalar arguments
-    ! (recombination, 21cm, the dark energy source terms) are called for each mode in turn (loops over m = 1, W);
+    ! (21cm, custom sources, the dark energy source terms) are called for each mode in turn (loops over m = 1, W);
     ! for W > 1 the dark energy perturbation equations use mode-array versions (PerturbedStressEnergyModes,
     ! PerturbationEvolveModes, by default looping over the modes), for W = 1 the single-mode procedures.
     ! Local arrays are passed to them in parentheses, i.e. as values, so that the arrays are not addressable and
@@ -60,7 +61,7 @@
         real(dl) cothxor ! 1/tau in flat case
         real(dl) xe, Trad, Tmat
         real(dl) wing_t, wing2_t, winv_t
-        real(dl) Tspin, tau_eps, tau_fac, Tb
+        real(dl) Tspin, tau_eps, tau_fac, Tb, monopole_fac
         integer lineoff, lineoffpol
         real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, lenswindow, tau0, ang_dist
         real(dl) cs2_de, dgrho_de_m, dgq_de_m
@@ -87,15 +88,14 @@
         real(dl), dimension(W) :: dgrho_de, dgq_de
 
         ! Model features, all supported for any W (dark energy for classes with SupportsBatchedEvolution; k dependent
-        ! curvature factors are in Kf(:, l), denlk etc.), except that batches (W > 1) only calculate sources here
-        ! without custom sources (see OutputBatch), so for W > 1 custom_sources is constant and its code is removed.
+        ! curvature factors are in Kf(:, l), denlk etc.)
         cosmological_constant = EV%is_cosmological_constant
         flat = State%flat
         evolve_baryon_cs = EV%evolve_baryon_cs
         evolve_delta_xe = State%CP%Evolve_delta_xe
         do21cm = State%CP%Do21cm
         windows = State%num_redshiftwindows > 0
-        custom_sources = W == 1 .and. associated(EV%CustomSources)
+        custom_sources = associated(CustomSources)
         nu_fluid = State%CP%Num_Nu_massive > 0 .and. any(EV%nu_fluid(1:State%CP%Nu_mass_eigenstates))
 
         ! All modes tightly coupled, with the variables for tight coupling
@@ -745,25 +745,26 @@
                 if (do21cm) then
                     Tspin = State%CP%Recomb%T_s(a)
                     xe = State%CP%Recomb%x_e(a)
+                    Trad = State%CP%TCMB/a
 
                     tau_eps = a*line21_const*State%Nnow/a**3/adotoa/Tspin/1000
                     do m = 1, W
                         Delta_source2(m) = Get21cm_source2(a, (clxb(m)), clxg(m)/4, (Delta_TM(m)), (Delta_xe(m)), &
-                            Tmat, State%CP%TCMB/a, xe, k(m)*(z(m) + vb(m))/adotoa/3)
+                            Tmat, Trad, xe, k(m)*(z(m) + vb(m))/adotoa/3)
                     end do
                     tau_fac = tau_eps/(exp(tau_eps) - 1)
-                    OutputTransfer(:, Transfer_monopole) = (clxb + Trad/(Tspin - Trad)*Delta_source2) &
-                        + (tau_fac - 1)*(clxb - (Delta_source2 + clxg/4))
-
-                    OutputTransfer(:, Transfer_vnewt) = tau_fac*k*(vb + sigma)/adotoa
-                    OutputTransfer(:, Transfer_Tmat) = Delta_TM
                     if (State%CP%SourceTerms%use_21cm_mK) then
-                        Tb = (1 - exp(-tau_eps))*a*(Tspin - Trad)*1000
-
-                        OutputTransfer(:, Transfer_monopole) = OutputTransfer(:, Transfer_monopole)*Tb
-                        OutputTransfer(:, Transfer_vnewt) = OutputTransfer(:, Transfer_vnewt)*Tb
-                        OutputTransfer(:, Transfer_Tmat) = OutputTransfer(:, Transfer_Tmat)*Tb
+                        Tb = (1 - exp(-tau_eps))*a*1000 ! times Tspin - Trad, which is zero at high redshift
+                        monopole_fac = Tb*Trad
+                        Tb = Tb*(Tspin - Trad)
+                    else
+                        Tb = 1
+                        monopole_fac = Trad/(Tspin - Trad)
                     end if
+                    OutputTransfer(:, Transfer_monopole) = Tb*clxb + monopole_fac*Delta_source2 &
+                        + Tb*(tau_fac - 1)*(clxb - (Delta_source2 + clxg/4))
+                    OutputTransfer(:, Transfer_vnewt) = Tb*tau_fac*k*(vb + sigma)/adotoa
+                    OutputTransfer(:, Transfer_Tmat) = Tb*Delta_TM
                 end if
             end if
             if (associated(OutputSources)) then
@@ -842,14 +843,17 @@
                     end select
                     call c_f_procpointer(CP%CustomSources%c_source_func, custom_sources_func)
 
-                    call custom_sources_func(EV%CustomSources, tau, a, adotoa, grho, gpres, w_dark_energy_t, cs2_de, &
-                        grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, k(1), (etak(1)), ayprime(1, ix_etak), &
-                        (phi(1)), (phidot(1)), (sigma(1)), (sigmadot(1)), (dgrho(1)), (clxg(1)), (clxb(1)), (clxc(1)), &
-                        (clxr(1)), (clxnu(1)), dgrho_de(1)/grhov_t, (delta_p_b(1)), (dgq(1)), (qg(1)), (qr(1)), &
-                        dgq_de(1)/grhov_t, (vb(1)), (qgdot(1)), (qrdot(1)), (vbdot(1)), (dgpi(1)), (pig(1)), (pir(1)), &
-                        (pigdot(1)), (pirdot(1)), (diff_rhopi(1)), (polter(1)), (polterdot(1)), (polterddot(1)), &
-                        (octg(1)), (octgdot(1)), (E(1, :)), (Edot(1, :)), opacity, dopacity, ddopacity, visibility, &
-                        dvisibility, ddvisibility, exptau, tau0, State%tau_maxvis, Kf(1, :), f_K)
+                    do m = 1, W
+                        call custom_sources_func(CustomSources(m, :), tau, a, adotoa, grho, gpres, w_dark_energy_t, &
+                            cs2_de, grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, k(m), (etak(m)), &
+                            ayprime(m, ix_etak), (phi(m)), (phidot(m)), (sigma(m)), (sigmadot(m)), (dgrho(m)), &
+                            (clxg(m)), (clxb(m)), (clxc(m)), (clxr(m)), (clxnu(m)), dgrho_de(m)/grhov_t, &
+                            (delta_p_b(m)), (dgq(m)), (qg(m)), (qr(m)), dgq_de(m)/grhov_t, (vb(m)), (qgdot(m)), &
+                            (qrdot(m)), (vbdot(m)), (dgpi(m)), (pig(m)), (pir(m)), (pigdot(m)), (pirdot(m)), &
+                            (diff_rhopi(m)), (polter(m)), (polterdot(m)), (polterddot(m)), (octg(m)), &
+                            (octgdot(m)), (E(m, :)), (Edot(m, :)), opacity, dopacity, ddopacity, visibility, &
+                            dvisibility, ddvisibility, exptau, tau0, State%tau_maxvis, Kf(m, :), f_K)
+                    end do
                 end if
             end if
         end if

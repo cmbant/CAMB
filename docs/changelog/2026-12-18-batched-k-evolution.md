@@ -75,8 +75,7 @@ files), default true. Setting it false uses the single-mode code for everything.
   `dDeltaxe_dtau` method of the recombination class takes arrays over modes, so the
   background rates are only calculated once per time. The perturbation evolution
   with `Evolve_delta_xe` is about twice as fast as without batching.
-- CMB and redshift window sources are calculated by the batched derivatives; custom sources
-  use the batched evolution with the single-mode `output` for each mode.
+- CMB, redshift window and custom sources are calculated by the batched derivatives.
 
 ## Fixes
 

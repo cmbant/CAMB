@@ -62,6 +62,7 @@
         real(dl) :: pig(batch_width), pigdot(batch_width)
         ! If associated, derivs_batch also calculates the CMB sources (mode index first)
         real(dl), pointer :: OutputSources(:, :) => null()
+        real(dl), pointer :: CustomSources(:, :) => null()
         ! Workspace for derivatives when calculating sources
         real(dl), allocatable :: yprime(:)
     end type TEvolutionBatch
@@ -424,15 +425,16 @@
     type(EvolutionVars) EV
     integer m
 
-    if (B%uniform .and. num_custom_sources == 0) then
-        ! Standard CMB, lensing, and redshift window sources
+    if (B%uniform) then
         if (.not. allocated(B%yprime)) allocate(B%yprime(batch_width*B%lane(1)%nvar))
         B%lane(1)%OutputStep = j
         B%OutputSources => sources
+        if (num_custom_sources > 0) &
+            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1:)
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
-        nullify(B%OutputSources)
+        nullify(B%OutputSources, B%CustomSources)
     else
-        ! Custom sources, or modes with different variables
+        ! Modes with different variables
         allocate(ylane(B%lane(1)%nvar))
         do m = 1, B%nmodes
             call LaneView(B, y, m, EV, ylane)
@@ -462,7 +464,7 @@
 
     subroutine derivs_batch(B, n, tau, ay, ayprime)
     ! Time derivatives of the scalar perturbations for all modes of the batch: ay(m, i) is variable i of mode m.
-    ! If B%OutputSources is associated, also the standard CMB and lensing sources of each mode.
+    ! If B%OutputSources is associated, also the sources of each mode.
     ! The equations are those of derivs, in equations_scalar.f90, here included with W = batch_width.
     use constants, only: barssc0, Compton_CT, line21_const
     use Recombination, only: CB1
@@ -471,7 +473,7 @@
     real(dl) tau
     real(dl) ay(batch_width, n/batch_width), ayprime(batch_width, n/batch_width)
     integer, parameter :: W = batch_width
-    real(dl), pointer :: OutputSources(:, :)
+    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
     real, pointer :: OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
 
@@ -479,11 +481,8 @@
         call derivs_lanes(B, n/batch_width, tau, ay, ayprime)
         return
     end if
-    if (associated(B%OutputSources)) then
-        OutputSources => B%OutputSources
-    else
-        nullify(OutputSources)
-    end if
+    OutputSources => B%OutputSources
+    CustomSources => B%CustomSources
     nullify(OutputTransfer)
     ! The names used by the equations
     associate(EV => B%lane(1), k => B%k, k2 => B%k2, denlk => B%denlk, denlk2 => B%denlk2, polfack => B%polfack, &
