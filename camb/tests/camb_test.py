@@ -2373,6 +2373,27 @@ class CambTest(unittest.TestCase):
         for key in ["ExE", "W1xW1", "TxT"]:
             np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)
 
+        # Default accuracy, and a window extending to when the gas and CMB temperatures are equal
+        pars.Accuracy.AccurateReionization = True
+        pars.DoLateRadTruncation = True
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.03)]
+        cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
+        np.testing.assert_allclose(cls["ExE"][[2, 10]], [2.0893e-12, 4.6653e-12], rtol=5e-3)
+        pars.SourceTerms.line_reionization = False
+        cls_noreion = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
+        np.testing.assert_allclose(cls["TxT"][2:], cls_noreion["TxT"][2:], rtol=1e-3)
+        np.testing.assert_allclose(cls["W1xW1"][2:], cls_noreion["W1xW1"][2:], rtol=0.04)
+
+        # Only a single 21cm window is supported
+        pars.SourceTerms.line_reionization = True
+        for windows in (
+            [sources.GaussianSourceWindow(redshift=z, source_type="21cm", sigma=0.03) for z in (45, 50)],
+            [sources.GaussianSourceWindow(redshift=1, source_type="counts", sigma=0.1)],
+        ):
+            pars.SourceWindows = windows
+            with self.assertRaises(camb.CAMBError):
+                camb.get_results(pars)
+
     def test_memory(self):
         if platform.system() != "Windows":
             import gc

@@ -407,6 +407,10 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   multipole derivatives were offset by one, which also changes the 21cm polarization).
 - The 21cm source from the photon quadrupole (`line_phot_quadrupole`, off by default) used the
   `l = 4` photon moment in place of the octupole.
+- 21cm `line_reionization` (off by default) no longer gives NaNs when the window extends to times
+  when the gas and CMB temperatures are equal, or stops with the default `AccurateReionization`.
+  The source from scattering at reionization used the derivative of the wrong line multipole
+  (up to 1% in the 21cm spectrum), and anything but a single 21cm window now raises an error.
 - Non-linear source windows or custom sources without CMB lensing now calculate the matter
   transfer functions they need rather than crashing.
 - Tensor modes with neutrinos heavy enough to be evolved in the tensor hierarchy (about

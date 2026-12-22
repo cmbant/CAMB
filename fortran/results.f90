@@ -637,12 +637,21 @@
     subroutine CheckSupportedParams(P)
     ! Settings that are not supported by the perturbation code (rather than stopping there)
     type(CAMBParams), intent(in) :: P
-    integer i
-    logical non_flat, has_sources
+    integer i, num_windows
+    logical non_flat, has_sources, single_21cm
 
     if (P%WantTransfer) then
         if (any(P%Transfer%PK_redshifts(1:P%Transfer%PK_num_redshifts) < 0)) &
             call GlobalError('Matter power redshifts must be non-negative', error_unsupported_params)
+    end if
+    if (P%SourceTerms%line_reionization .and. P%WantScalars) then
+        num_windows = 0
+        if (P%WantCls .and. allocated(P%SourceWindows)) num_windows = size(P%SourceWindows)
+        single_21cm = .false.
+        if (num_windows == 1) single_21cm = P%SourceWindows(1)%Window%source_type == window_21cm
+        if ((num_windows > 0 .or. P%Do21cm) .and. .not. single_21cm) &
+            call GlobalError('line_reionization requires a single source window, of type 21cm', &
+            error_unsupported_params)
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)

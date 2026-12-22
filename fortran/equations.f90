@@ -1083,7 +1083,9 @@
             EV%lmaxnr = max(min_lmaxnr, nint(min(8, nint(sqrt(scal)*150*EV%q))*l_accuracy_boost))
             EV%lmaxg = max(3, nint(min(8, nint(sqrt(scal)*300*EV%q))*l_accuracy_boost))
             ! Sources
-            if (CP%SourceTerms%line_phot_quadrupole) then
+            if (CP%Do21cm .and. CP%SourceTerms%line_reionization) then
+                ! hierarchies are increased below for all scales
+            else if (CP%SourceTerms%line_phot_quadrupole) then
                 EV%lmaxg = EV%lmaxg*8
                 EV%lmaxgpol = EV%lmaxgpol*4
             else if (CP%Accuracy%AccurateReionization) then
@@ -1298,10 +1300,12 @@
     H = (1/(a*dtauda(State, a)))
     tau_eps = a*line21_const*State%Nnow/a**3/H/TSpin/1000
 
+    ! tau_eps/2*A10*(1/(C10*T_21cm/Tmat + A10) - 1/(C10*T_21cm/Trad + A10))*(... + Trad/(Tmat - Trad)*(...)), with
+    ! factor of Tmat - Trad cancelled since they are equal at high redshift
     Get21cm_source2 = Get21cm_source2 + &
-        tau_eps/2*A10*(1/(C10*T_21cm/Tmat + A10) - 1/(C10*T_21cm/Trad + A10))* &
-        (Delta_source - vterm + dC10/C10 + 2*(-Rgamma*dC10 + Delta_TCMB*(C10*Rgamma - 1)) &
-        + Trad/(Tmat - Trad)*(Delta_Tm - Delta_TCMB))
+        tau_eps/2*A10*C10*T_21cm/((C10*T_21cm + A10*Tmat)*(C10*T_21cm + A10*Trad))* &
+        ((Tmat - Trad)*(Delta_source - vterm + dC10/C10 + 2*(-Rgamma*dC10 + Delta_TCMB*(C10*Rgamma - 1))) &
+        + Trad*(Delta_Tm - Delta_TCMB))
 
     end function Get21cm_source2
 
@@ -1529,7 +1533,6 @@
                 end if
 
                 if (CP%SourceTerms%line_reionization) then
-                    if (State%num_redshiftwindows > 1) stop 'reionization only for one window at the mo'
                     lineoff = EV%reion_line_ix
                     lineoffpol = lineoff + EV%lmaxline - 1
 
@@ -1545,7 +1548,7 @@
                     s(1) = visibility*y(lineoff + 2)/4.d0 + visibility*y(lineoff)
                     s(2) = s(1)
                     s(4) = (-1.d0/Kf1*visibility*w%winV(j)*etak/10.d0 - visibility*sigma*w%dwinV(j)/10.d0 - &
-                        9.d0/20.d0*visibility*yprime(lineoff + 2) - 27.d0/100.d0*visibility*opacity*y(lineoff + 1) - &
+                        9.d0/20.d0*visibility*yprime(lineoff + 3) - 27.d0/100.d0*visibility*opacity*y(lineoff + 1) - &
                         9.d0/10.d0*dvisibility*y(lineoff + 3) - &
                         3.d0/20.d0*visibility*opacity*Kf2*y(lineoffpol + 3) + visibility*w%dwinV(j)*vb + &
                         81.d0/200.d0*visibility*opacity*y(lineoff + 3) + 3.d0/5.d0*dvisibility*y(lineoff + 1) + &

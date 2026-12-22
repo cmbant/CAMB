@@ -289,20 +289,19 @@ class BatchedEvolutionTest(unittest.TestCase):
             np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4 if name == "EDE" else 1e-5, err_msg=name)
 
     @staticmethod
-    def _evolved_recombination_pars(spin_temperature=False, line_reionization=False, sigma=0.03, **kwargs):
+    def _evolved_recombination_pars(spin_temperature=False, line_reionization=False, **kwargs):
         # Perturbations of x_e and the matter temperature evolved, with a 21cm window
         pars = camb.set_params(**({"mnu": 0.06, "DoLensing": False} | _pars | kwargs))
         pars.Evolve_delta_xe = True
         pars.Evolve_delta_Ts = spin_temperature
-        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=sigma)]
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.03)]
         pars.SourceTerms.line_reionization = line_reionization
-        pars.Accuracy.AccurateReionization = not line_reionization
         return pars
 
     def test_kernel_recombination(self):
         # Evolved recombination and 21cm perturbations
         width = _batch_width()
-        for options in ({}, {"line_reionization": True, "sigma": 0.001}, {"spin_temperature": True}):
+        for options in ({}, {"line_reionization": True}, {"spin_temperature": True}):
             data = camb.get_background(self._evolved_recombination_pars(lmax=600, **options))
             if "spin_temperature" in options:
                 # stiff, so only just into the evolution of the matter and spin temperatures (from z=900)
