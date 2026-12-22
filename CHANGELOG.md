@@ -457,6 +457,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   unless called with `results.Params` itself (e.g. `get_sigma8` could return
   uninitialized numbers for new parameters). `get_BAO` no longer changes the results
   object it is called on.
+- `limber_phi_lmin = 0` with source windows uses Limber for the lensing potential at
+  all `L`, instead of giving zero lensing-potential spectra in `get_source_cls_dict`.
 
 ## Compatibility Notes
 
