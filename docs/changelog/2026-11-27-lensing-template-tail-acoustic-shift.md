@@ -1,5 +1,9 @@
 # lensing-template-tail-acoustic-shift: shift the high-L template tail by the peak-scale ratio
 
+> **Updated (December 2026).** The template is now shifted by `CAMBdata.lensing_template_l_scale()` (the ratio of
+> `theta_*`) rather than `State%scale`, and fitted over a range of L rather than matched at `Max_l`: see
+> `2026-12-16-lensing-template-tail-fit.md`.
+
 - Date / issue id: 2026-11-27. Remaining high-`L` lensed TE/EE `check_accuracy` failures in the generated
   test set (the "high-`L` EE/TE" group in `matter_power_transfer_accuracy_review.md`).
 - Symptom & minimal reproducer: on master (`3d524fe`), with inis from

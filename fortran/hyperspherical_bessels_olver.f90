@@ -34,6 +34,10 @@
     real(dl), parameter :: SMALLCHI_GATE_METRIC = 5.0e-2_dl
     integer, parameter :: AIRY_FALLBACK_OPEN_L_MIN = 100
     real(dl), parameter :: AIRY_FALLBACK_OPEN_NU_MIN = 7._dl
+    ! Open modes with l up to this always use the O(l) recurrence: Numerov integration towards small chi
+    ! amplifies relative errors of the seeds, and the low-l tensor TT source weights small chi. The leading
+    ! maps gave up to 2% errors in tensor TT at l=3, though they are accurate to about 1e-5 of the peak.
+    integer, parameter :: OPEN_RECURRENCE_MAX_L = 12
 
     public :: phi_olver, u_olver, use_closed_endpoint_mode
 
@@ -103,7 +107,7 @@
         return
     end if
 
-    if (l <= 2) then
+    if (l <= 2 .or. (K == -1 .and. l <= OPEN_RECURRENCE_MAX_L)) then
         val = symm*phi_recurs(l, K, nu, achi)
         if (reduced) val = val*curved_radius(K, achi)
         return

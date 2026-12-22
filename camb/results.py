@@ -450,8 +450,13 @@ class CAMBdata(F2003Class):
 
         return cls
 
+    def _check_lensed_scalars(self):
+        if not (self.Params.DoLensing and self.Params.WantScalars):
+            raise CAMBError("lensing requires scalar spectra (need Params.WantScalars and Params.DoLensing)")
+
     def _lmax_setting(self, lmax=None, unlensed=False):
-        if self.Params.DoLensing and not unlensed:
+        lensed = self.Params.DoLensing and self.Params.WantScalars and not unlensed  # only scalars are lensed
+        if lensed:
             lmax_calc = self.f_get_lmax_lensed()
             if not lmax_calc:
                 raise CAMBError("lensed CL have not been calculated")
@@ -460,7 +465,7 @@ class CAMBdata(F2003Class):
         if lmax is None:
             lmax = lmax_calc
         elif lmax > lmax_calc:
-            if self.Params.DoLensing and not unlensed:
+            if lensed:
                 logger.warning(
                     "Lensed CMB power spectra are only calculated to L=%d (max_l=%d less the lensing margin, "
                     "see lens_output_margin); lensed scalar values at %d < L <= %d are returned as zero. "
@@ -838,6 +843,9 @@ class CAMBdata(F2003Class):
             var1 = model.transfer_names.index(var1) + 1
         if isinstance(var2, str):
             var2 = model.transfer_names.index(var2) + 1
+        for var in (var1, var2):
+            if not 1 <= var <= model.Transfer_max:
+                raise CAMBError(f"Transfer variable index {var} must be between 1 and {model.Transfer_max}")
         return c_int(var1), c_int(var2)
 
     def get_linear_matter_power_spectrum(
@@ -994,6 +1002,7 @@ class CAMBdata(F2003Class):
             byref(var1),
             byref(var2),
         )
+        config.check_global_error("get_sigmaR")
         if z_indices is not None and np.isscalar(z_indices):
             sigma_R = sigma_R[0, :]
             if np.isscalar(R):
@@ -1101,6 +1110,7 @@ class CAMBdata(F2003Class):
             byref(var1),
             byref(var2),
         )
+        config.check_global_error("get_matter_power_spectrum")
         z = self.Params.Transfer.PK_redshifts[:nz]
         z.reverse()
         return minkh * np.exp(np.arange(npoints) * dlnkh), z, PK
@@ -1475,6 +1485,15 @@ class CAMBdata(F2003Class):
                 params.Want_cl_2D_array = old_val
         return result
 
+    def _lensing_spectrum(self, clpp):
+        # Custom lensing potential spectrum as a contiguous array for Fortran (zero based, to at least max_l)
+        clpp = np.array(clpp, dtype=np.float64)
+        if clpp.ndim != 1:
+            raise CAMBValueError("clpp must be a 1D array (e.g. get_lens_potential_cls(lmax)[:, 0])")
+        if clpp.shape[0] < self.Params.max_l + 1:
+            raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+        return clpp
+
     def get_lensed_gradient_cls(self, lmax=None, CMB_unit=None, raw_cl=False, clpp=None, full_sky=False):
         r"""
         Get lensed gradient scalar CMB power spectra, in the flat sky approximation
@@ -1512,15 +1531,13 @@ class CAMBdata(F2003Class):
                  modes, the full-sky transverse spectra are zero and the other polarization columns use only the
                  spin -1 derivative.
         """
-        assert self.Params.DoLensing
+        self._check_lensed_scalars()
         lmax = self._lmax_setting(lmax)
         res = np.empty((lmax + 1, 8))
         opt = c_int(lmax)
         sky = "getfullsky" if full_sky else "getflatsky"
         if clpp is not None:
-            clpp = np.array(clpp, dtype=np.float64)
-            if clpp.shape[0] < self.Params.max_l + 1:
-                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            clpp = self._lensing_spectrum(clpp)
             get_grads = lib_import("lensing", "", sky + "cgradswithspectrum")
             get_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
             get_grads(byref(self), clpp, byref(opt), res)
@@ -1586,15 +1603,13 @@ class CAMBdata(F2003Class):
         :param full_sky: use the full-sky calculation rather than the flat-sky approximation
         :return: numpy array CL[0:lmax+1,0:12] of the columns above
         """
-        assert self.Params.DoLensing
+        self._check_lensed_scalars()
         lmax = self._lmax_setting(lmax)
         res = np.empty((lmax + 1, 12))
         opt = c_int(lmax)
         sky = "getfullsky" if full_sky else "getflatsky"
         if clpp is not None:
-            clpp = np.array(clpp, dtype=np.float64)
-            if clpp.shape[0] < self.Params.max_l + 1:
-                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            clpp = self._lensing_spectrum(clpp)
             get_grads = lib_import("lensing", "", sky + "cgradgradswithspectrum")
             get_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
             get_grads(byref(self), clpp, byref(opt), res)
@@ -1618,12 +1633,9 @@ class CAMBdata(F2003Class):
         :param lensing_method: optional temporary override for :attr:`camb.config.lensing_method`
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
-        assert self.Params.DoLensing
-        lmax_unlens = self.Params.max_l
-        clpp = np.array(clpp, dtype=np.float64)
-        if clpp.shape[0] < lmax_unlens + 1:
-            raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
-        res = np.zeros((lmax_unlens + 1, 4), dtype=np.float64)
+        self._check_lensed_scalars()
+        clpp = self._lensing_spectrum(clpp)
+        res = np.zeros((self.Params.max_l + 1, 4), dtype=np.float64)
         lmax_lensed = c_int(0)
         lensClsWithSpectrum = lib_import("lensing", "", "lensclswithspectrum")
         lensClsWithSpectrum.argtypes = [POINTER(CAMBdata), numpy_1d, numpy_2d, int_arg]
@@ -2012,9 +2024,9 @@ class CAMBdata(F2003Class):
         r"""
         Get the ratio of the acoustic angular scale :math:`\theta_*` of the Planck 2018 fiducial model used for the
         high-L template that extends TT, EE and TE above max_l for lensing, to that of this model: multipole
-        :math:`L` in this model has the acoustic phase of about :math:`L/{\rm scale}` in the template. Pass this as `template_l_scale` to
-        :func:`~.correlations.lensed_cls` to match the Fortran lensing. Requires the thermal history (as calculated
-        for C_L); otherwise returns the drag-epoch ratio :attr:`scale`.
+        :math:`L` in this model has the acoustic phase of about :math:`L/{\rm scale}` in the template. Pass this as
+        ``template_l_scale`` to :func:`~.correlations.lensed_cls` to match the Fortran lensing. Requires the thermal
+        history (as calculated for C_L); otherwise returns the drag-epoch ratio :attr:`scale`.
 
         :return: acoustic scale ratio
         """

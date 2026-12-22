@@ -642,10 +642,31 @@ class CAMBparams(F2003Class):
                 theta_test = rs / (data.angular_diameter_distance(zstar) * (1 + zstar))
             return theta_test - theta
 
+        def raise_lower_limit(H0_min, H0_max):
+            # When the model gives an error for small H0, bisect for a larger H0 that works and has too small a theta
+            # (e.g. EarlyQuintessence has an error if its density today is too large a fraction of the total)
+            f(H0_max)
+            for _ in range(20):
+                H0 = (H0_min + H0_max) / 2
+                try:
+                    if f(H0) <= 0:
+                        return H0, H0_max
+                    H0_max = H0
+                except CAMBError:
+                    H0_min = H0
+            return None
+
         try:
             # noinspection PyTypeChecker
+            try:
+                H0 = brentq(f, *theta_H0_range, rtol=5e-5)
+            except CAMBError:
+                H0_range = raise_lower_limit(*theta_H0_range)
+                if H0_range is None:
+                    raise
+                H0 = brentq(f, *H0_range, rtol=5e-5)
             # use _set_H0 so any model state updated by setter_H0 matches the final H0
-            _set_H0(self, brentq(f, theta_H0_range[0], theta_H0_range[1], rtol=5e-5))
+            _set_H0(self, H0)
             if not cosmomc_approx and abs(self.H0 - est_H0) > iteration_threshold:
                 # iterate with recalculation of recombination and zstar
                 self.set_H0_for_theta(

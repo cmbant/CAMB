@@ -680,7 +680,7 @@ def lensed_cls(
     :param leggaus: whether to use Gauss-Legendre integration (default True)
     :param cache: if leggaus = True, set cache to save the x values and weights between calls (most of the time)
     :param use_lensing_template: if True, allow lmax above the input arrays by extrapolating TT, EE, TE and PP
-        with the bundled high-L template scaled at the last supplied multipole
+        with the bundled high-L template, fitted to the supplied spectra over their last few hundred multipoles
     :param template_l_scale: if use_lensing_template, evaluate the TT, EE and TE template at about L/template_l_scale
         (with the template then fitted to the supplied cls over the last few hundred L),
         aligning its acoustic peaks with the model's; use :meth:`~.results.CAMBdata.lensing_template_l_scale`
