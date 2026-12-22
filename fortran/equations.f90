@@ -81,7 +81,7 @@
 
         integer w_ix ! Index of two quintessence equations
         integer Tg_ix ! index of matter temperature perturbation
-        integer reion_line_ix ! index of matter temperature perturbation
+        integer reion_line_ix ! index of 21cm line multipoles, for line_reionization
 
         integer xe_ix ! index of x_e perturbation
         integer Ts_ix ! index of Delta_{T_s}
@@ -1364,6 +1364,7 @@
     integer j
     real(dl) Tmat, Trad, Delta_source, Delta_source2
     real(dl) xe, chi, polter_line
+    real(dl) source_basic, source_distortions, wing, dwing, ddwing
 
     j = EV%OutputStep
     if (CP%SourceTerms%line_reionization) sources(2) = 0
@@ -1461,75 +1462,45 @@
                 if (CP%SourceTerms%counts_lensing) &
                     sources(3 + w%mag_index + State%num_redshiftwindows) = phi*w%win_lens(j)*(2 - 5*w%Window%dlog10Ndm)
             else if (w%kind == window_21cm) then
-                if (CP%SourceTerms%line_basic) then
-                    sources(3 + w_ix) = exptau*(w%wing(j)*Delta_source + w%wing2(j)*Delta_source2 &
-                        - w%wingtau(j)*(clxb - (Delta_source2 + clxg/4)))
-                    !!    sources(3+w_ix)= exptau*W%wing(j)*phi
-                else
-                    sources(3 + w_ix) = 0
-                end if
+                source_basic = exptau*(w%wing(j)*Delta_source + w%wing2(j)*Delta_source2 &
+                    - w%wingtau(j)*(clxb - (Delta_source2 + clxg/4)))
 
-                if (CP%SourceTerms%line_distortions) then
-                    ! With baryon velocity, dropping small terms
-                    s(1) = (sigma/adotoa/3.d0 - etak/adotoa**2/3.d0)*w%wing(j)*exptau*k
-                    s(2) = -1.d0/adotoa**2*exptau*w%wing(j)*dgrho/6.d0 + ((((4.d0*sigma + &
-                        vb)*adotoa + (-grho*sigma/2.d0 - vb*grho/3.d0)/adotoa + (sigma*grho**2/18.d0 + &
-                        vb*grho**2/18.d0)/adotoa**3)*w%wing(j) - 4.d0*w%dwing(j)*sigma + (w%ddwing(j)*sigma + &
-                        w%ddwing(j)*vb)/adotoa + (w%dwing(j)*sigma*grho/3.d0 + w%dwing(j)*vb*grho/3.d0)/ &
-                        adotoa**2 - 2.d0*w%dwing(j)*vb + ((-2.d0*etak + etak*grho/adotoa**2/3.d0)*w%wing(j) &
-                        + 2.d0*w%dwing(j)*etak/adotoa)/Kf1)*exptau + &
-                        (-4.d0*visibility*sigma - 2.d0*visibility*vb + &
-                        (dvisibility*sigma + dvisibility*vb)/adotoa + (visibility*grho*sigma/3.d0 + &
-                        visibility*vb*grho/3.d0)/adotoa**2)*w%wing(j) + 2.d0*visibility*etak/adotoa*w%wing(j)/ &
-                        Kf1 + (2.d0*visibility*w%dwing(j)*sigma + 2.d0*visibility*w%dwing(j)*vb)/adotoa)/k
-                    t(0) = s(1) + s(2)
-
-                    sources(3 + w_ix) = sources(3 + w_ix) + t(0)
-                end if
+                ! Redshift distortions with baryon velocity, dropping small terms. As for the density, velocity
+                ! gradients change the optical depth, so (as wingtau above) include tau*exp(-tau)/(1-exp(-tau))
+                wing = w%wing(j) - w%wingtau(j)
+                dwing = w%dwing(j) - w%dwingtau(j)
+                ddwing = w%ddwing(j) - w%ddwingtau(j)
+                source_distortions = (sigma/adotoa/3.d0 - etak/adotoa**2/3.d0)*wing*exptau*k &
+                    - 1.d0/adotoa**2*exptau*wing*dgrho/6.d0 + ((((4.d0*sigma + &
+                    vb)*adotoa + (-grho*sigma/2.d0 - vb*grho/3.d0)/adotoa + (sigma*grho**2/18.d0 + &
+                    vb*grho**2/18.d0)/adotoa**3)*wing - 4.d0*dwing*sigma + (ddwing*sigma + &
+                    ddwing*vb)/adotoa + (dwing*sigma*grho/3.d0 + dwing*vb*grho/3.d0)/ &
+                    adotoa**2 - 2.d0*dwing*vb + ((-2.d0*etak + etak*grho/adotoa**2/3.d0)*wing &
+                    + 2.d0*dwing*etak/adotoa)/Kf1)*exptau + &
+                    (-4.d0*visibility*sigma - 2.d0*visibility*vb + &
+                    (dvisibility*sigma + dvisibility*vb)/adotoa + (visibility*grho*sigma/3.d0 + &
+                    visibility*vb*grho/3.d0)/adotoa**2)*wing + 2.d0*visibility*etak/adotoa*wing/ &
+                    Kf1 + (2.d0*visibility*dwing*sigma + 2.d0*visibility*dwing*vb)/adotoa)/k
 
                 if (CP%SourceTerms%line_extra) then
-                    ! All sources except below
-                    if (CP%SourceTerms%line_basic .and. CP%SourceTerms%line_distortions) then
-                        sources(3 + w_ix) = (-2.d0/3.d0*sigma + 2.d0/3.d0*etak/adotoa)*w%winV(j)*exptau*k + &
-                            (w%wing2(j)*Delta_source2 + w%wing(j)*Delta_source + 1.d0/adotoa*w%winV(j)*dgrho/3.d0)* &
-                            exptau + ((-w%dwing(j)*vb + &
-                            (-(3.d0*gpres + grho)*sigma/3.d0 - 4.d0*adotoa**2*sigma)*w%winV(j) + &
-                            4.d0*adotoa*w%dwinV(j)*sigma + (-sigma - vb)*w%ddwinV(j) - vbdot*w%wing(j) - &
-                            w%dwinV(j)*vbdot + (-2.d0*w%dwinV(j)*etak + 2.d0*etak*adotoa*w%winV(j))/Kf1)*exptau - &
-                            2.d0*visibility*sigma*w%dwinV(j) + &
-                            (4.d0*visibility*sigma*adotoa - dvisibility*sigma)*w%winV(j) - &
-                            2.d0*visibility*w%winV(j)*etak/Kf1 - visibility*w%dwinV(j)*vb - &
-                            visibility*w%wing(j)*vb)/k + &
-                            ((2.d0*w%dwinV(j)*dgpi + diff_rhopi*w%winV(j))*exptau + 2.d0*visibility*w%winV(j)*dgpi)/k**2
-                    else
-                        s(1) = ((-2.d0/3.d0*sigma + 2.d0/3.d0*etak/adotoa)*w%winV(j) + (-sigma/adotoa/3.d0 + &
-                            etak/adotoa**2/3.d0)*w%wing(j))*exptau*k + (1.d0/adotoa*w%winV(j)*dgrho/3.d0 &
-                            + 1.d0/adotoa**2*w%wing(j)*dgrho/6.d0)*exptau
-                        s(2) = s(1)
-                        s(6) = ((-vb - sigma)*w%ddwinV(j) + (-4.d0*adotoa**2*sigma - &
-                            (18.d0*gpres + 6.d0*grho)*sigma/18.d0)*w%winV(j) + ((-4.d0*sigma - vb)*adotoa - vbdot + &
-                            (grho*sigma/2.d0 + vb*grho/3.d0)/adotoa + (-grho**2*sigma/18.d0 - vb*grho**2/18.d0)/ &
-                            adotoa**3)*w%wing(j) + w%dwing(j)*vb + (-w%ddwing(j)*sigma - w%ddwing(j)*vb)/adotoa &
-                            + 4.d0*w%dwinV(j)*sigma*adotoa + 4.d0*w%dwing(j)*sigma + (-w%dwing(j)*grho*sigma/3.d0 - &
-                            w%dwing(j)*vb*grho/3.d0)/adotoa**2 - w%dwinV(j)*vbdot + ((2.d0*etak - etak*grho/ &
-                            adotoa**2/3.d0)*w%wing(j) - 2.d0*w%dwing(j)*etak/adotoa - 2.d0*w%dwinV(j)*etak &
-                            + 2.d0*etak*adotoa*w%winV(j))/Kf1)*exptau - visibility*w%dwinV(j)*vb + &
-                            (4.d0*visibility*sigma*adotoa - dvisibility*sigma)*w%winV(j)
-                        s(5) = s(6) + (-2.d0*visibility*etak/adotoa*w%wing(j) - 2.d0*visibility*w%winV(j)*etak)/ &
-                            Kf1 + (4.d0*visibility*sigma + &
-                            (-visibility*grho*sigma/3.d0 - visibility*vb*grho/3.d0)/adotoa**2 + visibility*vb + &
-                            (-dvisibility*sigma - dvisibility*vb)/adotoa)*w%wing(j) + &
-                            (-2.d0*visibility*w%dwing(j)*sigma - 2.d0*visibility*w%dwing(j)*vb)/adotoa - &
-                            2.d0*visibility*w%dwinV(j)*sigma
-                        s(6) = 1.d0/k
-                        s(4) = s(5)*s(6)
-                        s(5) = ((diff_rhopi*w%winV(j) + 2.d0*w%dwinV(j)*dgpi)*exptau &
-                            + 2.d0*visibility*dgpi*w%winV(j))/k**2
-                        s(3) = s(4) + s(5)
-                        t(0) = s(2) + s(3)
-
-                        sources(3 + w_ix) = sources(3 + w_ix) + t(0)
-                    end if
+                    ! All sources except below, taking off any terms that are not wanted
+                    sources(3 + w_ix) = (-2.d0/3.d0*sigma + 2.d0/3.d0*etak/adotoa)*w%winV(j)*exptau*k + &
+                        source_basic + 1.d0/adotoa*w%winV(j)*dgrho/3.d0*exptau + ((-w%dwing(j)*vb + &
+                        (-(3.d0*gpres + grho)*sigma/3.d0 - 4.d0*adotoa**2*sigma)*w%winV(j) + &
+                        4.d0*adotoa*w%dwinV(j)*sigma + (-sigma - vb)*w%ddwinV(j) - vbdot*w%wing(j) - &
+                        w%dwinV(j)*vbdot + (-2.d0*w%dwinV(j)*etak + 2.d0*etak*adotoa*w%winV(j))/Kf1)*exptau - &
+                        2.d0*visibility*sigma*w%dwinV(j) + &
+                        (4.d0*visibility*sigma*adotoa - dvisibility*sigma)*w%winV(j) - &
+                        2.d0*visibility*w%winV(j)*etak/Kf1 - visibility*w%dwinV(j)*vb - &
+                        visibility*w%wing(j)*vb)/k + &
+                        ((2.d0*w%dwinV(j)*dgpi + diff_rhopi*w%winV(j))*exptau + 2.d0*visibility*w%winV(j)*dgpi)/k**2
+                    if (.not. CP%SourceTerms%line_basic) sources(3 + w_ix) = sources(3 + w_ix) - source_basic
+                    if (.not. CP%SourceTerms%line_distortions) &
+                        sources(3 + w_ix) = sources(3 + w_ix) - source_distortions
+                else
+                    sources(3 + w_ix) = 0
+                    if (CP%SourceTerms%line_basic) sources(3 + w_ix) = source_basic
+                    if (CP%SourceTerms%line_distortions) sources(3 + w_ix) = sources(3 + w_ix) + source_distortions
                 end if
 
                 if (CP%SourceTerms%line_reionization) then
@@ -1550,11 +1521,11 @@
                     s(4) = (-1.d0/Kf1*visibility*w%winV(j)*etak/10.d0 - visibility*sigma*w%dwinV(j)/10.d0 - &
                         9.d0/20.d0*visibility*yprime(lineoff + 3) - 27.d0/100.d0*visibility*opacity*y(lineoff + 1) - &
                         9.d0/10.d0*dvisibility*y(lineoff + 3) - &
-                        3.d0/20.d0*visibility*opacity*Kf2*y(lineoffpol + 3) + visibility*w%dwinV(j)*vb + &
+                        3.d0/20.d0*visibility*opacity*Kf2*y(lineoffpol + 3) - visibility*w%dwinV(j)*vb + &
                         81.d0/200.d0*visibility*opacity*y(lineoff + 3) + 3.d0/5.d0*dvisibility*y(lineoff + 1) + &
                         3.d0/10.d0*visibility*yprime(lineoff + 1) + &
-                        (visibility*adotoa*sigma/5.d0 + (36.d0*visibility*opacity - 80.d0*dvisibility)*sigma/400.d0 + &
-                        dvisibility*vb + visibility*vbdot)*w%winV(j))/k
+                        (visibility*adotoa*sigma/5.d0 + (36.d0*visibility*opacity - 80.d0*dvisibility)*sigma/400.d0 - &
+                        dvisibility*vb - visibility*vbdot)*w%winV(j))/k
                     s(5) = (visibility*w%winV(j)*dgpi/10.d0 + 9.d0/20.d0*visibility*dopacity*y(lineoffpol + 2) + &
                         261.d0/400.d0*visibility*opacity**2.d0*y(lineoff + 2) - &
                         117.d0/200.d0*visibility*opacity**2.d0*y(lineoffpol + 2) + &

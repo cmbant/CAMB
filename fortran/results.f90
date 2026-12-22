@@ -4460,6 +4460,7 @@
     real(dl) h, k, pow
     integer ik
     integer z_ix, nz
+    logical nonlinear
 
     nz = 1
     PK_data%num_k = MTrans%num_q_trans
@@ -4478,7 +4479,8 @@
 
     h = State%CP%H0/100
 
-    if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
+    nonlinear = State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens
+    if (nonlinear) then
         if (z_ix > 1) stop 'not tested more than one redshift with Nonlinear 21cm'
         call Transfer_GetMatterPowerData(State, MTrans, PK_cdm, z_ix)
         call State%CP%NonLinearModel%GetNonLinRatios_All(State, PK_cdm)
@@ -4497,7 +4499,7 @@
             log(abs((MTrans%TransferData(Transfer_vnewt, ik, z_ix)*k**2)* &
             (MTrans%TransferData(Transfer_monopole, ik, z_ix)*k**2))*pow)
 
-        if (State%CP%NonLinear /= NonLinear_none) then
+        if (nonlinear) then
             PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio(ik, z_ix))
             PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vv(ik, z_ix))
             PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vd(ik, z_ix))
@@ -4505,7 +4507,7 @@
 
     end do
 
-    if (State%CP%NonLinear /= NonLinear_none) call MatterPowerdata_Free(PK_cdm)
+    if (nonlinear) call MatterPowerdata_Free(PK_cdm)
 
     call MatterPowerdata_getsplines21cm(PK_data)
 
@@ -4602,7 +4604,7 @@
     tol = 1e-5/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
     do itf_PK = 1, CP%Transfer%PK_num_redshifts
         itf = State%PK_redshifts_index(itf_PK)
-        if (FileNames(itf) /= '') then
+        if (FileNames(itf_PK) /= '') then
             chi = State%tau0 - State%TimeOfz(CP%Transfer%PK_redshifts(itf_PK))
 
             points = MTrans%num_q_trans
@@ -4668,8 +4670,8 @@
                     Cl = exp(-2*State%optical_depths_for21cm(itf_PK))*const_fourpi*Cl* &
                         real(l, dl)*(l + 1)/const_twopi/1d10
 
-                    write(unit, '(1I8,3E15.5)') l, Cl, exp(PK_data%matpower(ik, 1)/1d10), &
-                        exp(PK_data%vvpower(ik, 1)/1d10)
+                    write(unit, '(1I8,3E15.5)') l, Cl, exp(PK_data%matpower(ik, 1))/1d10, &
+                        exp(PK_data%vvpower(ik, 1))/1d10
                 end if
             end do
 
