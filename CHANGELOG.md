@@ -395,6 +395,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 - `get_matter_power_spectrum` raises an error if the non-linear model fails (e.g. HMcode with a
   splined initial power spectrum and no `effective_ns_for_nonlinear`) rather than returning
   uninitialized values.
+- `get_time_evolution` and `get_redshift_evolution` no longer depend on calculations for other
+  parameters done after the results object was calculated (with massive neutrinos up to 1.5% in
+  the matter density and factors of a few in `delta_nu` at high redshift).
 - Batched k evolution: a mode's approximation switches are no longer moved earlier when another
   mode of its batch switches just before (up to 1e-3 in single transfer modes with low
   `TimeSwitchBoost`), and the photon hierarchy is not dropped before a mode's own tight

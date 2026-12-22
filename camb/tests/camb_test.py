@@ -958,6 +958,14 @@ class CambTest(unittest.TestCase):
         ref = camb.get_background(pars).get_time_evolution([10.0], times, ["delta_cdm"])
         np.testing.assert_array_equal(camb.get_background(pars_w).get_time_evolution([10.0], times, ["delta_cdm"]), ref)
 
+        # does not depend on calculations for other parameters done since the results were calculated
+        ks, times = [0.05, 1.0], [300.0, 1000.0, 10000.0]
+        pars_nu = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, mnu=1.0, silent=True)
+        results = camb.get_background(pars_nu)
+        ref = results.get_time_evolution(ks, times, ["delta_cdm", "delta_nu"])
+        camb.get_background(def_set_params(H0=75, ombh2=0.022, omch2=0.122, mnu=0.06, silent=True))
+        np.testing.assert_array_equal(results.get_time_evolution(ks, times, ["delta_cdm", "delta_nu"]), ref)
+
     def testTransferOnlyEdgeCases(self):
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, silent=True)
         pars.WantCls = False
