@@ -75,13 +75,14 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   `docs/changelog/2026-12-22-massive-nu-fluid.md`.
 - The scalar perturbations of groups of four adjacent `k` modes are now
   evolved together so that the equations vectorize over modes, for flat and
-  non-flat models with CAMB's dark energy models. The perturbation evolution is
+  non-flat models with CAMB's dark energy models, including evolved
+  recombination (`Evolve_delta_xe`) and 21cm perturbations. The perturbation evolution is
   about twice as fast for CMB runs (1.7 times with matter power to
   `kmax = 10`, 1.2 times for transfer functions only). At the default CMB-only
   accuracy CMB spectra change by up to 1e-4; with matter power, which tightens
-  the integration tolerance, by about 1e-6 (1e-5 for early quintessence). Models
-  with evolved recombination or 21cm perturbations use the single-mode code as
-  before. Dark energy classes have new `SupportsBatchedEvolution` (false by
+  the integration tolerance, by about 1e-6 (1e-5 for early quintessence).
+  The `dDeltaxe_dtau` method of recombination classes now takes arrays over
+  modes. Dark energy classes have new `SupportsBatchedEvolution` (false by
   default, so other classes are evolved singly unless they opt in) and
   `PerturbedStressEnergyModes`/`PerturbationEvolveModes` methods for several
   modes, by default calling the single-mode methods for each mode (which must
@@ -404,6 +405,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 - Fixed out-of-bounds writes for very small unlensed `lmax`, for `lAccuracyBoost < 0.5`
   (hierarchies shorter than the equations use), and for 21cm `line_reionization` (the line
   multipole derivatives were offset by one, which also changes the 21cm polarization).
+- The 21cm source from the photon quadrupole (`line_phot_quadrupole`, off by default) used the
+  `l = 4` photon moment in place of the octupole.
 - Non-linear source windows or custom sources without CMB lensing now calculate the matter
   transfer functions they need rather than crashing.
 - Tensor modes with neutrinos heavy enough to be evolved in the tensor hierarchy (about

@@ -1566,10 +1566,10 @@
 
                 if (CP%SourceTerms%line_phot_quadrupole) then
                     s(1) = (Kf1*w%wing2(j)*pig/2.d0 + (-clxg/4.d0 - 5.d0/8.d0*pig)*w%wing2(j))*exptau
-                    s(3) = ((-1.d0/Kf1*w%wing2(j)*etak + (-sigma + 9.d0/8.d0*Kf2*y(9) &
-                        - 3.d0/4.d0*qg)*w%dwing2(j) + (-opacity*vb + 2.d0*adotoa*sigma + 9.d0/8.d0*Kf2*yprime(9) &
+                    s(3) = ((-1.d0/Kf1*w%wing2(j)*etak + (-sigma + 9.d0/8.d0*Kf2*octg &
+                        - 3.d0/4.d0*qg)*w%dwing2(j) + (-opacity*vb + 2.d0*adotoa*sigma + 9.d0/8.d0*Kf2*octgdot &
                         + 3.d0/8.d0*opacity*Kf2*E(3) + 3.d0/4.d0*opacity*qg)*w%wing2(j))*exptau + &
-                        (-3.d0/4.d0*visibility*qg - visibility*sigma + 9.d0/8.d0*visibility*Kf2*y(9))*w%wing2(j))/k
+                        (-3.d0/4.d0*visibility*qg - visibility*sigma + 9.d0/8.d0*visibility*Kf2*octg)*w%wing2(j))/k
                     s(4) = (((27.d0/16.d0*opacity*pig - 15.d0/8.d0*pigdot &
                         - 9.d0/8.d0*opacity*E(2))*w%dwing2(j) + (27.d0/16.d0*dopacity*pig &
                         + 9.d0/8.d0*opacity**2.d0*E(2) - 9.d0/8.d0*opacity**2.d0*polter &

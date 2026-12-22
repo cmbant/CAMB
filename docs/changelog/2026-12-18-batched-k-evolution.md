@@ -3,7 +3,8 @@
 ## Summary
 
 The scalar perturbation equations are now integrated for groups of four adjacent `k`
-modes together (flat and non-flat models, all of CAMB's dark energy models). The variables are
+modes together (flat and non-flat models, all of CAMB's dark energy models, and with
+evolved recombination or 21cm perturbations). The variables are
 stored mode-first, `y(4, nvar)`, and the derivative routine works on all four modes
 at once so that the compiler vectorizes over modes (one 256-bit register of doubles).
 Background and thermodynamic quantities are computed once per group rather than once
@@ -19,7 +20,7 @@ files), default true. Setting it false uses the single-mode code for everything.
   are arrays over the modes (mode index first), those that depend only on time are
   scalars. It is included (Fortran `include`) with `W = 1` in `derivs`
   (`equations.f90`), used for all models, and with `W = 4` in `derivs_batch`
-  (`equations_batch.f90`). Model routines with scalar arguments (recombination, 21cm,
+  (`equations_batch.f90`). Model routines with scalar arguments (21cm,
   dark energy source terms) are called for each mode in turn. For batches, dark
   energy perturbations use `PerturbedStressEnergyModes` and
   `PerturbationEvolveModes` of the dark energy class, which take arrays over modes;
@@ -39,8 +40,7 @@ files), default true. Setting it false uses the single-mode code for everything.
   than once per mode (the per-mode calls were about a third of the batched evolution
   time for early dark energy). PPF overrides `PerturbationEvolveModes` to do
   nothing. For the fluid models calling the scalar methods twice per mode adds under
-  3% to the evolution time, so they are not overridden. Code for model features that
-  batches do not support is constant-false and removed for `W > 1`. At `W = 1` the
+  3% to the evolution time, so they are not overridden. At `W = 1` the
   arrays have one element and the code compiles to the same scalar code as before
   (the single-mode evolution speed is unchanged, and results change only through
   different fused multiply-add contraction by the compiler: about 1e-7 for standard
@@ -70,11 +70,13 @@ files), default true. Setting it false uses the single-mode code for everything.
   `nu = 3`, evolve singly). The curved line-of-sight integration is unchanged and
   dominates the run time of non-flat models (1.4 s of 1.7 s single-threaded for
   `omk = 0.05` at `lmax = 2500`), so their overall speed-up is small.
-- 21cm and evolved recombination perturbations use the single-mode code as before,
-  with identical results.
-  Redshift window sources are calculated by the batched derivatives; custom sources
-  and the 21cm `line_reionization`/`line_phot_quadrupole` terms use the batched
-  evolution with the single-mode `output` for each mode.
+- Evolved recombination (`Evolve_delta_xe`) and 21cm perturbations are batched too. The
+  modes start evolving `x_e` and the matter temperature at the same times. The
+  `dDeltaxe_dtau` method of the recombination class takes arrays over modes, so the
+  background rates are only calculated once per time. The perturbation evolution
+  with `Evolve_delta_xe` is about twice as fast as without batching.
+- CMB and redshift window sources are calculated by the batched derivatives; custom sources
+  use the batched evolution with the single-mode `output` for each mode.
 
 ## Fixes
 

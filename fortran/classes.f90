@@ -283,10 +283,11 @@
     end subroutine TRecombinationModel_init
 
     function TRecombinationModel_dDeltaxe_dtau(this, a, Delta_xe, Delta_nH, Delta_Tm, hdot, kvb, adotoa)
-    ! d x_e/d tau
+    ! d Delta_xe/d tau for one or more modes, with perturbations of each mode in the array arguments
     class(TRecombinationModel) :: this
-    real(dl) TRecombinationModel_dDeltaxe_dtau
-    real(dl), intent(in) :: a, Delta_xe, Delta_nH, Delta_Tm, hdot, kvb, adotoa
+    real(dl), intent(in) :: a, adotoa
+    real(dl), intent(in), dimension(:) :: Delta_xe, Delta_nH, Delta_Tm, hdot, kvb
+    real(dl) TRecombinationModel_dDeltaxe_dtau(size(Delta_xe))
 
     call MpiStop('TRecombinationModel_dDeltaxe_dtau not implemented')
     TRecombinationModel_dDeltaxe_dtau = 0

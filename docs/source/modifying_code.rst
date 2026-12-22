@@ -104,8 +104,8 @@ of four adjacent modes are by default evolved together this way so that the equa
 written for `W` modes, where the including routine defines `W` (1 or the batch width):
 quantities that depend on `k` are arrays over the modes, with the mode index first (e.g. `ay(:, ix_clxc)`, `k(:)`), and
 quantities that depend only on time are scalars. A change to the equations made there applies to both, following this
-convention. Calls to model routines that take scalar arguments (e.g. recombination) are made in loops over the modes;
-code for models that batches do not support only needs to be correct for `W = 1` (see the comments at the top of the file).
+convention. Calls to model routines that take scalar arguments are made in loops over the modes. The `dDeltaxe_dtau`
+method of recombination classes takes arrays over the modes, so that the background rates are only calculated once.
 Dark energy perturbations of a single mode are evaluated by the `PerturbedStressEnergy` and `PerturbationEvolve` methods
 of the dark energy class. Modes are only batched with dark energy classes whose `SupportsBatchedEvolution` method returns
 true: it is false by default, so a new class evolves modes singly until it is checked and opts in, and true for CAMB's
@@ -118,9 +118,8 @@ calculate quantities that depend only on time once (as `TQuintessence` does; `TD
 `PerturbationEvolve` (or `LatePerturbationApprox` of `TEarlyQuintessence`) must also override the corresponding `Modes`
 version, or override `SupportsBatchedEvolution` to return false; `test_kernel_models` in
 `camb.tests.batched_evolution_test` can be used to check that the single-mode and batched versions agree.
-Models that the batched code does not support (21cm, evolved recombination perturbations) always evolve single modes;
-if you add a new model option that changes the scalar equations, make sure that `BatchedEvolutionSupported` returns false for
-it (or that the batched equations support it). The unit test `camb.tests.batched_evolution_test` checks that the batched and
+If you add a new model option that changes the scalar equations and is not supported by the batched equations, make
+`BatchedEvolutionSupported` return false for it, so that modes are always evolved singly. The unit test `camb.tests.batched_evolution_test` checks that the batched and
 single-mode compilations give the same derivatives and results. Set `camb.config.batched_k_evolution = False`
 (`batched_k_evolution = F` in an `.ini` file) to evolve all modes singly.
 

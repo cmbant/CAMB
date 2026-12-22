@@ -16,9 +16,8 @@
     !
     ! derivs_batch and the single-mode derivs (equations.f90) use the same source for the equations,
     ! equations_scalar.f90, included with the number of modes W = batch_width and W = 1 respectively. Batches are
-    ! used for flat and non-flat models with a cosmological constant or a dark energy class that supports them
-    ! (SupportsBatchedEvolution), but not with extra source equations (evolved recombination or 21cm; see
-    ! BatchedEvolutionSupported), so the code for those is only compiled for W = 1.
+    ! used for all models with a cosmological constant or a dark energy class that supports them
+    ! (SupportsBatchedEvolution), including evolved recombination and 21cm perturbations.
     ! camb/tests/batched_evolution_test.py checks the two agree on states from real evolutions in each regime.
     use precision
     use config
@@ -74,17 +73,16 @@
 
     function BatchedEvolutionSupported() result(OK)
     ! Whether the current model can use batched evolution: derivs_batch has the equations for flat and non-flat
-    ! models with dark energy classes that support it (SupportsBatchedEvolution, true for CAMB's classes; their
-    ! perturbations are evaluated by PerturbedStressEnergyModes and PerturbationEvolveModes), but not evolved
-    ! recombination or 21cm perturbations (that part of equations_scalar.f90 is only compiled for single modes).
+    ! models, evolved recombination and 21cm perturbations, and dark energy classes that support it
+    ! (SupportsBatchedEvolution, true for CAMB's classes; their perturbations are evaluated by
+    ! PerturbedStressEnergyModes and PerturbationEvolveModes).
     ! In closed models, modes with hierarchies stopping at l=2 are not batched (ScalarBatchKey).
     ! (Tensor and vector Cls are computed in separate passes with WantScalars false, so they are never batched; the
     ! scalar pass of a run with tensors is batched like any other scalar run.)
     logical OK
 
     OK = batched_k_evolution .and. CP%WantScalars .and. &
-        (CP%DarkEnergy%is_cosmological_constant .or. CP%DarkEnergy%SupportsBatchedEvolution()) .and. &
-        .not. (CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts)
+        (CP%DarkEnergy%is_cosmological_constant .or. CP%DarkEnergy%SupportsBatchedEvolution())
 
     end function BatchedEvolutionSupported
 
@@ -231,6 +229,15 @@
                 end if
                 if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
                 same = same .and. EV2%w_ix == EV%w_ix
+                if (same .and. EV%evolve_baryon_cs) then
+                    ! Matter temperature, ionization fraction, spin temperature and 21cm multipoles
+                    same = (EV2%evolve_TM .eqv. EV%evolve_TM) .and. (EV2%saha .eqv. EV%saha)
+                    if (same .and. EV%evolve_TM) same = EV2%Tg_ix == EV%Tg_ix
+                    if (same .and. CP%Evolve_delta_xe .and. .not. EV%saha) same = EV2%xe_ix == EV%xe_ix
+                    if (same .and. CP%Evolve_delta_Ts) same = EV2%Ts_ix == EV%Ts_ix
+                    if (same .and. CP%Do21cm .and. CP%SourceTerms%line_reionization) &
+                        same = EV2%reion_line_ix == EV%reion_line_ix .and. EV2%lmaxline == EV%lmaxline
+                end if
                 if (same .and. CP%Num_Nu_massive /= 0) then
                     same = all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig)) .and. &
                         (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
@@ -417,8 +424,7 @@
     type(EvolutionVars) EV
     integer m
 
-    if (B%uniform .and. num_custom_sources == 0 .and. &
-        .not. CP%SourceTerms%line_reionization .and. .not. CP%SourceTerms%line_phot_quadrupole) then
+    if (B%uniform .and. num_custom_sources == 0) then
         ! Standard CMB, lensing, and redshift window sources
         if (.not. allocated(B%yprime)) allocate(B%yprime(batch_width*B%lane(1)%nvar))
         B%lane(1)%OutputStep = j
@@ -426,7 +432,7 @@
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
         nullify(B%OutputSources)
     else
-        ! Custom sources, 21cm line_reionization/line_phot_quadrupole, or modes with different variables
+        ! Custom sources, or modes with different variables
         allocate(ylane(B%lane(1)%nvar))
         do m = 1, B%nmodes
             call LaneView(B, y, m, EV, ylane)

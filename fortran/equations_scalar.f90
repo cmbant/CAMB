@@ -86,15 +86,14 @@
         real(dl), dimension(W) :: ISW, quadrupole_source, doppler, monopole_source
         real(dl), dimension(W) :: dgrho_de, dgq_de
 
-        ! Model features. Batches (W > 1) are not used with evolved recombination or 21cm, and their sources are only
-        ! calculated here without custom sources (see BatchedEvolutionSupported, OutputBatch); so for W > 1 these
-        ! are constants and the code for them is removed. Dark energy and curvature are supported for any W (dark
-        ! energy classes with SupportsBatchedEvolution; k dependent curvature factors are in Kf(:, l), denlk etc.).
+        ! Model features, all supported for any W (dark energy for classes with SupportsBatchedEvolution; k dependent
+        ! curvature factors are in Kf(:, l), denlk etc.), except that batches (W > 1) only calculate sources here
+        ! without custom sources (see OutputBatch), so for W > 1 custom_sources is constant and its code is removed.
         cosmological_constant = EV%is_cosmological_constant
         flat = State%flat
-        evolve_baryon_cs = W == 1 .and. EV%evolve_baryon_cs
-        evolve_delta_xe = W == 1 .and. State%CP%Evolve_delta_xe
-        do21cm = W == 1 .and. State%CP%Do21cm
+        evolve_baryon_cs = EV%evolve_baryon_cs
+        evolve_delta_xe = State%CP%Evolve_delta_xe
+        do21cm = State%CP%Do21cm
         windows = State%num_redshiftwindows > 0
         custom_sources = W == 1 .and. associated(EV%CustomSources)
         nu_fluid = State%CP%Num_Nu_massive > 0 .and. any(EV%nu_fluid(1:State%CP%Nu_mass_eigenstates))
@@ -477,10 +476,7 @@
         end if
 
         if (evolve_delta_xe .and. .not. EV%saha) then
-            do m = 1, W
-                ayprime(m, EV%xe_ix) = State%CP%Recomb%dDeltaxe_dtau(a, (Delta_xe(m)), (clxb(m)), (Delta_TM(m)), &
-                    k(m)*z(m)/3, k(m)*vb(m), adotoa)
-            end do
+            ayprime(:, EV%xe_ix) = State%CP%Recomb%dDeltaxe_dtau(a, Delta_xe, clxb, Delta_TM, k*z/3, k*vb, adotoa)
         end if
 
         if (do21cm .and. State%CP%SourceTerms%line_reionization) then
