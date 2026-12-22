@@ -33,7 +33,9 @@ narrow windows to 1.5 times faster with lensing windows).
   `L` (`window_qmax_l`). For counts at `z = 0.52` (`sigma_z` 0.03) with a `sigma_z = 0.005`
   neighbour the error falls from 1.6e-2 (3.9e-2 before all changes) to 3.4e-3; for 21cm at
   `z = 1.51` with a narrow counts window from 1.5e-2 (8e-3) to 3.5e-3.
-
+  The limit is at least `8/sigma_tau`, so that very narrow windows (e.g. 21cm with 0.01 MHz
+  width) keep their radial modes, and the `k` range covers `min(0.5, 1/sigma_tau)`: counts at
+  `z = 1` with `sigma_z = 0.001` were 5-15% low at `lmax = 300`, now 1-2%.
 - **Magnification as CMB lensing.** The magnification source of number counts has a broad lensing
   kernel over the whole line of sight, where the time steps do not resolve `j_l(k chi)` at high
   `k`. Its transfer functions now use the same single-point Limber approximation as the CMB

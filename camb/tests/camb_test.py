@@ -1981,6 +1981,21 @@ class CambTest(unittest.TestCase):
         expected = (cls["W1xW1"] + cls["W2xW2"] + 2 * cls["W1xW2"])[30:] / 4
         np.testing.assert_allclose(cls["W3xW3"][30:], expected, rtol=1e-2)
 
+    def testVeryNarrowWindow(self):
+        # very narrow windows get power from radial modes at k well above L/chi, which must not be cut at low lmax
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=300, DoLensing=False)
+        pars.Want_CMB = False
+        pars.SourceWindows = [GaussianSourceWindow(redshift=1, source_type="counts", bias=1.5, sigma=0.001)]
+        for limber in (True, False):
+            pars.SourceTerms.limber_windows = limber
+            cls = []
+            for boost in (1, 4):
+                pars.Accuracy.KmaxBoost = boost
+                cls.append(camb.get_results(pars).get_source_cls_dict(lmax=300)["W1xW1"][30:301])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=0.04)
+
     def testBroadWindowWithNarrow(self):
         from camb.sources import GaussianSourceWindow
 
