@@ -151,7 +151,10 @@ class TransferParams(CAMB_Structure):
         (
             "accurate_massive_neutrinos",
             c_bool,
-            "True if you want neutrino transfer functions accurate (false by default)",
+            (
+                "Use more massive neutrino multipoles (false by default). This makes little difference unless"
+                " MassiveNuMethod is Nu_int, as otherwise neutrinos are evolved as a fluid well inside the horizon"
+            ),
         ),
         ("kmax", c_double, "k_max to output (no h in units)"),
         ("k_per_logint", c_int, "number of points per log k interval. If zero, set an irregular optimized spacing"),
@@ -395,7 +398,18 @@ class CAMBparams(F2003Class):
         ),
         ("OutputNormalization", c_int, "If non-zero, multipole to normalize the C_L at"),
         ("Alens", c_double, "non-physical scaling amplitude for the CMB lensing spectrum power"),
-        ("MassiveNuMethod", c_int, {"names": ["Nu_int", "Nu_trunc", "Nu_approx", "Nu_best"]}),
+        (
+            "MassiveNuMethod",
+            c_int,
+            {"names": ["Nu_int", "Nu_trunc", "Nu_approx", "Nu_best"]},
+            (
+                "Late-time evolution of massive neutrino perturbations. Nu_int integrates the momentum hierarchy to z=0;"
+                " Nu_best (or equivalently Nu_trunc or Nu_approx) switches to fluid equations with the correct"
+                " free-streaming response inside the horizon."
+                " Nu_int is slower and less accurate for light neutrinos with default settings; to check the fluid use it"
+                " with accurate_massive_neutrinos and raised neutrino_q_boost and lAccuracyBoost"
+            ),
+        ),
         (
             "DoLateRadTruncation",
             c_bool,
@@ -970,8 +984,9 @@ class CAMBparams(F2003Class):
         :param kmax: maximum k to calculate (where k is just k, not k/h)
         :param k_per_logint: minimum number of k steps per log k. Set to zero to use default optimized spacing.
         :param nonlinear: if None, uses existing setting, otherwise boolean for whether to use non-linear matter power.
-        :param accurate_massive_neutrino_transfers: use more massive neutrino multipoles before they are evolved
-                            as a fluid (at low redshift the neutrino transfers are accurate to about 0.2% without this)
+        :param accurate_massive_neutrino_transfers: use more massive neutrino multipoles. This makes little difference
+                            unless MassiveNuMethod is "Nu_int", as otherwise neutrinos are evolved as a fluid well
+                            inside the horizon (accurate to about 0.2% at low redshift)
         :param silent: if True, don't give warnings about sort order
         :return: self
         """
