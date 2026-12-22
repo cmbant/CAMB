@@ -2204,33 +2204,110 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_unlensed_scalar_cls()[2:100, 0])
         np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
 
-    def testMassiveNuStreamingResponse(self):
-        # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy
-        def transfers(accurate, **kwargs):
+    def testMassiveNuFluid(self):
+        # The late-time fluid evolution of massive neutrinos, delta_nu/delta_cdm in the CDM frame against a direct
+        # line-of-sight solution of the Boltzmann equation (see docs/changelog/massive_nu_fluid.tex)
+        from scipy.interpolate import CubicSpline
+
+        k_exact = [0.01, 0.02, 0.05, 0.1, 0.3]  # 1/Mpc
+        redshifts = [0, 1, 5]
+        exact = [
+            (
+                {"mnu": 0.06},
+                [
+                    [0.5500, 0.3417, 0.1345, 0.05346, 0.009219],
+                    [0.4692, 0.2682, 0.09338, 0.03391, 0.005210],
+                    [0.3110, 0.1507, 0.04296, 0.01386, 0.001893],
+                ],
+            ),
+            (
+                {"mnu": 0.1, "neutrino_hierarchy": "normal"},
+                [
+                    [0.4101, 0.2335, 0.08388, 0.03177, 0.005227],
+                    [0.3365, 0.1767, 0.05654, 0.01969, 0.002914],
+                    [0.2081, 0.09377, 0.02504, 0.007839, 0.001044],
+                ],
+            ),
+            (
+                {"mnu": 1.0, "num_massive_neutrinos": 3},
+                [
+                    [0.9176, 0.8157, 0.5849, 0.3739, 0.1226],
+                    [0.8866, 0.7598, 0.5030, 0.2962, 0.08391],
+                    [0.7954, 0.6179, 0.3401, 0.1700, 0.03794],
+                ],
+            ),
+        ]
+
+        def transfers(method="Nu_best", **kwargs):
             pars = camb.set_params(
-                H0=67.5, ombh2=0.022, omch2=0.122, WantCls=False, kmax=2, redshifts=[0.0, 5.0], **kwargs
+                **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False, "kmax": 1, "redshifts": redshifts}
+                | kwargs,
+                silent=True,
             )
-            if accurate:
-                pars.set_accuracy(lAccuracyBoost=2, DoLateRadTruncation=False)
-                pars.Accuracy.neutrino_q_boost = 3
-                pars.MassiveNuMethod = "Nu_int"
-                pars.Transfer.accurate_massive_neutrinos = True
+            pars.MassiveNuMethod = method
             data = camb.get_results(pars).get_matter_transfer_data().transfer_data
-            return data[0, :, 0] * pars.h, data[model.Transfer_nu - 1], data[model.Transfer_tot - 1]
+            return data[0, :, 0] * pars.h, *(
+                data[i - 1, :, ::-1] for i in (model.Transfer_nu, model.Transfer_cdm, model.Transfer_tot)
+            )
 
-        for kwargs in [{"mnu": 0.06}, {"mnu": 0.3, "num_massive_neutrinos": 3, "nnu": 3.044}]:
-            k, nu, tot = transfers(False, **kwargs)
-            k_ref, nu_ref, tot_ref = transfers(True, **kwargs)
-            np.testing.assert_allclose(k, k_ref)
-            high_k = k > 0.06
-            np.testing.assert_allclose(nu[high_k], nu_ref[high_k], rtol=0.04)
-            np.testing.assert_allclose(tot, tot_ref, rtol=1e-3)
+        for kwargs, ratios in exact:
+            k, nu, cdm, _ = transfers(**kwargs)
+            for iz, z in enumerate(redshifts):
+                ratio = np.exp(CubicSpline(np.log(k), np.log(nu[:, iz] / cdm[:, iz]))(np.log(k_exact)))
+                np.testing.assert_allclose(ratio, ratios[iz], rtol=6e-3, err_msg=f"{kwargs} z={z}")
 
-        # the response neglects dark energy perturbations, so the hierarchy is kept where they can cluster
-        kwargs = {"mnu": 1.0, "num_massive_neutrinos": 3, "nnu": 3.044, "w": -0.5, "cs2": 0.0}
-        k, nu, tot = transfers(False, **kwargs)
-        k_ref, nu_ref, tot_ref = transfers(True, **kwargs)
-        np.testing.assert_allclose(tot, tot_ref, rtol=1e-3)
+        # total matter against the full momentum hierarchy, including non-flat models, dark energy that clusters,
+        # and heavy relics that are non-relativistic early and dominate the matter
+        for kwargs in [
+            {"mnu": 0.06, "meffsterile": 11.2, "nnu": 3.054, "omch2": 0.001},
+            {"mnu": 0.3, "omk": 0.05},
+            {"mnu": 0.3, "omk": -0.05},
+            {"mnu": 0.06, "kmax": 20},  # to where the static response is used
+            {"mnu": 1.0, "num_massive_neutrinos": 3, "w": -0.5, "cs2": 0.0},
+            {"mnu": 0.3, "w": -0.9, "wa": -0.4, "dark_energy_model": "ppf"},
+        ]:
+            tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
+            np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
+
+        # with more multipoles and momenta the hierarchy converges to the fluid result, also for light neutrinos
+        pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[0], kmax=0.4)
+        pars.Transfer.accurate_massive_neutrinos = True
+        pars.Accuracy.neutrino_q_boost = 5
+        pars.Accuracy.lAccuracyBoost = 2
+        nu = []
+        for method in ("Nu_best", "Nu_int"):
+            pars.MassiveNuMethod = method
+            nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu"))
+        np.testing.assert_allclose(nu[0], nu[1], rtol=1e-2)
+
+        # when the initial perturbation of nearly relativistic neutrinos has not yet streamed away (against direct
+        # solutions), and evolution at very high k where the static response is used
+        def evolution(k, z, variables, initial="initial_adiabatic", tol_boost=1, **kwargs):
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False, scalar_initial_condition=initial, **kwargs
+            )
+            pars.Accuracy.IntTolBoost = tol_boost
+            return camb.get_background(pars).get_redshift_evolution(k, z, variables)
+
+        for initial, mnu, k, z, exact_ratio in [
+            ("initial_adiabatic", 0.06, 0.05, 300, 0.003523),
+            ("initial_adiabatic", 0.06, 0.033, 137, 0.008337),
+            ("initial_iso_neutrino", 0.06, 0.0369, 154, 0.003342),
+            ("initial_iso_neutrino", 0.0005, 0.0026, 0, -0.005493),
+        ]:
+            cdm, nu = evolution(k, [z], ["delta_cdm", "delta_nu"], initial, mnu=mnu)[0]
+            tol = 0.02 if initial == "initial_adiabatic" else 0.4
+            np.testing.assert_allclose(nu / cdm, exact_ratio, rtol=tol, err_msg=f"{initial} {mnu} {k} {z}")
+        tot, tot_ref = (
+            evolution([100, 500], [0], ["delta_tot"], tol_boost=tol, mnu=1, num_massive_neutrinos=3) for tol in (1, 5)
+        )
+        np.testing.assert_allclose(tot, tot_ref, rtol=1e-5)
+
+        # heavy neutrinos, sampling k finely as the largest differences are in modes only just inside the horizon enough
+        # to be evolved as a fluid
+        kwargs = {"mnu": 10.0, "num_massive_neutrinos": 3, "redshifts": [0], "k_per_logint": 50}
+        tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
+        np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
 
     def testNonlinearWindowsWithoutLensing(self):
         # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off

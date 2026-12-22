@@ -36,7 +36,7 @@
     ! estimated work, to keep load balance between threads (the result must not depend on thread number)
     real(dl), parameter, public :: batch_max_work_fraction = 0.16_dl
     ! Number of integers in the key returned by ScalarBatchKey
-    integer, parameter, public :: batch_key_size = 10 + 5*max_nu
+    integer, parameter, public :: batch_key_size = 9 + 5*max_nu
     ! Number of regime flags returned by TestBatchedDerivs
     integer, parameter, public :: test_num_regimes = 10
 
@@ -57,8 +57,6 @@
         ! Hierarchy coefficients EV%denlk etc. of each mode, mode index first
         real(dl) :: denlk(batch_width, max_l_evolve), denlk2(batch_width, max_l_evolve), &
             polfack(batch_width, max_l_evolve), Kf(batch_width, max_l_evolve)
-        ! Massive neutrino approximation coefficients of each mode
-        real(dl) :: G11(batch_width, max_nu), G30(batch_width, max_nu)
         ! Tight coupling photon anisotropic stress and derivative from the last derivatives (EV%pig, EV%pigdot
         ! of each mode, copied to the mode at its switches)
         real(dl) :: pig(batch_width), pigdot(batch_width)
@@ -125,12 +123,11 @@
     call GetScalarSwitchTimes(EV, sw)
     key(9) = merge(1, 0, sw%no_phot_multpoles < sw%noSwitch)
     if (CP%Num_Nu_massive /= 0) then
-        ! Massive neutrino streaming and non-relativistic approximations only above some k
-        key(10) = merge(1, 0, EV%NuStreamingTime < State%tau0 + 1)
-        ix = 10
+        ix = 9
         do nu_i = 1, CP%Nu_mass_eigenstates
             key(ix + 1) = EV%nq(nu_i)
-            key(ix + 2) = merge(1, 0, EV%MassiveNuApproxTime(nu_i) < State%tau0 + 1)
+            ! light eigenstates become a fluid only above some k
+            key(ix + 2) = merge(1, 0, EV%NuFluidTime(nu_i) < State%tau0)
             ! massive neutrino hierarchy lmax in each regime
             key(ix + 3) = EV%lmaxnu_tau(nu_i)
             EVs = EV
@@ -206,8 +203,7 @@
     end subroutine InitialBatch
 
     subroutine UpdateBatch(B, y)
-    ! After a change of variables or approximation: whether the modes are uniform, next switch times, and
-    ! batch copies of massive neutrino approximation values
+    ! After a change of variables or approximation: whether the modes are uniform, and next switch times
     type(TEvolutionBatch) B
     real(dl) y(batch_width, B%lane(1)%nvar)
     integer m, neig
@@ -225,19 +221,18 @@
                     (EV2%TightCoupling .eqv. EV%TightCoupling) .and. &
                     (EV2%no_phot_multpoles .eqv. EV%no_phot_multpoles) .and. &
                     (EV2%no_nu_multpoles .eqv. EV%no_nu_multpoles) .and. &
-                    (EV2%high_ktau_neutrino_approx .eqv. EV%high_ktau_neutrino_approx) .and. &
-                    (EV2%nu_streaming_approx .eqv. EV%nu_streaming_approx)
+                    (EV2%high_ktau_neutrino_approx .eqv. EV%high_ktau_neutrino_approx)
                 if (same .and. .not. EV%no_phot_multpoles) then
                     same = EV2%g_ix == EV%g_ix
                     if (.not. EV%TightCoupling) same = same .and. EV2%polind == EV%polind
                 end if
                 if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
-                if (same .and. CP%Num_Nu_massive /= 0) same = all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig))
-                if (same .and. CP%Num_Nu_massive /= 0 .and. .not. EV%nu_streaming_approx) then
-                    same = (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
+                if (same .and. CP%Num_Nu_massive /= 0) then
+                    same = all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig)) .and. &
+                        (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
                         all(EV2%nq(1:neig) == EV%nq(1:neig)) .and. &
                         all(EV2%lmaxnu_tau(1:neig) == EV%lmaxnu_tau(1:neig)) .and. &
-                        all(EV2%MassiveNuApprox(1:neig) .eqv. EV%MassiveNuApprox(1:neig))
+                        all(EV2%nu_fluid(1:neig) .eqv. EV%nu_fluid(1:neig))
                     if (same .and. EV%has_nu_relativistic) same = EV2%nu_pert_ix == EV%nu_pert_ix .and. &
                         EV2%lmaxnu_pert == EV%lmaxnu_pert
                 end if
@@ -246,8 +241,6 @@
         end do
     end associate
     do m = 1, batch_width
-        B%G11(m, :) = B%lane(m)%G11
-        B%G30(m, :) = B%lane(m)%G30
         call GetScalarSwitchTimes(B%lane(m), B%sw(m))
     end do
 
@@ -478,7 +471,7 @@
     nullify(OutputTransfer)
     ! The names used by the equations
     associate(EV => B%lane(1), k => B%k, k2 => B%k2, denlk => B%denlk, denlk2 => B%denlk2, polfack => B%polfack, &
-        Kf => B%Kf, G11 => B%G11, G30 => B%G30, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot)
+        Kf => B%Kf, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot)
 
         include "equations_scalar.f90"
 
@@ -552,7 +545,8 @@
         associate(EV1 => B%lane(1))
             regimes(:, it) = merge(1, 0, [B%uniform, any(B%tight), any(B%tight) .and. .not. EV1%TightCoupling, &
                 EV1%high_ktau_neutrino_approx, EV1%no_nu_multpoles, EV1%no_phot_multpoles, &
-                EV1%nu_streaming_approx, any(EV1%MassiveNuApprox(1:CP%Nu_mass_eigenstates)), &
+                any(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)), any(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)) .and. &
+                .not. all(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)), &
                 EV1%has_nu_relativistic, all(EV1%nu_nonrelativistic(1:CP%Nu_mass_eigenstates))])
         end associate
     end do

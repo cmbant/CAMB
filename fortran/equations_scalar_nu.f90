@@ -2,18 +2,18 @@
     ! This file is not compiled on its own: it is included (Fortran include) as internal procedures of routines
     ! that define the integer parameter W, the number of modes; y(m, i) is variable i of mode m.
 
-    subroutine MassiveNuVars(EV, y, a, grho, gpres, dgrho, dgq, wnu_arr, rhonu_arr)
+    subroutine MassiveNuVars(EV, y, a, grho, gpres, dgrho, dgq, wnu_arr)
     implicit none
     type(EvolutionVars), intent(in) :: EV
     real(dl), intent(in) :: y(W, *), a
     real(dl), intent(inout) :: grho, gpres, dgrho(W), dgq(W)
-    real(dl), intent(out) :: wnu_arr(max_nu), rhonu_arr(max_nu)
+    real(dl), intent(out) :: wnu_arr(max_nu)
     ! grho = a^2 kappa rho
     ! gpres = a^2 kappa p
     ! dgrho = a^2 kappa \delta\rho
     ! dgp = a^2 kappa \delta p
     ! dgq = a^2 kappa q (heat flux)
-    ! wnu_arr, rhonu_arr = equation of state and density (relative to massless) of each eigenstate
+    ! wnu_arr = equation of state of each eigenstate
     integer nu_i
     real(dl) grhormass_t, rhonu, grhonu_t, gpnu_t, pnu
     real(dl), dimension(W) :: qnu, clxnu
@@ -24,11 +24,7 @@
         ! Get density and pressure as ratio to massless neutrinos.
         call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
 
-        if (EV%nu_streaming_approx) then
-            ! Perturbations are added in derivs, where the potential is known
-            clxnu = 0
-            qnu = 0
-        else if (EV%MassiveNuApprox(nu_i)) then
+        if (EV%nu_fluid(nu_i)) then
             clxnu = y(:, EV%nu_ix(nu_i))
             qnu = y(:, EV%nu_ix(nu_i) + 2)
         else
@@ -48,7 +44,6 @@
         dgq = dgq + grhonu_t*qnu
 
         wnu_arr(nu_i) = pnu/rhonu
-        rhonu_arr(nu_i) = rhonu
     end do
 
     end subroutine MassiveNuVars
@@ -92,10 +87,10 @@
 
     end subroutine Nu_Integrate_L01
 
-    subroutine MassiveNuVarsOut(EV, y, yprime, a, adotoa, clxnu_stream, dgpi, dgpi_diff, pidot_sum, clxnu_all)
+    subroutine MassiveNuVarsOut(EV, y, yprime, a, adotoa, dgpi, dgpi_diff, pidot_sum, clxnu_all)
     implicit none
     type(EvolutionVars), intent(in) :: EV
-    real(dl), intent(in) :: y(W, *), yprime(W, *), a, adotoa, clxnu_stream(W, max_nu)
+    real(dl), intent(in) :: y(W, *), yprime(W, *), a, adotoa
     real(dl), intent(inout), dimension(W) :: dgpi, dgpi_diff, pidot_sum
     real(dl), intent(out), optional :: clxnu_all(W)
     ! dgpi = a^2 kappa pi (anisotropic stress)
@@ -115,11 +110,7 @@
         ! Get density and pressure as ratio to massless neutrinos.
         call ThermalNuBackground%rho_P(a*State%nu_masses(nu_i), rhonu, pnu)
 
-        if (EV%nu_streaming_approx) then
-            clxnu = clxnu_stream(:, nu_i)
-            pinu = 0
-            pinudot = 0
-        else if (EV%MassiveNuApprox(nu_i)) then
+        if (EV%nu_fluid(nu_i)) then
             clxnu = y(:, EV%nu_ix(nu_i))
             pinu = y(:, EV%nu_ix(nu_i) + 3)
             pinudot = yprime(:, EV%nu_ix(nu_i) + 3)
