@@ -2284,6 +2284,11 @@ class CambTest(unittest.TestCase):
         fde = np.array(low_z.Params.DarkEnergy.fde)
         self.assertAlmostEqual(fde.max(), 0.03, delta=1e-5)
         self.assertAlmostEqual(low_z.get_dark_energy_rho_w(1.0)[0], 1, delta=1e-3)
+        # copied results do not depend on the original
+        low_z_copy = low_z.copy()
+        rho_w = low_z.get_dark_energy_rho_w(0.1)
+        low_z.calc_background_no_thermo(def_set_params(H0=80))
+        self.assertEqual(low_z_copy.get_dark_energy_rho_w(0.1), rho_w)
         # early dark energy left today breaks the input H0; more than 1% is an error
         ede_args = {
             "H0": 70,

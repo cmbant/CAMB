@@ -264,7 +264,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   the program; `.ini` files can now set the model parameters
   (`EarlyQuintessence_*`). The Python default `theta_i` is now 3.1 rather
   than the unusable 0. `AxionEffectiveFluid` with `fde_zc = 0` no longer
-  corrupts memory. Early dark energy left today raises `H(z=0)` above the
+  corrupts memory. Copies of results (`results.copy()`) with
+  `EarlyQuintessence` no longer depend on the original object. Early dark energy left today raises `H(z=0)` above the
   input `H0` (as does `frac_lambda0` other than 1, which can be used to
   compensate); there is now a warning when the change is above 1e-4 and an
   error above 1e-2 (for example `n=1`, `zc=1000`). Non-finite `w`, `wa`, `cs2`
