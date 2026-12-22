@@ -11,7 +11,7 @@
     ! the batch for W = batch_width):
     !   EV: the EvolutionVars of the (first) mode, giving the variable layout, approximations and flags
     !   n, tau, ay(W, n/W), ayprime(W, n/W): number of variables, time, variables and their derivatives
-    !   k(W), k2(W), denlk, denlk2, polfack, Kf (W, max_l_evolve), G11, G30 (W, max_nu): data of each mode,
+    !   k(W), k2(W), denlk, denlk2, polfack, Kf (W, max_l_evolve): data of each mode,
     !     EV%k_buf, EV%denlk etc. for a single mode
     !   tight(W): modes using the tight coupling equations
     !   pig_tc, pigdot_tc (W): set if any mode is tightly coupled, the tight coupling photon anisotropic stress and
@@ -43,11 +43,10 @@
 
     block
         integer nu_i, m
-        real(dl) wnu
         real(dl) opacity
         real(dl) photbar, cs2, pb43, grho, adotdota, gpres
         real(dl) q, aq, v
-        real(dl) wnu_arr(max_nu), rhonu_arr(max_nu)
+        real(dl) wnu_arr(max_nu)
 
         real(dl) grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t
         real(dl) w_dark_energy_t ! equation of state of dark energy
@@ -57,7 +56,6 @@
         real(dl) dopacity
         integer l, i, ind, ind2, off_ix, ix
         real(dl) grho_matter, gpres_nu
-        real(dl) grhonu_i
         ! non-flat vars
         real(dl) cothxor ! 1/tau in flat case
         real(dl) xe, Trad, Tmat
@@ -69,14 +67,15 @@
         logical TightCoupling, any_tight, mixed
         logical cosmological_constant, flat, evolve_baryon_cs, evolve_delta_xe, do21cm, windows, custom_sources
         ! Quantities of each mode
-        real(dl), dimension(W) :: G11_t, G30_t
         real(dl), dimension(W) :: slip, clxgdot, clxcdot, clxbdot, clxrdot, etak
         real(dl), dimension(W) :: dgq, sigma, polter, qgdot, qrdot, pigdot, pirdot, vbdot, dgrho
         real(dl), dimension(W) :: z, clxc, clxb, vb, clxg, qg, pig, clxr, qr, pir, E2
-        real(dl), dimension(W) :: dgs, sigmadot, dz, nu_stream_src, nu_stream_srcdot, nu_stream_relax, nu_stream_advance
-        real(dl) resp, dlnresp, am, nu_stream_gauge
-        real(dl) :: clxnu_stream(W, max_nu), qnu_stream(W)
-        real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu, dgrho_nu_stream, vbdot_tc
+        real(dl), dimension(W) :: dgs, sigmadot, dz
+        ! Massive neutrino fluid
+        logical nu_fluid
+        real(dl) am, wnu, nu_pdot, nu_cs2
+        real(dl), dimension(W) :: dpnu, pinu, qnu, Hsigma_k, psi_N, nu_G11, nu_relax, nu_damp, nu_static
+        real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu, vbdot_tc
         real(dl), dimension(W) :: Delta_TM, Delta_TCMB, delta_p_b, Delta_source2, polter_line, Delta_xe
         ! Variables for source calculation
         real(dl), dimension(W) :: diff_rhopi, pidot_sum, dgpi_diff, phi
@@ -98,6 +97,7 @@
         do21cm = W == 1 .and. State%CP%Do21cm
         windows = State%num_redshiftwindows > 0
         custom_sources = W == 1 .and. associated(EV%CustomSources)
+        nu_fluid = State%CP%Num_Nu_massive > 0 .and. any(EV%nu_fluid(1:State%CP%Nu_mass_eigenstates))
 
         ! All modes tightly coupled, with the variables for tight coupling
         TightCoupling = EV%TightCoupling
@@ -145,7 +145,7 @@
         grhonu_t = 0
 
         if (State%CP%Num_Nu_massive > 0) then
-            call MassiveNuVars(EV, ay, a, grhonu_t, gpres_nu, dgrho_matter, dgq, wnu_arr, rhonu_arr)
+            call MassiveNuVars(EV, ay, a, grhonu_t, gpres_nu, dgrho_matter, dgq, wnu_arr)
         end if
 
         grho_matter = grhonu_t + grhob_t + grhoc_t
@@ -158,52 +158,6 @@
         else
             adotoa = sqrt((grho + State%grhok)/3._dl)
             cothxor = 1._dl/State%tanfunc(tau/State%curvature_radius)/State%curvature_radius
-        end if
-
-        if (EV%nu_streaming_approx) then
-            ! Massive neutrinos well inside the free-streaming scale, the analogue of the RSA approximation below.
-            ! The Newtonian gauge density is the linear response to the potential -X = -dgrho_N/(2 k^2),
-            ! delta_N(s) = int dx g(x) [R X](s - x m/k) in terms of ds = dtau/a, where R is the static response
-            ! (4 when relativistic, ~ (am)^2 ln2/1.803 when non-relativistic) and g is the normalized kernel
-            ! for a thermal distribution. Approximating g by two exponentials gives two relaxation equations
-            ! per eigenstate. The heat flux follows from the continuity equation.
-            ! Transforming to the synchronous gauge adds 3*adotoa*(1+w)*z/k to delta and -(1+w)*z to the heat flux
-            dgrho_nu_stream = 0
-            nu_stream_gauge = 0
-            do nu_i = 1, State%CP%Nu_mass_eigenstates
-                off_ix = EV%nu_ix(nu_i)
-                grhonu_i = State%grhormass(nu_i)/a2*rhonu_arr(nu_i)
-                clxnu_stream(:, nu_i) = nu_stream_wt(1)*ay(:, off_ix) + nu_stream_wt(2)*ay(:, off_ix + 1)
-                dgrho_nu_stream = dgrho_nu_stream + grhonu_i*clxnu_stream(:, nu_i)
-                nu_stream_gauge = nu_stream_gauge + grhonu_i*(1 + wnu_arr(nu_i))
-            end do
-            dgrho_matter = dgrho_matter + dgrho_nu_stream
-            ! z from the total density, including the gauge term in the neutrino density
-            z = (0.5_dl*dgrho_matter/k + etak)/(adotoa*(1 - 1.5_dl*nu_stream_gauge/k2))
-            ! Minus the potential (neglecting anisotropic stress), and its time derivative when needed below
-            nu_stream_src = (dgrho_matter + 3*adotoa*dgq/k)/(2*k2*Kf(:, 1))
-            nu_stream_srcdot = -(k*z*(grhob_t + grhoc_t) + k*vb*grhob_t + adotoa*(grhob_t*clxb + grhoc_t*clxc)) &
-                /(2*k2*Kf(:, 1))
-            do nu_i = 1, State%CP%Nu_mass_eigenstates
-                off_ix = EV%nu_ix(nu_i)
-                am = a*State%nu_masses(nu_i)
-                call nu_stream_response(am, resp, dlnresp)
-                do i = 1, 2
-                    ! nu_stream_relaxation (equations.f90), written out so that it is inlined (and vectorized) in
-                    ! derivs_batch, which is in a different file
-                    nu_stream_relax = k*nu_stream_rate(i)/am
-                    nu_stream_advance = max(0._dl, 1/(nu_stream_max_rate*adotoa) - 1/nu_stream_relax)
-                    nu_stream_relax = min(nu_stream_relax, nu_stream_max_rate*adotoa)
-                    ayprime(:, off_ix + i - 1) = nu_stream_relax*(resp*(nu_stream_src &
-                        + nu_stream_advance*(dlnresp*adotoa*nu_stream_src + nu_stream_srcdot)) - ay(:, off_ix + i - 1))
-                end do
-                qnu_stream = -(1 + wnu_arr(nu_i))*z &
-                    - (nu_stream_wt(1)*ayprime(:, off_ix) + nu_stream_wt(2)*ayprime(:, off_ix + 1))/k
-                clxnu_stream(:, nu_i) = clxnu_stream(:, nu_i) + 3*adotoa*(1 + wnu_arr(nu_i))*z/k
-                grhonu_i = State%grhormass(nu_i)/a2*rhonu_arr(nu_i)
-                dgrho_matter = dgrho_matter + grhonu_i*3*adotoa*(1 + wnu_arr(nu_i))*z/k
-                dgq = dgq + grhonu_i*qnu_stream
-            end do
         end if
 
         dgrho = dgrho_matter
@@ -595,23 +549,49 @@
         end if
 
         ! Massive neutrino equations of motion.
-        if (State%CP%Num_Nu_massive > 0 .and. .not. EV%nu_streaming_approx) then
+        if (State%CP%Num_Nu_massive > 0) then
+            if (nu_fluid) Hsigma_k = adotoa*sigma/k
             !DIR$ LOOP COUNT MIN(1), AVG(1)
             do nu_i = 1, State%CP%Nu_mass_eigenstates
-                if (EV%MassiveNuApprox(nu_i)) then
-                    ! Now EV%iq0 = clx, EV%iq0+1 = clxp, EV%iq0+2 = G_1, EV%iq0+3=G_2=pinu
-                    ! ie. delta, delta_p/rho, q, pi: see astro-ph/0203507
-                    G11_t = G11(:, nu_i)/a/a2
-                    G30_t = G30(:, nu_i)/a/a2
+                if (EV%nu_fluid(nu_i)) then
+                    ! Density, pressure, heat flux and anisotropic stress perturbations, divided by the mean density:
+                    ! velocity moments of the Boltzmann equation as in astro-ph/0203507, closed by relaxation of the
+                    ! stress on the free-streaming time. In the Newtonian gauge the pressure relaxes to its value in
+                    ! a static potential, nu_cs2*density, and the anisotropic stress to zero.
                     off_ix = EV%nu_ix(nu_i)
+                    am = a*State%nu_masses(nu_i)
                     wnu = wnu_arr(nu_i)
-                    ayprime(:, off_ix) = -k*z*(wnu + 1) + 3*adotoa*(wnu*ay(:, off_ix) - ay(:, off_ix + 1)) &
-                        - k*ay(:, off_ix + 2)
-                    ayprime(:, off_ix + 1) = (3*wnu - 2)*adotoa*ay(:, off_ix + 1) - 5._dl/3*k*z*wnu - k/3*G11_t
-                    ayprime(:, off_ix + 2) = (3*wnu - 1)*adotoa*ay(:, off_ix + 2) - &
-                        k*(2._dl/3*Kf(:, 1)*ay(:, off_ix + 3) - ay(:, off_ix + 1))
-                    ayprime(:, off_ix + 3) = (3*wnu - 2)*adotoa*ay(:, off_ix + 3) + 2*wnu*k*sigma &
-                        - k/5*(3*Kf(:, 2)*G30_t - 2*G11_t)
+                    call NuFluidCoefficients(am, wnu, nu_pdot, nu_cs2)
+                    clxnu = ay(:, off_ix)
+                    dpnu = ay(:, off_ix + 1)
+                    qnu = ay(:, off_ix + 2)
+                    pinu = ay(:, off_ix + 3)
+                    nu_relax = k*nu_fluid_relax/sqrt(am**2 + nu_fluid_relax_am2)
+                    nu_damp = adotoa*(wnu*(9.1_dl - 9.3_dl*wnu) - 2) - nu_relax
+                    ! Newtonian gauge flux of the pressure
+                    nu_G11 = nu_fluid_compress*nu_pdot*(qnu/(1 + wnu) + sigma)
+
+                    ayprime(:, off_ix) = -k*((1 + wnu)*z + qnu) + 3*adotoa*(wnu*clxnu - dpnu)
+                    ayprime(:, off_ix + 1) = nu_damp*dpnu - k/3*(nu_G11 + nu_pdot*(z - sigma)) &
+                        + nu_relax*(nu_pdot*Hsigma_k + nu_cs2*(clxnu - 3*(1 + wnu)*Hsigma_k))
+                    ayprime(:, off_ix + 2) = (3*wnu - 1)*adotoa*qnu + k*(dpnu - 2._dl/3*Kf(:, 1)*pinu)
+                    ayprime(:, off_ix + 3) = nu_damp*pinu + 0.4_dl*k*nu_G11
+
+                    nu_static = 1 - min(1._dl, nu_fluid_max_rate*adotoa/nu_relax)**2
+                    if (any(nu_static > 0)) then
+                        ! Relaxation too fast to be worth following (when the density perturbation is tiny): change
+                        ! continuously to following the response to a static potential psi_N at a limited rate
+                        psi_N = -(dgrho + 3*adotoa*dgq/k)/(2*k2*Kf(:, 1))
+                        ayprime(:, off_ix) = (1 - nu_static)*ayprime(:, off_ix) + nu_static* &
+                            nu_fluid_max_rate*adotoa*((1 + wnu)*(3*Hsigma_k - psi_N/nu_cs2) - clxnu)
+                        ayprime(:, off_ix + 1) = (1 - nu_static)*ayprime(:, off_ix + 1) + nu_static* &
+                            nu_fluid_max_rate*adotoa*(nu_pdot*Hsigma_k - (1 + wnu)*psi_N - dpnu)
+                        ayprime(:, off_ix + 2) = (1 - nu_static)*ayprime(:, off_ix + 2) + nu_static* &
+                            (adotoa*((3*wnu - 1)*qnu + nu_pdot*sigma &
+                            - nu_fluid_max_rate*((1 + wnu)*sigma + qnu)) - k*(1 + wnu)*psi_N)
+                        ayprime(:, off_ix + 3) = (1 - nu_static)*ayprime(:, off_ix + 3) &
+                            - nu_static*nu_fluid_max_rate*adotoa*pinu
+                    end if
                 else
                     ind = EV%nu_ix(nu_i)
                     !DIR$ LOOP COUNT MIN(3), AVG(3)
@@ -729,9 +709,9 @@
             if (State%CP%Num_Nu_massive /= 0) then
                 ! clxnu only needed for transfer, window and custom source outputs
                 if (associated(OutputTransfer) .or. windows .or. custom_sources) then
-                    call MassiveNuVarsOut(EV, ay, ayprime, a, adotoa, clxnu_stream, dgpi, dgpi_diff, pidot_sum, clxnu)
+                    call MassiveNuVarsOut(EV, ay, ayprime, a, adotoa, dgpi, dgpi_diff, pidot_sum, clxnu)
                 else
-                    call MassiveNuVarsOut(EV, ay, ayprime, a, adotoa, clxnu_stream, dgpi, dgpi_diff, pidot_sum)
+                    call MassiveNuVarsOut(EV, ay, ayprime, a, adotoa, dgpi, dgpi_diff, pidot_sum)
                 end if
             end if
             gpres = gpres_noDE + w_dark_energy_t*grhov_t

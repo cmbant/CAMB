@@ -98,7 +98,9 @@ Single thread, time of the perturbation evolution, lensed `lmax = 4000` unless s
 
 Other models, lensed `lmax = 2500` with matter power not requested, `mnu = 0.06`,
 time of the perturbation evolution (source calculation) and of the whole run, single
-thread / four threads (changes: see the accuracy table below):
+thread / four threads (changes: see the accuracy table below). These are before the
+massive neutrino fluid (#250) and faster non-flat integration (#248), with which the whole
+runs are 1.5-1.7 times faster with batching (1.2 for non-flat models), single thread:
 
 | Case | Evolution 1 thread | Whole run 1 thread | Whole run 4 threads |
 | --- | --- | --- | --- |
@@ -120,21 +122,19 @@ accuracy and with matter power (`z = 0, 1`, `kmax = 2`, which sets
 | PPF `w0 = -0.9, wa = 0.1` | 2.9e-5 / 3.7e-5 / 5.0e-5 | 5.6e-7 / 5.3e-7 / 6.5e-7 | 2.9e-7 |
 | PPF `w0 = -0.8, wa = -0.6` (crossing -1) | 4.8e-5 / 3.8e-5 / 5.5e-5 | 7.8e-7 / 5.2e-7 / 8.4e-7 | 3.1e-7 |
 | fluid `w0 = -0.9, wa = 0.05, cs2 = 0.1` | 1.0e-4 / 4.4e-5 / 1.1e-4 | 6.4e-7 / 5.3e-7 / 7.2e-7 | 2.2e-7 |
-| early quintessence (`fde_zc = 0.1`) | 4.1e-5 / 1.5e-3 / 1.1e-4 | 1.3e-5 / 6.0e-6 / 7.4e-6 | 1.1e-6 |
+| early quintessence (`fde_zc = 0.1`) | 4.1e-5 / 5.4e-5 / 1.9e-5 | 5.5e-6 / 4.9e-7 / 2.3e-6 | 1.1e-6 |
 | axion effective fluid (`w_n = 0.5`) | 2.9e-5 / 3.3e-5 / 2.8e-5 | 3.7e-7 / 9.2e-7 / 4.1e-7 | 2.4e-7 |
 | `omk = 0.05` | 2.7e-5 / 3.5e-5 / 1.7e-5 | 4.6e-7 / 5.5e-7 / 4.1e-7 | 2.3e-7 |
 | `omk = -0.01` | 2.7e-5 / 4.2e-5 / 5.3e-5 | 5.6e-7 / 5.8e-7 / 6.0e-7 | 2.3e-7 |
 | `omk = -0.05` | 3.2e-5 / 4.3e-5 / 2.1e-5 | 3.1e-7 / 5.1e-7 / 4.0e-7 | 2.1e-7 |
 | PPF crossing -1, `omk = -0.05` | 3.2e-5 / 3.5e-5 / 2.0e-5 | 3.4e-7 / 5.2e-7 / 3.4e-7 | 2.8e-7 |
 | fluid `cs2 = 0.1`, `omk = -0.05` | 2.8e-5 / 3.7e-5 / 1.3e-5 | 5.3e-7 / 5.8e-7 / 5.5e-7 | 2.1e-7 |
-| early quintessence, `omk = 0.05` | 8.8e-5 / 1.5e-3 / 1.1e-4 | 1.3e-5 / 7.0e-6 / 8.5e-6 | 1.3e-6 |
+| early quintessence, `omk = 0.05` | 4.0e-5 / 5.9e-5 / 1.9e-5 | 1.2e-5 / 6.6e-7 / 8.1e-6 | 1.3e-6 |
 
-The lensed spectra and lensing potential change by similar or smaller amounts. Early
-quintessence results are sensitive to the integration steps also without batching:
-at the default CMB-only accuracy the single-mode `EE` differs by 4.9e-3 (at `l = 31`)
-from a result with `IntTolBoost = 2` (batched: 4.8e-3), and changing `IntTolBoost`
-from 1 to 1.02 changes it by 6.5e-4 (and `TT` by 6.5e-5); the batched and
-single-mode results with `IntTolBoost = 2` agree to 1.5e-5.
+The lensed spectra and lensing potential change by similar or smaller amounts. (The early
+quintessence results are with the 2 Mpc limit on evolution steps through recombination of #251.
+Without it their default-accuracy `EE` had integration errors of 5e-3 at `l ~ 30`, also without
+batching, and batching changed it by 1.5e-3.)
 
 The changes are about ten times smaller than the difference between default and
 high-accuracy settings, and are neither closer to nor further from a high-accuracy

@@ -1,0 +1,396 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{geometry}
+\usepackage{microtype}
+\usepackage{hyperref}
+\geometry{margin=1in}
+\hypersetup{colorlinks=true,linkcolor=blue!55!black,citecolor=blue!55!black,urlcolor=blue!55!black}
+
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Hc}{\mathcal{H}}
+\newcommand{\vq}{\mathbf{q}}
+\newcommand{\vk}{\mathbf{k}}
+\newcommand{\Pdot}{\Pi_P}
+\newcommand{\cs}{c_\nu^2}
+
+\title{Late-time massive neutrino perturbations in CAMB:\\ a fluid with the free-streaming response}
+\author{Implementation note}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Once a mode is well inside the horizon and a neutrino mass eigenstate has started to become non-relativistic, CAMB stops
+evolving its momentum hierarchy and evolves it as a fluid with four variables: density, pressure, heat flux and
+anisotropic stress. The equations are the velocity moments of the Boltzmann equation, closed by relaxing the stresses
+to their values in a static potential on the free-streaming time. The coefficients are fixed by the exact linear
+response of a collisionless Fermi--Dirac gas, which the fluid reproduces to $0.3\%$ on all scales, from those where the
+neutrinos cluster like cold dark matter to far below the free-streaming scale. One set of equations therefore replaces
+two earlier approximations with restricted ranges of validity, and the momentum hierarchy that was evolved to the
+present between them.
+\end{abstract}
+
+\tableofcontents
+
+\section{Background}
+
+Massive neutrinos are evolved at early times with a Boltzmann hierarchy in comoving momentum $q$ (3--5 nodes by default)
+and multipole $\ell$. This is expensive to continue to the present, because the multipoles keep oscillating and limit
+the step size, and it is not accurate: with few momentum nodes the free-streaming neutrinos do not phase-mix properly,
+and by $z=0$ the neutrino density is several percent wrong on scales around and below the free-streaming scale.
+Previously there were two late-time approximations:
+\begin{itemize}[nosep]
+  \item at low $k$, a truncated expansion in the velocity (Lewis \& Challinor 2002,
+    \href{https://arxiv.org/abs/astro-ph/0203507}{astro-ph/0203507}), in which the third velocity moments free-stream
+    away. This is only valid for modes where the neutrinos are non-relativistic before the mode is well inside the
+    horizon ($k\lesssim 0.02\,\mathrm{Mpc}^{-1}$);
+  \item at high $k$, the response of the neutrinos to the potential, with a kernel fitted by two exponentials. This only
+    applies far inside the free-streaming scale, with total matter (not dark energy) sourcing the potential, and
+    needed all eigenstates to have $am/T_\nu>1$.
+\end{itemize}
+Between them ($k\simeq 0.02$--$0.025\,\mathrm{Mpc}^{-1}$ for a single $0.06\,$eV eigenstate, and all higher $k$ when an
+eigenstate was light) the hierarchy was kept to $z=0$.
+
+The two approximations are limits of the same physics. The moment equations are exact until they are truncated, and the
+only thing missing from the truncation is what free-streaming does to the stress. That is also what determines the
+response kernel. The fluid below is the moment expansion with a closure that gives the correct response.
+
+\section{Exact response of a free-streaming gas}\label{sec:response}
+
+\subsection{Non-relativistic neutrinos}
+
+In the conformal Newtonian gauge with potential $\psi$, collisionless non-relativistic particles of comoving momentum
+$q$ and mass $m$ (both in units of the neutrino temperature today, $T_{\nu0}$) move on straight lines in the time
+variable $\dd s=\dd\tau/a$, with velocity $\vq/m$ and force $-m\nabla(a^2\psi)$. Solving the linearised Vlasov
+equation for the distribution $f(q)=1/(e^q+1)$, once the initial perturbation has streamed away,
+\begin{equation}
+  \delta(s)=-m^2\int_0^\infty\dd x\;x F(x)\,\big[a^2\psi\big]\!\left(s-\frac{xm}{k}\right),\qquad
+  F(x)=\left\langle \frac{\sin qx}{qx}\right\rangle,
+  \label{eq:kernel}
+\end{equation}
+where $\langle\cdot\rangle$ is the average over $q^2f(q)$. For a source growing as $a^2\psi\propto e^{\gamma s}$,
+\begin{equation}
+  \delta=-\langle q^{-2}\rangle (am)^2\psi\;G(p),\qquad
+  G(p)=\frac{1}{\langle q^{-2}\rangle}\left\langle\frac{1}{q^2+p^2}\right\rangle,\qquad p=\frac{\gamma m}{k}.
+  \label{eq:G}
+\end{equation}
+The parameter $p\sim \Hc am/k$ is the ratio of the free-streaming time to the growth time: $p\ll1$ is the static
+(Boltzmann) response far inside the free-streaming scale, with $G(0)=1$, and $p\gg1$ is the response of cold matter,
+$G\to 1/(\langle q^{-2}\rangle p^2)$. For Fermi--Dirac neutrinos $\langle q^{-2}\rangle=\ln2/(\tfrac32\zeta(3))=0.38442$
+and $\langle q^2\rangle=12.939$.
+
+\subsection{Static response at any mass}
+
+In a static potential the distribution is a function of the conserved energy, $\delta f=f'(q)\eps^2\psi/q$ with
+$\eps=\sqrt{q^2+a^2m^2}$. Hence $\delta\rho/\rho=-R\psi$ and $\delta P/\rho=-(1+w)\psi$, with
+\begin{equation}
+  R=\frac{\int\dd q\,q\,\eps^3(-f')}{\int\dd q\,q^2\eps f},\qquad
+  \cs\equiv\left.\frac{\delta P}{\delta\rho}\right|_{\rm static}=\frac{1+w}{R}.
+  \label{eq:cs}
+\end{equation}
+This is $\tfrac13$ for relativistic neutrinos and $1/(\langle q^{-2}\rangle a^2m^2)$ for non-relativistic ones. It is
+not the
+adiabatic $\dot P/\dot\rho$, which is $2.8$ times larger in the non-relativistic limit: slow neutrinos cluster most, and
+dominate $\cs$.
+
+\section{Fluid equations}\label{sec:fluid}
+
+\subsection{Non-relativistic closure}
+
+Moments of the Vlasov equation give continuity and Euler equations, in which the relevant stress is
+$\chi=\delta P/\rho-\tfrac23\pi$, and an equation for $\chi$ containing the third velocity moment. Take the third
+moment to be that of a bulk flow with an adjustable factor $c$, and let the stress relax at a rate $a_2$ to the static
+value. For a slowly expanding background, with time in units of $m/k$ in $s$, and velocities in units of $1/(am)$,
+\begin{equation}
+  \delta'=-u,\qquad u'=\chi+\psi,\qquad \chi'=-c\langle q^2\rangle u-a_2\left(\chi-c_1\delta\right),\qquad
+  c_1=\frac{1}{\langle q^{-2}\rangle}=2.6013 .
+\end{equation}
+With $a_1=c\langle q^2\rangle$ the response is
+\begin{equation}
+  G_{\rm fluid}(p)=\frac{c_1(p+a_2)}{p^3+a_2p^2+a_1p+a_2c_1}.
+  \label{eq:Gfluid}
+\end{equation}
+This has the correct value at $p\to0$ and the correct leading behaviour as $p\to\infty$ for any $a_1,a_2$. Fitting the
+two free numbers for all $p$ gives
+\begin{equation}
+  a_2=4.88474,\qquad c=1.25200,
+\end{equation}
+with a maximum error of $0.32\%$:
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lccccccccccc@{}}
+\toprule
+$p$ & 0.05 & 0.1 & 0.2 & 0.5 & 1 & 2 & 3 & 5 & 10 & 20 & 50\\
+$G$ & 0.947 & 0.900 & 0.818 & 0.633 & 0.441 & 0.246 & 0.155 & 0.0754 & 0.0234 & 0.0063 & 0.0010\\
+fluid error (\%) & 0.15 & 0.18 & 0.11 & $-0.16$ & $-0.18$ & 0.16 & 0.27 & 0.08 & $-0.28$ & $-0.26$ & $-0.09$\\
+two exponentials (\%) & 0.4 & 0.5 & 0.6 & 0.3 & $-0.4$ & $-0.7$ & $-0.1$ & 0.9 & $-1.9$ & $-24$ & $-127$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The last line is the previous approximation. Its response falls as $1/p$ rather than $1/p^2$, so it could not
+be used near the free-streaming scale. The exact next order at large $p$ would need $c=1$; the fitted value trades
+this for accuracy at $p\sim1$.
+
+\subsection{General equations}
+
+The variables are the perturbations of the density $\delta$, pressure $\delta_P=\delta P/\rho$, heat flux
+$q=(1+w)v$ and anisotropic stress $\pi$, all divided by the mean density $\rho$. They are defined in the frame of the
+cold dark matter (synchronous gauge), as for all the other components. With CAMB's $z=\dot h/2k$ and shear $\sigma$,
+the density and heat flux equations are exact:
+\begin{align}
+  \dot\delta &= -k\left[(1+w)z+q\right]+3\Hc(w\delta-\delta_P),\label{eq:first}\\
+  \dot q &= (3w-1)\Hc q+k\left(\delta_P-\tfrac23K_1\pi\right),
+\end{align}
+where $K_1=1-3K/k^2$ (\code{Kf(1)}) in non-flat models. For the stresses, define
+$\Pdot\equiv-\dot P/(\Hc\rho)=w(5-w_2/w)$, where $w_2=\int q^6\eps^{-3}f/(3\rho a^4)$, and the Newtonian-gauge flux of
+the pressure
+\begin{equation}
+  g=c\,\frac{\Pdot}{1+w}\left[q+(1+w)\sigma\right].
+\end{equation}
+The factor in brackets is the Newtonian-gauge heat flux, and $c=1$ would be a bulk flow. Then
+\begin{align}
+  \dot\delta_P &= -D\,\delta_P-\frac{k}{3}\left[g+\Pdot(z-\sigma)\right]
+     -\Gamma\left(\delta_{P,N}-\cs\,\delta_N\right),\\
+  \dot\pi &= -D\,\pi+\frac{2k}{5}\,g-\Gamma\,\pi .\label{eq:last}
+\end{align}
+The relaxation acts on the Newtonian-gauge density and pressure,
+\begin{equation}
+  \delta_N=\delta-3(1+w)\frac{\Hc\sigma}{k},\qquad \delta_{P,N}=\delta_P-\Pdot\frac{\Hc\sigma}{k},
+\end{equation}
+because it is there that the static solution has $\delta_P=\cs\delta$. Eliminating $z$, $\sigma$ from
+Eqs.~\eqref{eq:first}--\eqref{eq:last} and taking the non-relativistic limit gives back the equations of the previous
+section, with $\chi=\delta_P-\tfrac23\pi$. No potential appears explicitly, so the neutrinos respond to
+everything that sources the metric, including radiation and clustering dark energy.
+
+With $\Gamma=0$ and freely streaming third moments ($\propto a^{-3}$) instead of $g$, these reduce at leading order
+in the velocity to the equations of astro-ph/0203507 that were used before.
+
+\subsection{Coefficients}
+
+The remaining functions depend only on $x=am$ for a thermal distribution.
+\begin{description}[style=nextline,leftmargin=1.5em]
+  \item[Expansion damping $D$] Exactly, $D=\Hc(2-3w-\langle v^2\rangle_P)$, where $\langle v^2\rangle_P$ is the mean
+    $v^2$ weighted by the perturbation to the pressure, which depends on the shape of the perturbation. It is taken
+    to be $6.1w-9.3w^2$: this is 1 for relativistic neutrinos, and within about $10\%$ of the value for a gauge
+    shift of the background, $(7w_2-3w_3)/(5w-w_2)$ with $w_3=\int q^8\eps^{-5}f/(3\rho a^4)$, for $x\lesssim8$. For
+    larger $x$ it is negligible, so its form does not matter.
+  \item[Pressure derivative] $w_2/w=1/[1+0.02702\,x^2(x+6.6609)/(x+0.95242)]$, which makes $\Pdot$ accurate to $0.06\%$.
+  \item[Static sound speed] $1/\cs=3+x^2\left[0.384422833-2.80883/(x(x+1.40060)+16.25777)\right]$, accurate to $0.02\%$.
+  \item[Relaxation rate]
+    \begin{equation}
+      \Gamma=\frac{a_2\,k}{\sqrt{x^2+70}} .
+    \end{equation}
+    The non-relativistic limit $a_2k/x$ is fixed by the response above. Semi-relativistic neutrinos are slower to
+    relax than this formula would give, since their speed is limited to 1. In a constant potential the response lags the
+    static value, because $R$ is changing, by an amount that can be calculated exactly:
+    \begin{equation}
+      \frac{\delta_N}{-R\psi}=1-\frac{\Hc}{k}\,\frac{\pi x^2\left(\tfrac12x^2+\tfrac{\pi^2}{6}\right)}
+      {R\int\dd q\,q^2\eps f}+O(\Hc^2/k^2).
+    \end{equation}
+    The rate that reproduces this lag tends to a constant times $k$ for $x\ll1$, and to a constant times $k/x$ for
+    $x\gg1$, with a relative correction of order $1/x^2$. (That constant is $4.61$, slightly below the $a_2=4.88$ of the
+    fit to the response at all $p$, which is used.) The square root is the simplest function with these properties. The value 70 was chosen by comparison with the exact solutions of Sec.~\ref{sec:accuracy} at
+    $z=5$--$50$, and lies close to the fit to the lag.
+\end{description}
+
+\section{Fast relaxation at high \texorpdfstring{$k$}{k}}\label{sec:stiff}
+
+For $k\gg\Hc am$ the relaxation is much faster than the expansion, and following it would limit the step size. By then
+the neutrino density is tiny, $\delta_\nu/\delta_c\lesssim 10^{-4}$. When $\Gamma>\Gamma_{\max}=1000\Hc$ the
+derivatives are changed to
+\begin{equation}
+  \dot y=(1-\mu)\,\dot y_{\rm fluid}+\mu\left[\Gamma_{\max}(y_{\rm static}-y)+\dot y_0\right],\qquad
+  \mu=1-\left(\Gamma_{\max}/\Gamma\right)^2 ,
+\end{equation}
+where the static solution is
+\begin{equation}
+  \delta_{\rm static}=(1+w)\left(\frac{3\Hc\sigma}{k}-\frac{\psi}{\cs}\right),\quad
+  \delta_{P,\rm static}=\Pdot\frac{\Hc\sigma}{k}-(1+w)\psi,\quad
+  q_{\rm static}=-(1+w)\sigma,\quad \pi_{\rm static}=0 .
+\end{equation}
+The potential is taken from the total density and heat flux, neglecting anisotropic stress. The term $\dot y_0$ is
+only used for the flux, for which it is $\dot q_{\rm static}=\Hc[(3w-1)q+\Pdot\sigma]-k(1+w)\psi$. Without it the flux
+would lag by $O(\Hc/\Gamma_{\max})$ and, since the total flux drives $\eta$, slowly violate momentum conservation (a
+$10^{-4}$ error in the total matter for $\sum m_\nu=1\,$eV).
+
+The effective rate is never larger than about $\Gamma_{\max}$, and it is continuous in $k$ and time: a sharp change of
+equations costs step rejections, particularly for modes evolved in batches that make the change at different times.
+The error is below $0.4\%$ in $\delta_\nu$ for $\delta_\nu/\delta_c>10^{-8}$, and below $10^{-5}$ in the total matter.
+Without the limit, transfer functions to $k_{\max}=100$ would take $3$--$20\%$ longer.
+
+\section{Switching}\label{sec:switch}
+
+Each eigenstate is switched independently at the first time when either
+\begin{equation}
+  am>2\quad\text{and}\quad k\tau>90+\Delta,\qquad\text{or}\qquad am>6\quad\text{and}\quad k\tau>30+\Delta,\qquad
+  \Delta=0.15\,\max(0,\,m-600),
+\end{equation}
+with all thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} ($m=600$ is $0.1\,$eV). The four
+variables are set to the moments of the momentum hierarchy, so the total density and heat flux are continuous. An
+eigenstate that is still relativistic today is never switched, and does not affect the others.
+
+The condition on $k\tau$ is needed because the closure assumes that the initial perturbation has streamed away.
+Starting at $k\tau=10$ gives errors of up to $6\times10^{-4}$ in the total matter for $\sum m_\nu=1\,$eV, while
+starting later only extends the use of the hierarchy, which is less accurate for light neutrinos. Eigenstates with
+$m\gtrsim1000$ become non-relativistic before about recombination, and take longer to stream a given number of
+wavelengths because their comoving free-streaming distance only grows logarithmically in the radiation era. They
+also contribute more to the matter density. The threshold is therefore increased with the mass; the
+hierarchy of heavy neutrinos has few oscillations, so it is accurate and costs little. Without this the error in the
+total matter was $5\%$ for an $11\,$eV eigenstate with $\Omega_ch^2=0.02$, and larger for warm dark matter. The largest
+errors are in modes only just inside the horizon enough to be switched: with a threshold of $30\,m/1000$ they reached
+$10^{-3}$ in the total matter at $z=0$ for three $3.3\,$eV eigenstates, against $3\times10^{-4}$ now (with \code{lAccuracyBoost=2}), for $12\%$ more
+work (derivative evaluations times number of variables). Below $m=600$ later switching only makes the neutrino
+density less accurate.
+
+The conditions on $am$ matter little for the matter power, CMB and late-time neutrino density ($\tfrac12$--$6$ give
+similar results for light neutrinos). They are needed because nearly relativistic neutrinos all have about the same
+velocity, so that their initial perturbation oscillates without phase mixing even when $k\tau\gg1$; the number of
+wavelengths needed is larger the smaller $am$ is. Switching at $am=1$ and $k\tau=30$ gave neutrino densities $20\%$ low
+at $k=0.05\,\mathrm{Mpc}^{-1}$, $z=300$ for $0.06\,$eV, and of the wrong sign for neutrino density isocurvature modes.
+With the two conditions the neutrino density is at least as accurate as that of the hierarchy at the same times, for
+$2\%$ more evolution work in CMB runs. For eigenstates below $0.36\,$eV they also ensure that the fluid is not used
+before recombination, when neutrinos matter for the CMB.
+
+The fluid is used unless \code{MassiveNuMethod} is \code{Nu\_int}, which evolves the hierarchy to the present. There
+is no restriction on the dark energy model or curvature. It is also used for accurate massive neutrino transfers
+(\code{accurate\_massive\_neutrinos}), since it is much closer to the exact result than the hierarchy with those
+settings.
+
+\section{Accuracy and cost}\label{sec:accuracy}
+
+\subsection{Neutrino transfer function}
+
+The reference is a direct solution: the Boltzmann equation for each $q$ is integrated along the line of sight from
+CAMB's $\dot\eta$ and $\sigma$, with several hundred or more momenta, converged to better than $10^{-3}$. The table
+gives the maximum error (\%) of $\delta_\nu/\delta_c$ for $0.001\le k\,\mathrm{Mpc}\le0.5$ ($0.3$ for the normal
+hierarchy), before and after this change.
+\begin{center}
+\small\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llcccccccccc@{}}
+\toprule
+ & & \multicolumn{5}{c}{fluid} & \multicolumn{5}{c}{before}\\
+\cmidrule(lr){3-7}\cmidrule(l){8-12}
+$\sum m_\nu$ & $k\,\mathrm{Mpc}$ & $z=0$ & 1 & 5 & 10 & 30 & 0 & 1 & 5 & 10 & 30\\
+\midrule
+0.06\,eV, one massive & $\le 0.01$ & 0.1 & 0.2 & 0.8 & 1.7 & 2.8 & 0.5 & 0.8 & 2.0 & 3.0 & 2.8\\
+ & 0.01--0.05 & 0.1 & 0.2 & 0.3 & 0.3 & 2.6 & 2.4 & 3.4 & 5.8 & 7.0 & 9.5\\
+ & $>0.05$ & 0.1 & 0.1 & 0.1 & 0.1 & 0.1 & 0.5 & 0.5 & 0.5 & 0.5 & 0.3\\
+\midrule
+0.1\,eV, normal hierarchy & $\le 0.01$ & 0.1 & 0.3 & 0.8 & 2.5 & 2.7 & 1.2 & 1.7 & 3.0 & 3.8 & 2.7\\
+ & 0.01--0.05 & 0.1 & 0.2 & 0.2 & 0.3 & 2.4 & 2.8 & 3.8 & 5.9 & 6.9 & 9.9\\
+ & $>0.05$ & 0.1 & 0.1 & 0.1 & 0.1 & 0.1 & 0.5 & 0.5 & 0.5 & 0.5 & 0.3\\
+\midrule
+0.3\,eV, 3 degenerate & $\le 0.01$ & 0.2 & 0.2 & 0.2 & 0.7 & 2.5 & 0.3 & 0.2 & 0.7 & 1.1 & 2.5\\
+ & 0.01--0.05 & 0.1 & 0.2 & 0.3 & 0.3 & 3.6 & 1.9 & 2.9 & 5.1 & 6.5 & 8.2\\
+ & $>0.05$ & 0.1 & 0.1 & 0.2 & 0.2 & 0.1 & 0.4 & 0.5 & 0.6 & 0.5 & 0.4\\
+\midrule
+1\,eV, 3 degenerate & $\le 0.01$ & 0.0 & 0.0 & 0.0 & 0.0 & 0.1 & 0.0 & 0.0 & 0.0 & 0.0 & 0.1\\
+ & 0.01--0.05 & 0.1 & 0.1 & 0.1 & 0.1 & 0.2 & 0.0 & 0.0 & 0.1 & 0.1 & 0.2\\
+ & $>0.05$ & 0.1 & 0.1 & 0.1 & 0.1 & 0.3 & 0.4 & 0.4 & 0.4 & 0.5 & 0.5\\
+\bottomrule
+\end{tabular}
+\end{center}
+The remaining errors of a few percent are at times before the switch or soon after it, and come from
+the momentum sampling of the hierarchy. They have a negligible effect on the total matter. The hierarchy continued to
+$z=0$ with \code{accurate\_massive\_neutrinos} was up to $5\%$ low for $0.06\,$eV, and $12\%$ low (up to $18\%$ at
+$z=20$) for the normal hierarchy. This was mostly because the setting was ignored for modes where the massless neutrino
+hierarchy is dropped before the high-$k\tau$ truncation of the massive one; with that corrected it is within about
+$1.5\%$ of the fluid at $z=0$ and $k<0.5\,\mathrm{Mpc}^{-1}$.
+
+For heavy neutrinos ($1\,$eV) at $k\lesssim0.05\,\mathrm{Mpc}^{-1}$ the hierarchy has few oscillations and is more
+accurate than the fluid, whose error is then $0.1\%$.
+
+\subsection{Total matter and CMB}
+
+The table shows maximum fractional errors at default accuracy (lensed, $\ell_{\max}=4000$, $k_{\max}=5$), for
+$z\le30$. The reference uses the full hierarchy with \code{neutrino\_q\_boost=5} and \code{lAccuracyBoost=2}. Most of
+the errors in $C_\ell^{TT}$, $C_\ell^{EE}$ and at high $k$ are not related to neutrinos.
+\begin{center}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+$\sum m_\nu$ & & $TT$ & $EE$ & $\phi\phi$ & $\phi\phi$, $L<100$ & total matter\\
+\midrule
+0.06\,eV, one massive & fluid & 3.5e-4 & 6.6e-4 & 0.8e-4 & 0.2e-4 & 1.6e-4\\
+ & before & 3.5e-4 & 6.6e-4 & 0.9e-4 & 0.8e-4 & 1.7e-4\\
+0.1\,eV, normal hierarchy & fluid & 3.6e-4 & 6.5e-4 & 1.3e-4 & 0.3e-4 & 1.9e-4\\
+ & before & 3.6e-4 & 6.5e-4 & 1.3e-4 & 1.3e-4 & 2.0e-4\\
+0.3\,eV, 3 degenerate & fluid & 6.0e-4 & 6.5e-4 & 1.2e-4 & 1.1e-4 & 2.4e-4\\
+ & before & 6.1e-4 & 6.5e-4 & 4.7e-4 & 4.7e-4 & 3.6e-4\\
+1\,eV, 3 degenerate & fluid & 3.5e-4 & 8.3e-4 & 1.0e-4 & 0.2e-4 & 1.9e-4\\
+ & before & 3.5e-4 & 8.4e-4 & 0.9e-4 & 0.2e-4 & 1.8e-4\\
+\bottomrule
+\end{tabular}
+\end{center}
+For heavier neutrinos the closure error is multiplied by a larger density fraction. Compared with the full hierarchy at
+$k<15\,\mathrm{Mpc}^{-1}$, the total matter differs by $2\times10^{-4}$ for three $1\,$eV eigenstates,
+$2\times10^{-4}$ for a single $6\,$eV one, and $6\times10^{-4}$ for an $11\,$eV one with $\Omega_ch^2=0.02$. It
+differs by less than $10^{-4}$ for a warm relic with $m=7\times10^6$ that makes up nearly all the dark matter. The
+closure itself does not improve with \code{AccuracyBoost}, but it is used later. For heavy neutrinos \code{Nu\_int} is
+more accurate and can be used to check it. For light neutrinos \code{Nu\_int} needs many more multipoles as well as
+momenta to do better than the fluid: for $0.06\,$eV at $z\le1$ and $k\le0.5\,\mathrm{Mpc}^{-1}$ the neutrino density is
+still up to $8\%$ low with \code{neutrino\_q\_boost=5} and \code{lAccuracyBoost=2}. With
+\code{accurate\_massive\_neutrinos} as well it agrees with the fluid to $1.1\%$, and to $0.3\%$ with
+\code{lAccuracyBoost=4}.
+
+\subsection{Cost}
+
+Transfer functions, single thread, in seconds:
+\begin{center}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{CMB, $\ell_{\max}=4000$} & \multicolumn{2}{c}{$k_{\max}=10$} & \multicolumn{2}{c}{$k_{\max}=100$}\\
+$\sum m_\nu$ & fluid & before & fluid & before & fluid & before\\
+\midrule
+0.06\,eV, one massive & 0.43 & 0.44 & 0.24 & 0.26 & 1.36 & 1.35\\
+0.1\,eV, normal hierarchy & 0.52 & 0.52 & 0.31 & 0.34 & 1.68 & 1.70\\
+1\,eV, 3 degenerate & 0.49 & 0.51 & 0.30 & 0.31 & 1.44 & 1.44\\
+\bottomrule
+\end{tabular}
+\end{center}
+For one $0.06\,$eV eigenstate with $k_{\max}=10$ ($100$), evolving the full hierarchy to $z=0$ takes $1.6$ ($1.8$)
+times as long as the fluid.
+
+\section{Alternatives considered}
+
+\begin{itemize}
+  \item \emph{Fewer variables.} Combining the stresses into $\chi$ alone is exact in the static-background limit
+    and would save a variable, but the pressure is needed separately in the continuity equation. Approximating it was
+    accurate well inside the horizon, but had errors of several percent for $k\tau\lesssim100$. A closure with two poles
+    (relaxation of a single variable, or a sound speed without relaxation) has errors of $6$--$9\%$.
+  \item \emph{A higher moment.} A fourth pole only reduces the maximum error of the response from $0.3\%$ to $0.2\%$.
+  \item \emph{Generalized Boltzmann Hierarchy} (GBH) and \emph{Dispersive Fluid Approximation} (DFA) of
+    \href{https://arxiv.org/abs/2610.40275}{arXiv:2610.40275}. The GBH integrates over momentum from the start, at the
+    cost of a second hierarchy in velocity weight with $O(100)$ variables, which is not competitive with CAMB's
+    3--5 optimised momentum nodes for a thermal distribution (it is aimed at distributions that need many nodes). The
+    DFA is a fluid whose sound speed is a function of scale that is fitted to the correct response. The fluid here
+    uses the same idea, but the scale dependence arises dynamically from the relaxation of the stress, so that it also
+    has the right dependence on the history of the potential, and no scale-dependent function is needed.
+  \item \emph{Other distributions.} The numbers in Sec.~\ref{sec:fluid} are for the Fermi--Dirac distribution assumed
+    everywhere in CAMB. A non-thermal species would need its own $\langle q^{\pm2}\rangle$, $a_2$ and $c$, and fits to
+    $w_2/w$ and $\cs$.
+\end{itemize}
+
+\section{Implementation}
+
+\begin{itemize}[nosep]
+  \item \code{equations\_scalar.f90}: the equations, in the massive neutrino section of the scalar derivatives (shared
+    by the single-mode and batched evolution). \code{equations\_scalar\_nu.f90} returns the density, heat flux and
+    stress, from the fluid variables or by integrating over momentum.
+  \item \code{equations.f90}: parameters \code{nu\_fluid\_*}; \code{NuFluidCoefficients} ($\Pdot$ and $\cs$); switch
+    times in \code{GaugeInterface\_Init} and \code{initial}; \code{SwitchToNuFluid} makes the switch.
+  \item \code{equations\_batch.f90}: modes are only evolved together if they have the same eigenstates evolved as
+    fluids by today.
+  \item Tests: \code{testMassiveNuFluid} compares with the exact solution, and
+    \code{batched\_evolution\_test} checks the batched equations in each regime.
+\end{itemize}
+
+\end{document}

@@ -22,8 +22,8 @@ REGIMES = [
     "high_ktau",
     "no_nu_multpoles",
     "no_phot_multpoles",
-    "nu_streaming",
-    "MassiveNuApprox",
+    "nu_fluid",
+    "mixed nu_fluid",
     "has_nu_relativistic",
     "all nonrelativistic",
 ]
@@ -101,8 +101,14 @@ class BatchedEvolutionTest(unittest.TestCase):
         seen = np.zeros(len(REGIMES), dtype=bool)
         non_uniform = False
         tested = 0
-        for mnu in (0.0, 0.06, 0.3):
-            pars = camb.set_params(mnu=mnu, lmax=2500, **_pars)
+        for mnu, mass_fractions in ((0.0, []), (0.06, []), (0.3, []), (0.2, [0.005, 0.25, 0.745])):
+            pars = camb.set_params(mnu=mnu, num_massive_neutrinos=len(mass_fractions) or 1, lmax=2500, **_pars)
+            if mass_fractions:
+                # eigenstates with different masses, the lightest still relativistic at late times
+                pars.nu_mass_eigenstates = len(mass_fractions)
+                pars.nu_mass_numbers = [1] * len(mass_fractions)
+                pars.nu_mass_degeneracies = [pars.nu_mass_degeneracies[0] / len(mass_fractions)] * len(mass_fractions)
+                pars.nu_mass_fractions = mass_fractions
             data = camb.get_background(pars)
             for q0 in (0.0005, 0.003, 0.03, 0.1, 0.5, 1, 3):
                 q = q0 * (1 + 0.01 * np.arange(width))
