@@ -383,11 +383,13 @@
 
     function CAMBdata_CalcBackgroundTheory(Data, P) result(error)
     use CAMBmain, only: InitVars
-    type(CAMBdata) :: Data
-    type(CAMBParams) :: P
+    type(CAMBdata), target :: Data
+    type(CAMBParams), target :: P
     integer error
 
     global_error_flag = 0
+    ! Transfer functions and power spectra from previous parameters are not valid for new ones
+    if (.not. c_associated(c_loc(P), c_loc(Data%CP))) call Data%Free()
     call Data%SetParams(P)
     if (global_error_flag == 0) call InitVars(Data) ! calculate thermal history, e.g. z_drag etc.
     error = global_error_flag
@@ -528,8 +530,12 @@
     else
         cData%delta_size = 0
     end if
-    cData%l_size = CTrans%ls%nl
-    cData%ls = c_loc(CTrans%ls%l)
+    if (allocated(CTrans%ls%l)) then
+        cData%l_size = CTrans%ls%nl
+        cData%ls = c_loc(CTrans%ls%l)
+    else
+        cData%l_size = 0
+    end if
 
     end subroutine Convert_ClTransferData
 
