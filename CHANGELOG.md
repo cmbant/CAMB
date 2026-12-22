@@ -450,6 +450,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 - Primordial (local `fnl`) bispectra were wrong and not reproducible with more than
   one thread, as threads added to the same array elements at the same time. With
   polarization and `DoLensing` they also read past the end of an array.
+- High `lAccuracyBoost` (above about 4) no longer stops the program: the scalar
+  multipole hierarchies are limited to `max_l_evolve`. `scalar_initial_condition="initial_vector"`
+  without a full `InitialConditionVector` is an error rather than a crash.
 - `results.calc_background(params)` drops earlier transfer functions and spectra
   unless called with `results.Params` itself (e.g. `get_sigma8` could return
   uninitialized numbers for new parameters). `get_BAO` no longer changes the results
