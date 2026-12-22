@@ -1261,7 +1261,7 @@ class CambTest(unittest.TestCase):
 
         self.assertAlmostEqual(pk_at_fixed_kh("mead2015"), 791.3, delta=0.5)
 
-        self.assertAlmostEqual(pk_at_fixed_kh("mead2020"), 815.8, delta=0.5)
+        self.assertAlmostEqual(pk_at_fixed_kh("mead2020"), 816.3, delta=0.5)
 
         self.assertAlmostEqual(pk_at_fixed_kh("mead2020_feedback"), 799.0, delta=0.5)
 
@@ -2204,6 +2204,20 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_unlensed_scalar_cls()[2:100, 0])
         np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
 
+    def testDampedRadiation(self):
+        # Photons and massless neutrinos not evolved once diffusion has erased acoustic oscillations, against evolving the
+        # hierarchies throughout; also at recombination, where the baryons still feel the photon drag
+        variables = ["delta_cdm", "delta_baryon", "v_newtonian_baryon", "Weyl"]
+        for kwargs in [{"mnu": 0}, {"mnu": 0.06, "omk": -0.05}, {"mnu": 0.3, "ombh2": 0.005}]:
+            results = []
+            for truncate in (True, False):
+                pars = camb.set_params(**{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False} | kwargs)
+                pars.DoLateRadTruncation = truncate
+                pars.Accuracy.IntTolBoost = 3
+                results.append(camb.get_background(pars).get_redshift_evolution([3, 20], [1000, 300, 0], variables))
+            for i, (var, rtol) in enumerate(zip(variables, [1e-4, 3e-3, 3e-3, 1e-4])):
+                np.testing.assert_allclose(results[0][..., i], results[1][..., i], rtol=rtol, err_msg=f"{kwargs} {var}")
+
     def testMassiveNuFluid(self):
         # The late-time fluid evolution of massive neutrinos, delta_nu/delta_cdm in the CDM frame against a direct
         # line-of-sight solution of the Boltzmann equation (see docs/changelog/massive_nu_fluid.tex)
@@ -2301,7 +2315,8 @@ class CambTest(unittest.TestCase):
         tot, tot_ref = (
             evolution([100, 500], [0], ["delta_tot"], tol_boost=tol, mnu=1, num_massive_neutrinos=3) for tol in (1, 5)
         )
-        np.testing.assert_allclose(tot, tot_ref, rtol=1e-5)
+        # (integration errors in the neutrino velocity affect the metric more at higher k)
+        np.testing.assert_allclose(tot, tot_ref, rtol=2e-4)
 
         # heavy neutrinos, sampling k finely as the largest differences are in modes only just inside the horizon enough
         # to be evolved as a fluid

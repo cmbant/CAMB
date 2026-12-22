@@ -66,18 +66,19 @@
         real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, lenswindow, tau0, ang_dist
         real(dl) cs2_de, dgrho_de_m, dgq_de_m
         logical TightCoupling, any_tight, mixed
+        logical expand_slip(W) ! modes where the baryon-photon slip is found by expansion in its relaxation time
         logical cosmological_constant, flat, evolve_baryon_cs, evolve_delta_xe, do21cm, windows, custom_sources
         ! Quantities of each mode
         real(dl), dimension(W) :: slip, clxgdot, clxcdot, clxbdot, clxrdot, etak
         real(dl), dimension(W) :: dgq, sigma, polter, qgdot, qrdot, pigdot, pirdot, vbdot, dgrho
         real(dl), dimension(W) :: z, clxc, clxb, vb, clxg, qg, pig, clxr, qr, pir, E2
         real(dl), dimension(W) :: sigmadot, sigma_g, sigma_gdot, vbdot_0, vgdot, dz
-        real(dl) tau_c, tau_slip, dln_tau_c, dln_tau_slip, slip_fac, fb
+        real(dl) tau_c, tau_slip, dln_tau_c, dln_tau_slip, slip_fac, fb, drag
         ! Massive neutrino fluid
         logical nu_fluid
         real(dl) am, wnu, nu_pdot, nu_cs2
         real(dl), dimension(W) :: dpnu, pinu, qnu, Hsigma_k, psi_N, nu_G11, nu_relax, nu_damp, nu_static
-        real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu, vbdot_tc
+        real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu
         real(dl), dimension(W) :: Delta_TM, Delta_TCMB, delta_p_b, Delta_source2, polter_line, Delta_xe
         ! Variables for source calculation
         real(dl), dimension(W) :: diff_rhopi, pidot_sum, dgpi_diff, phi
@@ -289,57 +290,84 @@
 
         ! Easy to see instability in k \sim 1e-3 by tracking evolution of vb
 
-        ! Use explicit equation for vb if appropriate
-
-        if (any_tight) then
-            ! Tight coupling expansion in tau_c = 1/opacity, derived in docs/TightCoupling.ipynb. With slip = (vb - 3/4*qg)',
-            ! the exact equations are
-            !   vb' = [-adotoa*vb + k*delta_p_b + k/4*pb43*(clxg - 2*Kf(1)*pig)]/(1 + pb43) + pb43/(1 + pb43)*slip
-            !   3/4*qg' = vb' - slip
-            ! and slip and pig are expanded in tau_c, leaving out some small terms given in the notebook.
-            tau_c = 1/opacity
-            dln_tau_c = -dopacity*tau_c
-            fb = 1/(1 + pb43)
-            tau_slip = tau_c*fb ! relaxation time of vb - 3/4*qg
-            dln_tau_slip = dln_tau_c + adotoa*pb43*fb
-            slip_fac = dln_tau_c - 2*adotoa*fb
-            ! ddota/a
-            gpres = gpres_noDE + w_dark_energy_t*grhov_t
-            adotdota = (adotoa*adotoa - State%curv - gpres)/2
-
-            ! First order. Uses the expansion of vb - 3/4*qg, as errors in the evolved difference would otherwise grow
-            sigma_g = sigma + 3._dl/4*qg ! Newtonian gauge photon velocity
-            pig_tc = 32._dl/45*k*tau_c*sigma_g
-            slip = tau_slip*(slip_fac*(-adotoa*vb + k*(delta_p_b - clxg/4)) &
-                - adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxbdot - clxgdot/4))
-
-            ! Time derivatives of the shear + 3/4*qg, and pig, from the first-order results
-            vbdot_0 = (-adotoa*vb + k*delta_p_b + k/4*pb43*clxg)*fb
-            vgdot = vbdot_0 - (k/2*pb43*Kf(:, 1)*pig_tc + slip)*fb
-            sigma_gdot = -2*adotoa*sigma - (grhog_t*pig_tc + grhor_t*pir)/k + etak/Kf(:, 1) + vgdot
-            pigdot_tc = 32._dl/45*k*tau_c*(sigma_gdot + dln_tau_c*sigma_g)
-
-            ! Main second-order terms of the slip
-            slip = slip + tau_slip*(k/2*Kf(:, 1)*(pigdot_tc + (2*adotoa + slip_fac)*pig_tc) &
-                - (2*dln_tau_slip + 2*adotoa + slip_fac)*slip - tau_slip*k2/3*vgdot)
-
-            ! pig to third order: [1 - 11/6*tau_c*d/dtau + 83/18*(tau_c*d/dtau)**2 - 29/70*(k*tau_c)**2*Kf(2)]
-            ! acting on 32/45*k*tau_c*(sigma + 3/4*qg), where in the third-order terms qg'' is from the pressure
-            pig_tc = pig_tc - 11._dl/6*tau_c*pigdot_tc + 32._dl/45*k*tau_c**3*(83._dl/18*(3*dln_tau_c*sigma_gdot &
-                + 2*dln_tau_c**2*sigma_g + pb43*fb*k/4*clxgdot) - 29._dl/70*k2*Kf(:, 2)*sigma_g)
-
-            vbdot_tc = vbdot_0 + pb43*fb*(slip - k/2*Kf(:, 1)*pig_tc)
+        if (.not. TightCoupling .and. .not. EV%no_phot_multpoles) then
+            E2 = ay(:, EV%polind + 2)
+            polter = pig/10 + 9._dl/15*E2 ! 2/15*(3/4 pig + 9/2 E2)
+            pigdot = denlk(:, 2)*qg - opacity*(pig - polter) + 8._dl/15._dl*k*sigma
+            ! (no l=3 in closed models with hierarchies stopping at l=2)
+            if (EV%lmaxg > 2) pigdot = pigdot - denlk2(:, 2)*ay(:, EV%g_ix + 3)
         end if
 
-        if (TightCoupling) then
-            pig = pig_tc
-            pigdot = pigdot_tc
-            vbdot = vbdot_tc
+        ! Baryon velocity equation
+        if (EV%no_phot_multpoles) then
+            ! The velocity relative to the photons relaxes to its terminal value at the drag rate (limited if very fast)
+            drag = pb43*opacity + adotoa
+            vbdot = -dz - min(drag, baryon_drag_max_rate_boosted*adotoa)* &
+                (vb - 0.75_dl*qg - (dz - 0.75_dl*adotoa*qg + k*delta_p_b)/drag)
         else
             vbdot = -adotoa*vb + k*delta_p_b - photbar*opacity*(4._dl/3*vb - qg)
-            if (mixed) then
-                pig = merge(pig_tc, pig, tight)
-                vbdot = merge(vbdot_tc, vbdot, tight)
+
+            tau_c = 1/opacity
+            fb = 1/(1 + pb43)
+            tau_slip = tau_c*fb ! relaxation time of vb - 3/4*qg
+            expand_slip = tight .or. (k*tau_slip < slip_ep_boosted .and. tau < EV%ThermoData%tight_tau)
+            if (any(expand_slip)) then
+                ! Expansion in tau_c = 1/opacity, derived in docs/TightCoupling.ipynb. With slip = (vb - 3/4*qg)', the
+                ! exact equations are
+                !   vb' = [-adotoa*vb + k*delta_p_b + k/4*pb43*(clxg - 2*Kf(1)*pig)]/(1 + pb43) + pb43/(1 + pb43)*slip
+                !   3/4*qg' = vb' - slip
+                ! and slip and (in tight coupling) pig are expanded in tau_c, leaving out some small terms given in the
+                ! notebook. After tight coupling ends, the slip is found in the same way from the evolved pig.
+                if (.not. any_tight) call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
+                dln_tau_c = -dopacity*tau_c
+                dln_tau_slip = dln_tau_c + adotoa*pb43*fb
+                slip_fac = dln_tau_c - 2*adotoa*fb
+                ! ddota/a
+                gpres = gpres_noDE + w_dark_energy_t*grhov_t
+                adotdota = (adotoa*adotoa - State%curv - gpres)/2
+
+                ! First order. Uses the expansion of vb - 3/4*qg, as errors in the evolved difference would otherwise
+                ! grow
+                slip = tau_slip*(slip_fac*(-adotoa*vb + k*(delta_p_b - clxg/4)) &
+                    - adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxbdot - clxgdot/4))
+                vbdot_0 = (-adotoa*vb + k*delta_p_b + k/4*pb43*clxg)*fb
+
+                if (any_tight) then
+                    sigma_g = sigma + 3._dl/4*qg ! Newtonian gauge photon velocity
+                    pig_tc = 32._dl/45*k*tau_c*sigma_g
+                    ! Time derivatives of the shear + 3/4*qg, and pig, from the first-order results
+                    vgdot = vbdot_0 - (k/2*pb43*Kf(:, 1)*pig_tc + slip)*fb
+                    sigma_gdot = -2*adotoa*sigma - (grhog_t*pig_tc + grhor_t*pir)/k + etak/Kf(:, 1) + vgdot
+                    pigdot_tc = 32._dl/45*k*tau_c*(sigma_gdot + dln_tau_c*sigma_g)
+                    if (TightCoupling) then
+                        pig = pig_tc
+                        pigdot = pigdot_tc
+                    else
+                        pig = merge(pig_tc, pig, tight)
+                        pigdot = merge(pigdot_tc, pigdot, tight)
+                    end if
+                end if
+
+                ! Main second-order terms of the slip
+                vgdot = vbdot_0 - (k/2*pb43*Kf(:, 1)*pig + slip)*fb
+                slip = slip + tau_slip*(k/2*Kf(:, 1)*(pigdot + (2*adotoa + slip_fac)*pig) &
+                    - (2*dln_tau_slip + 2*adotoa + slip_fac)*slip - tau_slip*k2/3*vgdot)
+
+                if (any_tight) then
+                    ! pig to third order: [1 - 11/6*tau_c*d/dtau + 83/18*(tau_c*d/dtau)**2 - 29/70*(k*tau_c)**2*Kf(2)]
+                    ! acting on 32/45*k*tau_c*(sigma + 3/4*qg), where in the third-order terms qg'' is from the pressure
+                    pig_tc = pig_tc - 11._dl/6*tau_c*pigdot_tc + &
+                        32._dl/45*k*tau_c**3*(83._dl/18* &
+                        (3*dln_tau_c*sigma_gdot + 2*dln_tau_c**2*sigma_g + pb43*fb*k/4*clxgdot) - &
+                        29._dl/70*k2*Kf(:, 2)*sigma_g)
+                    if (TightCoupling) then
+                        pig = pig_tc
+                    else
+                        pig = merge(pig_tc, pig, tight)
+                    end if
+                end if
+
+                vbdot = merge(vbdot_0 + pb43*fb*(slip - k/2*Kf(:, 1)*pig), vbdot, expand_slip)
             end if
         end if
 
@@ -354,13 +382,8 @@
 
             ! Use explicit equations for photon moments if appropriate
             if (.not. TightCoupling) then
-                E2 = ay(:, EV%polind + 2)
-                polter = pig/10 + 9._dl/15*E2 ! 2/15*(3/4 pig + 9/2 E2)
-                ix = EV%g_ix + 2
+                ayprime(:, EV%g_ix + 2) = pigdot
                 if (EV%lmaxg > 2) then
-                    pigdot = denlk(:, 2)*qg - denlk2(:, 2)*ay(:, ix + 1) - opacity*(pig - polter) &
-                        + 8._dl/15._dl*k*sigma
-                    ayprime(:, ix) = pigdot
                     ! Index the hierarchy loops by l directly rather than by a running index, so they vectorize
                     ix = EV%g_ix
                     do l = 3, EV%lmaxg - 1
@@ -370,9 +393,6 @@
                     ix = EV%g_ix + EV%lmaxg
                     ! Truncate the photon moment expansion
                     ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxg + 1)*cothxor*ay(:, ix) - opacity*ay(:, ix)
-                else ! closed case
-                    pigdot = denlk(:, 2)*qg - opacity*(pig - polter) + 8._dl/15._dl*k*sigma
-                    ayprime(:, ix) = pigdot
                 end if
                 !  Polarization
                 ! l = 2
@@ -393,7 +413,6 @@
                 end if
                 if (mixed) then
                     ! Photon moments above the dipole of tightly coupled modes are not used
-                    pigdot = merge(pigdot_tc, pigdot, tight)
                     do ix = EV%g_ix + 2, EV%g_ix + EV%lmaxg
                         ayprime(:, ix) = merge(0._dl, ayprime(:, ix), tight)
                     end do
