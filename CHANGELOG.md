@@ -356,6 +356,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   `get_lensed_gradient_cls` now raise errors from the lensing calculation
   rather than returning zeros (and `get_lensed_cls_with_spectrum` raises an
   error rather than crashing when the CMB spectra were not calculated).
+  These functions also raise an error for a custom `clpp` that is not one-dimensional,
+  e.g. the full array from `get_lens_potential_cls` rather than its first column,
+  which previously gave wrong lensed spectra without warning.
   `correlations.lensing_correlations` and `lensing_R` accept `lmax` below the
   length of the input spectrum. `max_zrei` is now read from `.ini` files, and
   parameters with `Reion.Reionization=False` can be written with `write_ini`.

@@ -1485,6 +1485,15 @@ class CAMBdata(F2003Class):
                 params.Want_cl_2D_array = old_val
         return result
 
+    def _lensing_spectrum(self, clpp):
+        # Custom lensing potential spectrum as a contiguous array for Fortran (zero based, to at least max_l)
+        clpp = np.array(clpp, dtype=np.float64)
+        if clpp.ndim != 1:
+            raise CAMBValueError("clpp must be a 1D array (e.g. get_lens_potential_cls(lmax)[:, 0])")
+        if clpp.shape[0] < self.Params.max_l + 1:
+            raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+        return clpp
+
     def get_lensed_gradient_cls(self, lmax=None, CMB_unit=None, raw_cl=False, clpp=None, full_sky=False):
         r"""
         Get lensed gradient scalar CMB power spectra, in the flat sky approximation
@@ -1528,9 +1537,7 @@ class CAMBdata(F2003Class):
         opt = c_int(lmax)
         sky = "getfullsky" if full_sky else "getflatsky"
         if clpp is not None:
-            clpp = np.array(clpp, dtype=np.float64)
-            if clpp.shape[0] < self.Params.max_l + 1:
-                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            clpp = self._lensing_spectrum(clpp)
             get_grads = lib_import("lensing", "", sky + "cgradswithspectrum")
             get_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
             get_grads(byref(self), clpp, byref(opt), res)
@@ -1602,9 +1609,7 @@ class CAMBdata(F2003Class):
         opt = c_int(lmax)
         sky = "getfullsky" if full_sky else "getflatsky"
         if clpp is not None:
-            clpp = np.array(clpp, dtype=np.float64)
-            if clpp.shape[0] < self.Params.max_l + 1:
-                raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
+            clpp = self._lensing_spectrum(clpp)
             get_grads = lib_import("lensing", "", sky + "cgradgradswithspectrum")
             get_grads.argtypes = [POINTER(CAMBdata), numpy_1d, int_arg, numpy_1d]
             get_grads(byref(self), clpp, byref(opt), res)
@@ -1629,11 +1634,8 @@ class CAMBdata(F2003Class):
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
         self._check_lensed_scalars()
-        lmax_unlens = self.Params.max_l
-        clpp = np.array(clpp, dtype=np.float64)
-        if clpp.shape[0] < lmax_unlens + 1:
-            raise CAMBValueError("clpp must go to at least Params.max_l (zero based)")
-        res = np.zeros((lmax_unlens + 1, 4), dtype=np.float64)
+        clpp = self._lensing_spectrum(clpp)
+        res = np.zeros((self.Params.max_l + 1, 4), dtype=np.float64)
         lmax_lensed = c_int(0)
         lensClsWithSpectrum = lib_import("lensing", "", "lensclswithspectrum")
         lensClsWithSpectrum.argtypes = [POINTER(CAMBdata), numpy_1d, numpy_2d, int_arg]

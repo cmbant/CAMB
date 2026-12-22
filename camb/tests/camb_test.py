@@ -1588,6 +1588,18 @@ class CambTest(unittest.TestCase):
         self.assertGreater(full1[1, 0], 0)
         np.testing.assert_allclose(python1[1], full1[1], rtol=1e-8)
 
+        # the full array of lensing potential spectra is not a valid spectrum (gave wrong results without an error)
+        potential_cls = data.get_lens_potential_cls(data.Params.max_l)
+        for getter in (
+            data.get_lensed_cls_with_spectrum,
+            data.get_lensed_gradient_cls,
+            data.get_lensed_gradient_gradient_cls,
+        ):
+            with self.assertRaises(CAMBValueError):
+                getter(clpp=potential_cls)
+            with self.assertRaises(CAMBValueError):
+                getter(clpp=potential_cls[:-1, 0])
+
         # no lensing: unlensed spectra and vanishing transverse spectra
         nolens = data.get_lensed_gradient_cls(1800, clpp=np.zeros(data.Params.max_l + 1), full_sky=True)
         cls = data.get_unlensed_scalar_cls(1800)
