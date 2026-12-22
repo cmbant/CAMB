@@ -508,7 +508,7 @@ def get_matter_power_interpolator(
     # to provide them)
     kmax_calc = max(kmax, 1.0) if nonlinear else kmax
     if k_per_logint is None and not isinstance(pars.InitPower, InitialPowerLaw):
-        # the optimized sampling has only a few points per log k on large scales, where the transfer functions are smooth
+        # the optimized sampling has only a few points per log k on large scales (where transfer functions are smooth)
         k_per_logint = 30
     pars.set_matter_power(redshifts=zs, kmax=kmax_calc, k_per_logint=k_per_logint, silent=True)
     pars.NonLinear = model.NonLinear_none
