@@ -203,8 +203,7 @@
     end subroutine InitialBatch
 
     subroutine UpdateBatch(B, y)
-    ! After a change of variables or approximation: whether the modes are uniform, next switch times, and
-    ! batch copies of massive neutrino approximation values
+    ! After a change of variables or approximation: whether the modes are uniform, and next switch times
     type(TEvolutionBatch) B
     real(dl) y(batch_width, B%lane(1)%nvar)
     integer m, neig

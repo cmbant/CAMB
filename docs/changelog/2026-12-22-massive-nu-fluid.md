@@ -2,7 +2,7 @@
 
 ## Summary
 
-Once a mass eigenstate has `a m/T_nu > 1` and a mode has `k tau > 30` (later for masses above 0.1
+Once a mass eigenstate has `a m/T_nu > 2` and a mode has `k tau > 30` (later for masses above 0.1
 eV), its momentum hierarchy is replaced by a fluid with four variables
 (density, pressure, heat flux and anisotropic stress), at all `k` and for all models. This one
 scheme replaces

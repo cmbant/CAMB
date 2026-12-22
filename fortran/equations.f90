@@ -203,9 +203,11 @@
     ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
     ! Replaces the momentum hierarchy of an eigenstate once a*mass > nu_fluid_am (mass in units of the neutrino
     ! temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), both scaled by the accuracy settings.
+    ! Earlier, the initial perturbation has not streamed away: nearly relativistic momenta have the same velocity, so
+    ! do not phase mix.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
     ! perturbations, and errors in their density matter more.
-    real(dl), parameter :: nu_fluid_am = 1._dl, nu_fluid_ktau = 30._dl
+    real(dl), parameter :: nu_fluid_am = 2._dl, nu_fluid_ktau = 30._dl
     integer, parameter :: nu_fluid_neq = 4 ! density, pressure, heat flux and anisotropic stress
     ! Closure coefficients, fitted to the density response of free-streaming Fermi-Dirac neutrinos: relaxation rate
     ! k*nu_fluid_relax/sqrt(am**2 + nu_fluid_relax_am2) of the stresses, and flux of the pressure relative to that of
@@ -787,6 +789,7 @@
             maxeq = maxeq + EV%lmaxnu_pert + 1
         else
             EV%lmaxnu_pert = 0
+            EV%nu_pert_ix = neq + 1 ! not used
         end if
 
         accurate_nu_factor = merge(3, 1, CP%Transfer%accurate_massive_neutrinos)

@@ -196,9 +196,9 @@ The remaining functions depend only on $x=am$ for a thermal distribution.
       \frac{\delta_N}{-R\psi}=1-\frac{\Hc}{k}\,\frac{\pi x^2\left(\tfrac12x^2+\tfrac{\pi^2}{6}\right)}
       {R\int\dd q\,q^2\eps f}+O(\Hc^2/k^2).
     \end{equation}
-    The rate that reproduces this lag tends to a constant times $k$ for $x\ll1$, and for $x\gg1$ it differs from
-    $a_2k/x$ by a relative correction of order $1/x^2$. The square root is the simplest function with these
-    properties. The value 70 was chosen by comparison with the exact solutions of Sec.~\ref{sec:accuracy} at
+    The rate that reproduces this lag tends to a constant times $k$ for $x\ll1$, and to a constant times $k/x$ for
+    $x\gg1$, with a relative correction of order $1/x^2$. (That constant is $4.61$, slightly below the $a_2=4.88$ of the
+    fit to the response at all $p$, which is used.) The square root is the simplest function with these properties. The value 70 was chosen by comparison with the exact solutions of Sec.~\ref{sec:accuracy} at
     $z=5$--$50$, and lies close to the fit to the lag.
 \end{description}
 
@@ -231,7 +231,7 @@ Without the limit, transfer functions to $k_{\max}=100$ would take $3$--$20\%$ l
 
 Each eigenstate is switched independently when both
 \begin{equation}
-  am>1\qquad\text{and}\qquad k\tau>30+0.15\,\max(0,\,m-600),
+  am>2\qquad\text{and}\qquad k\tau>30+0.15\,\max(0,\,m-600),
 \end{equation}
 with both thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} (the second starts to
 increase at $m=600$, or $0.1\,$eV). The four variables are set to the moments of the momentum hierarchy, so the total
@@ -251,9 +251,13 @@ $10^{-3}$ in the total matter at $z=0$ for three $3.3\,$eV eigenstates, against 
 work (derivative evaluations times number of variables). Below $m=600$ later switching only makes the neutrino
 density less accurate.
 
-The condition on $am$ matters little for the accuracy ($\tfrac12$--$6$ give similar results for light neutrinos). For
-eigenstates below $0.18\,$eV it ensures that the fluid is not used before recombination, when neutrinos matter for
-the CMB.
+The condition on $am$ matters little for the matter power, CMB and late-time neutrino density ($\tfrac12$--$6$ give
+similar results for light neutrinos). It is needed because nearly relativistic neutrinos all have about the same
+velocity, so that their initial perturbation oscillates without phase mixing even when $k\tau\gg1$. Switching at $am=1$
+gave neutrino densities $20\%$ low at $k=0.05\,\mathrm{Mpc}^{-1}$, $z=300$ for $0.06\,$eV, and of the wrong sign for
+neutrino density isocurvature modes. With $am=2$ the errors of adiabatic modes after the switch are at most a few percent more than those of
+the hierarchy at the same times, for $2\%$ more evolution work in CMB runs than with $am=1$. For eigenstates below
+$0.36\,$eV the condition also ensures that the fluid is not used before recombination, when neutrinos matter for the CMB.
 
 The fluid is used unless \code{MassiveNuMethod} is \code{Nu\_int}, which evolves the hierarchy to the present. There
 is no restriction on the dark energy model or curvature. It is also used for accurate massive neutrino transfers
