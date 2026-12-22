@@ -1949,6 +1949,20 @@ class CambTest(unittest.TestCase):
         self.assertFalse(np.any(data.delta_p_l_k[0:2, window_only, :]))
         self.assertEqual(len(data.get_transfer(3)[0]), len(data.L))
 
+    def testBroadWindowWithNarrow(self):
+        from camb.sources import GaussianSourceWindow
+
+        # below its Limber switch, a broad window should not depend on also having a much narrower one
+        broad = GaussianSourceWindow(redshift=0.52, source_type="counts", bias=2, sigma=0.03)
+        narrow = GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1, sigma=0.005)
+        cls = []
+        for windows in ([broad], [broad, narrow]):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1000, DoLensing=False)
+            pars.Want_CMB = False
+            pars.SourceWindows = windows
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=1000)["W1xW1"][30:220])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
+
     def testWindowMagnificationKRange(self):
         # magnification has the lensing kernel of the window, and needs its higher k range without Limber
         from camb.sources import GaussianSourceWindow
@@ -1981,23 +1995,28 @@ class CambTest(unittest.TestCase):
         self.assertLess(np.max(np.abs(cl[30:] / ref[30:] - 1)), 3e-3)  # was 4.4e-2
 
     def testNextOrderLimber(self):
-        # number counts use next-order Limber above 7 chi/sigma_chi (here L >= 800); compare with no Limber
-        from camb.sources import GaussianSourceWindow
+        # number counts use next-order Limber above 7 chi/sigma_chi (here L >= 800); compare with no Limber, for
+        # overlapping windows with different biases (so different redshift distortions) and one with kinks, which
+        # uses first-order Limber
+        from camb.sources import GaussianSourceWindow, SplinedSourceWindow
 
         pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1200, DoLensing=False)
         pars.Want_CMB = False
+        z = np.linspace(0.46, 0.58, 1201)
+        trapezium = np.clip(np.minimum(z - 0.48, 0.56 - z) / 0.015, 0, 1)
         pars.SourceWindows = [
-            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.005),
-            GaussianSourceWindow(redshift=0.51, source_type="counts", bias=1.5, sigma=0.005),
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=0.5, sigma=0.005),
+            GaussianSourceWindow(redshift=0.505, source_type="counts", bias=3, sigma=0.005),
+            SplinedSourceWindow(z=z, W=trapezium, source_type="counts", bias=1.5),
         ]
         cls = camb.get_results(pars).get_source_cls_dict(lmax=1200)
         pars.SourceTerms.limber_windows = False
         ref = camb.get_results(pars).get_source_cls_dict(lmax=1200)
         ls = np.arange(800, 1201)
-        for key in ["W1xW1", "W1xW2", "W2xW2"]:
+        for key in ["W1xW1", "W1xW2", "W2xW2", "W1xW3", "W2xW3"]:
             a, b = key.split("x")
             norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
-            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 6e-4)  # 2.8e-4; 1.2e-2 first order
+            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
 
     def testMassiveNuStreamingResponse(self):
         # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy

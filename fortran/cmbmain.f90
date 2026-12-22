@@ -113,6 +113,8 @@
     real(dl), allocatable :: window_qmax(:)
     ! the same with the first-order Limber switches, which set the k sampling
     real(dl), allocatable :: window_qmax_grid(:)
+    ! largest k used for each number counts or 21cm window (by window index) at each sampled L, see GetLimberTransfers
+    real(dl), allocatable :: window_qmax_l(:, :)
     ! whether each multipole sample is used for the CMB spectra (false for those only added for redshift windows)
     logical, allocatable :: l_sample_cmb(:)
 
@@ -324,6 +326,7 @@
         ! window_qmax is only set by GetLimberTransfers: do not leave that of an earlier scalar calculation
         if (allocated(window_qmax)) deallocate(window_qmax)
         if (allocated(window_qmax_grid)) deallocate(window_qmax_grid)
+        if (allocated(window_qmax_l)) deallocate(window_qmax_l)
         if (CP%WantScalars) call GetLimberTransfers(ThisCT)
         ThisCT%max_index_nonlimber = max_bessels_l_index
         if (allocated(l_sample_cmb)) deallocate(l_sample_cmb)
@@ -676,6 +679,17 @@
         call SetWindowqmax(window_qmax_grid, ell_switch_grid)
         max_bessels_etak = max(max_bessels_etak, &
             maxval(window_qmax_grid(4:ThisSources%NonCustomSourceNum))*State%tau0)
+
+        ! The time steps over a window only resolve the k needed up to its own switch, so do not use the larger k
+        ! range of other windows for it (which would add spurious power) at L below that. Above it the window is
+        ! only needed for cross-spectra with windows with higher switches.
+        allocate(window_qmax_l(State%num_redshiftwindows, ThisCT%ls%nl), source=huge(1._dl))
+        do i = 1, State%num_redshiftwindows
+            if (State%Redshift_W(i)%kind == window_lensing) cycle
+            do ell = 1, ThisCT%ls%nl
+                window_qmax_l(i, ell) = WindowKmaxForL(State%Redshift_W(i), CP, max(ThisCT%ls%l(ell), ell_switch(i)))
+            end do
+        end do
     end if
 
     contains
@@ -786,6 +800,10 @@
     end if
 
     call DoSourceIntegration(IV, ThisCT)
+
+    if (allocated(window_qmax_l)) then
+        where (IV%q > window_qmax_l) ThisCT%Delta_p_l_k(4:3 + State%num_redshiftwindows, :, q_ix) = 0
+    end if
 
     deallocate(IV%Source_q)
 
@@ -4530,6 +4548,7 @@
     if (allocated(TempSources)) deallocate(TempSources)
     if (allocated(window_qmax)) deallocate(window_qmax)
     if (allocated(window_qmax_grid)) deallocate(window_qmax_grid)
+    if (allocated(window_qmax_l)) deallocate(window_qmax_l)
     if (allocated(l_sample_cmb)) deallocate(l_sample_cmb)
 
     end subroutine CAMBMain_Free

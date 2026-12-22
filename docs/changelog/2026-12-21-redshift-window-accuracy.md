@@ -26,6 +26,14 @@ magnification to 1.6 times faster with lensing windows).
   covers `WindowKmaxNonLimber` at the Limber switch, so lensing windows at low `lmax` get their
   full range too.
 
+- **Broad windows next to narrow ones.** Number count and 21cm windows were all integrated
+  without Limber to the largest `k` any of them needed, but the time steps over each window only
+  resolve the `k` up to its own Limber switch, so a broad window got spurious power when run with
+  a much narrower one (also before these changes). Each window now uses its own `k` limit at each
+  `L` (`window_qmax_l`). For counts at `z = 0.52` (`sigma_z` 0.03) with a `sigma_z = 0.005`
+  neighbour the error falls from 1.6e-2 (3.9e-2 before all changes) to 3.4e-3; for 21cm at
+  `z = 1.51` with a narrow counts window from 1.5e-2 (8e-3) to 3.5e-3.
+
 ## Speed changes
 
 - **CMB multipoles unchanged.** The samples added for the BAO are recorded (`lSamples%cmb_ix`
