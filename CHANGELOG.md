@@ -9,9 +9,9 @@ Flat runs with CMB lensing are about 2x faster again (default `lmax = 4000`: 1.4
 0.7s single thread, with 3x less memory and a faster first call): the Bessel integration
 loop is vectorized over multipoles, the recombination time step no longer follows the
 lensing `max_eta_k`, and the Bessel table only covers the range integrated. Results change
-by up to 1e-4. `camb.set_params(..., DoLensing=False)` now sets the accuracy for an
-unlensed run (no lensing margin or lensing `kmax`), as `set_for_lmax` already did when
-`DoLensing` was set beforehand, so such runs are about 5x faster.
+by up to 1e-4. `camb.set_params(..., DoLensing=False)`, and `set_for_lmax` when `DoLensing`
+is already false, now set the accuracy for an unlensed run by default (no lensing margin,
+lensing `kmax` or non-linear lensing), so such runs are about 5x faster.
 See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
@@ -32,8 +32,7 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   plots, and can search for minimal accuracy boosts.
 - `CAMBparams.set_for_lmax(..., lens_potential_accuracy=None)` is now the public
   default. `None` selects an automatic high-accuracy lensing-potential/kmax
-  setting,
-  `max(4, (lmax - 1500) / 500)`.
+  setting, `max(4, (lmax - 1500) / 500)` (0 if `DoLensing` is false).
 - Explicit `lens_potential_accuracy` values keep their old meaning. In
   particular, use `lens_potential_accuracy=0` to reproduce the old low-k default
   behavior. `set_params_cosmomc` keeps its historical default
@@ -105,9 +104,12 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   modes outside the leading Olver map use an analytic Airy approximation, a
   short outgoing-wave series, a simple small-frequency (Macdonald-function)
   form, or recurrence. Both Numerov seeds of each source range are now evaluated
-  directly, which fixes closed-model tensor EE/BB errors of up to a few 1e-3
-  and lets curved scalar integration use a single larger Numerov step. See
-  `docs/changelog/hyperspherical_bessels.tex`.
+  directly, which lets curved scalar integration use a single larger Numerov
+  step and fixes errors in tensor spectra: up to a few 1e-3 in EE/BB of closed
+  models, and much larger at low L in very open models (`omk` above about 0.1;
+  EE at L=10 was 1000 times too large for `omk = 0.3`). Open modes with
+  `l <= 12` always use the recurrence, which fixes 0.5-2% errors in the L=3-4
+  tensor TT of open models. See `docs/changelog/hyperspherical_bessels.tex`.
 - In the documented branch comparison, default non-flat/matter-power cases were
   about three times faster than the CAMB 1.x baseline in that test set. Focused
   non-flat scalar integration timings show larger speedups in some curvature
@@ -231,7 +233,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   for each `R`. The table is about 30 times faster and more accurate (about
   1e-5 rather than 1e-4); the HMcode step is about twice as fast, saving
   about 0.04s (single thread) in a default non-linear lensed run. Non-linear
-  ratios change by less than 1e-4.
+  `P(k)` changes by less than 1e-4 for most models, at most about 6e-4 (mainly
+  from isolated errors of the old integrals).
 - `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
   matter transfer functions, so a default call is over twice as fast. Results
   change by up to about 5e-4 (3e-4 in flat models), within the default accuracy.
@@ -247,7 +250,13 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   models includes all of the lowest modes (`nu` from 3 to 20), so outputs of
   transfer-only runs gain a few low-`k` rows. A `Transfer.kmax` too small to
   sample at least two modes (e.g. below the lowest closed-universe mode) now
-  gives an error rather than empty or out-of-bounds transfer data.
+  gives an error rather than empty or out-of-bounds transfer data. The largest
+  scales are sampled more densely for isocurvature initial conditions, where the
+  sparse sampling gave P(k) errors of up to 7% below `k` of 1e-4/Mpc. If the
+  initial power spectrum is not a power law, the default is now `k_per_logint = 30`,
+  as primordial features at `k` below 0.02/Mpc would otherwise be missed (the CMB
+  wavenumbers used to resolve them). Other transfer-only runs should set
+  `k_per_logint` when interpolating a P(k) with features.
 
 ## Recombination, Reionization, And Backgrounds
 
@@ -271,13 +280,15 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   the program; `.ini` files can now set the model parameters
   (`EarlyQuintessence_*`). The Python default `theta_i` is now 3.1 rather
   than the unusable 0. `AxionEffectiveFluid` with `fde_zc = 0` no longer
-  corrupts memory. Early dark energy left today raises `H(z=0)` above the
-  input `H0` (as does `frac_lambda0` other than 1, which can be used to
-  compensate); there is now a warning when the change is above 1e-4 and an
-  error above 1e-2 (for example `n=1`, `zc=1000`). Non-finite `w`, `wa`, `cs2`
-  or tabulated `w`, and `AxionEffectiveFluid` `w_n` outside [0, 1], now give
-  errors rather than long hangs and crashes, and phantom fluid models that
-  touch `w=-1` are no longer rejected. See
+  corrupts memory. Copies of results (`results.copy()`) with
+  `EarlyQuintessence` no longer depend on the original object. Early dark
+  energy left today raises `H(z=0)` above the input `H0` (as does
+  `frac_lambda0` other than 1, which can be used to compensate); there is
+  now a warning when the change is above 1e-4 and an error above 1e-2 (for
+  example `n=1`, `zc=1000`). Non-finite `w`, `wa`, `cs2` or tabulated `w`, and
+  `AxionEffectiveFluid` `w_n` outside [0, 1], now give errors rather than long
+  hangs and crashes, and phantom fluid models that touch `w=-1` are no longer
+  rejected. See
   `docs/changelog/2026-12-13-early-dark-energy-review.md`.
 - Conformal time and age integrals over wide ranges of scale factor are now
   integrated in sections of fixed scale factor ratio. Conformal times from
@@ -356,6 +367,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   `get_lensed_gradient_cls` now raise errors from the lensing calculation
   rather than returning zeros (and `get_lensed_cls_with_spectrum` raises an
   error rather than crashing when the CMB spectra were not calculated).
+  These functions also raise an error for a custom `clpp` that is not one-dimensional,
+  e.g. the full array from `get_lens_potential_cls` rather than its first column,
+  which previously gave wrong lensed spectra without warning.
   `correlations.lensing_correlations` and `lensing_R` accept `lmax` below the
   length of the input spectrum. `max_zrei` is now read from `.ini` files, and
   parameters with `Reion.Reionization=False` can be written with `write_ini`.
@@ -380,7 +394,7 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   the requested `lmax` and on large scales: extra multipole samples near `lmax`, a k range
   to `k tau0 = lmax + 2200`, and late-time sources kept to `k tau = 500` (previously up to
   0.5% error in the last 50 multipoles, 2% for `lmax = 600`, and 0.3% low TT at `l < 100`).
-  Unlensed runs are 7-23% slower.
+  This costs 7-23% of the time of an unlensed run, less than the speed-ups above save.
 - Fixed out-of-bounds writes for very small unlensed `lmax`, for `lAccuracyBoost < 0.5`
   (hierarchies shorter than the equations use), and for 21cm `line_reionization` (the line
   multipole derivatives were offset by one, which also changes the 21cm polarization).
@@ -394,6 +408,19 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   calculations done in between.
 - `Log_lvalues` sampling now ends on `max_l` (spectra above the last sample were zero); a
   `max_l` too small for vector modes or for any lensed output is reported as an error.
+- Power spectra calculated from saved transfer functions of tensor or vector only runs no longer
+  crash with the default `DoLensing = True`; spectra of the previous parameters are removed when
+  a results object is used to calculate new transfer functions; and transfer-only runs with
+  accuracy boosts below about 0.6 no longer stop with "thermo out of bounds" for some `kmax`.
+- `get_matter_power_spectrum` raises an error if the non-linear model fails (e.g. HMcode with a
+  splined initial power spectrum and no `effective_ns_for_nonlinear`) rather than returning
+  uninitialized values.
+- `get_sigmaR` raises an error when `kmax` is too small to extrapolate the power (it could crash
+  or return wrong values), as do transfer variable indices that are out of range and
+  `use_tabulated_w` without a table.
+- `get_time_evolution` and `get_redshift_evolution` no longer depend on calculations for other
+  parameters done after the results object was calculated (with massive neutrinos up to 1.5% in
+  the matter density and factors of a few in `delta_nu` at high redshift).
 - Batched k evolution: a mode's approximation switches are no longer moved earlier when another
   mode of its batch switches just before (up to 1e-3 in single transfer modes with low
   `TimeSwitchBoost`), and the photon hierarchy is not dropped before a mode's own tight

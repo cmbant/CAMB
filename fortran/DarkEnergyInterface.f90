@@ -375,6 +375,10 @@
     class(TCAMBdata), intent(in), target :: State
 
     if (this%use_tabulated_w) then
+        if (.not. allocated(this%equation_of_state%F)) then
+            call GlobalError('Dark energy use_tabulated_w is set, but there is no w(a) table', error_darkenergy)
+            return
+        end if
         if (.not. all(abs(this%equation_of_state%F) < huge(1._dl))) then
             call GlobalError('Dark energy w(a) table must be finite', error_darkenergy)
             return

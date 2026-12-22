@@ -121,7 +121,7 @@
     key(5) = EV%lmaxnu
     key(6) = EV%nvar
     ! Step size limit in SetScalarRKSettings
-    key(7) = merge(1, 0, EV%q < 2e-3_dl)
+    key(7) = merge(1, 0, EV%q < small_step_max_q)
     ! Tight coupling switch parameter in initial
     key(8) = merge(1, 0, EV%k_buf > epsw*5)
     ! Late photon hierarchy truncation only above some k

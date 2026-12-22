@@ -96,6 +96,12 @@ class Recfast(RecombinationModel):
     _fortran_class_module_ = "Recombination"
     _fortran_class_name_ = "TRecfast"
 
+    def __init__(self, **kwargs):
+        for name in _removed_recfast_settings.keys() & kwargs.keys():
+            del kwargs[name]
+            _warn_removed_recfast_setting(name)
+        super().__init__(**kwargs)
+
     def set_params(self, recfast_approx_model=None):
         """
         Set RECFAST approximation parameters.
@@ -143,22 +149,27 @@ class Recfast(RecombinationModel):
         )
 
 
+def _warn_removed_recfast_setting(name: str):
+    warnings.warn(
+        f"Recfast.{name} is obsolete and ignored: RECFAST now always uses the explicit RK45 "
+        "integrator with analytic near-equilibrium solutions.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 def _removed_recfast_setting(name: str, legacy_value):
     def getter(self):
         return legacy_value
 
     def setter(self, value):
-        warnings.warn(
-            f"Recfast.{name} is obsolete and ignored: RECFAST now always uses the explicit RK45 "
-            "integrator with analytic near-equilibrium solutions.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
+        _warn_removed_recfast_setting(name)
 
     return property(getter, setter, doc="Obsolete (CAMB 2.0.0-2.0.5 Rosenbrock setting); ignored.")
 
 
-for _name, _legacy in (("use_rosenbrock", False), ("rosenbrock_handoff_xH", 0.976), ("rosenbrock_tol", 3e-4)):
+_removed_recfast_settings = {"use_rosenbrock": False, "rosenbrock_handoff_xH": 0.976, "rosenbrock_tol": 3e-4}
+for _name, _legacy in _removed_recfast_settings.items():
     setattr(Recfast, _name, _removed_recfast_setting(_name, _legacy))
 del _name, _legacy
 

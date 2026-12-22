@@ -236,6 +236,7 @@ class Quintessence(DarkEnergyModel):
         ("__bin_start", AllocatableArrayInt),
         ("__ddphi_a", AllocatableArrayDouble),
         ("__ddphidot_a", AllocatableArrayDouble),
+        ("__grhov", c_double),
         ("__state", f_pointer),
     )
     _fortran_class_module_ = "Quintessence"
