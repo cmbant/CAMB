@@ -1718,7 +1718,7 @@
     real(dl) Rp15, tau, x, x2, x3, om, omtau, &
         Rc, Rb, Rv, Rg, grhonu, chi
     real(dl) k, k2
-    real(dl) a, a2, iqg, rhomass, ep, adotoa, cs2, opacity
+    real(dl) a, a2, iqg, rhomass, ep
     integer l, i, nu_i, j, ind
     integer, parameter :: i_clxg = 1, i_clxr = 2, i_clxc = 3, i_clxb = 4, &
         i_qg = 5, i_qr = 6, i_vb = 7, i_pir = 8, i_eta = 9, i_aj3r = 10, i_clxde = 11, i_vde = 12
@@ -1879,14 +1879,6 @@
     ! Photons
     y(EV%g_ix) = initvec(i_clxg)
     y(EV%g_ix + 1) = initvec(i_qg)
-
-    ! The series have vb = 3/4*qg. Add the first-order tight coupling value of vb - 3/4*qg to the baryon velocity:
-    ! the tight coupling equations evolve the difference, so they would not correct it, which matters for modes that
-    ! have non-zero photon perturbations initially. (The photon velocity is not changed, as they dominate initially.)
-    call EV%ThermoData%Values(tau, a, cs2, opacity)
-    adotoa = 1/(a*dtauda(State, a))
-    y(ix_vb) = y(ix_vb) + (-adotoa*y(ix_vb) + k*(cs2*y(ix_clxb) - y(EV%g_ix)/4))/ &
-        (opacity*(1 + 4*State%grhog/(3*State%grhob*a)))
 
     ! DarkEnergy: This initializes also i_vq, when num_perturb_equations is set
     !             to 2.
