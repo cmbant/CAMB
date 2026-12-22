@@ -395,9 +395,6 @@
             this%CP%Reion%Reionization = this%CP%transfer_21cm_cl
         end if
     end if
-    if (this%CP%WantTransfer .and. this%CP%MassiveNuMethod == Nu_approx) then
-        this%CP%MassiveNuMethod = Nu_trunc
-    end if
 
     if (.not. calling_again) then
         this%ThermoData%HasThermoData = .false.

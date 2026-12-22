@@ -17,9 +17,8 @@
     integer, parameter :: Nu_int = 0, Nu_trunc = 1, Nu_approx = 2, Nu_best = 3
     ! For CAMBparams%MassiveNuMethod
     ! Nu_int: always integrate distribution function
-    ! Nu_trunc: switch to expansion in velocity once non-relativistic
-    ! Nu_approx: approximate scheme - good for CMB, but not formally correct and no good for matter power
-    ! Nu_best: automatically use mixture which is fastest and most accurate
+    ! Nu_best: switch to a fluid with the correct free-streaming response inside the horizon at late times
+    ! Nu_trunc, Nu_approx: the same as Nu_best (kept for compatibility)
 
     integer, parameter :: max_nu = 5 ! Maximum number of neutrino species
     integer, parameter :: max_transfer_redshifts = 256

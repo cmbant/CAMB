@@ -54,18 +54,18 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   tolerance. A default run needs 16% fewer derivative evaluations (a few
   percent of run time); spectra change by about 1e-6. See
   `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
-- Massive-neutrino perturbations inside the free-streaming scale are now
-  evolved at late times as the linear response to the potential (two relaxation
-  variables per mass state, with no tuned parameters), instead of their momentum
-  hierarchies (with `DoLateRadTruncation`, for `k > 0.025/Mpc` at `mnu = 0.06`).
-  Lensed runs are about 13% faster for typical light masses and transfer-only
-  runs to high `k` up to 2x, with CMB and lensing spectra changed by under 1e-4
-  (lensing 3.5e-4 for `mnu = 0.3`), and total matter power by up to 7e-4 for
-  `mnu = 0.3` (1e-4 for `mnu = 0.06`), within the existing numerical error of
-  matter power at default accuracy. The
-  neutrino transfer function is within about 1-2% of converged results there,
-  where the default 3-momentum hierarchy was 3-18% low. See
-  `docs/changelog/2026-12-18-massive-nu-streaming-approx.md`.
+- Massive-neutrino perturbations are now evolved as a fluid with four variables
+  per mass state once `a m/T_nu > 1` and `k tau > 30` (later for masses above
+  0.17 eV), instead of their momentum hierarchies. The closure reproduces the
+  exact free-streaming response to 0.3% on all scales, so one scheme replaces the
+  earlier low-`k` velocity expansion and the hierarchy at higher `k`, for any dark
+  energy model and curvature. Neutrino transfer functions are accurate to about
+  0.2% at `z <= 1`, where the full hierarchy with default settings is up to about
+  15% low for light neutrinos. CMB, lensing and total matter spectra change by a
+  few 1e-4 or less for `mnu <= 1` (up to 7e-4 in the total matter for a single
+  6 eV state). For `mnu = 0.06` lensed runs are about 14% faster than with the full
+  hierarchy, and transfer-only runs to high `k` up to 1.8 times faster. See
+  `docs/changelog/2026-12-22-massive-nu-fluid.md`.
 - For flat models with a cosmological constant the scalar perturbations of
   groups of four adjacent `k` modes are now evolved together so that the
   equations vectorize over modes. The perturbation evolution is about twice as

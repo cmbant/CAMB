@@ -970,7 +970,8 @@ class CAMBparams(F2003Class):
         :param kmax: maximum k to calculate (where k is just k, not k/h)
         :param k_per_logint: minimum number of k steps per log k. Set to zero to use default optimized spacing.
         :param nonlinear: if None, uses existing setting, otherwise boolean for whether to use non-linear matter power.
-        :param accurate_massive_neutrino_transfers: if you want the massive neutrino transfers accurately
+        :param accurate_massive_neutrino_transfers: use more massive neutrino multipoles before they are evolved
+                            as a fluid (at low redshift the neutrino transfers are accurate to about 0.2% without this)
         :param silent: if True, don't give warnings about sort order
         :return: self
         """
