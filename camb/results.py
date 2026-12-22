@@ -843,6 +843,9 @@ class CAMBdata(F2003Class):
             var1 = model.transfer_names.index(var1) + 1
         if isinstance(var2, str):
             var2 = model.transfer_names.index(var2) + 1
+        for var in (var1, var2):
+            if not 1 <= var <= model.Transfer_max:
+                raise CAMBError(f"Transfer variable index {var} must be between 1 and {model.Transfer_max}")
         return c_int(var1), c_int(var2)
 
     def get_linear_matter_power_spectrum(

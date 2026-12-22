@@ -919,6 +919,19 @@ class CambTest(unittest.TestCase):
         # the Weyl potential is the mean of the two Newtonian-gauge potentials
         np.testing.assert_allclose((psi + phi) / 2, weyl, rtol=1e-5, atol=1e-6 * np.max(np.abs(weyl)))
 
+    def testTransferVariableRange(self):
+        pars = def_set_params(H0=67, ombh2=0.022, omch2=0.122, redshifts=[0], kmax=0.5, WantCls=False, silent=True)
+        results = camb.get_results(pars)
+        results.get_linear_matter_power_spectrum(var1=model.Transfer_max, var2=model.Transfer_max)
+        for var in (-1, 0, model.Transfer_max + 1):
+            for func in (
+                results.get_linear_matter_power_spectrum,
+                results.get_matter_power_spectrum,
+                lambda var2: results.get_sigmaR(8, var2=var2),
+            ):
+                with self.assertRaisesRegex(CAMBError, "Transfer variable index"):
+                    func(var2=var)
+
     def testEvolutionRunSettings(self):
         # time evolution is of scalar modes, whatever modes the stored run wanted
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, silent=True)
@@ -1786,7 +1799,9 @@ class CambTest(unittest.TestCase):
 
     def testSigmaRErrors(self):
         # kmax below the peak of the matter power: the high-k tail cannot be extrapolated for any redshift
-        pars = def_set_params(ombh2=0.022, omch2=0.122, redshifts=[0, 1, 2, 3], kmax=0.01, WantCls=False, silent=True)
+        pars = def_set_params(
+            H0=67, ombh2=0.022, omch2=0.12, redshifts=[0, 1, 2], kmax=0.01, WantCls=False, silent=True
+        )
         results = camb.get_results(pars)
         for _ in range(3):
             with self.assertRaisesRegex(CAMBError, "get_sigmaR:\nMatterPowerData_k"):

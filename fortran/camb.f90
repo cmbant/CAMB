@@ -727,6 +727,10 @@
 
         call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
         call Ini%Read('transfer_power_var', transfer_power_var)
+        if (transfer_power_var < 1 .or. transfer_power_var > Transfer_max) then
+            ErrMsg = 'transfer_power_var is not a valid transfer variable index'
+            return
+        end if
         if (P%Transfer%PK_num_redshifts > max_transfer_redshifts) then
             ErrMsg = 'Too many redshifts, increase max_transfer_redshifts'
             return
