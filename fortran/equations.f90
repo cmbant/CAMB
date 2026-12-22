@@ -201,13 +201,13 @@
     integer, parameter :: lmaxnu_high_ktau = 4 ! Jan2015, increased from 3 to fix mpk for mnu~6eV
 
     ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
-    ! Replaces the momentum hierarchy of an eigenstate once a*mass > nu_fluid_am (mass in units of the neutrino
-    ! temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), both scaled by the accuracy settings.
-    ! Earlier, the initial perturbation has not streamed away: nearly relativistic momenta have the same velocity, so
-    ! do not phase mix.
+    ! Replaces the momentum hierarchy of an eigenstate at the first time when, for either element, a*mass > nu_fluid_am
+    ! (mass in units of the neutrino temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), all scaled by
+    ! the accuracy settings. This is when the initial perturbation has streamed away: that needs a spread in velocities,
+    ! so when nearly relativistic takes many more wavelengths.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
     ! perturbations, and errors in their density matter more.
-    real(dl), parameter :: nu_fluid_am = 2._dl, nu_fluid_ktau = 30._dl
+    real(dl), parameter :: nu_fluid_am(2) = [2._dl, 6._dl], nu_fluid_ktau(2) = [90._dl, 30._dl]
     integer, parameter :: nu_fluid_neq = 4 ! density, pressure, heat flux and anisotropic stress
     ! Closure coefficients, fitted to the density response of free-streaming Fermi-Dirac neutrinos: relaxation rate
     ! k*nu_fluid_relax/sqrt(am**2 + nu_fluid_relax_am2) of the stresses, and flux of the pressure relative to that of
@@ -216,7 +216,7 @@
     ! Relaxation rate, in units of the conformal Hubble rate, above which the static response is used
     real(dl), parameter :: nu_fluid_max_rate = 1000._dl
     ! Times when each eigenstate reaches a*mass = nu_fluid_am (set in GaugeInterface_Init)
-    real(dl) :: nu_tau_fluid(max_nu)
+    real(dl) :: nu_tau_fluid(size(nu_fluid_am), max_nu)
     ! High-precision transfer functions for non-negligible massive neutrinos need
     ! extra hierarchy depth only near the non-relativistic free-streaming turnover.
     real(dl), parameter :: massive_nu_transfer_l_boost_mass = 600._dl
@@ -685,9 +685,11 @@
                 nu_tau_nonrelativistic_physical(nu_i) = DeltaTimeMaxed(0._dl, a_nonrel)
                 a_nonrel = a_nonrel*MassiveNuTransferSwitchBoost(nu_mass)
                 nu_tau_nonrelativistic(nu_i) = DeltaTimeMaxed(0._dl, a_nonrel)
-                a_fluid = nu_fluid_am*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/nu_mass
-                nu_tau_fluid(nu_i) = State%tau0 + 1
-                if (a_fluid < 1) nu_tau_fluid(nu_i) = State%DeltaTime(0._dl, a_fluid)
+                do j = 1, size(nu_fluid_am)
+                    a_fluid = nu_fluid_am(j)*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/nu_mass
+                    nu_tau_fluid(j, nu_i) = State%tau0 + 1
+                    if (a_fluid < 1) nu_tau_fluid(j, nu_i) = State%DeltaTime(0._dl, a_fluid)
+                end do
             end do
         end associate
     end if
@@ -1949,10 +1951,13 @@
 
     ! Times to start evolving each eigenstate as a fluid (never if the hierarchy is explicitly asked for)
     EV%NuFluidTime = State%tau0 + 1
-    if (CP%MassiveNuMethod /= Nu_int) EV%NuFluidTime(1:CP%Nu_mass_eigenstates) = &
-        max(nu_tau_fluid(1:CP%Nu_mass_eigenstates), &
-        (nu_fluid_ktau + 0.15_dl*max(0._dl, State%nu_masses(1:CP%Nu_mass_eigenstates) - 600)) &
-        *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k)
+    if (CP%MassiveNuMethod /= Nu_int) then
+        do nu_i = 1, CP%Nu_mass_eigenstates
+            EV%NuFluidTime(nu_i) = minval(max(nu_tau_fluid(:, nu_i), &
+                (nu_fluid_ktau + 0.15_dl*max(0._dl, State%nu_masses(nu_i) - 600)) &
+                *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k))
+        end do
+    end if
 
     do nu_i = 1, CP%Nu_mass_eigenstates
         ind = EV%nu_ix(nu_i)

@@ -229,13 +229,13 @@ Without the limit, transfer functions to $k_{\max}=100$ would take $3$--$20\%$ l
 
 \section{Switching}\label{sec:switch}
 
-Each eigenstate is switched independently when both
+Each eigenstate is switched independently at the first time when either
 \begin{equation}
-  am>2\qquad\text{and}\qquad k\tau>30+0.15\,\max(0,\,m-600),
+  am>2\quad\text{and}\quad k\tau>90+\Delta,\qquad\text{or}\qquad am>6\quad\text{and}\quad k\tau>30+\Delta,\qquad
+  \Delta=0.15\,\max(0,\,m-600),
 \end{equation}
-with both thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} (the second starts to
-increase at $m=600$, or $0.1\,$eV). The four variables are set to the moments of the momentum hierarchy, so the total
-density and heat flux are continuous. An
+with all thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} ($m=600$ is $0.1\,$eV). The four
+variables are set to the moments of the momentum hierarchy, so the total density and heat flux are continuous. An
 eigenstate that is still relativistic today is never switched, and does not affect the others.
 
 The condition on $k\tau$ is needed because the closure assumes that the initial perturbation has streamed away.
@@ -251,13 +251,14 @@ $10^{-3}$ in the total matter at $z=0$ for three $3.3\,$eV eigenstates, against 
 work (derivative evaluations times number of variables). Below $m=600$ later switching only makes the neutrino
 density less accurate.
 
-The condition on $am$ matters little for the matter power, CMB and late-time neutrino density ($\tfrac12$--$6$ give
-similar results for light neutrinos). It is needed because nearly relativistic neutrinos all have about the same
-velocity, so that their initial perturbation oscillates without phase mixing even when $k\tau\gg1$. Switching at $am=1$
-gave neutrino densities $20\%$ low at $k=0.05\,\mathrm{Mpc}^{-1}$, $z=300$ for $0.06\,$eV, and of the wrong sign for
-neutrino density isocurvature modes. With $am=2$ the errors of adiabatic modes after the switch are at most a few percent more than those of
-the hierarchy at the same times, for $2\%$ more evolution work in CMB runs than with $am=1$. For eigenstates below
-$0.36\,$eV the condition also ensures that the fluid is not used before recombination, when neutrinos matter for the CMB.
+The conditions on $am$ matter little for the matter power, CMB and late-time neutrino density ($\tfrac12$--$6$ give
+similar results for light neutrinos). They are needed because nearly relativistic neutrinos all have about the same
+velocity, so that their initial perturbation oscillates without phase mixing even when $k\tau\gg1$; the number of
+wavelengths needed is larger the smaller $am$ is. Switching at $am=1$ and $k\tau=30$ gave neutrino densities $20\%$ low
+at $k=0.05\,\mathrm{Mpc}^{-1}$, $z=300$ for $0.06\,$eV, and of the wrong sign for neutrino density isocurvature modes.
+With the two conditions the neutrino density is at least as accurate as that of the hierarchy at the same times, for
+$2\%$ more evolution work in CMB runs. For eigenstates below $0.36\,$eV they also ensure that the fluid is not used
+before recombination, when neutrinos matter for the CMB.
 
 The fluid is used unless \code{MassiveNuMethod} is \code{Nu\_int}, which evolves the hierarchy to the present. There
 is no restriction on the dark energy model or curvature. It is also used for accurate massive neutrino transfers
@@ -298,7 +299,7 @@ $\sum m_\nu$ & $k\,\mathrm{Mpc}$ & $z=0$ & 1 & 5 & 10 & 30 & 0 & 1 & 5 & 10 & 30
 \bottomrule
 \end{tabular}
 \end{center}
-The remaining errors of a few percent are at times before the switch ($k\tau<30$) or soon after it, and come from
+The remaining errors of a few percent are at times before the switch or soon after it, and come from
 the momentum sampling of the hierarchy. They have a negligible effect on the total matter. The hierarchy continued to
 $z=0$ with \code{accurate\_massive\_neutrinos} was up to $5\%$ low for $0.06\,$eV, and $12\%$ low (up to $18\%$ at
 $z=20$) for the normal hierarchy. This was mostly because the setting was ignored for modes where the massless neutrino

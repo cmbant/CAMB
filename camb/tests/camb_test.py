@@ -2280,22 +2280,28 @@ class CambTest(unittest.TestCase):
             nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu"))
         np.testing.assert_allclose(nu[0], nu[1], rtol=1e-2)
 
-        # just after nearly relativistic neutrinos would be far inside the horizon, when their initial perturbation has
-        # not streamed away; and evolution at very high k where the static response is used
-        def evolution(method="Nu_best", k=(0.05,), tol_boost=1, initial="initial_adiabatic", var="delta_nu", **kwargs):
-            pars = camb.set_params(H0=67.5, WantCls=False, scalar_initial_condition=initial, **kwargs)
-            pars.MassiveNuMethod = method
+        # when the initial perturbation of nearly relativistic neutrinos has not yet streamed away (against direct
+        # solutions), and evolution at very high k where the static response is used
+        def evolution(k, z, variables, initial="initial_adiabatic", tol_boost=1, **kwargs):
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False, scalar_initial_condition=initial, **kwargs
+            )
             pars.Accuracy.IntTolBoost = tol_boost
-            z = [300, 270, 100, 0]
-            return camb.get_background(pars).get_redshift_evolution(np.array(k), z, [var])[:, :, 0]
+            return camb.get_background(pars).get_redshift_evolution(k, z, variables)
 
-        for initial, tol in (("initial_adiabatic", 0.01), ("initial_iso_neutrino", 0.15)):
-            nu, nu_ref = (evolution(method, initial=initial, mnu=0.06)[0, :2] for method in ("Nu_best", "Nu_int"))
-            np.testing.assert_allclose(nu, nu_ref, rtol=tol)
+        for initial, mnu, k, z, exact_ratio in [
+            ("initial_adiabatic", 0.06, 0.05, 300, 0.003523),
+            ("initial_adiabatic", 0.06, 0.033, 137, 0.008337),
+            ("initial_iso_neutrino", 0.06, 0.0369, 154, 0.003342),
+            ("initial_iso_neutrino", 0.0005, 0.0026, 0, -0.005493),
+        ]:
+            cdm, nu = evolution(k, [z], ["delta_cdm", "delta_nu"], initial, mnu=mnu)[0]
+            tol = 0.02 if initial == "initial_adiabatic" else 0.4
+            np.testing.assert_allclose(nu / cdm, exact_ratio, rtol=tol, err_msg=f"{initial} {mnu} {k} {z}")
         tot, tot_ref = (
-            evolution(k=[100, 500], tol_boost=tol, var="delta_tot", mnu=1, num_massive_neutrinos=3) for tol in (1, 5)
+            evolution([100, 500], [0], ["delta_tot"], tol_boost=tol, mnu=1, num_massive_neutrinos=3) for tol in (1, 5)
         )
-        np.testing.assert_allclose(tot[:, -1], tot_ref[:, -1], rtol=1e-5)
+        np.testing.assert_allclose(tot, tot_ref, rtol=1e-5)
 
         # heavy neutrinos, sampling k finely as the largest differences are in modes only just inside the horizon enough
         # to be evolved as a fluid
