@@ -208,7 +208,7 @@
                   </P>
                   <P>
                     All the equations that need to be modified for
-                    simple non-standard models are in the equations.f90 file, or an in separate classes like the dark energy model.
+                    simple non-standard models are in the equations.f90 and equations_scalar.f90 files, or in separate classes like the dark energy model.
                     <P>
                       After modifying any of the source code run <B>make clean</B> before running <B>make</B> to recompile (Visual Fortran will re-compile dependent code automatically).
                       Run <B>make all</B> to build a library libcamb.a that you can use when
@@ -251,7 +251,9 @@
                             <P>
                               The file defines a module called &quot;GaugeInterface&quot; which provides
                               the necessary perturbation calculation routines for
-                              &quot;cmbmain&quot;.
+                              &quot;cmbmain&quot;. The scalar equations, sources and transfer outputs are in
+                              equations_scalar.f90, which is included here for a single wavenumber and in
+                              equations_batch.f90 for several wavenumbers at once.
                             <P>
                               The subroutine dtauda(a) returns dt/da and is used wherever the
                               background evolution is needed. It
