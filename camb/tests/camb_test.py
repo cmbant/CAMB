@@ -987,6 +987,19 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             results.get_lensed_gradient_cls()
 
+    def testMatterPowerNonlinearError(self):
+        # errors from the non-linear model are raised (previously the uninitialized output array was returned)
+        pars = camb.set_params(H0=67.5, mnu=0, WantCls=False, redshifts=[0], kmax=2, halofit_version="mead2020")
+        pars.NonLinear = model.NonLinear_pk
+        ks = np.geomspace(1e-6, 100, 200)
+        pars.InitPower = initialpower.SplinedInitialPower(ks=ks, PK=2e-9 * (ks / 0.05) ** (-0.035))
+        results = camb.get_results(pars)
+        with self.assertRaisesRegex(CAMBError, "effective_ns_for_nonlinear"):
+            results.get_matter_power_spectrum(have_power_spectra=True)
+        pars.InitPower.effective_ns_for_nonlinear = 0.965
+        pk = camb.get_results(pars).get_matter_power_spectrum(have_power_spectra=True)[2]
+        self.assertTrue(np.all(pk > 0))
+
     def testNoStaleSpectra(self):
         # calculating only transfer functions with a used results object removes the spectra of the old parameters
         # (previously these were returned, and read out of bounds for a larger lmax)

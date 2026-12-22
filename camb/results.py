@@ -1106,6 +1106,7 @@ class CAMBdata(F2003Class):
             byref(var1),
             byref(var2),
         )
+        config.check_global_error("get_matter_power_spectrum")
         z = self.Params.Transfer.PK_redshifts[:nz]
         z.reverse()
         return minkh * np.exp(np.arange(npoints) * dlnkh), z, PK

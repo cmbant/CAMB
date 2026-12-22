@@ -388,6 +388,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   crash with the default `DoLensing = True`; spectra of the previous parameters are removed when
   a results object is used to calculate new transfer functions; and transfer-only runs with
   accuracy boosts below about 0.6 no longer stop with "thermo out of bounds" for some `kmax`.
+- `get_matter_power_spectrum` raises an error if the non-linear model fails (e.g. HMcode with a
+  splined initial power spectrum and no `effective_ns_for_nonlinear`) rather than returning
+  uninitialized values.
 - Batched k evolution: a mode's approximation switches are no longer moved earlier when another
   mode of its batch switches just before (up to 1e-3 in single transfer modes with low
   `TimeSwitchBoost`), and the photon hierarchy is not dropped before a mode's own tight
