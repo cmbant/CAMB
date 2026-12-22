@@ -976,6 +976,20 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             results.get_lensed_gradient_cls()
 
+    def testNoStaleSpectra(self):
+        # calculating only transfer functions with a used results object removes the spectra of the old parameters
+        # (previously these were returned, and read out of bounds for a larger lmax)
+        results = camb.get_results(camb.set_params(H0=67.5, mnu=0, lmax=300))
+        pars = camb.set_params(H0=60, mnu=0, lmax=600)
+        results.calc_transfers(pars)
+        for getter in [results.get_total_cls, results.get_unlensed_scalar_cls, results.get_lens_potential_cls]:
+            with self.assertRaises(CAMBError):
+                getter()
+        results.calc_power_spectra()
+        np.testing.assert_allclose(
+            results.get_total_cls()[2:, 0], camb.get_results(pars).get_total_cls()[2:, 0], rtol=1e-10
+        )
+
     def testCalcPowerSpectraOwnParams(self):
         # results.Params is a view of the Fortran parameters, which are reset between the tensor and scalar passes
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, r=0.1, lmax=600, silent=True)

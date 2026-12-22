@@ -157,11 +157,12 @@
         ! where ordering of fields is T, E, \psi (CMB lensing potential), window_1, window_2...
 
         ! The following are set only if doing lensing
-        integer lmax_lensed ! Only accurate to rather less than this
+        integer :: lmax_lensed = 0 ! Only accurate to rather less than this
         real(dl), dimension(:, :), allocatable :: Cl_lensed
         ! Cl_lensed(l, Cl_type) are the interpolated Cls
     contains
     procedure :: InitCls => TCLdata_InitCls
+    procedure :: FreeCls => TCLdata_FreeCls
     procedure :: output_cl_files => TCLdata_output_cl_files
     procedure :: output_lens_pot_files => TCLdata_output_lens_pot_files
     procedure :: NormalizeClsAtL => TCLdata_NormalizeClsAtL
@@ -695,6 +696,7 @@
     call Free_ClTransfer(this%CLdata%CTransScal)
     call Free_ClTransfer(this%CLdata%CTransVec)
     call Free_ClTransfer(this%CLdata%CTransTens)
+    call this%CLdata%FreeCls()
     call this%MT%Free()
     ! (not in MT%Free, which Transfer_Allocate calls before allocating num_q_trans points)
     this%MT%num_q_trans = 0
@@ -3249,6 +3251,19 @@
     end if
 
     end function Win_Limber_ell
+
+    subroutine TCLdata_FreeCls(this)
+    ! Remove the power spectra, so that they cannot be read as if they were for the next parameters
+    class(TCLdata) :: this
+
+    if (allocated(this%Cl_scalar)) deallocate(this%Cl_scalar)
+    if (allocated(this%Cl_tensor)) deallocate(this%Cl_tensor)
+    if (allocated(this%Cl_vector)) deallocate(this%Cl_vector)
+    if (allocated(this%Cl_Scalar_Array)) deallocate(this%Cl_Scalar_Array)
+    if (allocated(this%Cl_lensed)) deallocate(this%Cl_lensed)
+    this%lmax_lensed = 0
+
+    end subroutine TCLdata_FreeCls
 
     subroutine TCLdata_InitCls(this, State)
     class(TCLdata) :: this
