@@ -13,6 +13,8 @@
     procedure :: Init => TDarkEnergyPPF_Init
     procedure :: PerturbedStressEnergy => TDarkEnergyPPF_PerturbedStressEnergy
     procedure :: diff_rhopi_Add_Term => TDarkEnergyPPF_diff_rhopi_Add_Term
+    procedure :: PerturbationEvolveModes => TDarkEnergyPPF_PerturbationEvolveModes
+    procedure :: SupportsBatchedEvolution => TDarkEnergyPPF_SupportsBatchedEvolution
     procedure, nopass :: SelfPointer => TDarkEnergyPPF_SelfPointer
     procedure, private :: setcgammappf
     end type TDarkEnergyPPF
@@ -115,6 +117,7 @@
     if (this%no_perturbations) then
         dgrhoe = 0
         dgqe = 0
+        ayprime(w_ix) = 0
         return
     end if
 
@@ -153,5 +156,22 @@
     dgrhoe = -2*k2*kf1*Gamma - 3*adotoa/k*dgqe
 
     end subroutine TDarkEnergyPPF_PerturbedStressEnergy
+
+    subroutine TDarkEnergyPPF_PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
+    ! Nothing to do: the derivative is set in PerturbedStressEnergy (PerturbationEvolve is not overridden)
+    class(TDarkEnergyPPF), intent(in) :: this
+    real(dl), intent(inout) :: ayprime(:, :)
+    real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
+    integer, intent(in) :: w_ix
+
+    end subroutine TDarkEnergyPPF_PerturbationEvolveModes
+
+    function TDarkEnergyPPF_SupportsBatchedEvolution(this) result(OK)
+    class(TDarkEnergyPPF), intent(in) :: this
+    logical OK
+
+    OK = .true.
+
+    end function TDarkEnergyPPF_SupportsBatchedEvolution
 
     end module DarkEnergyPPF

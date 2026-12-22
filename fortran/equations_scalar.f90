@@ -27,9 +27,11 @@
     ! mode. Quantities depending only on time (a, opacity, adotoa, ...) are scalars. All modes have the variables,
     ! approximations and flags of EV (for a batch, those of its first mode). At W = 1 the arrays have one element
     ! and compile to the same scalar code as without arrays. Routines of models that take scalar arguments
-    ! (dark energy, recombination, 21cm) are called for each mode in turn (loops over m = 1, W). Elements of local
-    ! arrays are passed to them in parentheses, i.e. as values, so that the arrays are not addressable and are kept
-    ! in registers.
+    ! (recombination, 21cm, the dark energy source terms) are called for each mode in turn (loops over m = 1, W);
+    ! for W > 1 the dark energy perturbation equations use mode-array versions (PerturbedStressEnergyModes,
+    ! PerturbationEvolveModes, by default looping over the modes), for W = 1 the single-mode procedures.
+    ! Local arrays are passed to them in parentheses, i.e. as values, so that the arrays are not addressable and
+    ! are kept in registers.
     !
     ! Tight coupling: tight(m) is true for modes using the tight coupling equations. Normally either all modes are
     ! tightly coupled (EV%TightCoupling) or none are. In a batch, modes end tight coupling at their own times; in
@@ -84,11 +86,12 @@
         real(dl), dimension(W) :: ISW, quadrupole_source, doppler, monopole_source
         real(dl), dimension(W) :: dgrho_de, dgq_de
 
-        ! Model features. Batches (W > 1) are only used for flat models with a cosmological constant, without evolved
-        ! recombination or 21cm, and their sources are only calculated here without custom sources (see
-        ! BatchedEvolutionSupported, OutputBatch); so for W > 1 these are constants and the code for them is removed.
-        cosmological_constant = W > 1 .or. EV%is_cosmological_constant
-        flat = W > 1 .or. State%flat
+        ! Model features. Batches (W > 1) are not used with evolved recombination or 21cm, and their sources are only
+        ! calculated here without custom sources (see BatchedEvolutionSupported, OutputBatch); so for W > 1 these
+        ! are constants and the code for them is removed. Dark energy and curvature are supported for any W (dark
+        ! energy classes with SupportsBatchedEvolution; k dependent curvature factors are in Kf(:, l), denlk etc.).
+        cosmological_constant = EV%is_cosmological_constant
+        flat = State%flat
         evolve_baryon_cs = W == 1 .and. EV%evolve_baryon_cs
         evolve_delta_xe = W == 1 .and. State%CP%Evolve_delta_xe
         do21cm = W == 1 .and. State%CP%Do21cm
@@ -203,13 +206,19 @@
         pb43 = 4._dl/3*photbar
 
         if (.not. cosmological_constant) then
-            do m = 1, W
-                call State%CP%DarkEnergy%PerturbedStressEnergy(dgrho_de_m, dgq_de_m, &
-                    a, (dgq(m)), (dgrho(m)), grho, grhov_t, w_dark_energy_t, gpres_noDE, (etak(m)), &
-                    adotoa, k(m), Kf(m, 1), ay(m, :), ayprime(m, :), EV%w_ix)
-                dgrho_de(m) = dgrho_de_m
-                dgq_de(m) = dgq_de_m
-            end do
+            if (W == 1) then
+                ! Single mode: the single-mode procedure, given all the variables
+                do m = 1, W
+                    call State%CP%DarkEnergy%PerturbedStressEnergy(dgrho_de_m, dgq_de_m, &
+                        a, (dgq(m)), (dgrho(m)), grho, grhov_t, w_dark_energy_t, gpres_noDE, (etak(m)), &
+                        adotoa, k(m), Kf(m, 1), ay(m, :), ayprime(m, :), EV%w_ix)
+                    dgrho_de(m) = dgrho_de_m
+                    dgq_de(m) = dgq_de_m
+                end do
+            else
+                call State%CP%DarkEnergy%PerturbedStressEnergyModes(dgrho_de, dgq_de, a, (dgq), (dgrho), grho, &
+                    grhov_t, w_dark_energy_t, gpres_noDE, (etak), adotoa, k, Kf(:, 1), ay, ayprime, EV%w_ix)
+            end if
             dgrho = dgrho + dgrho_de
             dgq = dgq + dgq_de
         end if
@@ -227,10 +236,15 @@
         end if
 
         if (.not. cosmological_constant) then
-            do m = 1, W
-                call State%CP%DarkEnergy%PerturbationEvolve(ayprime(m, :), w_dark_energy_t, &
-                    EV%w_ix, a, adotoa, k(m), (z(m)), ay(m, :))
-            end do
+            if (W == 1) then
+                do m = 1, W
+                    call State%CP%DarkEnergy%PerturbationEvolve(ayprime(m, :), w_dark_energy_t, &
+                        EV%w_ix, a, adotoa, k(m), (z(m)), ay(m, :))
+                end do
+            else
+                call State%CP%DarkEnergy%PerturbationEvolveModes(ayprime, w_dark_energy_t, EV%w_ix, a, adotoa, k, &
+                    (z), ay)
+            end if
         end if
 
         ! CDM equation of motion
