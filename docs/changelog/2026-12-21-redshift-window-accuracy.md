@@ -34,6 +34,19 @@ magnification to 1.6 times faster with lensing windows).
   neighbour the error falls from 1.6e-2 (3.9e-2 before all changes) to 3.4e-3; for 21cm at
   `z = 1.51` with a narrow counts window from 1.5e-2 (8e-3) to 3.5e-3.
 
+- **Magnification as CMB lensing.** The magnification source of number counts has a broad lensing
+  kernel over the whole line of sight, where the time steps do not resolve `j_l(k chi)` at high
+  `k`. Its transfer functions now use the same single-point Limber approximation as the CMB
+  lensing potential (`l >= limber_phi_lmin`, or high `k`), which also saves its Bessel sums. The
+  counts source stays limited to its own `k` range also with `limber_windows = False` (the larger
+  `k` range for the magnification had made such runs up to 30% wrong), and `max_eta_k` covers the
+  range a lensing window would need. Against runs with four times the time steps, counts with
+  magnification (`NonLinear_both`) at `z = 1` (`sigma_z` 0.01, 0.05) and `z = 2` (0.3) are now
+  within 1.6e-3 with Limber windows and 1.5e-4 without. CMB spectra of runs with
+  magnification change by up to 7e-5.
+- **Windows with separate peaks.** The end of a window was set where it first became negligible,
+  so in the Limber approximation the later peaks were lost (also before these changes).
+
 ## Speed changes
 
 - **CMB multipoles unchanged.** The samples added for the BAO are recorded (`lSamples%cmb_ix`

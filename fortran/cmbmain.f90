@@ -495,14 +495,19 @@
     integer n1, n2, n, ell_limb
     real(dl) int, k, chi
     integer klo, khi
-    real(dl) a0, b0, ho2o6, a03, b03, ho, reall, q_counts, q_lens
+    real(dl) a0, b0, ho2o6, a03, b03, ho, reall
     integer ell_switch(State%num_redshiftwindows)
     type(LimberRec), pointer :: LimbRec
 
     call Init_Limber(ThisCT, State)
 
     if (.not. CP%SourceTerms%limber_windows .or. State%num_redshiftwindows == 0 &
-        .and. CP%SourceTerms%limber_phi_lmin == 0) return
+        .and. CP%SourceTerms%limber_phi_lmin == 0) then
+        ! The time steps of narrow windows only resolve a limited range of k also if no window is Limber
+        ell_switch = ThisCT%ls%l(ThisCT%ls%nl)
+        call SetWindowqmax(ThisCT, ell_switch)
+        return
+    end if
 
     ! Only if there are extra source windows. Note only flat models supported for sources.
 
@@ -611,44 +616,55 @@
         end if
     end do
 
-    if (AccuracyTarget > 0 .and. State%num_redshiftwindows > 0) then
-        ! Number counts keep the k range of all windows' WindowKmaxForL, as before (going further is not
-        ! resolved by the time steps of narrow windows); lensing windows (all to the largest of their
-        ! WindowKmaxNonLimber) and the magnification source of each number count window (its own
-        ! WindowKmaxNonLimber, the lensing kernel of the window) go further. Sources above their limit are zeroed
-        ! in SourceToTransfers.
-        q_counts = 0
-        q_lens = 0
-        do i = 1, State%num_redshiftwindows
-            q_counts = max(q_counts, WindowKmaxForL(State%Redshift_W(i), CP, ell_switch(i)))
-            if (State%Redshift_W(i)%kind == window_lensing) &
-                q_lens = max(q_lens, WindowKmaxNonLimber(State%Redshift_W(i), CP, ell_switch(i)))
-        end do
-        q_lens = max(min(q_lens, CP%Max_eta_k/State%tau0), q_counts)
-        allocate(window_qmax(4:ThisSources%SourceNum), source=huge(1._dl))
-        do i = 1, State%num_redshiftwindows
-            associate(W => State%Redshift_W(i))
-                window_qmax(3 + i) = merge(q_lens, q_counts, W%kind == window_lensing)
-                if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
-                    window_qmax(3 + State%num_redshiftwindows + W%mag_index) = max(q_counts, &
-                    min(WindowKmaxNonLimber(W, CP, ell_switch(i)), CP%Max_eta_k/State%tau0))
-            end associate
-        end do
-        max_bessels_etak = max(max_bessels_etak, maxval(window_qmax(4:ThisSources%NonCustomSourceNum))*State%tau0)
-
-        ! The time steps over a window only resolve the k needed up to its own switch, so do not use the larger k
-        ! range of other windows for it (which would add spurious power) at L below that. Above it the window is
-        ! only needed for cross-spectra with windows with higher switches.
-        allocate(window_qmax_l(State%num_redshiftwindows, ThisCT%ls%nl), source=huge(1._dl))
-        do i = 1, State%num_redshiftwindows
-            if (State%Redshift_W(i)%kind == window_lensing) cycle
-            do ell = 1, ThisCT%ls%nl
-                window_qmax_l(i, ell) = WindowKmaxForL(State%Redshift_W(i), CP, max(ThisCT%ls%l(ell), ell_switch(i)))
-            end do
-        end do
-    end if
+    call SetWindowqmax(ThisCT, ell_switch)
 
     end subroutine GetLimberTransfers
+
+    subroutine SetWindowqmax(ThisCT, ell_switch)
+    ! Set the ranges of k to which the window sources are integrated, for windows with Limber switches at ell_switch
+    type(ClTransferData), intent(in) :: ThisCT
+    integer, intent(in) :: ell_switch(State%num_redshiftwindows)
+    real(dl) q_counts, q_lens
+    integer i, ell
+
+    if (AccuracyTarget <= 0 .or. State%num_redshiftwindows == 0) return
+
+    ! Number counts keep the k range of all windows' WindowKmaxForL, as before (going further is not
+    ! resolved by the time steps of narrow windows); lensing windows (all to the largest of their
+    ! WindowKmaxNonLimber) and the magnification source of each number count window (its own
+    ! WindowKmaxNonLimber, the lensing kernel of the window) go further. Sources above their limit are zeroed
+    ! in SourceToTransfers.
+    q_counts = 0
+    q_lens = 0
+    do i = 1, State%num_redshiftwindows
+        q_counts = max(q_counts, WindowKmaxForL(State%Redshift_W(i), CP, ell_switch(i)))
+        if (State%Redshift_W(i)%kind == window_lensing) &
+            q_lens = max(q_lens, WindowKmaxNonLimber(State%Redshift_W(i), CP, ell_switch(i)))
+    end do
+    q_lens = max(min(q_lens, CP%Max_eta_k/State%tau0), q_counts)
+    allocate(window_qmax(4:ThisSources%SourceNum), source=huge(1._dl))
+    do i = 1, State%num_redshiftwindows
+        associate(W => State%Redshift_W(i))
+            window_qmax(3 + i) = merge(q_lens, q_counts, W%kind == window_lensing)
+            if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
+                window_qmax(3 + State%num_redshiftwindows + W%mag_index) = max(q_counts, &
+                min(WindowKmaxNonLimber(W, CP, ell_switch(i)), CP%Max_eta_k/State%tau0))
+        end associate
+    end do
+    max_bessels_etak = max(max_bessels_etak, maxval(window_qmax(4:ThisSources%NonCustomSourceNum))*State%tau0)
+
+    ! The time steps over a window only resolve the k needed up to its own switch, so do not use the larger k
+    ! range of other windows for it (which would add spurious power) at L below that. Above it the window is
+    ! only needed for cross-spectra with windows with higher switches.
+    allocate(window_qmax_l(State%num_redshiftwindows, ThisCT%ls%nl), source=huge(1._dl))
+    do i = 1, State%num_redshiftwindows
+        if (State%Redshift_W(i)%kind == window_lensing) cycle
+        do ell = 1, ThisCT%ls%nl
+            window_qmax_l(i, ell) = WindowKmaxForL(State%Redshift_W(i), CP, max(ThisCT%ls%l(ell), ell_switch(i)))
+        end do
+    end do
+
+    end subroutine SetWindowqmax
 
     subroutine SourceToTransfers(ThisCT, q_ix)
     type(ClTransferData), target :: ThisCT
@@ -2355,7 +2371,7 @@
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: llmax
     integer :: j, n, l, nl, win_ix, bes_ix, s_ix, noncustom
-    integer :: custom_source_off, nwin, j_limber
+    integer :: custom_source_off, nwin, j_limber, mag_source_off, last_win_source
     integer :: nl_cmb, nl_win, nl_active, j_cmb_lo, j_hi_win
     integer :: n_lo_all, n_hi_all, n_cmb_min, n_cmb_max, n_win_min, n_win_max, n_start_j, j_win_need
     integer :: n_j, n_contig, jl(max_bessels_l_index)
@@ -2370,7 +2386,7 @@
     real(dl) :: xlim, xlmax1, tmin, tmax, xf, qmax_int, src_dt, dt, s1, s2, s3
     real(dl) :: BessIntBoost, BessIntBoostL, source_window_tail_lmax
     real(bessel_kind) :: a2
-    logical :: DoInt, has_narrow_source_window, do_cmb, do_win, has_custom
+    logical :: DoInt, has_narrow_source_window, do_cmb, do_win, has_custom, limber_mag
     logical :: use_limber_phi(max_bessels_l_index)
 
     ! Tensors and vectors only have the three standard sources
@@ -2383,6 +2399,10 @@
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     noncustom = ThisSources%NonCustomSourceNum
     custom_source_off = State%num_redshiftwindows + State%num_extra_redshiftwindows + 4
+    ! Magnification of number counts has a broad lensing kernel, not resolved by the time steps at high k: use the same
+    ! approximation as for the CMB lensing potential
+    mag_source_off = State%num_redshiftwindows + 4
+    limber_mag = AccuracyTarget > 0 .and. State%num_extra_redshiftwindows > 0
     has_custom = CP%CustomSources%num_custom_sources > 0
     has_narrow_source_window = .false.
     source_window_tail_lmax = 0._dl
@@ -2513,6 +2533,11 @@
         end do
     end if
 
+    last_win_source = noncustom
+    if (limber_mag) then
+        if (all(use_limber_phi(1:nl))) last_win_source = mag_source_off - 1
+    end if
+
     nl_active = max(nl_cmb, nl_win)
     sums(1:nl, :) = 0._dl
 
@@ -2581,8 +2606,8 @@
                         custom_source_off + CP%CustomSources%num_custom_sources - 1) /= 0._dl)
                 end if
             end if
-            do_win = n >= n_win_min .and. j_hi_win >= 1 .and. noncustom > 3
-            if (do_win) do_win = any(IV%Source_q(n, 4:noncustom) /= 0._dl)
+            do_win = n >= n_win_min .and. j_hi_win >= 1 .and. last_win_source > 3
+            if (do_win) do_win = any(IV%Source_q(n, 4:last_win_source) /= 0._dl)
             if (.not. do_cmb .and. .not. do_win) cycle
 
             bes_ix = bes_index(n)
@@ -2629,7 +2654,7 @@
 
             if (do_win) then
                 if (n >= n_win_max) then
-                    do s_ix = 4, noncustom
+                    do s_ix = 4, last_win_source
                         src_dt = IV%Source_q(n, s_ix)*dt
                         if (src_dt /= 0._dl) sums(1:j_hi_win, s_ix) = sums(1:j_hi_win, s_ix) + src_dt*Jl_buf(1:j_hi_win)
                     end do
@@ -2637,7 +2662,7 @@
                     do j = 1, j_hi_win
                         w_buf(j) = merge(Jl_buf(j), 0._dl, n >= n_win_start(j))
                     end do
-                    do s_ix = 4, noncustom
+                    do s_ix = 4, last_win_source
                         src_dt = IV%Source_q(n, s_ix)*dt
                         if (src_dt /= 0._dl) sums(1:j_hi_win, s_ix) = sums(1:j_hi_win, s_ix) + src_dt*w_buf(1:j_hi_win)
                     end do
@@ -2667,8 +2692,11 @@
                 xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
                 sums(j, 3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
                     sqrt(const_pi/2/(l + 0.5_dl))/IV%q
+                if (limber_mag) sums(j, mag_source_off:noncustom) = (IV%Source_q(n, mag_source_off:noncustom)*(1 - xf) &
+                    + xf*IV%Source_q(n + 1, mag_source_off:noncustom))*sqrt(const_pi/2/(l + 0.5_dl))/IV%q
             else
                 sums(j, 3) = 0
+                if (limber_mag) sums(j, mag_source_off:noncustom) = 0
             end if
         end if
     end do
