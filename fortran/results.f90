@@ -2122,7 +2122,7 @@
 
     !$OMP PARALLEL SECTIONS DEFAULT(SHARED), NUM_THREADS(2), IF(thermo_use_omp)
     !$OMP SECTION
-    call CP%Recomb%Init(State, WantTSpin=CP%Do21cm) ! slowest individual step
+    call CP%Recomb%Init(State, WantTSpin=CP%Do21cm .or. CP%Evolve_delta_Ts) ! slowest individual step
 
     if (CP%Evolve_delta_xe) this%recombination_saha_tau = State%TimeOfz(CP%Recomb%get_Saha_z(), tol=1e-4_dl)
     if (CP%Evolve_baryon_cs .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts .or. CP%Do21cm) &
