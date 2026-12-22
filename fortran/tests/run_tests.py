@@ -11,7 +11,7 @@ REPO_ROOT = os.path.abspath(os.path.join(FORTRAN_DIR, ".."))
 DEFAULT_WORK_DIR = os.path.join(FORTRAN_DIR, "testfiles")
 DEFAULT_BASE_SETTINGS = os.path.join(REPO_ROOT, "inifiles", "params.ini")
 DEFAULT_REFERENCE_REPO = "https://github.com/cmbant/CAMB_test_outputs.git"
-DEFAULT_REFERENCE_BRANCH = "2.0.6"
+DEFAULT_REFERENCE_BRANCH = "claude/2.0.6-refs2"
 
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
