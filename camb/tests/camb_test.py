@@ -748,6 +748,8 @@ class CambTest(unittest.TestCase):
         for name, value in [("use_rosenbrock", True), ("rosenbrock_handoff_xH", 0.5), ("rosenbrock_tol", 1e-5)]:
             with self.assertWarns(DeprecationWarning):
                 setattr(legacy.Recomb, name, value)
+        with self.assertWarns(DeprecationWarning):
+            self.assertEqual(recombination.Recfast(use_rosenbrock=False, Nz=1000).Nz, 1000)
         legacy_hist = camb.get_background(legacy).get_background_redshift_evolution(
             redshifts, vars=["x_e", "T_b"], format="array"
         )
