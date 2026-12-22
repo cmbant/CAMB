@@ -71,7 +71,8 @@
         real(dl), dimension(W) :: slip, clxgdot, clxcdot, clxbdot, clxrdot, etak
         real(dl), dimension(W) :: dgq, sigma, polter, qgdot, qrdot, pigdot, pirdot, vbdot, dgrho
         real(dl), dimension(W) :: z, clxc, clxb, vb, clxg, qg, pig, clxr, qr, pir, E2
-        real(dl), dimension(W) :: dgs, sigmadot, dz
+        real(dl), dimension(W) :: sigmadot, sigma_g, vgdot, dz
+        real(dl) tau_c, tau_slip, dln_tau_c, dln_tau_slip
         ! Massive neutrino fluid
         logical nu_fluid
         real(dl) am, wnu, nu_pdot, nu_cs2
@@ -291,44 +292,42 @@
         ! Use explicit equation for vb if appropriate
 
         if (any_tight) then
+            ! Tight coupling expansion in tau_c = 1/opacity, derived in docs/TightCoupling.ipynb. With slip = (vb - 3/4*qg)',
+            ! the exact equations are
+            !   vb' = [-adotoa*vb + k*delta_p_b + k/4*pb43*(clxg - 2*Kf(1)*pig)]/(1 + pb43) + pb43/(1 + pb43)*slip
+            !   3/4*qg' = vb' - slip
+            ! and slip and pig are expanded in tau_c, leaving out some small terms given in the notebook.
+            tau_c = 1/opacity
+            dln_tau_c = -dopacity*tau_c
+            tau_slip = tau_c/(1 + pb43) ! relaxation time of vb - 3/4*qg
+            dln_tau_slip = dln_tau_c + adotoa*pb43/(1 + pb43)
             ! ddota/a
             gpres = gpres_noDE + w_dark_energy_t*grhov_t
-            adotdota = (adotoa*adotoa - gpres)/2
+            adotdota = (adotoa*adotoa - State%curv - gpres)/2
 
-            pig_tc = 32._dl/45/opacity*k*(sigma + vb)
+            ! First order
+            sigma_g = sigma + 3._dl/4*qg ! Newtonian gauge photon velocity
+            pig_tc = 32._dl/45*k*tau_c*sigma_g
+            slip = (dln_tau_c - 2*adotoa/(1 + pb43))*(vb - 3._dl/4*qg) &
+                + tau_slip*(-adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxbdot - clxgdot/4))
 
-            ! First-order approximation to baryon-photon splip
-            slip = -(2*adotoa/(1 + pb43) + dopacity/opacity)*(vb - 3._dl/4*qg) &
-                + (-adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxbdot - clxgdot/4))/(opacity*(1 + pb43))
+            ! Time derivatives of the shear, 3/4*qg and pig from the first-order results
+            sigmadot = -2*adotoa*sigma - (grhog_t*pig_tc + grhor_t*pir)/k + etak/Kf(:, 1)
+            vbdot_tc = (-adotoa*vb + k*delta_p_b + k/4*pb43*(clxg - 2*Kf(:, 1)*pig_tc))/(1 + pb43)
+            vgdot = vbdot_tc - slip/(1 + pb43)
+            pigdot_tc = 32._dl/45*k*tau_c*(sigmadot + vgdot + dln_tau_c*sigma_g)
 
-            pigdot_tc = 0
-            if (second_order_tightcoupling) then
-                ! by Francis-Yan Cyr-Racine simplified (inconsistently) by AL assuming flat
-                ! AL: First order slip seems to be fine here to 2e-4
+            ! Second order slip
+            slip = slip + tau_slip*(k/2*Kf(:, 1)*(pigdot_tc + 2*adotoa*pig_tc) - 2*(dln_tau_slip + adotoa)*slip &
+                - tau_slip*k2/3*vgdot)
 
-                ! 8*pi*G*a*a*SUM[rho_i*sigma_i]
-                dgs = grhog_t*pig_tc + grhor_t*pir
+            ! pig to third order: [1 - 11/6*tau_c*d/dtau + 83/18*(tau_c*d/dtau)**2 - 29/70*(k*tau_c)**2*Kf(2)]
+            ! acting on 32/45*k*tau_c*(sigma + 3/4*qg), where in the third-order terms qg'' is from the pressure
+            pig_tc = 32._dl/45*k*tau_c*sigma_g - 11._dl/6*tau_c*pigdot_tc &
+                + 32._dl/45*k*tau_c**3*(83._dl/18*(3*dln_tau_c*(sigmadot + vgdot) + 2*dln_tau_c**2*sigma_g &
+                - pb43/(1 + pb43)*k2/3*(z + vb)) - 29._dl/70*k2*Kf(:, 2)*sigma_g)
 
-                ! Define shear derivative to first order
-                sigmadot = -2*adotoa*sigma - dgs/k + etak
-
-                ! Once know slip, recompute qgdot, pig, pigdot
-                qgdot = k*(clxg/4._dl - pig_tc/2._dl) + opacity*slip
-
-                pig_tc = 32._dl/45/opacity*k*(sigma + 3._dl*qg/4._dl)*(1 + (dopacity*11._dl/6._dl/opacity**2)) &
-                    + (32._dl/45._dl/opacity**2)*k*(sigmadot + 3._dl*qgdot/4._dl)*(-11._dl/6._dl)
-
-                pigdot_tc = -(32._dl/45._dl)*(dopacity/opacity**2)*k*(sigma + 3._dl*qg/4._dl)*(1 + &
-                    dopacity*11._dl/6._dl/opacity**2) &
-                    + (32._dl/45._dl/opacity)*k*(sigmadot + 3._dl*qgdot/4._dl)*(1 + (11._dl/6._dl) &
-                    *(dopacity/opacity**2))
-            end if
-
-            !  Use tight-coupling approximation for vb
-            !  zeroth order approximation to vbdot + the pig term
-            vbdot_tc = (-adotoa*vb + cs2*k*clxb + k/4*pb43*(clxg - 2*Kf(:, 1)*pig_tc))/(1 + pb43)
-
-            vbdot_tc = vbdot_tc + pb43/(1 + pb43)*slip
+            vbdot_tc = (-adotoa*vb + k*delta_p_b + k/4*pb43*(clxg - 2*Kf(:, 1)*pig_tc) + pb43*slip)/(1 + pb43)
         end if
 
         if (TightCoupling) then
@@ -666,19 +665,10 @@
                         Edot_free = Edot
                         pigdot_free = pigdot
                     end if
-                    if (second_order_tightcoupling) then
-                        octg = (3._dl/7._dl)*pig*(k/opacity)
-                        E(:, 2) = pig/4 + pigdot*(1._dl/opacity)*(-5._dl/8._dl)
-                        E(:, 3) = (3._dl/7._dl)*(k/opacity)*E(:, 2)
-                        Edot(:, 2) = (pigdot/4._dl)*(1 + (5._dl/2._dl)*(dopacity/opacity**2))
-                    else
-                        pigdot = -dopacity/opacity*pig + 32._dl/45*k/opacity*(-2*adotoa*sigma &
-                            + etak/Kf(:, 1) - dgpi/k + vbdot)
-                        Edot(:, 2) = pigdot/4
-                        E(:, 2) = pig/4
-                        E(:, 3) = 0
-                        octg = 0
-                    end if
+                    E(:, 2) = pig/4 - 5._dl/8*pigdot/opacity
+                    octg = 3._dl/7*k/opacity*pig
+                    E(:, 3) = 3._dl/7*k/opacity*E(:, 2)
+                    Edot(:, 2) = pigdot/4
                     Edot(:, 3) = 0
                     octgdot = 0
                     if (mixed) then

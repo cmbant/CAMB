@@ -21,6 +21,11 @@ faster near-flat Bessel lookups. Results change only at rounding level (< 1e-10 
 `lmax = 2500`); flat models are unchanged.
 See `docs/changelog/2026-12-21-nonflat-los-speed.md`.
 
+The scalar tight coupling approximation has a corrected derivation, with second-order slip and third-order
+photon anisotropic stress. This changes the CMB spectra by up to 4e-4 at high l, and reduces the error from tight coupling to
+about 3e-5 at no cost in speed. The derivation is in the new `docs/TightCoupling.ipynb` notebook.
+See `docs/changelog/2026-12-22-tight-coupling.md`.
+
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
 to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
 models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
