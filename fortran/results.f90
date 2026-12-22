@@ -4148,6 +4148,11 @@
         PK_ix = red_ix
     else
         call Transfer_GetMatterPowerData(State, MTrans, PKspline, red_ix, s1, s2)
+        if (global_error_flag /= 0) then
+            ! No spline to use, e.g. if there was already an error for another redshift
+            SigmaR = 0
+            return
+        end if
         PK => PKspline
         PK_ix = 1
     end if

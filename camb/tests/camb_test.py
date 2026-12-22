@@ -1784,6 +1784,15 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             repr(pars2)
 
+    def testSigmaRErrors(self):
+        # kmax below the peak of the matter power: the high-k tail cannot be extrapolated for any redshift
+        pars = def_set_params(ombh2=0.022, omch2=0.122, redshifts=[0, 1, 2, 3], kmax=0.01, WantCls=False, silent=True)
+        results = camb.get_results(pars)
+        for _ in range(3):
+            with self.assertRaisesRegex(CAMBError, "get_sigmaR:\nMatterPowerData_k"):
+                results.get_sigmaR(8)
+        results.get_linear_matter_power_spectrum()
+
     def testSigmaR(self):
         pars = new_def_params()
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.07, omk=0)

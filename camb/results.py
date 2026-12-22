@@ -999,6 +999,7 @@ class CAMBdata(F2003Class):
             byref(var1),
             byref(var2),
         )
+        config.check_global_error("get_sigmaR")
         if z_indices is not None and np.isscalar(z_indices):
             sigma_R = sigma_R[0, :]
             if np.isscalar(R):
