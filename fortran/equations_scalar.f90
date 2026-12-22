@@ -317,7 +317,7 @@
             vgdot = vbdot_tc - slip/(1 + pb43)
             pigdot_tc = 32._dl/45*k*tau_c*(sigmadot + vgdot + dln_tau_c*sigma_g)
 
-            ! Second order slip
+            ! Main second-order terms of the slip
             slip = slip + tau_slip*(k/2*Kf(:, 1)*(pigdot_tc + 2*adotoa*pig_tc) - 2*(dln_tau_slip + adotoa)*slip &
                 - tau_slip*k2/3*vgdot)
 

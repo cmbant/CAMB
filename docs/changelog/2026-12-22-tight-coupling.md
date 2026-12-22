@@ -18,7 +18,7 @@ Corrections to the previous second-order expressions:
 New terms:
 
 - the photon anisotropic stress has the leading third-order terms;
-- the slip `(vb - 3/4*qg)'` is second order rather than first order;
+- the slip `(vb - 3/4*qg)'` has the main second-order terms rather than being first order;
 - the initial baryon velocity includes the first-order `vb - 3/4*qg`. The error from starting with zero does not decay in
   the tight coupling equations, which was a `4e-4` effect for the neutrino velocity isocurvature mode (negligible for
   adiabatic modes).
@@ -30,7 +30,8 @@ The times at which tight coupling ends are unchanged. The option `second_order_t
 
 Maximum fractional differences from a calculation ending tight coupling at ten times smaller `k/opacity` and
 `1/(opacity*tau)`, for `2 <= l <= 4000` in the flat LCDM case and `l <= 3000` otherwise (EE for `l < 1000` for the CDM
-isocurvature mode, as larger `l` is very small):
+isocurvature mode, as larger `l` is very small). This is for unlensed spectra with `IntTolBoost = 4`, to isolate the error
+from tight coupling: with default settings, integration errors of about `1e-4` (more for isocurvature modes) are larger.
 
 | model | TT before | TT now | EE before | EE now |
 |---|---|---|---|---|
