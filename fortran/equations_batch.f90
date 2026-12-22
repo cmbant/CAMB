@@ -430,7 +430,8 @@
         B%lane(1)%OutputStep = j
         B%OutputSources => sources
         if (num_custom_sources > 0) &
-            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1:)
+            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
+            State%CLdata%CTransScal%NumSources)
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
         nullify(B%OutputSources, B%CustomSources)
     else

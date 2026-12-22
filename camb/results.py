@@ -56,6 +56,9 @@ class _ClTransferData(CAMB_Structure):
         ("delta_p_l_k", POINTER(c_double)),
         ("l_size", c_int),
         ("L", POINTER(c_int)),
+        ("cmb_ix_size", c_int),
+        ("cmb_ix", POINTER(c_int)),
+        ("num_window_sources", c_int),
     )
 
 
@@ -142,15 +145,26 @@ class ClTransferData:
     ClTransferData is the base class for storing CMB power transfer functions, as a function of q and :math:`\ell`.
     To get an instance of this data, call :meth:`.results.CAMBdata.get_cmb_transfer_data`
 
+    With redshift windows, extra :math:`\ell` samples may be added (to resolve the projected BAO in the window
+    spectra). These are only used for window spectra and their crosses with the lensing potential: the CMB and
+    custom-source transfer functions are zero there, and the lensing potential is only calculated as far as needed
+    for these crosses. :attr:`cmb_ix` gives the indices into :attr:`L` of the samples used for the CMB (all of them
+    when no samples were added), and :meth:`get_transfer` returns only these for CMB and custom sources.
+
     :ivar NumSources:  number of sources calculated (size of p index)
     :ivar q: array of q values calculated (=k in flat universe)
     :ivar L: int array of :math:`\ell` values calculated
-    :ivar delta_p_l_k: transfer functions, indexed by source, L, q
+    :ivar cmb_ix: int array of indices into L of the samples used for the CMB and custom-source spectra
+    :ivar num_window_sources: number of redshift window sources (including magnification sources), following the
+        temperature, E polarization and lensing potential sources (indices 0, 1, 2) and preceding any custom sources
+    :ivar delta_p_l_k: transfer functions, indexed by source, L, q (L only up to the last non-Limber sample)
     """
 
     NumSources: int
     q: np.ndarray
     L: np.ndarray
+    cmb_ix: np.ndarray
+    num_window_sources: int = 0
     delta_p_l_k: np.ndarray
 
     def get_transfer(self, source=0):
@@ -159,10 +173,13 @@ class ClTransferData:
         and :math:`q` (:math:`= k` in a flat universe).
 
         :param source: index of source: e.g. 0 for temperature, 1 for E polarization, 2 for lensing potential
-        :return: array of computed L, array of computed q, transfer functions T(L,q)
+        :return: array of computed L, array of computed q, transfer functions T(L,q). For CMB and custom sources,
+           only the L samples used for the CMB (:attr:`cmb_ix`).
         """
-
-        return self.L, self.q, self.delta_p_l_k[source, :, :]
+        if 3 <= source < 3 + self.num_window_sources or len(self.cmb_ix) == len(self.L):
+            return self.L[: self.delta_p_l_k.shape[1]], self.q, self.delta_p_l_k[source, :, :]
+        ix = self.cmb_ix[self.cmb_ix < self.delta_p_l_k.shape[1]]
+        return self.L[ix], self.q, self.delta_p_l_k[source, ix, :]
 
 
 @fortran_class
@@ -581,6 +598,11 @@ class CAMBdata(F2003Class):
         data.NumSources = cdata.NumSources
         data.q = fortran_array(cdata.q, cdata.q_size)
         data.L = fortran_array(cdata.L, cdata.l_size, dtype=c_int)
+        if cdata.cmb_ix_size:
+            data.cmb_ix = fortran_array(cdata.cmb_ix, cdata.cmb_ix_size, dtype=c_int) - 1
+        else:
+            data.cmb_ix = np.arange(cdata.l_size)
+        data.num_window_sources = cdata.num_window_sources
         data.delta_p_l_k = fortran_array(cdata.delta_p_l_k, cdata.delta_size)
         return data
 

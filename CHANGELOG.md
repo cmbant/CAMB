@@ -93,6 +93,41 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   in `docs/source/modifying_code.rst`. Set `camb.config.batched_k_evolution =
   False` to turn batching off. See
   `docs/changelog/2026-12-18-batched-k-evolution.md`.
+- Redshift-window spectra are more accurate at default settings (with
+  `AccuracyTarget > 0`): largest errors at `L >= 30` for test number count,
+  magnification and lensing windows (`sigma_z` 0.005-0.5, `z` 0.3-8) go from
+  0.8-1.2% to 0.1-0.4% of `sqrt(C_ii C_jj)`. Multipoles are sampled finely
+  enough to follow the projected BAO wiggles of number count and 21cm windows,
+  number counts no longer switch to first-order Limber at `6 chi/sigma_chi`
+  (see the next item), lensing windows are integrated to twice the `k` below
+  their Limber switch, and the magnification source of number counts to the
+  `k` its lensing kernel needs, while counts windows are no longer integrated
+  to the higher `k` of other windows. The extra multipoles are only used for
+  window and lensing-potential x window spectra: CMB spectra (and their crosses
+  with windows) and lensed CMB arrays use the same multipoles as without
+  windows, and the CMB is not integrated at the others.
+  `ClTransferData.cmb_ix` gives the CMB samples (`get_transfer` returns only
+  these for CMB and custom sources; the CMB transfer functions are zero at the
+  others). Window runs also integrate less: window sources only up to the
+  multipoles where some window is not yet Limber, recombination time steps as
+  for the CMB alone, and coarser high-`k` steps (up to twice the CMB step for
+  number count and 21cm windows, depending on their distance, and four times
+  more where only lensing windows and magnification remain). Window runs are
+  about as fast as before these changes, or up to 1.5 times faster with lensing
+  windows.
+  Number count and 21cm windows are integrated only to the `k` their own time
+  steps resolve (a broad window next to a much narrower one was up to 4% off),
+  magnification uses the same Limber approximation as CMB lensing, and windows
+  with separate peaks no longer lose the later ones in the Limber
+  approximation. See
+  `docs/changelog/2026-12-21-redshift-window-accuracy.md`.
+- Number count windows use the next-order (`O(1/nu^2)`, LoVerde & Afshordi 2008)
+  Limber approximation, applied to the density term, and switch to Limber at
+  `7 chi/sigma_chi` instead of `12 chi/sigma_chi` (windows with kinks keep first-order
+  Limber at `12 chi/sigma_chi`, and low-bias windows the higher switch). Window spectra are 2-4 times more accurate at the
+  switch (max error in the tests 1e-3 instead of 2.8-3.5e-3 of `sqrt(C_ii C_jj)`),
+  and runs with narrow number count windows are about 20-30% faster.
+  See `docs/changelog/2026-12-22-next-order-limber.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 
