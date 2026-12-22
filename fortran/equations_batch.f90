@@ -127,7 +127,7 @@
         do nu_i = 1, CP%Nu_mass_eigenstates
             key(ix + 1) = EV%nq(nu_i)
             ! light eigenstates become a fluid only above some k
-            key(ix + 2) = merge(1, 0, EV%NuFluidTime(nu_i) < State%tau0 + 1)
+            key(ix + 2) = merge(1, 0, EV%NuFluidTime(nu_i) < State%tau0)
             ! massive neutrino hierarchy lmax in each regime
             key(ix + 3) = EV%lmaxnu_tau(nu_i)
             EVs = EV

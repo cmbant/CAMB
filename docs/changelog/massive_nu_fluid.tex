@@ -231,7 +231,7 @@ Without the limit, transfer functions to $k_{\max}=100$ would take $3$--$20\%$ l
 
 Each eigenstate is switched independently when both
 \begin{equation}
-  am>1\qquad\text{and}\qquad k\tau>\max\left(30,\,0.15(m-400)\right),
+  am>1\qquad\text{and}\qquad k\tau>30+0.15\,\max(0,\,m-600),
 \end{equation}
 with both thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} (the second starts to
 increase at $m=600$, or $0.1\,$eV). The four variables are set to the moments of the momentum hierarchy, so the total
@@ -247,7 +247,7 @@ also contribute more to the matter density. The threshold is therefore increased
 hierarchy of heavy neutrinos has few oscillations, so it is accurate and costs little. Without this the error in the
 total matter was $5\%$ for an $11\,$eV eigenstate with $\Omega_ch^2=0.02$, and larger for warm dark matter. The largest
 errors are in modes only just inside the horizon enough to be switched: with a threshold of $30\,m/1000$ they reached
-$10^{-3}$ in the total matter at $z=0$ for three $3.3\,$eV eigenstates, against $3\times10^{-4}$ now, for $12\%$ more
+$10^{-3}$ in the total matter at $z=0$ for three $3.3\,$eV eigenstates, against $3\times10^{-4}$ now (with \code{lAccuracyBoost=2}), for $12\%$ more
 work (derivative evaluations times number of variables). Below $m=600$ later switching only makes the neutrino
 density less accurate.
 
@@ -296,8 +296,10 @@ $\sum m_\nu$ & $k\,\mathrm{Mpc}$ & $z=0$ & 1 & 5 & 10 & 30 & 0 & 1 & 5 & 10 & 30
 \end{center}
 The remaining errors of a few percent are at times before the switch ($k\tau<30$) or soon after it, and come from
 the momentum sampling of the hierarchy. They have a negligible effect on the total matter. The hierarchy continued to
-$z=0$ with \code{accurate\_massive\_neutrinos} is up to $5\%$ low for $0.06\,$eV, and $12\%$ low (up to $18\%$ at
-$z=20$) for the normal hierarchy.
+$z=0$ with \code{accurate\_massive\_neutrinos} was up to $5\%$ low for $0.06\,$eV, and $12\%$ low (up to $18\%$ at
+$z=20$) for the normal hierarchy. This was mostly because the setting was ignored for modes where the massless neutrino
+hierarchy is dropped before the high-$k\tau$ truncation of the massive one; with that corrected it is within about
+$1.5\%$ of the fluid at $z=0$ and $k<0.5\,\mathrm{Mpc}^{-1}$.
 
 For heavy neutrinos ($1\,$eV) at $k\lesssim0.05\,\mathrm{Mpc}^{-1}$ the hierarchy has few oscillations and is more
 accurate than the fluid, whose error is then $0.1\%$.
@@ -330,8 +332,9 @@ differs by less than $10^{-4}$ for a warm relic with $m=7\times10^6$ that makes 
 closure itself does not improve with \code{AccuracyBoost}, but it is used later. For heavy neutrinos \code{Nu\_int} is
 more accurate and can be used to check it. For light neutrinos \code{Nu\_int} needs many more multipoles as well as
 momenta to do better than the fluid: for $0.06\,$eV at $z\le1$ and $k\le0.5\,\mathrm{Mpc}^{-1}$ the neutrino density is
-still up to $8\%$ low with \code{neutrino\_q\_boost=5} and \code{lAccuracyBoost=2}, and within $1\%$ with
-\code{lAccuracyBoost=4} and \code{accurate\_massive\_neutrinos}.
+still up to $8\%$ low with \code{neutrino\_q\_boost=5} and \code{lAccuracyBoost=2}. With
+\code{accurate\_massive\_neutrinos} as well it agrees with the fluid to $1.1\%$, and to $0.3\%$ with
+\code{lAccuracyBoost=4}.
 
 \subsection{Cost}
 

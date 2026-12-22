@@ -2181,11 +2181,24 @@ class CambTest(unittest.TestCase):
         for kwargs in [
             {"mnu": 0.06, "meffsterile": 11.2, "nnu": 3.054, "omch2": 0.001},
             {"mnu": 0.3, "omk": 0.05},
+            {"mnu": 0.3, "omk": -0.05},
+            {"mnu": 0.06, "kmax": 20},  # to where the static response is used
             {"mnu": 1.0, "num_massive_neutrinos": 3, "w": -0.5, "cs2": 0.0},
             {"mnu": 0.3, "w": -0.9, "wa": -0.4, "dark_energy_model": "ppf"},
         ]:
             tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
             np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
+
+        # with more multipoles and momenta the hierarchy converges to the fluid result, also for light neutrinos
+        pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[0], kmax=0.4)
+        pars.Transfer.accurate_massive_neutrinos = True
+        pars.Accuracy.neutrino_q_boost = 5
+        pars.Accuracy.lAccuracyBoost = 2
+        nu = []
+        for method in ("Nu_best", "Nu_int"):
+            pars.MassiveNuMethod = method
+            nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu"))
+        np.testing.assert_allclose(nu[0], nu[1], rtol=1e-2)
 
         # heavy neutrinos, sampling k finely as the largest differences are in modes only just inside the horizon enough
         # to be evolved as a fluid

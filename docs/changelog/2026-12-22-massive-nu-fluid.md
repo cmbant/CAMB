@@ -60,11 +60,14 @@ the momentum sampling of the hierarchy.
   hierarchy for `mnu = 0.06`, lensed `lmax = 4000` is 14% faster, and transfer functions to
   `kmax = 10` (100) are 1.6 (1.8) times faster.
 - `accurate_massive_neutrinos` now also uses the fluid, as it is more accurate than the
-  hierarchy with that setting (which is up to 5% low at `z = 0` for `mnu = 0.06`, and 12% for
-  the normal hierarchy).
+  hierarchy with that setting. With `Nu_int`, the setting now also applies where the massless
+  neutrino hierarchy is dropped early (it was ignored there): the hierarchy is then within about
+  1.5% of the fluid at `z = 0` for `k < 0.5/Mpc`, rather than up to 5% low for `mnu = 0.06` and
+  12% for the normal hierarchy.
 
 `MassiveNuMethod = "Nu_int"` (`massive_nu_approx = 0`) still evolves the momentum hierarchy to
 `z = 0`. The other values are all equivalent. The closure error does not decrease with
-`AccuracyBoost`, although it is used later. `Nu_int` can be used to check it, but light neutrinos need
-`neutrino_q_boost = 5`, `lAccuracyBoost = 4` and `accurate_massive_neutrinos` for a 1% accurate neutrino density
-(with `lAccuracyBoost = 2` it is up to 8% low for `mnu = 0.06`).
+`AccuracyBoost`, although it is used later. `Nu_int` can be used to check it: with
+`accurate_massive_neutrinos` and `neutrino_q_boost = 5`, the neutrino density for `mnu = 0.06` agrees
+with the fluid to 1.1% at `z <= 1` and `k < 0.5/Mpc` for `lAccuracyBoost = 2`, and 0.3% for 4
+(without `accurate_massive_neutrinos` it is up to 8% low for 2).

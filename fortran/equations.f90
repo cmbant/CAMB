@@ -202,7 +202,7 @@
 
     ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
     ! Replaces the momentum hierarchy of an eigenstate once a*mass > nu_fluid_am (mass in units of the neutrino
-    ! temperature) and k*tau > max(nu_fluid_ktau, 0.15*(mass - 400)), both scaled by the accuracy settings.
+    ! temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), both scaled by the accuracy settings.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
     ! perturbations, and errors in their density matter more.
     real(dl), parameter :: nu_fluid_am = 1._dl, nu_fluid_ktau = 30._dl
@@ -685,7 +685,7 @@
                 nu_tau_nonrelativistic(nu_i) = DeltaTimeMaxed(0._dl, a_nonrel)
                 a_fluid = nu_fluid_am*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/nu_mass
                 nu_tau_fluid(nu_i) = State%tau0 + 1
-                if (a_fluid < 1) nu_tau_fluid(nu_i) = State%TimeOfz(1/a_fluid - 1)
+                if (a_fluid < 1) nu_tau_fluid(nu_i) = State%DeltaTime(0._dl, a_fluid)
             end do
         end associate
     end if
@@ -713,6 +713,7 @@
     integer, intent(out), optional :: max_num_eqns
     integer neq, maxeq, nu_i
     real(dl) nu_l_accuracy_boost
+    integer accurate_nu_factor ! more neutrino multipoles for accurate_massive_neutrinos
 
     neq = basic_num_eqns
     maxeq = neq
@@ -788,6 +789,7 @@
             EV%lmaxnu_pert = 0
         end if
 
+        accurate_nu_factor = merge(3, 1, CP%Transfer%accurate_massive_neutrinos)
         do nu_i = 1, CP%Nu_mass_eigenstates
             EV%nu_ix(nu_i) = neq + 1
             maxeq = maxeq + State%NuPerturbations%nqmax*(EV%lmaxnu + 1)
@@ -800,13 +802,12 @@
             nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
                 nu_tau_nonrelativistic_physical(nu_i))
             if (EV%high_ktau_neutrino_approx) then
-                EV%lmaxnu_tau(nu_i) = int(lmaxnu_high_ktau*nu_l_accuracy_boost)
-                if (CP%Transfer%accurate_massive_neutrinos) EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*3
+                EV%lmaxnu_tau(nu_i) = int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor
             else
                 EV%lmaxnu_tau(nu_i) = max(min(nint(0.8_dl*EV%q*nu_tau_nonrelativistic(nu_i) &
                     *nu_l_accuracy_boost), EV%lmaxnu), 3)
                 if (EV%nu_nonrelativistic(nu_i)) EV%lmaxnu_tau(nu_i) = &
-                    min(EV%lmaxnu_tau(nu_i), nint(4*nu_l_accuracy_boost))
+                    min(EV%lmaxnu_tau(nu_i), nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
@@ -1947,7 +1948,7 @@
     EV%NuFluidTime = State%tau0 + 1
     if (CP%MassiveNuMethod /= Nu_int) EV%NuFluidTime(1:CP%Nu_mass_eigenstates) = &
         max(nu_tau_fluid(1:CP%Nu_mass_eigenstates), &
-        max(nu_fluid_ktau, 0.15_dl*(State%nu_masses(1:CP%Nu_mass_eigenstates) - 400)) &
+        (nu_fluid_ktau + 0.15_dl*max(0._dl, State%nu_masses(1:CP%Nu_mass_eigenstates) - 600)) &
         *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k)
 
     do nu_i = 1, CP%Nu_mass_eigenstates
