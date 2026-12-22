@@ -514,17 +514,10 @@
 
     end subroutine TRecfast_xe_Tm
 
-    subroutine EnsureRecfastStorage(Calc, target_nz, OK)
+    subroutine EnsureRecfastStorage(Calc, target_nz)
     type(RecombinationData), intent(inout) :: Calc
     integer, intent(in) :: target_nz
-    logical, intent(out) :: OK
     logical :: needs_allocate
-
-    OK = .false.
-    if (target_nz < 2) then
-        call GlobalError("recfast_nz must be at least 2", error_recombination)
-        return
-    end if
 
     needs_allocate = .not. allocated(Calc%zrec)
     if (.not. needs_allocate) needs_allocate = size(Calc%zrec) /= target_nz
@@ -543,7 +536,6 @@
             Calc%dTsrec(Calc%nz), Calc%tmrec(Calc%nz), Calc%dtmrec(Calc%nz), Calc%xrec_horner(4, Calc%nz - 1), &
             Calc%tsrec_horner(4, Calc%nz - 1), Calc%tmrec_horner(4, Calc%nz - 1))
     end if
-    OK = .true.
 
     end subroutine EnsureRecfastStorage
 
@@ -573,7 +565,6 @@
     integer :: ind, nw, internal_nz
     real(dl), parameter :: rk45_tol = 3d-6 ! Input tolerance for RungeKuttaDP45
     procedure(TClassRungeKuttaDP45) :: RungeKuttaDP45
-    logical :: storage_ok
     logical :: row_uses_ode, node_tight, hydrogen_released
     real(dl) :: aTm_alg, Hz_node, delta_lag, R_He
     real(dl) :: x_He_eq_prev, z_row_start
@@ -585,10 +576,11 @@
     class is (CAMBdata)
         Calc%State => State
         Calc%doTspin = DefaultFalse(WantTSpin)
+        ! Still make a (two-point) table, as not all callers check for errors before using it
+        if (this%Nz < 2) call GlobalError("Recfast Nz (RECFAST_nz) must be at least 2", error_recombination)
         background_step_boost = max(State%CP%Accuracy%BackgroundTimeStepBoost, 1.e-12_dl)
         internal_nz = max(2, nint(this%Nz*background_step_boost))
-        call EnsureRecfastStorage(Calc, internal_nz, storage_ok)
-        if (.not. storage_ok) return
+        call EnsureRecfastStorage(Calc, internal_nz)
 
         Calc%n_eq = 3
         if (evolve_Ts) Calc%n_eq = 4

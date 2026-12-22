@@ -736,6 +736,13 @@ class CambTest(unittest.TestCase):
         coarse = camb.get_background(make_pars(nz=32))
         self.assertAlmostEqual(coarse.get_derived_params()["zstar"] / fine.get_derived_params()["zstar"], 1, delta=0.01)
 
+        # An invalid grid is an error, not a silent two-point history
+        for nz in [-5, 1]:
+            pars = make_pars(nz=nz)
+            pars.Evolve_delta_xe = True
+            with self.assertRaisesRegex(camb.CAMBError, "RECFAST_nz"):
+                camb.get_background(pars)
+
         # Obsolete Rosenbrock settings (CAMB 2.0.0-2.0.5) warn and are ignored
         legacy = make_pars()
         for name, value in [("use_rosenbrock", True), ("rosenbrock_handoff_xH", 0.5), ("rosenbrock_tol", 1e-5)]:
