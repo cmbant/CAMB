@@ -62,5 +62,6 @@ the first call; `lmax = 6000`: 2.6s to 1.0s), with results changed by up to 1e-4
 - `python -m unittest camb.tests.camb_test camb.tests.batched_evolution_test` and
   `python -m camb.check_accuracy inifiles/planck_2018.ini` pass.
 
-Redshift-window runs still use the older loop order, which with the new table layout is
-slightly slower (about 10%) than before.
+Runs with redshift windows or custom sources (`DoFlatIntegration`) were changed to the same loop
+order afterwards, with separate start times for the CMB and window sources, and are about 1.9x
+faster than before with spectra unchanged to about 1e-8.
