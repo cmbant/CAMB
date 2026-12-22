@@ -447,6 +447,10 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   `TimeSwitchBoost`), and the photon hierarchy is not dropped before a mode's own tight
   coupling has ended (very early reionization).
 
+- Primordial (local `fnl`) bispectra were wrong and not reproducible with more than
+  one thread, as threads added to the same array elements at the same time. With
+  polarization and `DoLensing` they also read past the end of an array.
+
 ## Compatibility Notes
 
 - Numerical outputs can change relative to CAMB 1.x because the v2 branch has a
