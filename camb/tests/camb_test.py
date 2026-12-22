@@ -2218,6 +2218,20 @@ class CambTest(unittest.TestCase):
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:100, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=4e-4, err_msg=str(kwargs))
 
+    def testBaryonSoundSpeed(self):
+        # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
+        transfers = []
+        for option in (None, "Evolve_baryon_cs", "Evolve_delta_xe"):
+            pars = camb.set_params(H0=67.5, ombh2=0.0224, omch2=0.12, WantCls=False, redshifts=[50], kmax=100)
+            if option:
+                setattr(pars, option, True)
+            data = camb.get_results(pars).get_matter_transfer_data()
+            transfers.append(data.transfer_data[model.Transfer_b - 1, :, 0])
+        change, change_xe = (t / transfers[0] - 1 for t in transfers[1:])
+        self.assertLess(np.max(np.abs(change[data.q < 1])), 1e-5)
+        self.assertGreater(change[-1], 5e-3)
+        np.testing.assert_allclose(change[data.q > 10], change_xe[data.q > 10], rtol=0.15)
+
     def testDampedRadiation(self):
         # Photons and massless neutrinos not evolved once diffusion has erased acoustic oscillations, against evolving the
         # hierarchies throughout

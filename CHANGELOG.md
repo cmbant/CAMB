@@ -34,6 +34,9 @@ neutrinos become a fluid earlier at high `k`. Transfer functions are 2x faster f
 spectra by up to 5e-4 at high `l`, and EE by 1e-3 at `l < 30` (4e-3 for a large optical depth).
 See `docs/changelog/2026-12-22-radiation-switches.md`.
 
+`Evolve_baryon_cs` now has an effect on its own. Previously the gas temperature perturbations were only evolved with
+`Evolve_delta_xe`, `Evolve_delta_Ts` or `Do21cm`. It changes the baryon transfer function by 0.5% at `k/h = 100` and `z = 50`.
+
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
 to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
 models (`omk = ±0.01`), with or without a 25-redshift matter power grid to

@@ -1180,7 +1180,7 @@
             EV%lmaxgpol = EV%lmaxgpol*3
         end if
 
-        EV%evolve_baryon_cs = CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts
+        EV%evolve_baryon_cs = CP%Evolve_baryon_cs .or. CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts
 
         if (CP%Do21cm .and. CP%SourceTerms%line_reionization) then
             EV%lmaxline = EV%lmaxg
