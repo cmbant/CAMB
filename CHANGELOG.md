@@ -61,7 +61,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   percent of run time); spectra change by about 1e-6. See
   `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
 - Massive-neutrino perturbations are now evolved as a fluid with four variables
-  per mass state once non-relativistic and well inside the horizon, instead of their momentum hierarchies. The closure reproduces the
+  per mass state once non-relativistic and well inside the horizon, instead of
+  their momentum hierarchies. The closure reproduces the
   exact free-streaming response to 0.3% on all scales, so one scheme replaces the
   earlier low-`k` velocity expansion and the hierarchy at higher `k`, for any dark
   energy model and curvature. Neutrino transfer functions are accurate to about
