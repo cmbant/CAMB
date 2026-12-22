@@ -450,8 +450,13 @@ class CAMBdata(F2003Class):
 
         return cls
 
+    def _check_lensed_scalars(self):
+        if not (self.Params.DoLensing and self.Params.WantScalars):
+            raise CAMBError("lensing requires scalar spectra (need Params.WantScalars and Params.DoLensing)")
+
     def _lmax_setting(self, lmax=None, unlensed=False):
-        if self.Params.DoLensing and not unlensed:
+        lensed = self.Params.DoLensing and self.Params.WantScalars and not unlensed  # only scalars are lensed
+        if lensed:
             lmax_calc = self.f_get_lmax_lensed()
             if not lmax_calc:
                 raise CAMBError("lensed CL have not been calculated")
@@ -460,7 +465,7 @@ class CAMBdata(F2003Class):
         if lmax is None:
             lmax = lmax_calc
         elif lmax > lmax_calc:
-            if self.Params.DoLensing and not unlensed:
+            if lensed:
                 logger.warning(
                     "Lensed CMB power spectra are only calculated to L=%d (max_l=%d less the lensing margin, "
                     "see lens_output_margin); lensed scalar values at %d < L <= %d are returned as zero. "
@@ -1512,7 +1517,7 @@ class CAMBdata(F2003Class):
                  modes, the full-sky transverse spectra are zero and the other polarization columns use only the
                  spin -1 derivative.
         """
-        assert self.Params.DoLensing
+        self._check_lensed_scalars()
         lmax = self._lmax_setting(lmax)
         res = np.empty((lmax + 1, 8))
         opt = c_int(lmax)
@@ -1586,7 +1591,7 @@ class CAMBdata(F2003Class):
         :param full_sky: use the full-sky calculation rather than the flat-sky approximation
         :return: numpy array CL[0:lmax+1,0:12] of the columns above
         """
-        assert self.Params.DoLensing
+        self._check_lensed_scalars()
         lmax = self._lmax_setting(lmax)
         res = np.empty((lmax + 1, 12))
         opt = c_int(lmax)
@@ -1618,7 +1623,7 @@ class CAMBdata(F2003Class):
         :param lensing_method: optional temporary override for :attr:`camb.config.lensing_method`
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
-        assert self.Params.DoLensing
+        self._check_lensed_scalars()
         lmax_unlens = self.Params.max_l
         clpp = np.array(clpp, dtype=np.float64)
         if clpp.shape[0] < lmax_unlens + 1:

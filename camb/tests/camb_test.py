@@ -962,6 +962,20 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             camb.get_background(pars).get_sigmaR(8)
 
+    def testTensorOnlyTransfers(self):
+        # with the default DoLensing=True there are no scalar spectra to lens in tensor-only runs: getting the power
+        # spectra from saved transfer functions previously crashed, and total spectra were not available
+        pars = camb.set_params(H0=67.5, mnu=0, lmax=300, r=0.1, WantScalars=False, WantTensors=True)
+        self.assertTrue(pars.DoLensing)
+        tensor = camb.get_results(pars).get_tensor_cls(300)
+        self.assertTrue(np.all(tensor[2:, 2] > 0))
+        results = camb.get_transfer_functions(pars)
+        results.calc_power_spectra()
+        np.testing.assert_allclose(results.get_tensor_cls(300), tensor, rtol=1e-10, atol=1e-30)
+        np.testing.assert_array_equal(results.get_total_cls(300), results.get_tensor_cls(300))
+        with self.assertRaises(CAMBError):
+            results.get_lensed_gradient_cls()
+
     def testCalcPowerSpectraOwnParams(self):
         # results.Params is a view of the Fortran parameters, which are reset between the tensor and scalar passes
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, r=0.1, lmax=600, silent=True)

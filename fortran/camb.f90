@@ -61,7 +61,8 @@
             CData%OnlyTransfer = .false.
         end if
         call ClTransferToCl(CData)
-        if (CData%CP%DoLensing .and. global_error_flag == 0) call lens_Cls(CData)
+        ! Only scalars are lensed (as in CAMB_GetResults)
+        if (CData%CP%WantScalars .and. CData%CP%DoLensing .and. global_error_flag == 0) call lens_Cls(CData)
         if (global_error_flag /= 0) return
     end if
 
