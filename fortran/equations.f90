@@ -269,7 +269,7 @@
         ind = 2
     end if
     if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) then
-        rk_settings%max_step_size = 2._dl
+        rk_settings%max_step_size = min(2._dl, 20._dl/CP%Accuracy%IntTolBoost)
     else
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if

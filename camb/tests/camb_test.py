@@ -932,6 +932,19 @@ class CambTest(unittest.TestCase):
                 with self.assertRaisesRegex(CAMBError, "Transfer variable index"):
                     func(var2=var)
 
+        # an invalid ini setting is an error, and is not kept
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_file = os.path.join(temp_dir, "transfer.ini")
+            camb.write_ini(pars, ini_file, validate=False)
+            with open(ini_file, encoding="utf-8") as f:
+                lines = [line for line in f if not line.startswith("transfer_power_var")]
+            with open(ini_file, "w", encoding="utf-8") as f:
+                f.writelines([*lines, "\ntransfer_power_var = 100\n"])
+            old_var = camb.config.transfer_power_var
+            with self.assertRaisesRegex(CAMBError, "transfer_power_var"):
+                camb.read_ini(ini_file, no_validate=True)
+            self.assertEqual(camb.config.transfer_power_var, old_var)
+
     def testEvolutionRunSettings(self):
         # time evolution is of scalar modes, whatever modes the stored run wanted
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, silent=True)
@@ -983,6 +996,12 @@ class CambTest(unittest.TestCase):
             results = camb.get_results(pars)
             self.assertLess(results.get_matter_transfer_data().q[-1], kmax * 1.1)
             np.testing.assert_allclose(results.get_matter_power_spectrum(0.01, 0.06, 5)[2], ref, rtol=0.03)
+        # (just above the end of the log sampling at low k, 8/taurst)
+        pars.Accuracy.AccuracyBoost = 0.3
+        for kmax in np.linspace(0.03, 0.045, 16):
+            pars.set_matter_power(redshifts=[0.0], kmax=kmax, silent=True)
+            q = camb.get_results(pars).get_matter_transfer_data().q
+            self.assertTrue(np.all(np.diff(q) > 0) and kmax <= q[-1] < kmax * 1.1)
         pars.Accuracy.AccuracyBoost = 1
 
         # source windows are ignored (not used uninitialised) when no C_l are wanted

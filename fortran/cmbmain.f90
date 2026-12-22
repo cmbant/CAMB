@@ -714,7 +714,7 @@
         end do
         MT%num_q_trans = MT%num_q_trans + nq
 
-        if (q_switch_osc > q_switch_lowk) then
+        if (q_switch_osc > q_transfer(MT%num_q_trans)) then
             nq = int((q_switch_osc - q_transfer(MT%num_q_trans))*d_osc) + 1
             do q_ix = 1, nq
                 q_transfer(MT%num_q_trans + q_ix) = q_transfer(MT%num_q_trans) + q_ix/d_osc
