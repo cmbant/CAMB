@@ -242,7 +242,11 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   sample at least two modes (e.g. below the lowest closed-universe mode) now
   gives an error rather than empty or out-of-bounds transfer data. The largest
   scales are sampled more densely for isocurvature initial conditions, where the
-  sparse sampling gave P(k) errors of up to 7% below `k` of 1e-4/Mpc.
+  sparse sampling gave P(k) errors of up to 7% below `k` of 1e-4/Mpc. If the
+  initial power spectrum is not a power law, the default is now `k_per_logint = 30`,
+  as primordial features at `k` below 0.02/Mpc would otherwise be missed (the CMB
+  wavenumbers used to resolve them). Other transfer-only runs should set
+  `k_per_logint` when interpolating a P(k) with features.
 
 ## Recombination, Reionization, And Backgrounds
 

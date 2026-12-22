@@ -9,6 +9,7 @@ from . import constants, model, recombination
 from ._config import config
 from .baseconfig import CAMBError as CAMBError
 from .baseconfig import CAMBUnknownArgumentError, CAMBValueError, camblib, filepath_to_fortran, np
+from .initialpower import InitialPowerLaw
 from .model import CAMBparams
 from .results import CAMBdata
 from .results import ClTransferData as ClTransferData
@@ -490,7 +491,8 @@ def get_matter_power_interpolator(
                          otherwise :math:`{\rm Mpc}^{3}`
     :param k_hunit: if true, matter power is a function of k/h, if false, just k (both :math:`{\rm Mpc}^{-1}` units)
     :param return_z_k: if true, return interpolator, z, k where z, k are the grid used
-    :param k_per_logint: specific uniform sampling over log k (if not set, uses optimized irregular sampling)
+    :param k_per_logint: specific uniform sampling over log k (if not set, uses optimized irregular sampling, or 30 if
+                         the initial power spectrum is not a power law, so that primordial features are sampled)
     :param log_interp: if true, interpolate log of power spectrum (unless any values are negative in which case ignored)
     :param extrap_kmax: if set, use power law extrapolation beyond kmax to extrap_kmax (useful for tails of integrals)
     :return: An object PK based on :class:`~scipy:scipy.interpolate.RectBivariateSpline`, that can be called
@@ -505,6 +507,9 @@ def get_matter_power_interpolator(
     # the non-linear correction needs the power to smaller scales than a small kmax (without a CMB calculation
     # to provide them)
     kmax_calc = max(kmax, 1.0) if nonlinear else kmax
+    if k_per_logint is None and not isinstance(pars.InitPower, InitialPowerLaw):
+        # the optimized sampling has only a few points per log k on large scales, where the transfer functions are smooth
+        k_per_logint = 30
     pars.set_matter_power(redshifts=zs, kmax=kmax_calc, k_per_logint=k_per_logint, silent=True)
     pars.NonLinear = model.NonLinear_none
     # only the matter transfer functions are needed: calculating the CMB as well would take most of the time

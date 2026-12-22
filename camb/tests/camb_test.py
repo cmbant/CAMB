@@ -2006,6 +2006,20 @@ class CambTest(unittest.TestCase):
         pars.InitPower.set_params(As=2.1e-9, ns=0.9)
         self.assertAlmostEqual(pars2.scalar_power(1.1), pars.scalar_power(1.1), delta=As * 1e-4)
 
+        # the matter power interpolator has to sample primordial features on large scales
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965)
+        PK_lin = camb.get_matter_power_interpolator(pars, zs=[0], kmax=0.5, nonlinear=False, k_per_logint=100)
+
+        def oscillation(k):
+            return 1 + 0.05 * np.sin(10 * np.log(k / 0.05))
+
+        pars.set_initial_power_function(
+            lambda k: 2e-9 * (k / 0.05) ** (0.965 - 1) * oscillation(k), N_min=400, effective_ns_for_nonlinear=0.965
+        )
+        PK_osc = camb.get_matter_power_interpolator(pars, zs=[0], kmax=0.5, nonlinear=False)
+        kh = np.logspace(-4.7, -0.5, 500)
+        np.testing.assert_allclose(PK_osc.P(0, kh), PK_lin.P(0, kh) * oscillation(kh * 0.675), rtol=2e-3)
+
         def PK(k, A, n):
             return A * (k / 0.05) ** (n - 1) * (1 + 0.1 * np.sin(10 * k))
 
