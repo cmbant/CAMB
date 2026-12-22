@@ -55,6 +55,10 @@
     ! inside the step interpolated; zero to step exactly to every output time
     real(dl), parameter :: dense_output_intervals = 2._dl
 
+    ! Up to the end of recombination, scalar modes with q below this take steps of at most 2 Mpc in CMB runs: steps
+    ! allowed by the tolerance alone give integration errors of a few 1e-4 at L < 100
+    real(dl), parameter :: small_step_max_q = 0.02_dl
+
     real(dl) :: Magnetic = 0._dl
     ! Vector mode anisotropic stress in units of rho_gamma
     real(dl) :: vec_sig0 = 1._dl
@@ -264,7 +268,7 @@
         rk_settings = RungeKuttaDP45Settings()
         ind = 2
     end if
-    if (EV%q < 2e-3_dl .and. tau <= State%taurend .and. CP%WantCls) then
+    if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) then
         rk_settings%max_step_size = 2._dl
     else
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost

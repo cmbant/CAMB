@@ -2060,6 +2060,15 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
 
+    def testLowLIntegrationTolerance(self):
+        # evolution steps through recombination are short enough for the large-scale temperature
+        cls = []
+        for tol_boost in (1, 3):
+            pars = camb.set_params(H0=62, ombh2=0.019, omch2=0.1335, mnu=0, tau=0.06, lmax=2500)
+            pars.Accuracy.IntTolBoost = tol_boost
+            cls.append(camb.get_results(pars).get_unlensed_scalar_cls()[2:100, 0])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
+
     def testMassiveNuStreamingResponse(self):
         # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy
         def transfers(accurate, **kwargs):
