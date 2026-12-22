@@ -33,9 +33,10 @@ the separate limit `1/(opacity*tau) < 0.005` (unchanged) applies on large scales
 ## Accuracy and speed
 
 Maximum fractional differences from a calculation ending tight coupling at `k/opacity = 0.0065` and `1/(opacity*tau) = 0.0005`,
-for `2 <= l <= 4000` in the flat LCDM case and `l <= 3000` otherwise (`l < 1000` for the isocurvature modes of matter, as the
+for `2 <= l <= 4000` in the flat LCDM case and `l <= 3000` otherwise (`l < 1000` for CDM isocurvature, as the
 spectra are very small at larger `l`). This is for unlensed spectra with `IntTolBoost = 4`, to isolate the error from tight
-coupling: in CMB-only runs with default settings integration errors are about `1e-4` (TT) and `2e-4` (EE).
+coupling: in CMB-only runs with default settings integration errors are about `1e-4` (TT) and `2e-4` (EE) for adiabatic modes,
+and larger for isocurvature modes.
 
 | model | TT before | TT now | EE before | EE now |
 |---|---|---|---|---|
@@ -44,7 +45,6 @@ coupling: in CMB-only runs with default settings integration errors are about `1
 | `omk = -0.2` | 3.6e-4 | 1.7e-4 | 4.2e-4 | 2.0e-4 |
 | `ombh2 = 0.05` | 5.3e-4 | 2.1e-4 | 9.8e-4 | 2.6e-4 |
 | CDM isocurvature | 3.6e-4 | 7.1e-5 | 4.1e-4 | 8.7e-5 |
-| baryon isocurvature | 1.7e-2 | 2.1e-3 | 1.1e-2 | 3.3e-3 |
 | neutrino density isocurvature | 3.0e-4 | 1.7e-4 | 3.9e-4 | 1.9e-4 |
 | neutrino velocity isocurvature | 4.6e-4 | 1.7e-4 | 7.2e-4 | 1.8e-4 |
 
