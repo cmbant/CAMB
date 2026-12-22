@@ -182,7 +182,10 @@
 
         logical :: Evolve_delta_xe = .false. ! Include ionization fraction perturbations
 
-        logical :: Evolve_delta_Ts = .false. ! Equilibrium result agrees to sub-percent level
+        logical :: Evolve_delta_Ts = .false.
+        ! Only for checking: stiff (slow) evolution of Delta_{T_s}, not used by the 21cm sources. These use the
+        ! equilibrium result (Get21cm_source2). They agree to about 1e-4 for the same terms, but the evolution
+        ! equation neglects 21cm optical depth (up to 5% of Delta_{T_s} around z=50) and x_e perturbation terms.
 
         logical :: Do21cm = .false.
         logical :: transfer_21cm_cl = .false.

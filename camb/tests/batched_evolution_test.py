@@ -6,7 +6,7 @@ from ctypes import POINTER, byref, c_double, c_int
 import numpy as np
 
 import camb
-from camb import reionization
+from camb import reionization, sources, symbolic
 from camb.baseconfig import CAMBError, camblib
 
 _test_derivs = camblib.__handles_MOD_cambdata_testbatchedderivs
@@ -198,10 +198,9 @@ class BatchedEvolutionTest(unittest.TestCase):
         for nu in ([2, 3, 4, 5], [0.5, 0.6, 0.7, 0.8]):
             with self.assertRaises(CAMBError):
                 self._kernel_errors(data, np.sqrt(data.curv) * np.array(nu, dtype=float), taus)
-        # models that are not evolved in batches
-        pars = camb.set_params(lmax=2500, **_pars)
-        pars.Evolve_delta_xe = True
-        data = camb.get_background(pars)
+        # batched evolution turned off
+        data = camb.get_background(camb.set_params(lmax=2500, **_pars))
+        camb.config.batched_k_evolution = False
         with self.assertRaises(CAMBError):
             self._kernel_errors(data, q, taus)
 
@@ -289,12 +288,74 @@ class BatchedEvolutionTest(unittest.TestCase):
             pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=1.5, npoints=50)[2] for r in res]
             np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4 if name == "EDE" else 1e-5, err_msg=name)
 
-    def test_fallback(self):
-        # Models not supported by the batched code must give identical results
-        pars = camb.set_params(mnu=0.06, lmax=1500, **_pars)
+    @staticmethod
+    def _evolved_recombination_pars(spin_temperature=False, line_reionization=False, **kwargs):
+        # Perturbations of x_e and the matter temperature evolved, with a 21cm window
+        pars = camb.set_params(**({"mnu": 0.06, "DoLensing": False} | _pars | kwargs))
         pars.Evolve_delta_xe = True
-        cls = [self._results(b, pars).get_unlensed_scalar_cls() for b in (False, True)]
-        self.assertTrue(np.array_equal(cls[0], cls[1]))
+        pars.Evolve_delta_Ts = spin_temperature
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.03)]
+        pars.SourceTerms.line_reionization = line_reionization
+        return pars
+
+    def test_kernel_recombination(self):
+        # Evolved recombination and 21cm perturbations
+        width = _batch_width()
+        for options in ({}, {"line_reionization": True}, {"spin_temperature": True}):
+            data = camb.get_background(self._evolved_recombination_pars(lmax=600, **options))
+            if "spin_temperature" in options:
+                # stiff, so only just into the evolution of the matter and spin temperatures (from z=900)
+                taus = np.linspace(200, data.conformal_time(880), 10)
+            else:
+                taus = np.concatenate([np.geomspace(1, 300, 15), np.linspace(310, 13000, 15)])
+            for q0 in (0.003, 0.03, 0.2):
+                q = q0 * (1 + 0.001 * np.arange(width))
+                batchable, err_derivs, err_sources, regimes = self._kernel_errors(data, q, taus)
+                msg = f"{options}, q={q0}"
+                self.assertTrue(batchable, msg)
+                self.assertTrue(np.any(regimes[:, 0]), msg)
+                self.assertLess(err_derivs.max(), 1e-13, msg)
+                self.assertLess(err_sources.max(), 1e-9, msg)
+
+    def test_results_recombination(self):
+        pars = camb.set_params(mnu=0.06, lmax=2000, **_pars)
+        pars.Evolve_delta_xe = True
+        self._compare_cmb([self._results(b, pars) for b in (False, True)], 2000)
+        pars.set_matter_power(redshifts=[0, 30], kmax=2)
+        res = [self._results(b, pars) for b in (False, True)]
+        self._compare_cmb(res, 2000, rtol=1e-5)
+        pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=1.5, npoints=50)[2] for r in res]
+        np.testing.assert_allclose(pk[1], pk[0], rtol=1e-5)
+
+        # 21cm, including the source from the photon quadrupole, and scattering at reionization. Transfer outputs
+        # include a time before the matter temperature is evolved
+        for line_reionization in (False, True):
+            pars = self._evolved_recombination_pars(lmax=60, max_eta_k=1000, line_reionization=line_reionization)
+            pars.SourceTerms.limber_windows = False
+            pars.SourceTerms.line_phot_quadrupole = True
+            pars.set_matter_power(redshifts=[0, 50, 1000], kmax=0.5)
+            res = [self._results(b, pars) for b in (False, True)]
+            cls = [r.get_cmb_unlensed_scalar_array_dict(lmax=60) for r in res]
+            for key in ("TxT", "ExE", "W1xW1"):
+                atol = 2e-5 * cls[0][key].max()  # steeply falling tail of 21cm polarization
+                np.testing.assert_allclose(cls[1][key][2:], cls[0][key][2:], rtol=1e-4, atol=atol, err_msg=key)
+            transfers = [r.get_matter_transfer_data().transfer_data for r in res]
+            self.assertTrue(np.all(np.isfinite(transfers)))
+            scale = np.abs(transfers[0]).max(axis=1, keepdims=True)
+            self.assertLess(np.max(np.abs(transfers[1] - transfers[0]) / np.where(scale > 0, scale, 1)), 1e-4)
+
+    def test_results_custom_sources(self):
+        pars = camb.set_params(mnu=0.06, lmax=600, DoLensing=False, **_pars)
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", sigma=0.1)]
+        pars.set_custom_scalar_sources(
+            [sum(symbolic.get_scalar_temperature_sources()), symbolic.Delta_c],
+            source_names=["T2", "cdm"],
+            source_ell_scales={"T2": 0},
+        )
+        cls = [self._results(b, pars).get_cmb_unlensed_scalar_array_dict(lmax=600) for b in (False, True)]
+        for key in ("TxT", "T2xT2", "cdmxcdm", "W1xW1"):
+            np.testing.assert_allclose(cls[1][key][2:], cls[0][key][2:], rtol=2e-4, err_msg=key)
+        np.testing.assert_allclose(cls[1]["T2xT2"][2:], cls[1]["TxT"][2:], rtol=5e-3)
 
 
 if __name__ == "__main__":

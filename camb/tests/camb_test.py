@@ -2348,6 +2348,45 @@ class CambTest(unittest.TestCase):
                 np.testing.assert_allclose(cls2[key], cls[key], rtol=1e-10, atol=0)
         self.assertAlmostEqual(cls["W1xW1"][400], 0.02045, delta=1e-4)
 
+    def test21cmNarrowWindow(self):
+        # 21cm line of sight sources against direct integration of the transfer functions for a narrow window,
+        # where the density and velocity terms both include the effect of 21cm self-absorption
+        from scipy.interpolate import CubicSpline
+        from scipy.special import spherical_jn
+
+        z = 100
+        sigma = 1e-4
+        ls = np.array([10, 30, 60])
+        pars = camb.set_params(H0=67.5, mnu=0, As=2e-9, ns=0.965, tau=0.055, lmax=70, max_eta_k=20000, DoLensing=False)
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=z, source_type="21cm", sigma=sigma)]
+        pars.SourceTerms.limber_windows = False
+        cls = {}
+        for extra in (False, True):
+            pars.SourceTerms.line_extra = extra
+            data = camb.get_results(pars)
+            cls[extra] = data.get_cmb_unlensed_scalar_array_dict(lmax=70, raw_cl=True)["W1xW1"][ls]
+
+        pars.SourceWindows = []
+        pars.Do21cm = True
+        pars.WantCls = False
+        pars.set_matter_power(redshifts=[z], kmax=2)
+        data = camb.get_results(pars)
+        transfers = data.get_matter_transfer_data().transfer_data[:, :, 0].astype(np.float64)
+        log_k = np.log(transfers[model.Transfer_kh - 1] * 0.675)
+        k = np.arange(np.exp(log_k[0]), 20000 / data.tau0, 2e-5)
+        monopole = CubicSpline(log_k, transfers[model.Transfer_monopole - 1])(np.log(k)) * k**2
+        velocity = CubicSpline(log_k, transfers[model.Transfer_vnewt - 1])(np.log(k)) * k**2
+        sigma_eta = sigma * (1 + z) ** 2 / data.h_of_z(z)
+        power = 4 * np.pi * pars.scalar_power(k) / k * np.exp(-((k * sigma_eta) ** 2) - 2 * 0.055)
+        x = k * (data.tau0 - data.conformal_time(z))
+        direct = []
+        for ell in ls:
+            jl = spherical_jn(ell, x)
+            ddjl = -2 / x * spherical_jn(ell - 1, x) + ((ell + 2) * (ell + 1) / x**2 - 1) * jl
+            direct.append(np.sum(power * (monopole * jl + velocity * ddjl) ** 2) * 2e-5)
+        np.testing.assert_allclose(cls[False], direct, rtol=4e-3)
+        np.testing.assert_allclose(cls[True], direct, rtol=8e-3)
+
     def testLineReionization(self):
         # 21cm polarization from scattering at reionization (the line multipole derivatives were previously
         # offset by one from where they are stored and read, and wrote past the end of the state)
@@ -2372,6 +2411,27 @@ class CambTest(unittest.TestCase):
         )
         for key in ["ExE", "W1xW1", "TxT"]:
             np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)
+
+        # Default accuracy, and a window extending to when the gas and CMB temperatures are equal
+        pars.Accuracy.AccurateReionization = True
+        pars.DoLateRadTruncation = True
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.03)]
+        cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
+        np.testing.assert_allclose(cls["ExE"][[2, 10]], [2.0893e-12, 4.6653e-12], rtol=5e-3)
+        pars.SourceTerms.line_reionization = False
+        cls_noreion = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
+        np.testing.assert_allclose(cls["TxT"][2:], cls_noreion["TxT"][2:], rtol=1e-3)
+        np.testing.assert_allclose(cls["W1xW1"][2:], cls_noreion["W1xW1"][2:], rtol=0.04)
+
+        # Only a single 21cm window is supported
+        pars.SourceTerms.line_reionization = True
+        for windows in (
+            [sources.GaussianSourceWindow(redshift=z, source_type="21cm", sigma=0.03) for z in (45, 50)],
+            [sources.GaussianSourceWindow(redshift=1, source_type="counts", sigma=0.1)],
+        ):
+            pars.SourceWindows = windows
+            with self.assertRaises(camb.CAMBError):
+                camb.get_results(pars)
 
     def test_memory(self):
         if platform.system() != "Windows":

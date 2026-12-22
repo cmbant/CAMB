@@ -267,7 +267,11 @@ class SourceTermParams(CAMB_Structure):
         ("line_basic", c_bool, "Include main 21cm monopole density/spin temperature sources"),
         ("line_distortions", c_bool, "Redshift distortions for 21cm"),
         ("line_extra", c_bool, "Include other sources"),
-        ("line_reionization", c_bool, "Replace the E modes with 21cm polarization"),
+        (
+            "line_reionization",
+            c_bool,
+            "Replace the E modes with 21cm polarization (requires a single 21cm source window)",
+        ),
         ("use_21cm_mK", c_bool, "Use mK units for 21cm"),
     )
 
@@ -424,7 +428,11 @@ class CAMBparams(F2003Class):
             "Evolve a separate equation for the baryon sound speed rather than using background approximation",
         ),
         ("Evolve_delta_xe", c_bool, "Evolve ionization fraction perturbations"),
-        ("Evolve_delta_Ts", c_bool, "Evolve the spin temperature perturbation (for 21cm)"),
+        (
+            "Evolve_delta_Ts",
+            c_bool,
+            "Evolve the spin temperature perturbation (slow, only for checking the equilibrium result used for 21cm)",
+        ),
         ("Do21cm", c_bool, "21cm is not yet implemented via the python wrapper"),
         ("transfer_21cm_cl", c_bool, "Get 21cm C_L at a given fixed redshift"),
         ("Log_lvalues", c_bool, "Use log spacing for sampling in L"),

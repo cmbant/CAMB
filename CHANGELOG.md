@@ -75,13 +75,14 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   `docs/changelog/2026-12-22-massive-nu-fluid.md`.
 - The scalar perturbations of groups of four adjacent `k` modes are now
   evolved together so that the equations vectorize over modes, for flat and
-  non-flat models with CAMB's dark energy models. The perturbation evolution is
+  non-flat models with CAMB's dark energy models, including evolved
+  recombination (`Evolve_delta_xe`), 21cm perturbations and custom sources. The perturbation evolution is
   about twice as fast for CMB runs (1.7 times with matter power to
   `kmax = 10`, 1.2 times for transfer functions only). At the default CMB-only
   accuracy CMB spectra change by up to 1e-4; with matter power, which tightens
-  the integration tolerance, by about 1e-6 (1e-5 for early quintessence). Models
-  with evolved recombination or 21cm perturbations use the single-mode code as
-  before. Dark energy classes have new `SupportsBatchedEvolution` (false by
+  the integration tolerance, by about 1e-6 (1e-5 for early quintessence).
+  The `dDeltaxe_dtau` method of recombination classes now takes arrays over
+  modes. Dark energy classes have new `SupportsBatchedEvolution` (false by
   default, so other classes are evolved singly unless they opt in) and
   `PerturbedStressEnergyModes`/`PerturbationEvolveModes` methods for several
   modes, by default calling the single-mode methods for each mode (which must
@@ -404,6 +405,20 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
 - Fixed out-of-bounds writes for very small unlensed `lmax`, for `lAccuracyBoost < 0.5`
   (hierarchies shorter than the equations use), and for 21cm `line_reionization` (the line
   multipole derivatives were offset by one, which also changes the 21cm polarization).
+- The 21cm source from the photon quadrupole (`line_phot_quadrupole`, off by default) used the
+  `l = 4` photon moment in place of the octupole.
+- 21cm `line_reionization` (off by default) no longer gives NaNs when the window extends to times
+  when the gas and CMB temperatures are equal, or stops with the default `AccurateReionization`.
+  The source from scattering at reionization used the derivative of the wrong line multipole
+  (up to 1% in the 21cm spectrum), and anything but a single 21cm window now raises an error.
+- The 21cm redshift-distortion source (`line_distortions`, on by default) did not include 21cm
+  self-absorption, making 21cm window spectra about 1% too high at `z = 50` and 3% at `z = 100`,
+  and `line_extra` dropped the self-absorption of the density term (1% to 5%).
+- The column labels of 21cm transfer function files were shifted by one from the monopole onwards.
+- Fixed the power spectrum columns of the sharp-shell 21cm output files (which were always 1; they
+  are now the dimensionless power at `k = L/chi`), and a crash for these with non-linear lensing.
+- 21cm transfer functions output at `z` above about 900, before the matter temperature is
+  evolved separately, used an uninitialized CMB temperature (NaNs or arbitrary values).
 - Non-linear source windows or custom sources without CMB lensing now calculate the matter
   transfer functions they need rather than crashing.
 - Tensor modes with neutrinos heavy enough to be evolved in the tensor hierarchy (about

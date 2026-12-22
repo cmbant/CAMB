@@ -637,12 +637,21 @@
     subroutine CheckSupportedParams(P)
     ! Settings that are not supported by the perturbation code (rather than stopping there)
     type(CAMBParams), intent(in) :: P
-    integer i
-    logical non_flat, has_sources
+    integer i, num_windows
+    logical non_flat, has_sources, single_21cm
 
     if (P%WantTransfer) then
         if (any(P%Transfer%PK_redshifts(1:P%Transfer%PK_num_redshifts) < 0)) &
             call GlobalError('Matter power redshifts must be non-negative', error_unsupported_params)
+    end if
+    if (P%SourceTerms%line_reionization .and. P%WantScalars) then
+        num_windows = 0
+        if (P%WantCls .and. allocated(P%SourceWindows)) num_windows = size(P%SourceWindows)
+        single_21cm = .false.
+        if (num_windows == 1) single_21cm = P%SourceWindows(1)%Window%source_type == window_21cm
+        if ((num_windows > 0 .or. P%Do21cm) .and. .not. single_21cm) &
+            call GlobalError('line_reionization requires a single source window, of type 21cm', &
+            error_unsupported_params)
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)
@@ -2113,7 +2122,7 @@
 
     !$OMP PARALLEL SECTIONS DEFAULT(SHARED), NUM_THREADS(2), IF(thermo_use_omp)
     !$OMP SECTION
-    call CP%Recomb%Init(State, WantTSpin=CP%Do21cm) ! slowest individual step
+    call CP%Recomb%Init(State, WantTSpin=CP%Do21cm .or. CP%Evolve_delta_Ts) ! slowest individual step
 
     if (CP%Evolve_delta_xe) this%recombination_saha_tau = State%TimeOfz(CP%Recomb%get_Saha_z(), tol=1e-4_dl)
     if (CP%Evolve_baryon_cs .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts .or. CP%Do21cm) &
@@ -3534,7 +3543,7 @@
         ['CDM     ', 'baryon  ', 'photon  ', 'nu      ', 'mass_nu ', 'total   ', &
         'no_nu   ', 'total_de', 'Weyl    ', 'v_CDM   ', 'v_b     ', 'v_b-v_c ', 'Psi_N   ', 'Phi_N   ']
     character(len=name_tag_len) :: Transfer21cm_name_tags(Transfer_max - 1) = &
-        ['CDM      ', 'baryon   ', 'photon   ', 'monopole ', 'v_newt   ', 'delta_T_g', &
+        ['CDM      ', 'baryon   ', 'monopole ', 'v_newt   ', 'delta_T_g', 'total    ', &
         'no_nu    ', 'total_de ', 'Weyl     ', 'v_CDM    ', 'v_b      ', 'v_b-v_c  ', 'Psi_N    ', 'Phi_N    ']
 
     logical :: transfer_interp_matterpower = .true. ! output regular grid in log k
@@ -4451,6 +4460,7 @@
     real(dl) h, k, pow
     integer ik
     integer z_ix, nz
+    logical nonlinear
 
     nz = 1
     PK_data%num_k = MTrans%num_q_trans
@@ -4469,7 +4479,8 @@
 
     h = State%CP%H0/100
 
-    if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
+    nonlinear = State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens
+    if (nonlinear) then
         if (z_ix > 1) stop 'not tested more than one redshift with Nonlinear 21cm'
         call Transfer_GetMatterPowerData(State, MTrans, PK_cdm, z_ix)
         call State%CP%NonLinearModel%GetNonLinRatios_All(State, PK_cdm)
@@ -4488,7 +4499,7 @@
             log(abs((MTrans%TransferData(Transfer_vnewt, ik, z_ix)*k**2)* &
             (MTrans%TransferData(Transfer_monopole, ik, z_ix)*k**2))*pow)
 
-        if (State%CP%NonLinear /= NonLinear_none) then
+        if (nonlinear) then
             PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio(ik, z_ix))
             PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vv(ik, z_ix))
             PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vd(ik, z_ix))
@@ -4496,7 +4507,7 @@
 
     end do
 
-    if (State%CP%NonLinear /= NonLinear_none) call MatterPowerdata_Free(PK_cdm)
+    if (nonlinear) call MatterPowerdata_Free(PK_cdm)
 
     call MatterPowerdata_getsplines21cm(PK_data)
 
@@ -4584,7 +4595,7 @@
     type(MatterPowerData), target :: PK_data
     real(dl) tol, atol, chi, Cl
     integer l, lastl, unit
-    real(dl) k_min, k_max, k, avg_fac
+    real(dl) k_min, k_max, k, avg_fac, monopole, vv, vd
     type(Cl21cmVars) vars
     type(CAMBParams), pointer :: CP
 
@@ -4593,7 +4604,7 @@
     tol = 1e-5/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
     do itf_PK = 1, CP%Transfer%PK_num_redshifts
         itf = State%PK_redshifts_index(itf_PK)
-        if (FileNames(itf) /= '') then
+        if (FileNames(itf_PK) /= '') then
             chi = State%tau0 - State%TimeOfz(CP%Transfer%PK_redshifts(itf_PK))
 
             points = MTrans%num_q_trans
@@ -4659,8 +4670,9 @@
                     Cl = exp(-2*State%optical_depths_for21cm(itf_PK))*const_fourpi*Cl* &
                         real(l, dl)*(l + 1)/const_twopi/1d10
 
-                    write(unit, '(1I8,3E15.5)') l, Cl, exp(PK_data%matpower(ik, 1)/1d10), &
-                        exp(PK_data%vvpower(ik, 1)/1d10)
+                    ! Dimensionless power at k = l/chi, so results do not depend on the k sampling
+                    call MatterPower21cm_k(PK_data, l/chi, 1, monopole, vv, vd)
+                    write(unit, '(1I8,3E15.5)') l, Cl, monopole/1d10, vv/1d10
                 end if
             end do
 

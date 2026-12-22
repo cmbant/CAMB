@@ -1186,31 +1186,27 @@
     end subroutine ION
 
     function TRecfast_dDeltaxe_dtau(this, a, Delta_xe, Delta_nH, Delta_Tm, hdot, kvb, adotoa)
-    ! d x_e/d tau assuming Helium all neutral and temperature perturbations negligible
+    ! d Delta_xe/d tau assuming Helium all neutral and temperature perturbations negligible
     ! it is not accurate for x_e of order 1
+    ! The perturbations are arrays over modes; the background rates only depend on time so are calculated once
     class(TRecfast) :: this
-    real(dl) TRecfast_dDeltaxe_dtau
-    real(dl), intent(in) :: a, Delta_xe, Delta_nH, Delta_Tm, hdot, kvb, adotoa
-    real(dl) Delta_Tg
-    real(dl) xedot, z, x, n, n_He, Trad, Tmat, x_H, Hz, C_r, dlnC_r
+    real(dl), intent(in) :: a, adotoa
+    real(dl), intent(in), dimension(:) :: Delta_xe, Delta_nH, Delta_Tm, hdot, kvb
+    real(dl) TRecfast_dDeltaxe_dtau(size(Delta_xe))
+    real(dl) xedot, x, n, Tmat, x_H, Hz, C_r
     real(dl) Rup, Rdown, K
     ! the Pequignot, Petitjean & Boisson fitting parameters for Hydrogen
     real(dl), parameter :: a_PPB = 4.309d0, b_PPB = -0.6166d0, c_PPB = 0.6703d0, d_PPB = 0.5300d0
-    real(dl) Delta_alpha, Delta_beta, Delta_K, clh
-    real(dl) xe
+    real(dl), dimension(size(Delta_xe)) :: Delta_alpha, Delta_beta, Delta_K, dlnC_r
+    real(dl) xe, clh
 
-    associate(Calc => this%Calc)
-        Delta_Tg = Delta_Tm
+    associate(Calc => this%Calc, Delta_Tg => Delta_Tm)
         call this%xe_Tm(a, xe, Tmat)
         x_H = min(1._dl, xe)
-
-        z = 1/a - 1
 
         x = x_H
 
         n = Calc%NNow/a**3
-        n_He = Calc%fHe*n
-        Trad = Calc%Tnow/a
         clh = adotoa ! conformal time Hubble
         Hz = clh/a/MPC_in_sec ! normal time in seconds
 
