@@ -1604,7 +1604,10 @@
     else
         ! On large scales power can be aliased from smaller, so make sure k goes up until at least the turnover
         ! in the matter power spectrum
-        res = CP%Accuracy%AccuracyBoost*max(0.05_dl, 2.5*ell/W%chimin)
+        res = max(0.05_dl, 2.5*ell/W%chimin)
+        ! Very narrow windows at low lmax also get power from radial modes up to k ~ 1/sigma_tau
+        if (AccuracyTarget > 0) res = max(res, min(0.5_dl, 1/W%sigma_tau))
+        res = CP%Accuracy%AccuracyBoost*res
     end if
 
     res = res*CP%Accuracy%KmaxBoost

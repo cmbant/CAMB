@@ -637,7 +637,7 @@
     q_counts = 0
     q_lens = 0
     do i = 1, State%num_redshiftwindows
-        q_counts = max(q_counts, WindowKmaxForL(State%Redshift_W(i), CP, ell_switch(i)))
+        q_counts = max(q_counts, WindowKmaxResolved(State%Redshift_W(i), ell_switch(i)))
         if (State%Redshift_W(i)%kind == window_lensing) &
             q_lens = max(q_lens, WindowKmaxNonLimber(State%Redshift_W(i), CP, ell_switch(i)))
     end do
@@ -660,11 +660,22 @@
     do i = 1, State%num_redshiftwindows
         if (State%Redshift_W(i)%kind == window_lensing) cycle
         do ell = 1, ThisCT%ls%nl
-            window_qmax_l(i, ell) = WindowKmaxForL(State%Redshift_W(i), CP, max(ThisCT%ls%l(ell), ell_switch(i)))
+            window_qmax_l(i, ell) = WindowKmaxResolved(State%Redshift_W(i), max(ThisCT%ls%l(ell), ell_switch(i)))
         end do
     end do
 
     end subroutine SetWindowqmax
+
+    real(dl) function WindowKmaxResolved(W, ell) result(qmax_window)
+    ! k for which the time steps over a window (at most sigma_tau/8) are known to be fine enough with Limber from ell:
+    ! what they were set for (WindowKmaxForL), or 8/sigma_tau, above which the window has no radial modes
+    type(TRedWin), intent(in) :: W
+    integer, intent(in) :: ell
+
+    qmax_window = WindowKmaxForL(W, CP, ell)
+    if (W%kind /= window_lensing) qmax_window = max(qmax_window, 8*CP%Accuracy%AccuracyBoost/W%sigma_tau)
+
+    end function WindowKmaxResolved
 
     subroutine SourceToTransfers(ThisCT, q_ix)
     type(ClTransferData), target :: ThisCT
