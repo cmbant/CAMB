@@ -2289,6 +2289,15 @@ class CambTest(unittest.TestCase):
         rho_w = low_z.get_dark_energy_rho_w(0.1)
         low_z.calc_background_no_thermo(def_set_params(H0=80))
         self.assertEqual(low_z_copy.get_dark_energy_rho_w(0.1), rho_w)
+        # solving for H0 when the smallest H0 in the search range gives an error (from the field density today)
+        for theta in [{"thetastar": 0.0104}, {"cosmomc_theta": 0.0104}]:
+            pars = def_set_params(dark_energy_model="EarlyQuintessence", n=n, zc=3, fde_zc=0.03, theta_i=2.8, **theta)
+            data = camb.get_background(pars)
+            theta_out = (
+                data.cosmomc_theta() if "cosmomc_theta" in theta else data.get_derived_params()["thetastar"] / 100
+            )
+            self.assertAlmostEqual(theta_out, 0.0104, delta=1e-6)
+
         # early dark energy left today breaks the input H0; more than 1% is an error
         ede_args = {
             "H0": 70,
