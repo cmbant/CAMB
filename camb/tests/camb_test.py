@@ -2204,6 +2204,20 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_unlensed_scalar_cls()[2:100, 0])
         np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
 
+    def testLowLPolarizationHierarchy(self):
+        # Reionization signal against longer hierarchies: large optical depth, and closed models where the longest modes
+        # have only a few multipoles
+        for kwargs in [{"tau": 0.12}, {"tau": 0.06, "omk": -0.2, "H0": 50}]:
+            cls = []
+            for boost in (1, 2.5):
+                pars = camb.set_params(
+                    **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "mnu": 0.06, "lmax": 300} | kwargs
+                )
+                pars.Accuracy.lAccuracyBoost = boost
+                pars.Accuracy.IntTolBoost = 3
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:100, :2])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=4e-4, err_msg=str(kwargs))
+
     def testDampedRadiation(self):
         # Photons and massless neutrinos not evolved once diffusion has erased acoustic oscillations, against evolving the
         # hierarchies throughout

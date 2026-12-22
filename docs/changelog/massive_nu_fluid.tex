@@ -225,9 +225,7 @@ $10^{-4}$ error in the total matter for $\sum m_\nu=1\,$eV).
 The effective rate is never larger than about $\Gamma_{\max}$, and it is continuous in $k$ and time: a sharp change of
 equations costs step rejections, particularly for modes evolved in batches that make the change at different times.
 With $\Gamma_{\max}=300\Hc$ the error is about $1\%$ in $\delta_\nu$, where $\delta_\nu/\delta_c\lesssim 10^{-3}$ (it was $0.4\%$ with
-the original value of $1000\Hc$), and below $3\times10^{-5}$ in the total matter. At $k\sim 500$ integration errors in the
-neutrino flux with default tolerance change the total matter by up to $10^{-4}$ for $\sum m_\nu=1\,$eV.
-
+the original value of $1000\Hc$), and below $3\times10^{-5}$ in the total matter. 
 \section{Switching}\label{sec:switch}
 
 Each eigenstate is switched independently at the first time when any of
@@ -237,10 +235,11 @@ Each eigenstate is switched independently at the first time when any of
 \end{equation}
 or
 \begin{equation}
-  am>0.3\quad\text{and}\quad k\tau>200+\Delta ,
+  am>0.01\quad\text{and}\quad k\tau>200+\Delta ,
 \end{equation}
 is satisfied, with all thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} ($m=600$ is $0.1\,$eV).
-The last condition is for high $k$, where the hierarchy limits the step size until long after the neutrinos have any effect. The four
+The last condition is for high $k$, where the hierarchy limits the step size until long after the neutrinos have any effect. Then
+even perturbations of relativistic neutrinos are negligible, as the fluid gives. The four
 variables are set to the moments of the momentum hierarchy, so the total density and heat flux are continuous. An
 eigenstate that is still relativistic today is never switched, and does not affect the others.
 

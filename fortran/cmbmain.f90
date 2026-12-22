@@ -1286,8 +1286,8 @@
     logical, intent(in) :: TransferOnly
 
     EV%TransferOnly = TransferOnly
-    EV%EarlyOutput = CP%WantTransfer
-    if (EV%EarlyOutput) EV%EarlyOutput = State%transfer_times(1) < State%taurend
+    EV%EarlyOutput = CP%CustomSources%num_custom_sources > 0
+    if (CP%WantTransfer) EV%EarlyOutput = EV%EarlyOutput .or. State%transfer_times(1) < State%taurend
     EV%q = q
     EV%q2 = EV%q**2
     EV%q_ix = q_ix

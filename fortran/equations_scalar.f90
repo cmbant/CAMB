@@ -59,6 +59,7 @@
         real(dl) grho_matter, gpres_nu
         ! non-flat vars
         real(dl) cothxor ! 1/tau in flat case
+        real(dl) cothxor_phot ! same for photons, from the time of last scattering after recombination
         real(dl) xe, Trad, Tmat
         real(dl) wing_t, wing2_t, winv_t
         real(dl) Tspin, tau_eps, tau_fac, Tb, monopole_fac
@@ -156,9 +157,14 @@
         if (flat) then
             adotoa = sqrt(grho/3)
             cothxor = 1._dl/tau
+            cothxor_phot = cothxor
+            if (tau > max(State%taurend, 1.1_dl*State%tau_maxvis)) cothxor_phot = 1._dl/(tau - State%tau_maxvis)
         else
             adotoa = sqrt((grho + State%grhok)/3._dl)
             cothxor = 1._dl/State%tanfunc(tau/State%curvature_radius)/State%curvature_radius
+            cothxor_phot = cothxor
+            if (tau > max(State%taurend, 1.1_dl*State%tau_maxvis)) cothxor_phot = &
+                1._dl/State%tanfunc((tau - State%tau_maxvis)/State%curvature_radius)/State%curvature_radius
         end if
 
         dgrho = dgrho_matter
@@ -396,8 +402,11 @@
                             - opacity*ay(:, ix + l)
                     end do
                     ix = EV%g_ix + EV%lmaxg
-                    ! Truncate the photon moment expansion
-                    ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxg + 1)*cothxor*ay(:, ix) - opacity*ay(:, ix)
+                    ! Truncate the photon moment expansion, assuming free streaming from last scattering. In closed models
+                    ! the longest modes have no higher multipoles (Kf = 0 for the last), so there the equation is exact.
+                    ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxg + 1)*cothxor_phot*ay(:, ix) - opacity*ay(:, ix)
+                    if (State%closed) ayprime(:, ix) = merge(denlk(:, EV%lmaxg)*ay(:, ix - 1) - opacity*ay(:, ix), &
+                        ayprime(:, ix), abs(Kf(:, EV%lmaxg)) < 1e-6_dl)
                 end if
                 !  Polarization
                 ! l = 2
@@ -412,7 +421,9 @@
                     ix = EV%polind + EV%lmaxgpol
                     ! truncate
                     ayprime(:, ix) = -opacity*ay(:, ix) + &
-                        k*EV%poltruncfac*ay(:, ix - 1) - (EV%lmaxgpol + 3)*cothxor*ay(:, ix)
+                        k*EV%poltruncfac*ay(:, ix - 1) - (EV%lmaxgpol + 3)*cothxor_phot*ay(:, ix)
+                    if (State%closed) ayprime(:, ix) = merge(denlk(:, EV%lmaxgpol)*ay(:, ix - 1) - opacity*ay(:, ix), &
+                        ayprime(:, ix), abs(Kf(:, EV%lmaxgpol)) < 1e-6_dl)
                 else ! closed case
                     ayprime(:, ix) = -opacity*(ay(:, ix) - polter)
                 end if
