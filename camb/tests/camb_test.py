@@ -1062,8 +1062,10 @@ class CambTest(unittest.TestCase):
         ks = np.geomspace(1e-6, 100, 200)
         pars.InitPower = initialpower.SplinedInitialPower(ks=ks, PK=2e-9 * (ks / 0.05) ** (-0.035))
         results = camb.get_results(pars)
-        with self.assertRaisesRegex(CAMBError, "effective_ns_for_nonlinear"):
-            results.get_matter_power_spectrum(have_power_spectra=True)
+        for getter in (results.get_matter_power_spectrum, results.get_nonlinear_matter_power_spectrum):
+            for _ in range(2):  # the failed ratios must not be used by later calls
+                with self.assertRaisesRegex(CAMBError, "effective_ns_for_nonlinear"):
+                    getter(have_power_spectra=True)
         pars.InitPower.effective_ns_for_nonlinear = 0.965
         pk = camb.get_results(pars).get_matter_power_spectrum(have_power_spectra=True)[2]
         self.assertTrue(np.all(pk > 0))

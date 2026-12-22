@@ -393,7 +393,7 @@
     type(CAMBParams) :: P
     integer num_redshiftwindows
     logical PK_WantTransfer
-    integer i, status, num_theta_inputs
+    integer i, status, num_theta_inputs, power_var
     real(dl) nmassive, theta
     character(len=*), intent(out) :: ErrMsg
     character(len=:), allocatable :: NumStr, S, DarkEneryModel, RecombinationModel
@@ -726,11 +726,13 @@
         end if
 
         call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
-        call Ini%Read('transfer_power_var', transfer_power_var)
-        if (transfer_power_var < 1 .or. transfer_power_var > Transfer_max) then
+        power_var = transfer_power_var
+        call Ini%Read('transfer_power_var', power_var)
+        if (power_var < 1 .or. power_var > Transfer_max) then
             ErrMsg = 'transfer_power_var is not a valid transfer variable index'
             return
         end if
+        transfer_power_var = power_var
         if (P%Transfer%PK_num_redshifts > max_transfer_redshifts) then
             ErrMsg = 'Too many redshifts, increase max_transfer_redshifts'
             return

@@ -3623,6 +3623,8 @@
             return
         end if
         call State%CP%NonLinearModel%GetNonLinRatios(State, State%CAMB_PK)
+        ! do not keep invalid ratios for later calls
+        if (global_error_flag /= 0) deallocate(State%CAMB_PK)
     end if
 
     end subroutine Transfer_CacheNonLinRatios
