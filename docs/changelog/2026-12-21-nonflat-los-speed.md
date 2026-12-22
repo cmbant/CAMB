@@ -23,9 +23,10 @@ level, and flat models are bit-identical.
   close to 1: its relative error over a range reaches `1e-6`, compared with `< 1e-11` for
   the form used.
 - The non-flat driver is split into scalar and tensor routines
-  (`IntegrateScalarSourcesBessels`, `IntegrateTensorSourcesBessels`), with shared helpers
-  for the start point and the range logic (`BesselIntegrationStart`, `RangeIntSkipped`,
-  `RangeUsesNearFlat`, `NumerovRebootstrapInterval`, `AddRangeSources`).
+  (`IntegrateScalarSourcesBessels`, `IntegrateTensorSourcesBessels`), sharing the
+  start point search (`BesselIntegrationStart`). Parts of `DoRangeInt` are now separate
+  functions (`RangeIntSkipped`, `RangeUsesNearFlat`, `NumerovRebootstrapInterval`,
+  `AddRangeSources`).
 - Olver seeds: the per-mode invariants of the uniform approximation (turning point,
   `alpha`, endpoint flags) are computed once per `(l, k)` in an `OlverMode`
   (`olver_mode`, `u_olver_mode`, `phi_olver_mode` in `hyperspherical_bessels_olver.f90`).

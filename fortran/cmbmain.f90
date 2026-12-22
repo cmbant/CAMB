@@ -114,10 +114,6 @@
     ! once a single time step would need at least this many Numerov substeps (one u_olver
     ! evaluation costs about the same as 13 substeps, and avoids accumulated phase drift).
     integer, parameter :: direct_olver_min_substeps = 10
-    ! Numerov substep in chi is at most numerov_nu_dchi/nu (divided by the accuracy boost), see NumerovSubSteps
-    real(dl), parameter :: numerov_nu_dchi = 0.525_dl
-    ! Closed upward ranges ending past pi - chiDisp - closed_cutoff_margin need the Numerov cut-off tests
-    real(dl), parameter :: closed_cutoff_margin = 1.e-10_dl
 
     type(TTimeSources), pointer :: ThisSources => null()
     type(TTimeSources), allocatable, target :: TempSources
@@ -338,13 +334,15 @@
                 spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), max_bessels_etak)
             end if
             call InitSpherBessels(ThisCT%ls, CP, max_bessels_l_index, spline_bessels_etak)
-            ! Near-flat non-flat integration evaluates the table along x at fixed l
-            if (.not. State%flat) call MakeBesselHornerByL
+            if (.not. State%flat) then
+                ! Near-flat non-flat integration evaluates the table along x at fixed l
+                call MakeBesselHornerByL
+                call SetNearFlatTimeWeights
+            end if
         end if
         ! This is only slow if not called before with same (or higher) Max_l, Max_eta_k
         ! Preferably stick to Max_l being a multiple of 50
 
-        if (.not. State%flat) call SetNearFlatTimeWeights
         call SetkValuesForInt(ThisCT)
 
         if (DebugMsgs .and. FeedbackLevel > 0) call WriteFormat('Set %d integration k values', ThisCT%q%npoints)
@@ -616,7 +614,6 @@
     type(IntegrationVars) :: IV
 
     allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum))
-    ! phi work arrays for the non-flat scalar Numerov and direct Olver integrations
 
     call IntegrationVars_Init(IV)
 
@@ -2644,7 +2641,7 @@
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: j, l
     real(dl), intent(in) :: nu
-    ! near_flat_chi(n) = (tau0 - tau_n)/curvature_radius, shared by all l at this k
+    ! near_flat_chi(n) = (tau0 - tau_n)/curvature_radius (see SetNearFlatTimeWeights)
     real(dl), intent(in) :: near_flat_time_weight(IV%SourceSteps), near_flat_chi(IV%SourceSteps)
 
     integer :: n, n_first, n_last, n_lo, n_hi, n_mid, n_steps, bes_ix, bes_index(IV%SourceSteps)
@@ -3446,7 +3443,11 @@
         phi = y1/sh
         phi_vals(1) = phi
 
-        nSubSteps = NumerovSubSteps(dchisource, nu, IntAccuracyBoost)
+        ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
+        ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
+        ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
+        ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
+        nSubSteps = max(1, ceiling(dchisource/(0.525_dl*(1._dl/nu)/IntAccuracyBoost)))
 
         if (nSubSteps >= direct_olver_min_substeps) then
             call FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
@@ -3473,12 +3474,12 @@
             num_b12 = 12._dl*num_b
             num_e12 = 12._dl*num_e
             s2 = sh*sh
-            d_num = 1._dl/(num_a*s2 - num_b)
 
             rebootstrap_interval = NumerovRebootstrapInterval(l, nu, IntAccuracyBoost)
 
             ! The cut-off tests can only trigger going down in chi, or past chiDispTop when closed
-            check_cutoff = isgn < 0 .or. chi_end > chiDispTop - closed_cutoff_margin
+            ! (with a margin for rounding in chi_end)
+            check_cutoff = isgn < 0 .or. chi_end > chiDispTop - 1.e-10_dl
 
             ! Substep m (counted from 1 over the whole range) re-seeds both Numerov values from Olver at m = 1
             ! and at multiples of rebootstrap_interval; between them are runs of plain substeps.
@@ -3621,18 +3622,6 @@
     end if
 
     end function RangeUsesNearFlat
-
-    integer function NumerovSubSteps(dchisource, nu, IntAccuracyBoost) result(nSubSteps)
-    ! Numerov substeps per source time step of dchisource in DoRangeInt (direct Olver if >= direct_olver_min_substeps).
-    ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
-    ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
-    ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
-    ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
-    real(dl), intent(in) :: dchisource, nu, IntAccuracyBoost
-
-    nSubSteps = max(1, ceiling(dchisource/(numerov_nu_dchi*(1._dl/nu)/IntAccuracyBoost)))
-
-    end function NumerovSubSteps
 
     integer function NumerovRebootstrapInterval(l, nu, IntAccuracyBoost) result(rebootstrap_interval)
     ! Numerov substeps between re-seeds from Olver in DoRangeInt
