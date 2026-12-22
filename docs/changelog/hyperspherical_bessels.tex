@@ -193,9 +193,9 @@ explicitly being discussed.
 The picture in this section is a large-\(l\) one: the Olver and WKB asymptotics
 treat \(\ell=\sqrt{l(l+1)}\) as the large parameter, so the turning-point
 language and the numerical gates built from it apply to moderate and high
-multipoles, not to the lowest few.  For \(l\le2\), and in the other difficult
-corners noted below, the code does not rely on this picture at all and falls
-back to the exact recurrence \code{phi_recurs}.  With that caveat, let
+multipoles, not to the lowest few.  For \(l\le2\) (\(l\le12\) in open
+models), and in the other difficult corners noted below, the code does not rely
+on this picture at all and falls back to the exact recurrence \code{phi_recurs}.  With that caveat, let
 \begin{equation}
   L=l(l+1),\qquad \ell=\sqrt{L},\qquad \alpha=\frac{\nu}{\ell}.
 \end{equation}
@@ -796,7 +796,10 @@ evaluator's result.
 The dispatcher checks the following conditions in order.
 \begin{enumerate}[leftmargin=*]
 \item For \(K=0\), return the flat \code{BJL} value at \(\nu\chi\).
-For curved modes with \(l\le2\), use \code{phi_recurs}. For larger curved
+For curved modes with \(l\le2\), and open modes with \(l\le12\), use
+\code{phi_recurs}: the low-\(l\) tensor temperature source weights small \(\chi\),
+where relative errors of the Numerov seeds are amplified (seeds from the leading
+maps gave errors of up to 2\% in the open tensor TT at \(l=3\)). For larger curved
 multipoles, return zero at folded \(\chi\le10^{-12}\).
 \item For closed modes with \(\nu-l<d_{\max}(l)\), use the
 normalized recurrence in Sec.~\ref{sec:closed-endpoint}, where

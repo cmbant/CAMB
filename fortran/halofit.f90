@@ -228,7 +228,7 @@
     real(dl), parameter :: kmin_sigma_table = 1e-6_dl ! [h/Mpc]
     real(dl), parameter :: kRmax_sigma_table = 50._dl
 
-    ! HMcode numerical parameters for other sigma(R) integrals (sigma_8)
+    ! HMcode numerical parameters for other sigma(R) integrals (sigma_8, and sigma(R_nl) used for n_eff)
     ! AM: Jul 19: Upgraded acc_sigma from 1e-3 to 3e-4
     ! AM: Sep 20: Upgraded acc_sigma from 3e-4 to 1e-4 to fix problems for some cosmologies
     real(dl), parameter :: acc_sigma_integration = 1e-4 ! Relative accuracy of numerical integration
@@ -1307,14 +1307,14 @@
     lut%sig8z = 0
     lut%sig8z_cold = 0
     if (global_error_flag == 0 .and. lut%imead == 1) lut%sigv100 = sigmaV(100.d0, z, 0, cosm)
-    if (HM_verbose) write(*, *) 'HALOMOD: sigv100 [Mpc/h]:', lut%sigv100
     if (global_error_flag == 0) then
         if (lut%imead == 1 .or. lut%imead == 2) lut%sig8z = sigma_integral(8.d0, z, 0, cosm)
         if (lut%imead >= 3) lut%sig8z_cold = sigma_integral(8.d0, z, 1, cosm)
     end if
     if (HM_verbose) then
-        write(*, *) 'HALOMOD: sig8(z):', lut%sig8z
-        write(*, *) 'HALOMOD: cold sig8(z):', lut%sig8z_cold
+        if (lut%imead == 1) write(*, *) 'HALOMOD: sigv100 [Mpc/h]:', lut%sigv100
+        if (lut%imead == 1 .or. lut%imead == 2) write(*, *) 'HALOMOD: sig8(z):', lut%sig8z
+        if (lut%imead >= 3) write(*, *) 'HALOMOD: cold sig8(z):', lut%sig8z_cold
     end if
     if (global_error_flag /= 0) return
 
