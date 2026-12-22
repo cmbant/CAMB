@@ -168,8 +168,8 @@ Behaviour:
 - `max_eta_k` is set to `max_eta_k` if given, otherwise
   `k_eta_fac * max_l` (default `k_eta_fac = 2.5`).
 - If `lens_potential_accuracy is None`, CAMB uses the automatic high-accuracy
-  default `max(4, (lmax - 1500) / 500)`. Set `lens_potential_accuracy=0` to
-  reproduce the previous low-accuracy default.
+  default `max(4, (lmax - 1500) / 500)`, or 0 if `DoLensing` is false. Set
+  `lens_potential_accuracy=0` to reproduce the previous low-accuracy default.
 - The automatic rule is calibrated for target accuracy in the lensed CMB
   spectra. The lensing potential spectrum may not be equally converged at every
   multipole, but is expected to be easily good enough for CMB lensing
@@ -194,7 +194,8 @@ spectra may be returned above `lmax`. Use the `lmax` argument on the
 convenience wrapper that forwards relevant kwargs to the individual
 setters in a fixed order; `lmax`, `lens_potential_accuracy`,
 `lens_output_margin`, `k_eta_fac`, `lens_k_eta_reference`, `nonlinear`,
-and `max_eta_k` are routed to `CAMBparams.set_for_lmax`. Anything else
+and `max_eta_k` are routed to `CAMBparams.set_for_lmax` (`DoLensing` is set
+before this, as the result depends on it). Anything else
 with a matching attribute name (`max_l_tensor`, `max_eta_k_tensor`,
 `min_l`, `min_l_logl_sampling`, …) is set directly on the matching
 field at the end.
@@ -256,7 +257,8 @@ length per `k`:
   `CP%min_l_logl_sampling` parameter (sparser log spacing above that L).
   When `DoLensing` is on, the sampler also tries to insert a point at
   `Max_l − (lens_output_margin − 50)` so that the lensed convolution
-  has a sample to interpolate from there.
+  has a sample to interpolate from there. When it is off, extra points are
+  added just below `Max_l` so that unlensed `C_L` are accurate up to there.
 - Inside lensing (`lensing.f90`), the per-method internal extrapolation
   upper bound is
   `min(lmax_extrap_lensing, output_lmax + lens_convolution_gap + extrap_margin)`

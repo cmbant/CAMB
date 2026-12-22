@@ -681,9 +681,10 @@
         amin = 5e-5_dl
 
         ! Also sample the largest scales used for the CMB, below amin. The spectra are very smooth there in flat
-        ! models, where one point per log interval is enough; they are not smooth near the curvature scale
+        ! adiabatic models, where one point per log interval is enough; they are not smooth near the curvature scale,
+        ! or for isocurvature modes (where the power has a minimum)
         dlog_min = dlog_lowk1
-        if (State%flat) dlog_min = max(1._dl, dlog_lowk1/3)
+        if (State%flat .and. CP%Scalar_initial_condition == initial_adiabatic) dlog_min = max(1._dl, dlog_lowk1/3)
         nlow = 0
         nclosed = 0
         if (State%closed) then
@@ -723,7 +724,7 @@
         end do
         MT%num_q_trans = MT%num_q_trans + nq
 
-        if (q_switch_osc > q_switch_lowk) then
+        if (q_switch_osc > q_transfer(MT%num_q_trans)) then
             nq = int((q_switch_osc - q_transfer(MT%num_q_trans))*d_osc) + 1
             do q_ix = 1, nq
                 q_transfer(MT%num_q_trans + q_ix) = q_transfer(MT%num_q_trans) + q_ix/d_osc
@@ -747,6 +748,9 @@
             end do
             MT%num_q_trans = MT%num_q_trans + nq
         end if
+        ! With the large steps of low accuracy boosts the last point can be well above kmax, where it would start before
+        ! the thermal history (no effect on the last osc step at the default accuracy, exp(1/17) = 1.06)
+        q_transfer(MT%num_q_trans) = min(q_transfer(MT%num_q_trans), CP%Transfer%kmax*1.08_dl)
 
     else
         ! Fixed spacing

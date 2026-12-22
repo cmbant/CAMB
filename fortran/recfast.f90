@@ -72,10 +72,7 @@
     ! CA     Yp is the primordial helium abundance
     ! CA     fHe is He/H number ratio = Yp/4(1-Yp)
     ! CA     Trad and Tmat are radiation and matter temperatures
-    ! CA     epsilon is the approximate difference (=Trad-Tmat) at high z
-    ! CA     OmegaB is Omega in baryons today
     ! CA     H is Hubble constant in units of 100 km/s/Mpc
-    ! CA     HO is Hubble constant in SI units
     ! CA     bigH is 100 km/s/Mpc in SI units
     ! CA     Hz is the value of H at the specific z (in ION)
     ! CA     G is grvitational constant
@@ -86,13 +83,11 @@
     ! CA     x_He0 is initial ionized fraction of Helium
     ! CA     rhs is dummy for calculating x0
     ! CA     zinitial and zfinal are starting and ending redshifts
-    ! CA     zeq is the redshift of matter-radiation equality
     ! CA     zstart and zend are for each pass to the integrator
     ! CA     C,k_B,h_P: speed of light, Boltzmann's and Planck's constants
     ! CA     m_e,m_H: electron mass and mass of H atom in SI
     ! CA     not4: ratio of 4He atomic mass to 1H atomic mass
     ! CA     sigma: Thomson cross-section
-    ! CA     a_rad: radiation constant for u=aT^4
     ! CA     Lambda: 2s-1s two photon rate for Hydrogen
     ! CA     Lambda_He: 2s-1s two photon rate for Helium
     ! CA     DeltaB: energy of first excited state from continuum = 3.4eV
@@ -106,7 +101,6 @@
     ! CA     Lalpha: Ly alpha wavelength in SI
     ! CA     Lalpha_He: Helium I 2p-1s wavelength in SI
     ! CA     mu_H,mu_T: mass per H atom and mass per particle
-    ! CA     H_frac: follow Tmat when t_Compton / t_Hubble > H_frac
     ! CA     CDB=DeltaB/k_B                     Constants derived from B1,B2,R
     ! CA     CDB_He=DeltaB_He/k_B  n=2-infinity for He in Kelvin
     ! CA     CB1=CDB*4.         Lalpha and sigma_Th, calculated
@@ -144,8 +138,8 @@
     ! CA wGauss2 is the width of the 2nd Gaussian
 
 
-    ! CA     tol: tolerance for the integrator
-    ! CA     rk_settings,w(3,9): work space for RungeKuttaDP45
+    ! CA     rk45_tol: tolerance for the integrator
+    ! CA     rk_settings,w(n_eq,9): work space for RungeKuttaDP45
     ! CA     Ndim: number of d.e.'s to solve (integer)
     ! CA     Nz: number of output redshitf (integer)
     ! CA     I: loop index (integer)
@@ -514,17 +508,10 @@
 
     end subroutine TRecfast_xe_Tm
 
-    subroutine EnsureRecfastStorage(Calc, target_nz, OK)
+    subroutine EnsureRecfastStorage(Calc, target_nz)
     type(RecombinationData), intent(inout) :: Calc
     integer, intent(in) :: target_nz
-    logical, intent(out) :: OK
     logical :: needs_allocate
-
-    OK = .false.
-    if (target_nz < 2) then
-        call GlobalError("recfast_nz must be at least 2", error_recombination)
-        return
-    end if
 
     needs_allocate = .not. allocated(Calc%zrec)
     if (.not. needs_allocate) needs_allocate = size(Calc%zrec) /= target_nz
@@ -543,7 +530,6 @@
             Calc%dTsrec(Calc%nz), Calc%tmrec(Calc%nz), Calc%dtmrec(Calc%nz), Calc%xrec_horner(4, Calc%nz - 1), &
             Calc%tsrec_horner(4, Calc%nz - 1), Calc%tmrec_horner(4, Calc%nz - 1))
     end if
-    OK = .true.
 
     end subroutine EnsureRecfastStorage
 
@@ -573,7 +559,6 @@
     integer :: ind, nw, internal_nz
     real(dl), parameter :: rk45_tol = 3d-6 ! Input tolerance for RungeKuttaDP45
     procedure(TClassRungeKuttaDP45) :: RungeKuttaDP45
-    logical :: storage_ok
     logical :: row_uses_ode, node_tight, hydrogen_released
     real(dl) :: aTm_alg, Hz_node, delta_lag, R_He
     real(dl) :: x_He_eq_prev, z_row_start
@@ -585,10 +570,11 @@
     class is (CAMBdata)
         Calc%State => State
         Calc%doTspin = DefaultFalse(WantTSpin)
+        ! Still make a (two-point) table, as not all callers check for errors before using it
+        if (this%Nz < 2) call GlobalError("Recfast Nz (RECFAST_nz) must be at least 2", error_recombination)
         background_step_boost = max(State%CP%Accuracy%BackgroundTimeStepBoost, 1.e-12_dl)
         internal_nz = max(2, nint(this%Nz*background_step_boost))
-        call EnsureRecfastStorage(Calc, internal_nz, storage_ok)
-        if (.not. storage_ok) return
+        call EnsureRecfastStorage(Calc, internal_nz)
 
         Calc%n_eq = 3
         if (evolve_Ts) Calc%n_eq = 4

@@ -736,11 +736,20 @@ class CambTest(unittest.TestCase):
         coarse = camb.get_background(make_pars(nz=32))
         self.assertAlmostEqual(coarse.get_derived_params()["zstar"] / fine.get_derived_params()["zstar"], 1, delta=0.01)
 
+        # An invalid grid is an error, not a silent two-point history
+        for nz in [-5, 1]:
+            pars = make_pars(nz=nz)
+            pars.Evolve_delta_xe = True
+            with self.assertRaisesRegex(camb.CAMBError, "RECFAST_nz"):
+                camb.get_background(pars)
+
         # Obsolete Rosenbrock settings (CAMB 2.0.0-2.0.5) warn and are ignored
         legacy = make_pars()
         for name, value in [("use_rosenbrock", True), ("rosenbrock_handoff_xH", 0.5), ("rosenbrock_tol", 1e-5)]:
             with self.assertWarns(DeprecationWarning):
                 setattr(legacy.Recomb, name, value)
+        with self.assertWarns(DeprecationWarning):
+            self.assertEqual(recombination.Recfast(use_rosenbrock=False, Nz=1000).Nz, 1000)
         legacy_hist = camb.get_background(legacy).get_background_redshift_evolution(
             redshifts, vars=["x_e", "T_b"], format="array"
         )
@@ -910,6 +919,32 @@ class CambTest(unittest.TestCase):
         # the Weyl potential is the mean of the two Newtonian-gauge potentials
         np.testing.assert_allclose((psi + phi) / 2, weyl, rtol=1e-5, atol=1e-6 * np.max(np.abs(weyl)))
 
+    def testTransferVariableRange(self):
+        pars = def_set_params(H0=67, ombh2=0.022, omch2=0.122, redshifts=[0], kmax=0.5, WantCls=False, silent=True)
+        results = camb.get_results(pars)
+        results.get_linear_matter_power_spectrum(var1=model.Transfer_max, var2=model.Transfer_max)
+        for var in (-1, 0, model.Transfer_max + 1):
+            for func in (
+                results.get_linear_matter_power_spectrum,
+                results.get_matter_power_spectrum,
+                lambda var2: results.get_sigmaR(8, var2=var2),
+            ):
+                with self.assertRaisesRegex(CAMBError, "Transfer variable index"):
+                    func(var2=var)
+
+        # an invalid ini setting is an error, and is not kept
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_file = os.path.join(temp_dir, "transfer.ini")
+            camb.write_ini(pars, ini_file, validate=False)
+            with open(ini_file, encoding="utf-8") as f:
+                lines = [line for line in f if not line.startswith("transfer_power_var")]
+            with open(ini_file, "w", encoding="utf-8") as f:
+                f.writelines([*lines, "\ntransfer_power_var = 100\n"])
+            old_var = camb.config.transfer_power_var
+            with self.assertRaisesRegex(CAMBError, "transfer_power_var"):
+                camb.read_ini(ini_file, no_validate=True)
+            self.assertEqual(camb.config.transfer_power_var, old_var)
+
     def testEvolutionRunSettings(self):
         # time evolution is of scalar modes, whatever modes the stored run wanted
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, silent=True)
@@ -936,6 +971,14 @@ class CambTest(unittest.TestCase):
         ref = camb.get_background(pars).get_time_evolution([10.0], times, ["delta_cdm"])
         np.testing.assert_array_equal(camb.get_background(pars_w).get_time_evolution([10.0], times, ["delta_cdm"]), ref)
 
+        # does not depend on calculations for other parameters done since the results were calculated
+        ks, times = [0.05, 1.0], [300.0, 1000.0, 10000.0]
+        pars_nu = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, mnu=1.0, silent=True)
+        results = camb.get_background(pars_nu)
+        ref = results.get_time_evolution(ks, times, ["delta_cdm", "delta_nu"])
+        camb.get_background(def_set_params(H0=75, ombh2=0.022, omch2=0.122, mnu=0.06, silent=True))
+        np.testing.assert_array_equal(results.get_time_evolution(ks, times, ["delta_cdm", "delta_nu"]), ref)
+
     def testTransferOnlyEdgeCases(self):
         pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, silent=True)
         pars.WantCls = False
@@ -943,6 +986,23 @@ class CambTest(unittest.TestCase):
         pars.set_matter_power(redshifts=[0.0], kmax=0.01)
         _, _, pk = camb.get_results(pars).get_linear_matter_power_spectrum()
         self.assertTrue(np.all(np.isfinite(pk)) and np.all(pk > 0))
+
+        # large steps at low accuracy must not go far above kmax, before the start of the thermal history
+        for kmax in [0.05, 0.3]:
+            pars.set_matter_power(redshifts=[0.0], kmax=kmax)
+            pars.Accuracy.AccuracyBoost = 1
+            ref = camb.get_results(pars).get_matter_power_spectrum(0.01, 0.06, 5)[2]
+            pars.Accuracy.AccuracyBoost = 0.4
+            results = camb.get_results(pars)
+            self.assertLess(results.get_matter_transfer_data().q[-1], kmax * 1.1)
+            np.testing.assert_allclose(results.get_matter_power_spectrum(0.01, 0.06, 5)[2], ref, rtol=0.03)
+        # (just above the end of the log sampling at low k, 8/taurst)
+        pars.Accuracy.AccuracyBoost = 0.3
+        for kmax in np.linspace(0.03, 0.045, 16):
+            pars.set_matter_power(redshifts=[0.0], kmax=kmax, silent=True)
+            q = camb.get_results(pars).get_matter_transfer_data().q
+            self.assertTrue(np.all(np.diff(q) > 0) and kmax <= q[-1] < kmax * 1.1)
+        pars.Accuracy.AccuracyBoost = 1
 
         # source windows are ignored (not used uninitialised) when no C_l are wanted
         pars.set_matter_power(redshifts=[0.0], kmax=0.5)
@@ -961,6 +1021,87 @@ class CambTest(unittest.TestCase):
         self.assertIsNone(camb.get_transfer_functions(pars).get_matter_transfer_data().sigma_8)
         with self.assertRaises(CAMBError):
             camb.get_background(pars).get_sigmaR(8)
+
+    def testTensorOnlyTransfers(self):
+        # with the default DoLensing=True there are no scalar spectra to lens in tensor-only runs: getting the power
+        # spectra from saved transfer functions previously crashed, and total spectra were not available
+        pars = camb.set_params(H0=67.5, mnu=0, lmax=300, r=0.1, WantScalars=False, WantTensors=True)
+        self.assertTrue(pars.DoLensing)
+        tensor = camb.get_results(pars).get_tensor_cls(300)
+        self.assertTrue(np.all(tensor[2:, 2] > 0))
+        results = camb.get_transfer_functions(pars)
+        results.calc_power_spectra()
+        np.testing.assert_allclose(results.get_tensor_cls(300), tensor, rtol=1e-10, atol=1e-30)
+        np.testing.assert_array_equal(results.get_total_cls(300), results.get_tensor_cls(300))
+        with self.assertRaises(CAMBError):
+            results.get_lensed_gradient_cls()
+
+    def testNonFlatTensors(self):
+        # values from integrating with phi_recurs instead of the approximate hyperspherical Bessel functions;
+        # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds)
+        ells = [2, 3, 5, 10, 20, 80]
+        for omk, reference in [
+            (
+                0.3,
+                [
+                    [7.937712e01, 2.975492e01, 9.216964e00, 2.261271e00, 5.358664e-01, 2.462982e-02],
+                    [1.574521e-03, 8.083652e-04, 2.601866e-04, 1.697393e-05, 7.916786e-06, 5.566236e-06],
+                    [1.925648e-03, 1.173780e-03, 4.569474e-04, 3.883210e-05, 7.780919e-06, 4.682342e-06],
+                ],
+            ),
+            (
+                0.01,
+                [
+                    [5.292753e01, 2.109186e01, 7.597368e00, 2.043844e00, 5.454982e-01, 1.627433e-02],
+                    [1.323404e-03, 8.044415e-04, 2.897950e-04, 1.967290e-05, 1.444311e-05, 7.852589e-06],
+                    [2.150993e-03, 1.206798e-03, 3.953177e-04, 2.623571e-05, 1.400882e-05, 5.832003e-06],
+                ],
+            ),
+            (
+                -0.3,
+                [
+                    [3.273842e01, 1.713701e01, 7.636221e00, 2.252256e00, 5.411613e-01, 1.222314e-03],
+                    [1.710669e-03, 1.253509e-03, 3.937897e-04, 4.567043e-05, 4.059583e-05, 6.842127e-06],
+                    [2.071496e-03, 8.888068e-04, 2.264127e-04, 4.340099e-05, 3.756440e-05, 3.263606e-06],
+                ],
+            ),
+        ]:
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.06, omk=omk, r=0.1, lmax=100, DoLensing=False
+            )
+            pars.WantScalars = False
+            pars.WantTensors = True
+            cls = camb.get_results(pars).get_tensor_cls(100, CMB_unit="muK", raw_cl=True)
+            np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=1e-3, err_msg=f"omk={omk}")
+
+    def testMatterPowerNonlinearError(self):
+        # errors from the non-linear model are raised (previously the uninitialized output array was returned)
+        pars = camb.set_params(H0=67.5, mnu=0, WantCls=False, redshifts=[0], kmax=2, halofit_version="mead2020")
+        pars.NonLinear = model.NonLinear_pk
+        ks = np.geomspace(1e-6, 100, 200)
+        pars.InitPower = initialpower.SplinedInitialPower(ks=ks, PK=2e-9 * (ks / 0.05) ** (-0.035))
+        results = camb.get_results(pars)
+        for getter in (results.get_matter_power_spectrum, results.get_nonlinear_matter_power_spectrum):
+            for _ in range(2):  # the failed ratios must not be used by later calls
+                with self.assertRaisesRegex(CAMBError, "effective_ns_for_nonlinear"):
+                    getter(have_power_spectra=True)
+        pars.InitPower.effective_ns_for_nonlinear = 0.965
+        pk = camb.get_results(pars).get_matter_power_spectrum(have_power_spectra=True)[2]
+        self.assertTrue(np.all(pk > 0))
+
+    def testNoStaleSpectra(self):
+        # calculating only transfer functions with a used results object removes the spectra of the old parameters
+        # (previously these were returned, and read out of bounds for a larger lmax)
+        results = camb.get_results(camb.set_params(H0=67.5, mnu=0, lmax=300))
+        pars = camb.set_params(H0=60, mnu=0, lmax=600)
+        results.calc_transfers(pars)
+        for getter in [results.get_total_cls, results.get_unlensed_scalar_cls, results.get_lens_potential_cls]:
+            with self.assertRaises(CAMBError):
+                getter()
+        results.calc_power_spectra()
+        np.testing.assert_allclose(
+            results.get_total_cls()[2:, 0], camb.get_results(pars).get_total_cls()[2:, 0], rtol=1e-10
+        )
 
     def testCalcPowerSpectraOwnParams(self):
         # results.Params is a view of the Fortran parameters, which are reset between the tensor and scalar passes
@@ -1096,6 +1237,14 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(PK_closed.kmin, kh_cmb[0], delta=1e-8)
         kh_test = np.logspace(np.log10(kh_cmb[0] * 1.001), -1, 200)
         np.testing.assert_allclose(PK_closed.P([0, 1], kh_test), PK_cmb.P([0, 1], kh_test), rtol=2e-3)
+        # isocurvature power is not smooth on the largest scales
+        pars_iso = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965)
+        pars_iso.scalar_initial_condition = "initial_iso_CDM"
+        pars_iso.set_matter_power(redshifts=[0, 1], kmax=0.1, silent=True)
+        PK_cmb = camb.get_results(pars_iso).get_matter_power_interpolator(nonlinear=False)
+        PK_iso = camb.get_matter_power_interpolator(pars_iso, zs=[0, 1], kmax=0.1, nonlinear=False)
+        kh_test = np.logspace(np.log10(PK_iso.kmin * 1.001), -3, 200)
+        np.testing.assert_allclose(PK_iso.P([0, 1], kh_test), PK_cmb.P([0, 1], kh_test), rtol=2e-3)
         PKnonlin2 = results.get_matter_power_interpolator(nonlinear=True, extrap_kmax=500)
         pk_interp2 = PKnonlin2.P(z, kh)
         self.assertTrue(np.sum((pk_interp / pk_interp2 - 1) ** 2) < 0.005)
@@ -1540,6 +1689,18 @@ class CambTest(unittest.TestCase):
         self.assertGreater(full1[1, 0], 0)
         np.testing.assert_allclose(python1[1], full1[1], rtol=1e-8)
 
+        # the full array of lensing potential spectra is not a valid spectrum (gave wrong results without an error)
+        potential_cls = data.get_lens_potential_cls(data.Params.max_l)
+        for getter in (
+            data.get_lensed_cls_with_spectrum,
+            data.get_lensed_gradient_cls,
+            data.get_lensed_gradient_gradient_cls,
+        ):
+            with self.assertRaises(CAMBValueError):
+                getter(clpp=potential_cls)
+            with self.assertRaises(CAMBValueError):
+                getter(clpp=potential_cls[:-1, 0])
+
         # no lensing: unlensed spectra and vanishing transverse spectra
         nolens = data.get_lensed_gradient_cls(1800, clpp=np.zeros(data.Params.max_l + 1), full_sky=True)
         cls = data.get_unlensed_scalar_cls(1800)
@@ -1765,6 +1926,17 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             repr(pars2)
 
+    def testSigmaRErrors(self):
+        # kmax below the peak of the matter power: the high-k tail cannot be extrapolated for any redshift
+        pars = def_set_params(
+            H0=67, ombh2=0.022, omch2=0.12, redshifts=[0, 1, 2], kmax=0.01, WantCls=False, silent=True
+        )
+        results = camb.get_results(pars)
+        for _ in range(3):
+            with self.assertRaisesRegex(CAMBError, "get_sigmaR:\nMatterPowerData_k"):
+                results.get_sigmaR(8)
+        results.get_linear_matter_power_spectrum()
+
     def testSigmaR(self):
         pars = new_def_params()
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.07, omk=0)
@@ -1880,6 +2052,11 @@ class CambTest(unittest.TestCase):
             pars.DarkEnergy = de
             with self.assertRaises(CAMBError):
                 camb.get_background(pars)
+        # tabulated w(a) requested without a table
+        pars.DarkEnergy = dark_energy.DarkEnergyFluid()
+        pars.DarkEnergy.use_tabulated_w = True
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars)
         pars.DarkEnergy = dark_energy.AxionEffectiveFluid()
         pars.DarkEnergy.set_params(w_n=2, fde_zc=0.1, zc=3000)
         with self.assertRaises(CAMBError):
@@ -1942,6 +2119,20 @@ class CambTest(unittest.TestCase):
         pars.InitPower.set_params(As=2.1e-9, ns=0.9)
         self.assertAlmostEqual(pars2.scalar_power(1.1), pars.scalar_power(1.1), delta=As * 1e-4)
 
+        # the matter power interpolator has to sample primordial features on large scales
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965)
+        PK_lin = camb.get_matter_power_interpolator(pars, zs=[0], kmax=0.5, nonlinear=False, k_per_logint=100)
+
+        def oscillation(k):
+            return 1 + 0.05 * np.sin(10 * np.log(k / 0.05))
+
+        pars.set_initial_power_function(
+            lambda k: 2e-9 * (k / 0.05) ** (0.965 - 1) * oscillation(k), N_min=400, effective_ns_for_nonlinear=0.965
+        )
+        PK_osc = camb.get_matter_power_interpolator(pars, zs=[0], kmax=0.5, nonlinear=False)
+        kh = np.logspace(-4.7, -0.5, 500)
+        np.testing.assert_allclose(PK_osc.P(0, kh), PK_lin.P(0, kh) * oscillation(kh * 0.675), rtol=2e-3)
+
         def PK(k, A, n):
             return A * (k / 0.05) ** (n - 1) * (1 + 0.1 * np.sin(10 * k))
 
@@ -2003,6 +2194,15 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(np.sum(cls["PxW1"][10:3000:20]), 0.00020001, places=5)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
+
+    def testLowLIntegrationTolerance(self):
+        # evolution steps through recombination are short enough for the large-scale temperature
+        cls = []
+        for tol_boost in (1, 3):
+            pars = camb.set_params(H0=62, ombh2=0.019, omch2=0.1335, mnu=0, tau=0.06, lmax=2500)
+            pars.Accuracy.IntTolBoost = tol_boost
+            cls.append(camb.get_results(pars).get_unlensed_scalar_cls()[2:100, 0])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
 
     def testMassiveNuStreamingResponse(self):
         # the free-streaming response approximation for massive neutrinos agrees with a deep momentum hierarchy
@@ -2236,6 +2436,19 @@ class CambTest(unittest.TestCase):
         fde = np.array(low_z.Params.DarkEnergy.fde)
         self.assertAlmostEqual(fde.max(), 0.03, delta=1e-5)
         self.assertAlmostEqual(low_z.get_dark_energy_rho_w(1.0)[0], 1, delta=1e-3)
+        # copied results do not depend on the original
+        low_z_copy = low_z.copy()
+        rho_w = low_z.get_dark_energy_rho_w(0.1)
+        low_z.calc_background_no_thermo(def_set_params(H0=80))
+        self.assertEqual(low_z_copy.get_dark_energy_rho_w(0.1), rho_w)
+        # solving for H0 when the smallest H0 in the search range gives an error (from the field density today)
+        for theta in [{"thetastar": 0.0104}, {"cosmomc_theta": 0.0104}]:
+            pars = def_set_params(dark_energy_model="EarlyQuintessence", n=n, zc=3, fde_zc=0.03, theta_i=2.8, **theta)
+            data = camb.get_background(pars)
+            theta_out = (
+                data.cosmomc_theta() if "cosmomc_theta" in theta else data.get_derived_params()["thetastar"] / 100
+            )
+            self.assertAlmostEqual(theta_out, 0.0104, delta=1e-6)
 
         # early dark energy left today breaks the input H0; more than 1% is an error
         ede_args = {
