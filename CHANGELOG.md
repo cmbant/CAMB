@@ -63,7 +63,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   15% low for light neutrinos. CMB, lensing and total matter spectra change by a
   few 1e-4 or less for `mnu <= 1` (and for a single 6 eV state; up to 6e-4 in the
   total matter for three 3.3 eV states). For `mnu = 0.06` lensed runs are about
-  14% faster than with the full hierarchy, and transfer-only runs to high `k` up to 1.8 times faster. See
+  14% faster than with the full hierarchy, and transfer-only runs to high `k` up to
+  1.8 times faster. See
   `docs/changelog/2026-12-22-massive-nu-fluid.md`.
 - For flat models with a cosmological constant the scalar perturbations of
   groups of four adjacent `k` modes are now evolved together so that the
