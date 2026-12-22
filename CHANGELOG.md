@@ -224,7 +224,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   for each `R`. The table is about 30 times faster and more accurate (about
   1e-5 rather than 1e-4); the HMcode step is about twice as fast, saving
   about 0.04s (single thread) in a default non-linear lensed run. Non-linear
-  ratios change by less than 1e-4.
+  `P(k)` changes by less than 1e-4 for most models, at most about 6e-4 (mainly
+  from isolated errors of the old integrals).
 - `camb.get_matter_power_interpolator` no longer calculates the CMB, only the
   matter transfer functions, so a default call is over twice as fast. Results
   change by up to about 5e-4 (3e-4 in flat models), within the default accuracy.
