@@ -50,8 +50,8 @@
     ! Limber switch for number counts with the next-order Limber approximation, in units of chi0/sigma_chi
     ! (first-order Limber uses 12; next order is 2-4 times more accurate at 6-8 than first order at 12)
     real(dl), parameter :: limber_next_order_switch = 7._dl
-    ! Largest sigma_tau^3 max|W'''|/max|W| of a window (1.4 for a Gaussian, 2.4 for a top hat with tanh edges,
-    ! 6.6 for a Tukey window) for next-order Limber; sharper windows (e.g. with kinks) use first-order Limber
+    ! Largest sigma_tau^3 max|S'''|/max|S| of the density source S of a window (1.4 for a Gaussian, 2.4 for a top hat
+    ! with tanh edges, 6.6 for a Tukey window) for next-order Limber; sharper ones (e.g. with kinks) use first order
     real(dl), parameter :: limber_next_order_max_sharpness = 10._dl
     integer, parameter :: arr_omp_min_n = 128
     integer, parameter :: redshift_arr_omp_min_n = 256
@@ -601,6 +601,10 @@
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
             !$OMP CRITICAL
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxForL(Win, this%CP, this%CP%Max_l))
+            ! Magnification has a lensing kernel, so needs the k range of a lensing window
+            if (AccuracyTarget > 0 .and. Win%kind == window_counts .and. this%CP%SourceTerms%counts_lensing) &
+                this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*this%CP%Accuracy%AccuracyBoost* &
+                this%CP%Accuracy%KmaxBoost*18*this%CP%Max_l/Win%chi0)
             ! k used without Limber below the switch (more than the above for lensing at low Max_l)
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
                 min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
@@ -2326,6 +2330,9 @@
                             RedWin%tau_end = min(State%tau0, tau + dtau)
                             if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', &
                                 RW_i, RedWin%tau_start, RedWin%tau_end)
+                        else if (RedWin%tau_end /= State%tau0 .and. winamp > 1e-8) then
+                            ! window with separate peaks: not the end yet
+                            RedWin%tau_end = State%tau0
                         end if
                     else
                         if (RedWin%kind == window_lensing .or. RedWin%kind == window_counts &

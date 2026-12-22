@@ -1949,6 +1949,38 @@ class CambTest(unittest.TestCase):
         self.assertFalse(np.any(data.delta_p_l_k[0:2, window_only, :]))
         self.assertEqual(len(data.get_transfer(3)[0]), len(data.L))
 
+    def testMagnificationNonLimber(self):
+        # number counts with magnification without Limber: at high k neither the narrow window nor the lensing kernel
+        # of the magnification are resolved by the time steps, which must not give spurious power
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1000, DoLensing=False)
+        pars.Want_CMB = False
+        pars.SourceTerms.counts_lensing = True
+        pars.SourceWindows = [GaussianSourceWindow(redshift=1, source_type="counts", bias=1.5, sigma=0.01)]
+        cls = []
+        for limber, boost in ((True, 1), (False, 1), (False, 2)):
+            pars.SourceTerms.limber_windows = limber
+            pars.Accuracy.TimeStepBoost = boost
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=1000)["W1xW1"][30:1001])
+        np.testing.assert_allclose(cls[0], cls[2], rtol=5e-4)
+        np.testing.assert_allclose(cls[1], cls[2], rtol=5e-4)
+
+    def testTwoPeakWindow(self):
+        # window with two separate peaks is the sum of the two
+        from camb.sources import SplinedSourceWindow
+
+        z = np.linspace(0.38, 0.69, 1500)
+        peaks = [np.exp(-(((z - peak) / 0.01) ** 2) / 2) for peak in (0.45, 0.62)]
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1200, DoLensing=False)
+        pars.Want_CMB = False
+        pars.SourceWindows = [
+            SplinedSourceWindow(z=z, W=W, source_type="counts", bias=1) for W in (peaks[0], peaks[1], sum(peaks))
+        ]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        expected = (cls["W1xW1"] + cls["W2xW2"] + 2 * cls["W1xW2"])[30:] / 4
+        np.testing.assert_allclose(cls["W3xW3"][30:], expected, rtol=1e-2)
+
     def testBroadWindowWithNarrow(self):
         from camb.sources import GaussianSourceWindow
 
