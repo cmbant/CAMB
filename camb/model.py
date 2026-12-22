@@ -267,7 +267,11 @@ class SourceTermParams(CAMB_Structure):
         ("line_basic", c_bool, "Include main 21cm monopole density/spin temperature sources"),
         ("line_distortions", c_bool, "Redshift distortions for 21cm"),
         ("line_extra", c_bool, "Include other sources"),
-        ("line_reionization", c_bool, "Replace the E modes with 21cm polarization"),
+        (
+            "line_reionization",
+            c_bool,
+            "Replace the E modes with 21cm polarization (requires a single 21cm source window)",
+        ),
         ("use_21cm_mK", c_bool, "Use mK units for 21cm"),
     )
 
