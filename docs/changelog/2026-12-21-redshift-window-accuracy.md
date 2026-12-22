@@ -5,8 +5,8 @@
 At default settings (`AccuracyTarget > 0`) redshift-window spectra were up to about 1% of
 `sqrt(C_ii C_jj)` off for number count, magnification and lensing windows. Three changes bring
 the largest errors at `L >= 30` in the test cases to 0.1-0.4%; further changes then remove most
-of the extra cost, so window runs are about as fast as before (from 1.3 times slower with
-magnification to 1.6 times faster with lensing windows).
+of the extra cost, so window runs are about as fast as before (from 1.15 times slower with
+narrow windows to 1.5 times faster with lensing windows).
 
 ## Accuracy changes
 
@@ -118,17 +118,15 @@ the accuracy changes without the speed changes (timed earlier on the same machin
 
 | case | before, 1 thread | accuracy only | now | before, 4 threads | accuracy only | now |
 | --- | --- | --- | --- | --- | --- | --- |
-| narrow | 1.54 | 3.09 | 1.69 | 0.53 | 0.93 | 0.50 |
-| medium | 2.05 | 3.30 | 1.65 | 0.64 | 0.94 | 0.51 |
-| lensing | 3.92 | 7.11 | 2.46 | 1.13 | 2.01 | 0.74 |
-| magnif | 0.97 | 1.80 | 1.30 | 0.33 | 0.53 | 0.42 |
-| highz | 0.98 | 1.45 | 0.83 | 0.28 | 0.46 | 0.28 |
-| 21cm `z = 40` + lensing `z = 0.5` | 3.80 | | 4.29 | 1.12 | | 1.32 |
-| counts `z = 10` + lensing `z = 0.5` | 2.49 | | 2.60 | 0.79 | | 0.73 |
+| narrow | 1.64 | 3.09 | 1.88 | 0.58 | 0.93 | 0.65 |
+| medium | 2.16 | 3.30 | 1.76 | 0.69 | 0.94 | 0.63 |
+| lensing | 3.98 | 7.11 | 2.66 | 1.42 | 2.01 | 0.93 |
+| magnif | 1.10 | 1.80 | 1.15 | 0.37 | 0.53 | 0.49 |
+| highz | 1.00 | 1.45 | 0.99 | 0.37 | 0.46 | 0.41 |
+| 21cm `z = 40` + lensing `z = 0.5` | 3.93 | | 4.54 | 1.21 | | 1.61 |
+| counts `z = 10` + lensing `z = 0.5` | 2.84 | | 2.50 | 0.84 | | 0.97 |
 
-The `magnif` case is slower than before because the magnification source is now integrated to
-the `k` its lensing kernel needs (about 4.5 times higher), which fixes errors of up to 1.8e-2
-(see below).
+Repeated timings with 4 threads vary by up to about 20%.
 
 The medium case without Limber (4 threads) takes 191 s before, 372 s with the accuracy changes
 alone and 180 s with the speed changes.
