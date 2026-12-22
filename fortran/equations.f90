@@ -198,10 +198,10 @@
 
     ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
     ! Replaces the momentum hierarchy of an eigenstate once a*mass > nu_fluid_am (mass in units of the neutrino
-    ! temperature) and k*tau > nu_fluid_ktau*max(1, mass/nu_fluid_early_mass), both scaled by the accuracy settings.
+    ! temperature) and k*tau > max(nu_fluid_ktau, (mass - 400)/10), both scaled by the accuracy settings.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
-    ! perturbations.
-    real(dl), parameter :: nu_fluid_am = 1._dl, nu_fluid_ktau = 30._dl, nu_fluid_early_mass = 1000._dl
+    ! perturbations, and errors in their density matter more.
+    real(dl), parameter :: nu_fluid_am = 1._dl, nu_fluid_ktau = 30._dl
     integer, parameter :: nu_fluid_neq = 4 ! density, pressure, heat flux and anisotropic stress
     ! Closure coefficients, fitted to the density response of free-streaming Fermi-Dirac neutrinos: relaxation rate
     ! k*nu_fluid_relax/sqrt(am**2 + nu_fluid_relax_am2) of the stresses, and flux of the pressure relative to that of
@@ -1943,7 +1943,7 @@
     EV%NuFluidTime = State%tau0 + 1
     if (CP%MassiveNuMethod /= Nu_int) EV%NuFluidTime(1:CP%Nu_mass_eigenstates) = &
         max(nu_tau_fluid(1:CP%Nu_mass_eigenstates), &
-        nu_fluid_ktau*max(1._dl, State%nu_masses(1:CP%Nu_mass_eigenstates)/nu_fluid_early_mass) &
+        max(nu_fluid_ktau, (State%nu_masses(1:CP%Nu_mass_eigenstates) - 400)/10) &
         *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k)
 
     do nu_i = 1, CP%Nu_mass_eigenstates

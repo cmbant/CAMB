@@ -231,10 +231,10 @@ Without the limit, transfer functions to $k_{\max}=100$ would take $3$--$20\%$ l
 
 Each eigenstate is switched independently when both
 \begin{equation}
-  am>1\qquad\text{and}\qquad k\tau>30\,\max\left(1,\frac{m}{1000}\right),
+  am>1\qquad\text{and}\qquad k\tau>\max\left(30,\frac{m-400}{10}\right),
 \end{equation}
-with both thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} ($m=1000$ is $0.17\,$eV). The
-four variables are set to the moments of the momentum hierarchy, so the total density and heat flux are continuous. An
+with both thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} (the second starts to
+increase at $m=700$, or $0.12\,$eV). The four variables are set to the moments of the momentum hierarchy, so the total density and heat flux are continuous. An
 eigenstate that is still relativistic today is never switched, and does not affect the others.
 
 The condition on $k\tau$ is needed because the closure assumes that the initial perturbation has streamed away.
@@ -242,9 +242,13 @@ Starting at $k\tau=10$ gives errors of up to $6\times10^{-4}$ in the total matte
 starting later only extends the use of the hierarchy, which is less accurate for light neutrinos. Eigenstates with
 $m\gtrsim1000$ become non-relativistic before about recombination, and take longer to stream a given number of
 wavelengths because their comoving free-streaming distance only grows logarithmically in the radiation era. They
-also contribute more to the matter density. The threshold is therefore increased in proportion to the mass; the
+also contribute more to the matter density. The threshold is therefore increased with the mass; the
 hierarchy of heavy neutrinos has few oscillations, so it is accurate and costs little. Without this the error in the
-total matter was $5\%$ for an $11\,$eV eigenstate with $\Omega_ch^2=0.02$, and larger for warm dark matter.
+total matter was $5\%$ for an $11\,$eV eigenstate with $\Omega_ch^2=0.02$, and larger for warm dark matter. The largest
+errors are in modes only just inside the horizon enough to be switched: with a threshold of $30\,m/1000$ they reached
+$10^{-3}$ in the total matter at $z=0$ for three $3.3\,$eV eigenstates, against $4\times10^{-4}$ now, for $9\%$ more
+work (derivative evaluations times number of variables). Below $m=700$ later switching only makes the neutrino
+density less accurate.
 
 The condition on $am$ matters little for the accuracy ($\tfrac12$--$6$ give similar results for light neutrinos). For
 eigenstates below $0.18\,$eV it ensures that the fluid is not used before recombination, when neutrinos matter for
@@ -283,8 +287,8 @@ $\sum m_\nu$ & $k\,\mathrm{Mpc}$ & $z=0$ & 1 & 5 & 10 & 30 & 0 & 1 & 5 & 10 & 30
  & 0.01--0.05 & 0.1 & 0.2 & 0.3 & 0.3 & 3.6 & 1.9 & 2.9 & 5.1 & 6.5 & 8.2\\
  & $>0.05$ & 0.1 & 0.1 & 0.2 & 0.2 & 0.1 & 0.4 & 0.5 & 0.6 & 0.5 & 0.4\\
 \midrule
-1\,eV, 3 degenerate & $\le 0.01$ & 0.1 & 0.1 & 0.0 & 0.0 & 0.1 & 0.0 & 0.0 & 0.0 & 0.0 & 0.1\\
- & 0.01--0.05 & 0.2 & 0.2 & 0.1 & 0.2 & 0.2 & 0.0 & 0.0 & 0.1 & 0.1 & 0.2\\
+1\,eV, 3 degenerate & $\le 0.01$ & 0.0 & 0.0 & 0.0 & 0.0 & 0.1 & 0.0 & 0.0 & 0.0 & 0.0 & 0.1\\
+ & 0.01--0.05 & 0.1 & 0.1 & 0.1 & 0.1 & 0.2 & 0.0 & 0.0 & 0.1 & 0.1 & 0.2\\
  & $>0.05$ & 0.1 & 0.1 & 0.1 & 0.1 & 0.1 & 0.4 & 0.4 & 0.4 & 0.5 & 0.5\\
 \bottomrule
 \end{tabular}
@@ -295,7 +299,7 @@ $z=0$ with \code{accurate\_massive\_neutrinos} is up to $5\%$ low for $0.06\,$eV
 $z=20$) for the normal hierarchy.
 
 For heavy neutrinos ($1\,$eV) at $k\lesssim0.05\,\mathrm{Mpc}^{-1}$ the hierarchy has few oscillations and is more
-accurate than the fluid, whose error is then $0.2\%$.
+accurate than the fluid, whose error is then $0.1\%$.
 
 \subsection{Total matter and CMB}
 
@@ -313,17 +317,20 @@ $\sum m_\nu$ & & $TT$ & $EE$ & $\phi\phi$ & $\phi\phi$, $L<100$ & total matter\\
  & before & 3.6e-4 & 6.5e-4 & 1.3e-4 & 1.3e-4 & 2.0e-4\\
 0.3\,eV, 3 degenerate & fluid & 6.0e-4 & 6.5e-4 & 1.2e-4 & 1.1e-4 & 2.4e-4\\
  & before & 6.1e-4 & 6.5e-4 & 4.7e-4 & 4.7e-4 & 3.6e-4\\
-1\,eV, 3 degenerate & fluid & 3.6e-4 & 8.3e-4 & 1.2e-4 & 0.8e-4 & 2.2e-4\\
+1\,eV, 3 degenerate & fluid & 3.5e-4 & 8.3e-4 & 1.0e-4 & 0.3e-4 & 1.9e-4\\
  & before & 3.5e-4 & 8.4e-4 & 0.9e-4 & 0.2e-4 & 1.8e-4\\
 \bottomrule
 \end{tabular}
 \end{center}
 For heavier neutrinos the closure error is multiplied by a larger density fraction. Compared with the full hierarchy at
-$k<15\,\mathrm{Mpc}^{-1}$, the total matter differs by $4\times10^{-4}$ for three $1\,$eV eigenstates,
-$7\times10^{-4}$ for a single $6\,$eV one, and $2\times10^{-3}$ for an $11\,$eV one with $\Omega_ch^2=0.02$. It
+$k<15\,\mathrm{Mpc}^{-1}$, the total matter differs by $2\times10^{-4}$ for three $1\,$eV eigenstates,
+$3\times10^{-4}$ for a single $6\,$eV one, and $8\times10^{-4}$ for an $11\,$eV one with $\Omega_ch^2=0.02$. It
 differs by less than $10^{-4}$ for a warm relic with $m=7\times10^6$ that makes up nearly all the dark matter. The
-closure itself does not improve with \code{AccuracyBoost}, though it is used later; use \code{Nu\_int} if more
-accuracy is needed for such models.
+closure itself does not improve with \code{AccuracyBoost}, but it is used later. For heavy neutrinos \code{Nu\_int} is
+more accurate and can be used to check it. For light neutrinos \code{Nu\_int} needs many more multipoles as well as
+momenta to do better than the fluid: for $0.06\,$eV at $z\le1$ and $k\le0.5\,\mathrm{Mpc}^{-1}$ the neutrino density is
+still up to $8\%$ low with \code{neutrino\_q\_boost=5} and \code{lAccuracyBoost=2}, and within $1\%$ with
+\code{lAccuracyBoost=4} and \code{accurate\_massive\_neutrinos}.
 
 \subsection{Cost}
 

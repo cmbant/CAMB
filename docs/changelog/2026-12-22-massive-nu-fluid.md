@@ -2,8 +2,8 @@
 
 ## Summary
 
-Once a mass eigenstate has `a m/T_nu > 1` and a mode has `k tau > 30` (later for masses above 0.17
-eV, in proportion to the mass), its momentum hierarchy is replaced by a fluid with four variables
+Once a mass eigenstate has `a m/T_nu > 1` and a mode has `k tau > 30` (later for masses above 0.12
+eV), its momentum hierarchy is replaced by a fluid with four variables
 (density, pressure, heat flux and anisotropic stress), at all `k` and for all models. This one
 scheme replaces
 
@@ -44,7 +44,7 @@ Boltzmann equation, for `k = 0.001-0.5/Mpc` (0.3 for the normal hierarchy):
 | `mnu = 0.06` | 0.14% | 0.19% | 0.8% | 2.4% | 3.4% | 5.8% |
 | `mnu = 0.1` normal hierarchy | 0.13% | 0.26% | 0.8% | 2.8% | 3.8% | 5.9% |
 | `mnu = 0.3`, 3 degenerate | 0.18% | 0.17% | 0.25% | 1.9% | 2.9% | 5.1% |
-| `mnu = 1`, 3 degenerate | 0.18% | 0.15% | 0.14% | 0.35% | 0.38% | 0.39% |
+| `mnu = 1`, 3 degenerate | 0.11% | 0.12% | 0.13% | 0.35% | 0.38% | 0.39% |
 
 There is no longer a step in the neutrino transfer function at the `k` where one approximation
 changed to another. There are larger errors before the switch (up to about 5% at `z < 100`), from
@@ -53,9 +53,9 @@ the momentum sampling of the hierarchy.
 - CMB spectra and total matter are as accurate as before (limited by other approximations).
   The lensing potential at `L < 100` improves from 0.8e-4 to 0.2e-4 for `mnu = 0.06`, and from
   4.7e-4 to 1.1e-4 for `mnu = 0.3` (3 degenerate).
-- For heavier neutrinos the total matter differs from the full hierarchy by 4e-4 for `mnu = 3`
-  (3 degenerate), 7e-4 for a single 6 eV eigenstate, and less than 1e-4 for a warm relic making up
-  nearly all of the dark matter.
+- For heavier neutrinos the total matter differs from the full hierarchy by 2e-4 for `mnu = 3`
+  (3 degenerate), 3e-4 for a single 6 eV eigenstate, 6e-4 for `mnu = 10` (3 degenerate),
+  and less than 1e-4 for a warm relic making up nearly all of the dark matter.
 - Run times (single thread) are the same as before or up to 8% faster. Compared with the full
   hierarchy for `mnu = 0.06`, lensed `lmax = 4000` is 14% faster, and transfer functions to
   `kmax = 10` (100) are 1.6 (1.8) times faster.
@@ -65,4 +65,6 @@ the momentum sampling of the hierarchy.
 
 `MassiveNuMethod = "Nu_int"` (`massive_nu_approx = 0`) still evolves the momentum hierarchy to
 `z = 0`. The other values are all equivalent. The closure error does not decrease with
-`AccuracyBoost`, so use `Nu_int` with raised `neutrino_q_boost` and `lAccuracyBoost` to check it.
+`AccuracyBoost`, although it is used later. `Nu_int` can be used to check it, but light neutrinos need
+`neutrino_q_boost = 5`, `lAccuracyBoost = 4` and `accurate_massive_neutrinos` for a 1% accurate neutrino density
+(with `lAccuracyBoost = 2` it is up to 8% low for `mnu = 0.06`).

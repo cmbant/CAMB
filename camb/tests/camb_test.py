@@ -1960,8 +1960,8 @@ class CambTest(unittest.TestCase):
 
         def transfers(method="Nu_best", **kwargs):
             pars = camb.set_params(
-                **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False, "kmax": 1, **kwargs},
-                redshifts=redshifts,
+                **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False, "kmax": 1, "redshifts": redshifts}
+                | kwargs,
                 silent=True,
             )
             pars.MassiveNuMethod = method
@@ -1986,6 +1986,12 @@ class CambTest(unittest.TestCase):
         ]:
             tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
             np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
+
+        # heavy neutrinos, sampling k finely as the largest differences are in modes only just inside the horizon enough
+        # to be evolved as a fluid
+        kwargs = {"mnu": 10.0, "num_massive_neutrinos": 3, "redshifts": [0], "k_per_logint": 50}
+        tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
+        np.testing.assert_allclose(tot, tot_ref, rtol=6e-4, err_msg=str(kwargs))
 
     def testNonlinearWindowsWithoutLensing(self):
         # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off

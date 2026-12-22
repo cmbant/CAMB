@@ -56,15 +56,15 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   `docs/changelog/2026-12-13-dense-output-scalar-evolution.md`.
 - Massive-neutrino perturbations are now evolved as a fluid with four variables
   per mass state once `a m/T_nu > 1` and `k tau > 30` (later for masses above
-  0.17 eV), instead of their momentum hierarchies. The closure reproduces the
+  0.12 eV), instead of their momentum hierarchies. The closure reproduces the
   exact free-streaming response to 0.3% on all scales, so one scheme replaces the
   earlier low-`k` velocity expansion and the hierarchy at higher `k`, for any dark
   energy model and curvature. Neutrino transfer functions are accurate to about
   0.2% at `z <= 1`, where the full hierarchy with default settings is up to about
   15% low for light neutrinos. CMB, lensing and total matter spectra change by a
-  few 1e-4 or less for `mnu <= 1` (up to 7e-4 in the total matter for a single
-  6 eV state). For `mnu = 0.06` lensed runs are about 14% faster than with the full
-  hierarchy, and transfer-only runs to high `k` up to 1.8 times faster. See
+  few 1e-4 or less for `mnu <= 1` (and for a single 6 eV state; up to 6e-4 in the
+  total matter for three 3.3 eV states). For `mnu = 0.06` lensed runs are about
+  14% faster than with the full hierarchy, and transfer-only runs to high `k` up to 1.8 times faster. See
   `docs/changelog/2026-12-22-massive-nu-fluid.md`.
 - For flat models with a cosmological constant the scalar perturbations of
   groups of four adjacent `k` modes are now evolved together so that the
