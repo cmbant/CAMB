@@ -737,6 +737,9 @@
             end do
             MT%num_q_trans = MT%num_q_trans + nq
         end if
+        ! With the large steps of low accuracy boosts the last point can be well above kmax, where it would start before
+        ! the thermal history (no effect on the last osc step at the default accuracy, exp(1/17) = 1.06)
+        q_transfer(MT%num_q_trans) = min(q_transfer(MT%num_q_trans), CP%Transfer%kmax*1.08_dl)
 
     else
         ! Fixed spacing

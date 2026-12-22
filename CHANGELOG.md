@@ -384,6 +384,10 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   calculations done in between.
 - `Log_lvalues` sampling now ends on `max_l` (spectra above the last sample were zero); a
   `max_l` too small for vector modes or for any lensed output is reported as an error.
+- Power spectra calculated from saved transfer functions of tensor or vector only runs no longer
+  crash with the default `DoLensing = True`; spectra of the previous parameters are removed when
+  a results object is used to calculate new transfer functions; and transfer-only runs with
+  accuracy boosts below about 0.6 no longer stop with "thermo out of bounds" for some `kmax`.
 - Batched k evolution: a mode's approximation switches are no longer moved earlier when another
   mode of its batch switches just before (up to 1e-3 in single transfer modes with low
   `TimeSwitchBoost`), and the photon hierarchy is not dropped before a mode's own tight

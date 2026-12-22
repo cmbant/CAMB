@@ -944,6 +944,17 @@ class CambTest(unittest.TestCase):
         _, _, pk = camb.get_results(pars).get_linear_matter_power_spectrum()
         self.assertTrue(np.all(np.isfinite(pk)) and np.all(pk > 0))
 
+        # large steps at low accuracy must not go far above kmax, before the start of the thermal history
+        for kmax in [0.05, 0.3]:
+            pars.set_matter_power(redshifts=[0.0], kmax=kmax)
+            pars.Accuracy.AccuracyBoost = 1
+            ref = camb.get_results(pars).get_matter_power_spectrum(0.01, 0.06, 5)[2]
+            pars.Accuracy.AccuracyBoost = 0.4
+            results = camb.get_results(pars)
+            self.assertLess(results.get_matter_transfer_data().q[-1], kmax * 1.1)
+            np.testing.assert_allclose(results.get_matter_power_spectrum(0.01, 0.06, 5)[2], ref, rtol=0.03)
+        pars.Accuracy.AccuracyBoost = 1
+
         # source windows are ignored (not used uninitialised) when no C_l are wanted
         pars.set_matter_power(redshifts=[0.0], kmax=0.5)
         ref = camb.get_results(pars).get_matter_transfer_data().transfer_data
