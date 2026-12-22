@@ -353,6 +353,11 @@
                 slip = slip + tau_slip*(k/2*Kf(:, 1)*(pigdot + (2*adotoa + slip_fac)*pig) &
                     - (2*dln_tau_slip + 2*adotoa + slip_fac)*slip - tau_slip*k2/3*vgdot)
 
+                ! After tight coupling, also relax vb - 3/4*qg to its value in the expansion (at a rate that does not limit the
+                ! step size), otherwise errors in the slip accumulate
+                slip = merge(slip, slip - k*(vb - 3._dl/4*qg - tau_slip*(-adotoa*vb + k*(delta_p_b - clxg/4 &
+                    + Kf(:, 1)*pig/2) - slip)), tight)
+
                 if (any_tight) then
                     ! pig to third order: [1 - 11/6*tau_c*d/dtau + 83/18*(tau_c*d/dtau)**2 - 29/70*(k*tau_c)**2*Kf(2)]
                     ! acting on 32/45*k*tau_c*(sigma + 3/4*qg), where in the third-order terms qg'' is from the pressure

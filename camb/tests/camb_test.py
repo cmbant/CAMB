@@ -2206,17 +2206,42 @@ class CambTest(unittest.TestCase):
 
     def testDampedRadiation(self):
         # Photons and massless neutrinos not evolved once diffusion has erased acoustic oscillations, against evolving the
-        # hierarchies throughout; also at recombination, where the baryons still feel the photon drag
-        variables = ["delta_cdm", "delta_baryon", "v_newtonian_baryon", "Weyl"]
+        # hierarchies throughout
         for kwargs in [{"mnu": 0}, {"mnu": 0.06, "omk": -0.05}, {"mnu": 0.3, "ombh2": 0.005}]:
-            results = []
+            transfers = []
             for truncate in (True, False):
-                pars = camb.set_params(**{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False} | kwargs)
+                pars = camb.set_params(
+                    **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False, "redshifts": [300, 0], "kmax": 30}
+                    | kwargs,
+                    silent=True,
+                )
                 pars.DoLateRadTruncation = truncate
                 pars.Accuracy.IntTolBoost = 3
-                results.append(camb.get_background(pars).get_redshift_evolution([3, 20], [1000, 300, 0], variables))
-            for i, (var, rtol) in enumerate(zip(variables, [1e-4, 3e-3, 3e-3, 1e-4])):
-                np.testing.assert_allclose(results[0][..., i], results[1][..., i], rtol=rtol, err_msg=f"{kwargs} {var}")
+                data = camb.get_results(pars).get_matter_transfer_data()
+                k = data.transfer_data[0, :, 0] * pars.h
+                transfers.append(
+                    [
+                        data.transfer_data[i - 1][k > 2]
+                        for i in (model.Transfer_cdm, model.Transfer_b, model.Transfer_Weyl)
+                    ]
+                )
+            for truncated, full in zip(*transfers):
+                np.testing.assert_allclose(truncated, full, rtol=2e-4, err_msg=str(kwargs))
+
+        # outputs from before the end of recombination use the hierarchies (the damped baryon and photon perturbations are
+        # tiny compared to those of the CDM), including the baryon velocity being accurate just after tight coupling
+        variables = ["delta_cdm", "delta_baryon", "v_newtonian_baryon", "delta_photon"]
+        evolution = []
+        for k, tol_boost, truncate in ([0.6, 1, 5], 3, True), ([0.6, 1, 5], 5, False):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False)
+            pars.DoLateRadTruncation = truncate
+            pars.Accuracy.IntTolBoost = tol_boost
+            if not truncate:
+                pars.Accuracy.AccuracyBoost = 3
+            evolution.append(
+                camb.get_background(pars).get_redshift_evolution(k, [1500, 1100], [*variables, "v_photon"])
+            )
+        np.testing.assert_allclose(*evolution, rtol=1e-2)
 
     def testMassiveNuFluid(self):
         # The late-time fluid evolution of massive neutrinos, delta_nu/delta_cdm in the CDM frame against a direct
@@ -2315,8 +2340,7 @@ class CambTest(unittest.TestCase):
         tot, tot_ref = (
             evolution([100, 500], [0], ["delta_tot"], tol_boost=tol, mnu=1, num_massive_neutrinos=3) for tol in (1, 5)
         )
-        # (integration errors in the neutrino velocity affect the metric more at higher k)
-        np.testing.assert_allclose(tot, tot_ref, rtol=2e-4)
+        np.testing.assert_allclose(tot, tot_ref, rtol=1e-5)
 
         # heavy neutrinos, sampling k finely as the largest differences are in modes only just inside the horizon enough
         # to be evolved as a fluid

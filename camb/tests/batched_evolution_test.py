@@ -239,7 +239,8 @@ class BatchedEvolutionTest(unittest.TestCase):
         for i, name in enumerate(camb.model.transfer_names):
             single, batched = (t.transfer_data[i, low_k] for t in trans)
             # v_b - v_c is a small difference of nearly equal velocities on large scales
-            atol = 1e-5 * np.max(np.abs(single)) if name == "v_baryon_cdm" else 0
+            # and delta_photon can be close to crossing zero
+            atol = {"v_baryon_cdm": 1e-5, "delta_photon": 1e-9}.get(name, 0) * np.max(np.abs(single))
             np.testing.assert_allclose(batched, single, rtol=1e-5, atol=atol, err_msg=name)
 
     def test_low_accuracy(self):

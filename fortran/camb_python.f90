@@ -873,6 +873,7 @@
             EV%q_ix = q_ix
             EV%q = q(q_ix)
             EV%TransferOnly = .false.
+            EV%EarlyOutput = any(times < this%taurend)
             EV%q2 = EV%q**2
             EV%ThermoData => this%ThermoData
             call GetNumEqns(EV)

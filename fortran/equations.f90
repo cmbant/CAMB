@@ -89,6 +89,8 @@
 
         integer q_ix ! index into q_evolve array that gives the value q
         logical TransferOnly
+        ! True if output is wanted before the end of recombination, so the radiation is evolved until then on all scales
+        logical EarlyOutput
 
         ! nvar  - number of scalar (tensor) equations for this k
         integer nvar, nvart, nvarv
@@ -200,6 +202,9 @@
     real(dl), parameter :: ep0 = 1.0d-2
     integer, parameter :: lmaxnu_high_ktau = 4 ! Jan2015, increased from 3 to fix mpk for mnu~6eV
 
+    ! In CMB runs the photon hierarchies are only dropped after recombination above this k (in 1/Mpc, scaled by accuracy)
+    real(dl), parameter :: late_phot_min_k = 0.03_dl
+
     ! After tight coupling the slip between the baryon and photon velocities, which relaxes at a rate
     ! opacity*(1 + 1/R) that would limit the step size, is still found by expansion while k/rate < slip_ep
     real(dl), parameter :: slip_ep = 0.05_dl
@@ -219,7 +224,7 @@
     ! so when nearly relativistic takes many more wavelengths.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
     ! perturbations, and errors in their density matter more.
-    real(dl), parameter :: nu_fluid_am(3) = [0.3_dl, 2._dl, 6._dl], nu_fluid_ktau(3) = [200._dl, 90._dl, 30._dl]
+    real(dl), parameter :: nu_fluid_am(3) = [0.01_dl, 2._dl, 6._dl], nu_fluid_ktau(3) = [200._dl, 90._dl, 30._dl]
     integer, parameter :: nu_fluid_neq = 4 ! density, pressure, heat flux and anisotropic stress
     ! Closure coefficients, fitted to the density response of free-streaming Fermi-Dirac neutrinos: relaxation rate
     ! k*nu_fluid_relax/sqrt(am**2 + nu_fluid_relax_am2) of the stresses, and flux of the pressure relative to that of
@@ -270,8 +275,10 @@
     end if
     if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) then
         rk_settings%max_step_size = min(2._dl, 20._dl/CP%Accuracy%IntTolBoost)
-    else if (EV%no_phot_multpoles .and. EV%no_nu_multpoles) then
-        rk_settings%max_step_size = 200._dl/CP%Accuracy%IntTolBoost
+    else if (EV%is_cosmological_constant .and. &
+        (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles))) then
+        ! (long steps could miss oscillations of a dark energy field)
+        rk_settings%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
     else
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if
@@ -329,6 +336,16 @@
 
     end function next_nu_nq
 
+    function GetLatePhotSwitchBoost() result(boost)
+    ! Scaling for the late photon hierarchy truncation
+    real(dl) boost
+
+    boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
+    ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
+    if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) boost = max(boost, 2._dl)
+
+    end function GetLatePhotSwitchBoost
+
     function GetDampedTime(EV) result(tau)
     ! Time when acoustic oscillations have been erased by photon diffusion (after today if not while diffusing). The
     ! photons then follow the metric and baryons (the late-time radiation streaming approximation with opacity), and
@@ -338,7 +355,8 @@
 
     tau = State%tau0 + 1
     ! Evolved gas temperature and ionization, and the 21cm multipoles, use the photon multipoles
-    if (.not. CP%DoLateRadTruncation .or. EV%evolve_baryon_cs .or. CP%Evolve_delta_xe .or. CP%Do21cm) return
+    if (EV%EarlyOutput .or. .not. CP%DoLateRadTruncation .or. EV%evolve_baryon_cs &
+        .or. CP%Evolve_delta_xe .or. CP%Do21cm) return
     boost = max(CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost, 1._dl)
     tau = max(EV%ThermoData%DiffusionToTime(damped_exponent*boost/EV%k2_buf), damped_ktau*boost/EV%k_buf)
     if (tau < State%tau0) then
@@ -398,14 +416,11 @@
 
         ! The 21cm line multipole equations use the photon multipoles
         if (.not. EV%no_phot_multpoles .and. .not. (CP%Do21cm .and. CP%SourceTerms%line_reionization)) then
-            latePhotSwitchBoost = switchBoost
-            ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
-            if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) &
-                latePhotSwitchBoost = max(latePhotSwitchBoost, 2._dl)
+            latePhotSwitchBoost = GetLatePhotSwitchBoost()
             ! Not before the end of recombination (taurend) even if the boost is less than one, and only once
             ! tight coupling has ended (the tight coupling switch needs the photon variables; batched modes can
             ! have the variables without tight coupling before their own switch, see PromoteTight)
-            if (.not. CP%WantCls .or. EV%k_buf > 0.03*latePhotSwitchBoost) &
+            if (.not. CP%WantCls .or. EV%k_buf >= late_phot_min_k*latePhotSwitchBoost) &
                 sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
                 State%taurend*max(1._dl, latePhotSwitchBoost))
             sw%no_phot_multpoles = min(sw%no_phot_multpoles, EV%DampedTime)
@@ -1100,8 +1115,11 @@
             EV%lmaxgpol = max(EV%lmaxgpol, nint(14*l_accuracy_boost))
         end if
 
-        if (EV%q < 0.05) then
-            ! Large scales need fewer equations
+        if (EV%q < 0.05 .and. .not. (CP%Accuracy%AccurateReionization .and. CP%Accuracy%AccuratePolarization .and. &
+            CP%DoLateRadTruncation .and. .not. CP%Do21cm .and. .not. CP%SourceTerms%line_phot_quadrupole .and. &
+            EV%q > 1.05_dl*late_phot_min_k*GetLatePhotSwitchBoost())) then
+            ! Large scales need fewer equations, except where the photons are not evolved after recombination (see
+            ! GetScalarSwitchTimes) so that the long hierarchies used for reionization are not needed
             scal = 1
             if (CP%Accuracy%AccuratePolarization) scal = 4 ! But need more to get polarization right
             EV%lmaxgpol = max(3, nint(min(8, nint(scal*150*EV%q))*l_accuracy_boost))
