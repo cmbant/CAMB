@@ -22,8 +22,9 @@ faster near-flat Bessel lookups. Results change only at rounding level (< 1e-10 
 See `docs/changelog/2026-12-21-nonflat-los-speed.md`.
 
 The scalar tight coupling approximation has a corrected derivation, with second-order slip and third-order
-photon anisotropic stress. The error in the CMB spectra from tight coupling is halved to 2e-4 while ending it later, which makes
-runs 4-7% faster. For standard baryon densities the spectra change by up to 6e-4 at high l. The derivation is in the new `docs/TightCoupling.ipynb` notebook.
+photon anisotropic stress. This halves the error from tight coupling in the CMB spectra to 2e-4, even though the
+approximation is now used until later, which makes runs 4-7% faster. For standard baryon densities the spectra change by
+up to 6e-4 at high l. The derivation is in the new `docs/TightCoupling.ipynb` notebook.
 See `docs/changelog/2026-12-22-tight-coupling.md`.
 
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
