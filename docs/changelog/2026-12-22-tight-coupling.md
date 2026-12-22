@@ -26,17 +26,18 @@ New terms:
 Correcting `qgdot` alone would make the results slightly worse, since the error partly cancelled the missing third-order terms.
 The option `second_order_tightcoupling = .false.` is removed.
 
-Since the expansion is more accurate, tight coupling now ends later at high `k`, at `k/opacity = 0.1/AccuracyBoost` rather than
-`0.065/AccuracyBoost`. The same value is used for all `k`: the previous smaller value of `0.02` for `k < 500/tau0` is not needed, as
-the separate limit `1/(opacity*tau) < 0.005` (unchanged) applies on large scales.
+Since the expansion is more accurate, tight coupling now ends later at high `k`, at `k/opacity = 0.1/max(AccuracyBoost, 1)` rather
+than `0.065/AccuracyBoost` (errors grow rapidly for larger values, so it is not increased for `AccuracyBoost < 1`). The same value
+is used for all `k`: the previous smaller value of `0.02` for `k < 500/tau0` is not needed with the new expansion, where the separate
+limit `1/(opacity*tau) < 0.005` (unchanged) keeps `k/opacity` below about `0.04`.
 
 ## Accuracy and speed
 
 Maximum fractional differences from a calculation ending tight coupling at `k/opacity = 0.0065` and `1/(opacity*tau) = 0.0005`,
 for `2 <= l <= 4000` in the flat LCDM case and `l <= 3000` otherwise (`l < 1000` for CDM isocurvature, as the
 spectra are very small at larger `l`). This is for unlensed spectra with `IntTolBoost = 4`, to isolate the error from tight
-coupling: in CMB-only runs with default settings integration errors are about `1e-4` (TT) and `2e-4` (EE) for adiabatic modes,
-and larger for isocurvature modes.
+coupling: in CMB-only runs with default settings integration errors are about `1e-4` (TT) and `2e-4` (EE) for adiabatic modes
+with lensing, and larger without lensing or for isocurvature modes.
 
 | model | TT before | TT now | EE before | EE now |
 |---|---|---|---|---|

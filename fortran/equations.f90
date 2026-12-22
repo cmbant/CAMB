@@ -1754,8 +1754,8 @@
     end do
 
     ! Get time to switch off tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (which matters at low k)
-    ! Errors in the C_l are < 3e-4 for AccuracyBoost = 1, and grow rapidly for larger ep
-    ep = 0.1_dl/CP%Accuracy%AccuracyBoost
+    ! Errors in the C_l are < 3e-4 for ep = 0.1 with standard parameters, and grow rapidly for larger ep
+    ep = 0.1_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)
     EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
 
     y = 0
