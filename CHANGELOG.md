@@ -95,7 +95,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   modes outside the leading Olver map use an analytic Airy approximation, a
   short outgoing-wave series, a simple small-frequency (Macdonald-function)
   form, or recurrence. Both Numerov seeds of each source range are now evaluated
-  directly, which fixes closed-model tensor EE/BB errors of up to a few 1e-3
+  directly, which fixes closed-model tensor EE/BB errors of up to a few 1e-3,
+  much larger low-L tensor errors in very open models (from `omk` of about 0.1;
+  EE at L=10 was 1000 times too large for `omk = 0.3`),
   and lets curved scalar integration use a single larger Numerov step. See
   `docs/changelog/hyperspherical_bessels.tex`.
 - In the documented branch comparison, default non-flat/matter-power cases were

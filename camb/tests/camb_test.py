@@ -996,6 +996,31 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             results.get_lensed_gradient_cls()
 
+    def testNonFlatTensors(self):
+        # values from integrating with phi_recurs instead of the approximate hyperspherical Bessel functions;
+        # EE at L=10 of the open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds)
+        ells = [2, 5, 10, 20, 80]
+        for omk, ref_EE, ref_BB in [
+            (
+                0.3,
+                [1.574521e-03, 2.601866e-04, 1.697393e-05, 7.916786e-06, 5.566236e-06],
+                [1.925648e-03, 4.569474e-04, 3.883210e-05, 7.780919e-06, 4.682342e-06],
+            ),
+            (
+                -0.3,
+                [1.710669e-03, 3.937897e-04, 4.567043e-05, 4.059583e-05, 6.842127e-06],
+                [2.071496e-03, 2.264127e-04, 4.340099e-05, 3.756440e-05, 3.263606e-06],
+            ),
+        ]:
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.022, omch2=0.122, mnu=0.06, omk=omk, r=0.1, lmax=100, DoLensing=False
+            )
+            pars.WantScalars = False
+            pars.WantTensors = True
+            cls = camb.get_results(pars).get_tensor_cls(100, CMB_unit="muK", raw_cl=True)
+            np.testing.assert_allclose(cls[ells, 1], ref_EE, rtol=5e-4)
+            np.testing.assert_allclose(cls[ells, 2], ref_BB, rtol=5e-4)
+
     def testMatterPowerNonlinearError(self):
         # errors from the non-linear model are raised (previously the uninitialized output array was returned)
         pars = camb.set_params(H0=67.5, mnu=0, WantCls=False, redshifts=[0], kmax=2, halofit_version="mead2020")
