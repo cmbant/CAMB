@@ -1949,6 +1949,20 @@ class CambTest(unittest.TestCase):
         self.assertFalse(np.any(data.delta_p_l_k[0:2, window_only, :]))
         self.assertEqual(len(data.get_transfer(3)[0]), len(data.L))
 
+    def testBroadWindowWithNarrow(self):
+        from camb.sources import GaussianSourceWindow
+
+        # below its Limber switch, a broad window should not depend on also having a much narrower one
+        broad = GaussianSourceWindow(redshift=0.52, source_type="counts", bias=2, sigma=0.03)
+        narrow = GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1, sigma=0.005)
+        cls = []
+        for windows in ([broad], [broad, narrow]):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1000, DoLensing=False)
+            pars.Want_CMB = False
+            pars.SourceWindows = windows
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=1000)["W1xW1"][30:220])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
+
     def testWindowMagnificationKRange(self):
         # magnification has the lensing kernel of the window, and needs its higher k range without Limber
         from camb.sources import GaussianSourceWindow
