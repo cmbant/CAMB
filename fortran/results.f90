@@ -157,11 +157,12 @@
         ! where ordering of fields is T, E, \psi (CMB lensing potential), window_1, window_2...
 
         ! The following are set only if doing lensing
-        integer lmax_lensed ! Only accurate to rather less than this
+        integer :: lmax_lensed = 0 ! Only accurate to rather less than this
         real(dl), dimension(:, :), allocatable :: Cl_lensed
         ! Cl_lensed(l, Cl_type) are the interpolated Cls
     contains
     procedure :: InitCls => TCLdata_InitCls
+    procedure :: FreeCls => TCLdata_FreeCls
     procedure :: output_cl_files => TCLdata_output_cl_files
     procedure :: output_lens_pot_files => TCLdata_output_lens_pot_files
     procedure :: NormalizeClsAtL => TCLdata_NormalizeClsAtL
@@ -695,6 +696,7 @@
     call Free_ClTransfer(this%CLdata%CTransScal)
     call Free_ClTransfer(this%CLdata%CTransVec)
     call Free_ClTransfer(this%CLdata%CTransTens)
+    call this%CLdata%FreeCls()
     call this%MT%Free()
     ! (not in MT%Free, which Transfer_Allocate calls before allocating num_q_trans points)
     this%MT%num_q_trans = 0
@@ -1036,8 +1038,8 @@
 
     function CAMBdata_lensing_template_l_scale(this) result(scale)
     ! Ratio of the acoustic angular scale theta_star of the fiducial model of the high-L lensing template to that of
-    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template. Uses z_star from the thermal history
-    ! (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
+    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template.
+    ! Uses z_star from the thermal history (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
     class(CAMBdata) :: this
     real(dl) scale, zstar, rstar, DA
 
@@ -3250,6 +3252,19 @@
 
     end function Win_Limber_ell
 
+    subroutine TCLdata_FreeCls(this)
+    ! Remove the power spectra, so that they cannot be read as if they were for the next parameters
+    class(TCLdata) :: this
+
+    if (allocated(this%Cl_scalar)) deallocate(this%Cl_scalar)
+    if (allocated(this%Cl_tensor)) deallocate(this%Cl_tensor)
+    if (allocated(this%Cl_vector)) deallocate(this%Cl_vector)
+    if (allocated(this%Cl_Scalar_Array)) deallocate(this%Cl_Scalar_Array)
+    if (allocated(this%Cl_lensed)) deallocate(this%Cl_lensed)
+    this%lmax_lensed = 0
+
+    end subroutine TCLdata_FreeCls
+
     subroutine TCLdata_InitCls(this, State)
     class(TCLdata) :: this
     class(CAMBdata) :: State
@@ -3608,6 +3623,8 @@
             return
         end if
         call State%CP%NonLinearModel%GetNonLinRatios(State, State%CAMB_PK)
+        ! do not keep invalid ratios for later calls
+        if (global_error_flag /= 0) deallocate(State%CAMB_PK)
     end if
 
     end subroutine Transfer_CacheNonLinRatios
@@ -4133,6 +4150,11 @@
         PK_ix = red_ix
     else
         call Transfer_GetMatterPowerData(State, MTrans, PKspline, red_ix, s1, s2)
+        if (global_error_flag /= 0) then
+            ! No spline to use, e.g. if there was already an error for another redshift
+            SigmaR = 0
+            return
+        end if
         PK => PKspline
         PK_ix = 1
     end if

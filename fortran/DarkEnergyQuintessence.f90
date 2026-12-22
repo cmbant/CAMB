@@ -50,7 +50,8 @@
         real(dl), private :: dloga, log_astart
         integer, private, dimension(:), allocatable :: bin_start
         real(dl), private, dimension(:), allocatable :: ddphi_a, ddphidot_a
-        class(CAMBdata), pointer, private :: State
+        real(dl), private :: grhov = 0._dl ! total dark energy density today, as State%grhov
+        class(CAMBdata), pointer, private :: State ! only for use in Init: not valid if the results are copied
     contains
     procedure :: VofPhi ! V(phi) potential [+ any cosmological constant]
     procedure :: ValsAta ! get phi and phi' at scale factor a, e.g. by interpolation in precomputed table
@@ -150,6 +151,7 @@
     select type (State)
     class is (CAMBdata)
         this%State => State
+        this%grhov = State%grhov
     end select
 
     this%is_cosmological_constant = .false.
@@ -184,7 +186,7 @@
             end if
         end if
         ! The field values are in physical units; allow for different normalization (e.g. grhov=1 for relative density)
-        if (grhov /= this%State%grhov .and. this%State%grhov /= 0) grhov_t = grhov_t*(grhov/this%State%grhov)
+        if (grhov /= this%grhov .and. this%grhov /= 0) grhov_t = grhov_t*(grhov/this%grhov)
     end if
 
     end subroutine TQuintessence_BackgroundDensityAndPressure
@@ -384,7 +386,7 @@
     ! Assume f = sqrt(kappa)*f_theory = f_theory/M_pl
     ! m = m_theory/M_Pl
     if (deriv == 0) then
-        V = this%V_early(phi) + this%frac_lambda0*this%State%grhov
+        V = this%V_early(phi) + this%frac_lambda0*this%grhov
     else
         theta = phi/this%f
         x = 2*sin(theta/2)**2 ! 1 - cos(theta)
@@ -426,7 +428,7 @@
 
     a2 = a**2
     grho_early = a2*(0.5d0*phidot**2 + a2*this%V_early(phi)) ! 8*pi*G*rho*a^4
-    fde = grho_early/(this%State%grho_no_de(a) + this%frac_lambda0*this%State%grhov*a2**2 + grho_early)
+    fde = grho_early/(this%State%grho_no_de(a) + this%frac_lambda0*this%grhov*a2**2 + grho_early)
 
     end function fdeOf
 
@@ -492,7 +494,7 @@
     ! remaining today (e.g. zc of order 1, or n = 1 where it dilutes like matter), and frac_lambda0 /= 1 (which
     ! can be used to compensate), change H(z=0) from the input H0
     call this%ValsAta(1._dl, phi0, phidot0)
-    H0_shift = 1 + (0.5_dl*phidot0**2 + this%V_early(phi0) + (this%frac_lambda0 - 1)*this%State%grhov) &
+    H0_shift = 1 + (0.5_dl*phidot0**2 + this%V_early(phi0) + (this%frac_lambda0 - 1)*this%grhov) &
         /this%State%grhocrit
     if (H0_shift > 0) then
         H0_shift = sqrt(H0_shift) - 1

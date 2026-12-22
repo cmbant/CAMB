@@ -24,6 +24,11 @@ the first call; `lmax = 6000`: 2.6s to 1.0s), with results changed by up to 1e-4
   `lmax <= 4000`. This also speeds up the mode evolution output and the non-flat
   integration. Runs without lensing are unchanged (they use `4/qmax` with
   `max_eta_k = 2.5*lmax`, 5.6 Mpc, which is measurably less accurate at low L).
+  The output spacing had also been limiting the evolution steps of the modes with
+  `0.002 < q < 0.02`, which the integration tolerance alone allows to be so long that TT
+  at `L < 100` had errors of up to 2.5e-4. These modes are now also limited to steps of
+  2 Mpc up to the end of recombination (`small_step_max_q` in `equations.f90`), reducing
+  that to below 1e-5 for 2.5% more evolution work.
 - **Bessel table range.** With lensing the table was built to `x = max_eta_k`, though the
   Bessel integration stops at `k*tau0 = 3.6*max(850, lmax)*AccuracyBoost` (smaller
   scales use Limber for the lensing potential). The table now stops there:
@@ -57,5 +62,6 @@ the first call; `lmax = 6000`: 2.6s to 1.0s), with results changed by up to 1e-4
 - `python -m unittest camb.tests.camb_test camb.tests.batched_evolution_test` and
   `python -m camb.check_accuracy inifiles/planck_2018.ini` pass.
 
-Redshift-window runs still use the older loop order, which with the new table layout is
-slightly slower (about 10%) than before.
+Runs with redshift windows or custom sources (`DoFlatIntegration`) were changed to the same loop
+order afterwards, with separate start times for the CMB and window sources, and are about 1.9x
+faster than before with spectra unchanged to about 1e-8.
