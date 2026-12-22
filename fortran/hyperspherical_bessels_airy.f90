@@ -28,7 +28,8 @@
     if (K /= 1) return
 
     inu = nint(nu)
-    achi = modulo(achi, 2.0_dp*const_pi)
+    ! modulo is exact, so skip it (it can be relatively slow) when achi is already in range
+    if (achi >= 2.0_dp*const_pi) achi = modulo(achi, 2.0_dp*const_pi)
     if (achi > const_pi) then
         achi = 2.0_dp*const_pi - achi
         if (mod(l, 2) /= 0) symm = -symm

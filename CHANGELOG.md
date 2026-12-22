@@ -14,6 +14,13 @@ is already false, now set the accuracy for an unlensed run by default (no lensin
 lensing `kmax` or non-linear lensing), so such runs are about 5x faster.
 See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
+Non-flat CMB runs are about 1.7x faster in the line-of-sight integration (single
+thread, `lmax = 2500`: `omk = +0.05` 1.4s to 0.8s, `omk = -0.05` 9.1s to 5.5s), from a
+cheaper Numerov recurrence, cached terms in the uniform-approximation evaluations, and
+faster near-flat Bessel lookups. Results change only at rounding level (< 1e-10 at
+`lmax = 2500`); flat models are unchanged.
+See `docs/changelog/2026-12-21-nonflat-los-speed.md`.
+
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
 to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
 models (`omk = ±0.01`), with or without a 25-redshift matter power grid to

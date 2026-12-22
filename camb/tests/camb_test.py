@@ -1509,6 +1509,86 @@ class CambTest(unittest.TestCase):
         cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
         self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
 
+    def testNonFlatBesselTableReuse(self):
+        # near-flat non-flat models use the flat Bessel table (and an l-last copy of it), which is reused,
+        # regenerated or extended between runs: results must not depend on what was run before
+        def get_cls(omk, lmax=100, **kwargs):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=omk, lmax=lmax, **kwargs)
+            results = camb.get_results(pars)
+            if not pars.WantScalars:
+                return results.get_tensor_cls(lmax, raw_cl=True)[2:]
+            return np.hstack([results.get_total_cls(lmax, raw_cl=True)[2:], results.get_lens_potential_cls(lmax)[2:]])
+
+        # (near-flat; flat with a regenerated table; near-flat with the other sign; extended table;
+        # non-flat tensors, which do not use the table; near-flat reusing the larger table)
+        runs = [
+            (0.001, {"lens_potential_accuracy": 0}),
+            (0, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
+            (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
+            (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 1}),
+            (0.001, {"WantScalars": False, "WantTensors": True, "r": 0.1}),
+            (0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
+        ]
+        try:
+            sequence = [get_cls(omk, **kwargs) for omk, kwargs in runs]
+            for (omk, kwargs), cls in zip(runs[1:], sequence[1:]):
+                if omk:
+                    camb.free_global_memory()
+                    np.testing.assert_allclose(cls, get_cls(omk, **kwargs), rtol=1e-5, atol=1e-30)
+        finally:
+            camb.free_global_memory()
+
+    @staticmethod
+    def _nonflat_cl_diffs(cl, ref):
+        # maximum relative differences of TT, EE, TE (relative to sqrt(TT EE)), BB if non-zero,
+        # and the lensing potential if present as a fifth column
+        diffs = [np.max(np.abs(cl[:, i] / ref[:, i] - 1)) for i in (0, 1)]
+        diffs.append(np.max(np.abs(cl[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])))
+        if np.all(ref[:, 2] != 0):
+            diffs.append(np.max(np.abs(cl[:, 2] / ref[:, 2] - 1)))
+        if cl.shape[1] > 4:
+            diffs.append(np.max(np.abs(cl[:, 4] / ref[:, 4] - 1)))
+        return np.array(diffs)
+
+    def testNonFlatLensed(self):
+        # lensed spectra (with Limber lensing at high l) and the lensing potential of open and closed models
+        # are stable to the non-flat integration accuracy
+        # (lens_potential_accuracy = 1 for the open model, so that some modes are integrated only by Limber)
+        lmax = 200
+        for omk, lens_acc in [(0.05, 1), (-0.05, 0)]:
+            pars = camb.set_params(H0=67.5, omk=omk, lmax=lmax, lens_potential_accuracy=lens_acc)
+            all_cls = []
+            for boost in [1, 2]:
+                pars.Accuracy.NonFlatIntAccuracyBoost = boost
+                results = camb.get_results(pars)
+                all_cls.append(
+                    np.hstack([results.get_total_cls(lmax, raw_cl=True), results.get_lens_potential_cls(lmax)[:, :1]])[
+                        2:
+                    ]
+                )
+            cls, ref = all_cls
+            self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls[:, :3] > 0))
+            # TT, EE, TE, BB, PP
+            self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [3e-4, 1.5e-3, 1e-3, 5e-4, 1.5e-3]))
+
+    def testNonFlatLowBoost(self):
+        # recombination was dropped at high k with accuracy boosts below 1
+        pars = camb.set_params(H0=67.5, omk=-0.03, lmax=2000, DoLensing=False)
+        ref = camb.get_results(pars).get_unlensed_scalar_cls(2000, raw_cl=True)[2:]
+        pars.Accuracy.NonFlatIntAccuracyBoost = 0.6
+        cls = camb.get_results(pars).get_unlensed_scalar_cls(2000, raw_cl=True)[2:]
+        np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1e-3)
+
+    def testNonFlatClosedNearPi(self):
+        # strongly closed model with the last scattering surface near chi = pi (tau0/R = 2.93)
+        pars = camb.set_params(H0=53, omk=-0.85, lmax=100, DoLensing=False)
+        cls = camb.get_results(pars).get_total_cls(100, raw_cl=True)[2:]
+        pars.Accuracy.NonFlatIntAccuracyBoost = 2
+        ref = camb.get_results(pars).get_total_cls(100, raw_cl=True)[2:]
+        self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls[:, :2] > 0))
+        # TT, EE, TE
+        self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [4e-4, 2e-3, 1e-3]))
+
     def testVectorTransfers(self):
         # vector mode sources have their own k*eta cutoff: fixed values where the transfers are sensitive to it
         pars = camb.set_params(H0=67, mnu=0, lmax=600, DoLensing=False, WantScalars=False, WantVectors=True)
