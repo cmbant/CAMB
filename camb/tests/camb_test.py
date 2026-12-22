@@ -1216,6 +1216,14 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(PK_closed.kmin, kh_cmb[0], delta=1e-8)
         kh_test = np.logspace(np.log10(kh_cmb[0] * 1.001), -1, 200)
         np.testing.assert_allclose(PK_closed.P([0, 1], kh_test), PK_cmb.P([0, 1], kh_test), rtol=2e-3)
+        # isocurvature power is not smooth on the largest scales
+        pars_iso = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965)
+        pars_iso.scalar_initial_condition = "initial_iso_CDM"
+        pars_iso.set_matter_power(redshifts=[0, 1], kmax=0.1, silent=True)
+        PK_cmb = camb.get_results(pars_iso).get_matter_power_interpolator(nonlinear=False)
+        PK_iso = camb.get_matter_power_interpolator(pars_iso, zs=[0, 1], kmax=0.1, nonlinear=False)
+        kh_test = np.logspace(np.log10(PK_iso.kmin * 1.001), -3, 200)
+        np.testing.assert_allclose(PK_iso.P([0, 1], kh_test), PK_cmb.P([0, 1], kh_test), rtol=2e-3)
         PKnonlin2 = results.get_matter_power_interpolator(nonlinear=True, extrap_kmax=500)
         pk_interp2 = PKnonlin2.P(z, kh)
         self.assertTrue(np.sum((pk_interp / pk_interp2 - 1) ** 2) < 0.005)

@@ -240,7 +240,9 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   models includes all of the lowest modes (`nu` from 3 to 20), so outputs of
   transfer-only runs gain a few low-`k` rows. A `Transfer.kmax` too small to
   sample at least two modes (e.g. below the lowest closed-universe mode) now
-  gives an error rather than empty or out-of-bounds transfer data.
+  gives an error rather than empty or out-of-bounds transfer data. The largest
+  scales are sampled more densely for isocurvature initial conditions, where the
+  sparse sampling gave P(k) errors of up to 7% below `k` of 1e-4/Mpc.
 
 ## Recombination, Reionization, And Backgrounds
 

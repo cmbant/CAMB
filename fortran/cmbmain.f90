@@ -671,9 +671,10 @@
         amin = 5e-5_dl
 
         ! Also sample the largest scales used for the CMB, below amin. The spectra are very smooth there in flat
-        ! models, where one point per log interval is enough; they are not smooth near the curvature scale
+        ! adiabatic models, where one point per log interval is enough; they are not smooth near the curvature scale,
+        ! or for isocurvature modes (where the power has a minimum)
         dlog_min = dlog_lowk1
-        if (State%flat) dlog_min = max(1._dl, dlog_lowk1/3)
+        if (State%flat .and. CP%Scalar_initial_condition == initial_adiabatic) dlog_min = max(1._dl, dlog_lowk1/3)
         nlow = 0
         nclosed = 0
         if (State%closed) then
