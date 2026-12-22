@@ -1923,6 +1923,11 @@ class CambTest(unittest.TestCase):
             pars.DarkEnergy = de
             with self.assertRaises(CAMBError):
                 camb.get_background(pars)
+        # tabulated w(a) requested without a table
+        pars.DarkEnergy = dark_energy.DarkEnergyFluid()
+        pars.DarkEnergy.use_tabulated_w = True
+        with self.assertRaises(CAMBError):
+            camb.get_background(pars)
         pars.DarkEnergy = dark_energy.AxionEffectiveFluid()
         pars.DarkEnergy.set_params(w_n=2, fde_zc=0.1, zc=3000)
         with self.assertRaises(CAMBError):
@@ -2279,7 +2284,6 @@ class CambTest(unittest.TestCase):
         fde = np.array(low_z.Params.DarkEnergy.fde)
         self.assertAlmostEqual(fde.max(), 0.03, delta=1e-5)
         self.assertAlmostEqual(low_z.get_dark_energy_rho_w(1.0)[0], 1, delta=1e-3)
-
         # early dark energy left today breaks the input H0; more than 1% is an error
         ede_args = {
             "H0": 70,
