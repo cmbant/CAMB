@@ -1038,8 +1038,8 @@
 
     function CAMBdata_lensing_template_l_scale(this) result(scale)
     ! Ratio of the acoustic angular scale theta_star of the fiducial model of the high-L lensing template to that of
-    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template. Uses z_star from the thermal history
-    ! (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
+    ! this model: multipole l in this model has the acoustic phase of about l/scale in the template.
+    ! Uses z_star from the thermal history (calculated when C_l are wanted), else the drag-epoch ratio State%scale.
     class(CAMBdata) :: this
     real(dl) scale, zstar, rstar, DA
 

@@ -6,11 +6,10 @@
     ! lensing_method = 3: using inaccurate full sky harmonic method of astro-ph/0001303
     ! lensing_method = 4: using full Gauss-Legendre curved-sky integration following
     !                  the structure of camb.correlations.lensed_cls
-    ! lensing_method = 5: default; currently the same as method 4 (method 4 is faster and more accurate
-    !                  than method 1 also when AccurateBB = F, since its vectorized Wigner recurrences)
+    ! lensing_method = 5: default; currently the same as method 4, which with vectorized Wigner recurrences is
+    !                  faster and more accurate than method 1 also when AccurateBB = F
 
-    ! The flat sky result is accurate to about 0.1% in TT, and 0.4% in EE and is
-    ! about a factor of two faster than lensing_method=1.
+    ! The flat sky result agrees with method 4 to about 0.5% in TT and 0.3% in EE (100 < L < 3000), and is no faster.
     ! lensing_method = 3 is only present for comparison and is not recommended in any regime
 
     ! Set accurate_BB=T if you want BB accurately by integrating the full angular range
@@ -1447,11 +1446,13 @@
 
     subroutine LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, &
         lmax_sum, lmax_out, transforms)
-    ! Shared kernel of the curved-sky correlation-function lensing (CorrFuncFullSky, GetFullSkyCGrads).
+    ! Shared kernel of the curved-sky correlation-function lensing (CorrFuncFullSky, GetFullSkyCGrads,
+    ! GetFullSkyCGradGrads).
     ! For each channel c with spins (u, v) = (channel_u(c), channel_v(c)) the lensed-minus-unlensed correlation
     ! function is
     !   chi_c(beta) = sum_l source(c, l) [ (exp(-l(l + 1) sigma^2/2) (1 + A^2/4) - 1) d^l_{uv}
-    !                 + exp(-l(l+1) sigma^2/2) (A/2 (d^l_{u+1,v-1} + d^l_{u-1,v+1}) + A^2/8 (d^l_{u+2,v-2} + d^l_{u-2,v+2})) ]
+    !                 + exp(-l(l+1) sigma^2/2) (A/2 (d^l_{u+1,v-1} + d^l_{u-1,v+1})
+    !                                           + A^2/8 (d^l_{u+2,v-2} + d^l_{u-2,v+2})) ]
     ! with A = l(l+1) C_gl,2(beta)/2, i.e. the deflection variance sigma^2 = C_gl(0) - C_gl(beta) kept
     ! non-perturbatively and C_gl,2 to second order; source(c, l) is (2l+1)/4pi times the unlensed spectrum and
     ! any l-dependent weights. Returns transforms(L, c) = sum_i w_i chi_c(beta_i) d^L_{uv}(beta_i) over the
