@@ -131,9 +131,9 @@
         integer n1, n2 ! corresponding time step array indices
         real(dl), dimension(:), allocatable :: k
         real(dl), dimension(:), allocatable :: Source
-        ! next-order Limber correction (number counts density term), if used: C_l is the sum over n of
-        ! P(k) [Source Source' - Source Source2' - Source2 Source']
-        real(dl), dimension(:), allocatable :: Source2
+        ! next-order Limber (number counts), if used: density term and its correction, for which
+        ! P(k) [Dens DensCorr' + DensCorr Dens'] is subtracted from C_l for pairs of windows that both have it
+        real(dl), dimension(:), allocatable :: Dens, DensCorr
     end type LimberRec
 
     type ClTransferData
@@ -576,11 +576,12 @@
         this%CP%SourceTerms%limber_windows = .false.
     end if
 
+    this%num_extra_redshiftwindows = 0
+    this%num_limber_dens_sources = 0
     if (this%CP%WantScalars .and. this%CP%WantCls .and. this%num_redshiftwindows > 0) then
         eta_k = this%CP%Max_eta_k
         if (allocated(this%Redshift_W)) deallocate(this%Redshift_W)
         allocate(this%Redshift_W(this%num_redshiftwindows))
-        this%num_extra_redshiftwindows = 0
         !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(zpeak, sigma_z, zpeakstart, zpeakend, nu_i, Win)
         do nu_i = 1, this%num_redshiftwindows
             Win => this%Redshift_W(nu_i)
@@ -611,7 +612,6 @@
             !$OMP END CRITICAL
         end do
         ! (assigned in order, so that saved time sources match a later calculation with the same windows)
-        this%num_limber_dens_sources = 0
         do nu_i = 1, this%num_redshiftwindows
             if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
                 this%num_limber_dens_sources = this%num_limber_dens_sources + 1

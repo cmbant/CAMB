@@ -428,7 +428,7 @@
     subroutine CalcLimberScalCls(CTrans)
     type(ClTransferData), target :: CTrans
     integer ell, i, s_ix
-    real(dl) Cl, reall, fac, corr
+    real(dl) Cl, reall, fac
     integer s_ix2, j, n
     integer winmin
     type(LimberRec), pointer :: LimbRec, LimbRec2
@@ -447,27 +447,24 @@
                 s_ix2 = 3 + j
                 if (CTrans%Limber_l_min(s_ix2) /= 0) then
                     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), &
-                    !$OMP PRIVATE(Cl, ell, reall, fac, n, corr, LimbRec, LimbRec2)
+                    !$OMP PRIVATE(Cl, ell, reall, fac, n, LimbRec, LimbRec2)
                     do ell = max(CTrans%Limber_l_min(s_ix), CTrans%Limber_l_min(s_ix2)), CTrans%ls%nl
                         ! Don't use associate to avoid ifort omp bug
                         LimbRec => CTrans%Limber_windows(s_ix, ell)
                         LimbRec2 => CTrans%Limber_windows(s_ix2, ell)
                         Cl = 0
 
-                        if (allocated(LimbRec%Source2) .or. allocated(LimbRec2%Source2)) then
-                            ! Next-order Limber: cross terms with the O(1/nu^2) corrections of each source
-                            do n = max(LimbRec%n1, LimbRec2%n1), min(LimbRec%n2, LimbRec2%n2)
-                                corr = 0
-                                if (allocated(LimbRec%Source2)) corr = LimbRec%Source2(n)*LimbRec2%Source(n)
-                                if (allocated(LimbRec2%Source2)) corr = corr + LimbRec%Source(n)*LimbRec2%Source2(n)
-                                Cl = Cl + (LimbRec%Source(n)*LimbRec2%Source(n) - corr)* &
-                                    CP%InitPower%ScalarPower(LimbRec%k(n))
-                            end do
-                        else
-                            do n = max(LimbRec%n1, LimbRec2%n1), min(LimbRec%n2, LimbRec2%n2)
-                                ! Actually integral over chi; source has sqrt( chi dchi)
-                                ! Same n corresponds to same k since ell fixed here
-                                Cl = Cl + LimbRec%Source(n)*LimbRec2%Source(n)*CP%InitPower%ScalarPower(LimbRec%k(n))
+                        do n = max(LimbRec%n1, LimbRec2%n1), min(LimbRec%n2, LimbRec2%n2)
+                            ! Actually integral over chi; source has sqrt( chi dchi)
+                            ! Same n corresponds to same k since ell fixed here
+                            Cl = Cl + LimbRec%Source(n)*LimbRec2%Source(n)*CP%InitPower%ScalarPower(LimbRec%k(n))
+                        end do
+                        if (allocated(LimbRec%DensCorr) .and. allocated(LimbRec2%DensCorr)) then
+                            ! Next-order Limber for the density terms, see GetLimberDensityCorrection
+                            do n = max(LimbRec%n1, LimbRec2%n1, lbound(LimbRec%Dens, 1), lbound(LimbRec2%Dens, 1)), &
+                                min(LimbRec%n2, LimbRec2%n2, ubound(LimbRec%Dens, 1), ubound(LimbRec2%Dens, 1))
+                                Cl = Cl - (LimbRec%Dens(n)*LimbRec2%DensCorr(n) + &
+                                    LimbRec%DensCorr(n)*LimbRec2%Dens(n))*CP%InitPower%ScalarPower(LimbRec%k(n))
                             end do
                         end if
 
@@ -511,7 +508,7 @@
     type(LimberRec), pointer :: LimbRec
     integer nd1, nd2, s_dens
     logical next_order
-    real(dl), allocatable :: LCorr(:, :), ddLCorr(:, :)
+    real(dl), allocatable :: ddDens(:, :), LCorr(:, :), ddLCorr(:, :)
 
     call Init_Limber(ThisCT, State)
 
@@ -535,12 +532,14 @@
     do i = 0, State%num_redshiftwindows
         s_ix = 3 + i
 
+        next_order = .false.
         if (i == 0) then
             ell_limb = CP%SourceTerms%limber_phi_lmin
         else
             W => State%Redshift_W(i)
-            next_order = W%limber_dens_index > 0
-            if (next_order) next_order = WindowSmoothForLimber(W)
+            s_dens = ThisSources%SourceNum + W%limber_dens_index
+            next_order = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2)
+            if (next_order) next_order = WindowSmoothForLimber(W, nd1, nd2)
             ell_limb = Win_Limber_ell(W, CP, ThisCT%ls%l(ThisCT%ls%nl), next_order)
         end if
 
@@ -595,20 +594,10 @@
                     s_ix_lens = 3 + W%mag_index + State%num_redshiftwindows
                 end if
             end if
-            s_dens = 0
-            if (i > 0) then
-                if (next_order) s_dens = ThisSources%SourceNum + W%limber_dens_index
-                if (s_dens > size(ScaledSrc, 2)) s_dens = 0
-            end if
-            if (s_dens > 0) then
-                nd1 = max(n1, State%TimeSteps%IndexOf(W%tau_start))
-                nd2 = min(n2, State%TimeSteps%IndexOf(W%tau_end) + 1)
-                if (nd2 - nd1 < 4) s_dens = 0
-            end if
-            if (s_dens > 0) then
-                allocate(LCorr(ThisSources%Evolve_q%npoints, nd1:nd2), &
-                    ddLCorr(ThisSources%Evolve_q%npoints, nd1:nd2))
-                call GetLimberDensityCorrection(s_dens, nd1, nd2, LCorr, ddLCorr)
+            if (next_order) then
+                allocate(LCorr(ThisSources%Evolve_q%npoints, nd1:nd2))
+                allocate(ddLCorr, ddDens, mold=LCorr)
+                call GetLimberDensityCorrection(s_dens, nd1, nd2, ddDens, LCorr, ddLCorr)
             end if
 
             do ell = ThisCT%Limber_l_min(s_ix), ThisCT%ls%nl
@@ -648,24 +637,28 @@
                         LimbRec%Source(n) = 0
                     end if
                 end do
-                if (s_dens > 0) then
-                    allocate(LimbRec%Source2(n1:n2), source=0._dl)
+                if (next_order) then
+                    allocate(LimbRec%Dens(nd1:nd2), LimbRec%DensCorr(nd1:nd2), source=0._dl)
                     do n = nd1, nd2
-                        k = LimbRec%k(n)
-                        if (k > qmax) cycle
                         chi = State%tau0 - State%TimeSteps%points(n)
+                        k = (reall + 0.5_dl)/chi
+                        if (k > qmax) cycle
                         klo = ThisSources%Evolve_q%IndexOf(k)
                         khi = klo + 1
                         ho = ThisSources%Evolve_q%points(khi) - ThisSources%Evolve_q%points(klo)
                         a0 = (ThisSources%Evolve_q%points(khi) - k)/ho
                         b0 = (k - ThisSources%Evolve_q%points(klo))/ho
-                        LimbRec%Source2(n) = sqrt(State%TimeSteps%dpoints(n))*chi/(reall + 0.5_dl)**2* &
-                            (a0*LCorr(klo, n) + b0*LCorr(khi, n) + ((a0**3 - a0)*ddLCorr(klo, n) + &
-                            (b0**3 - b0)*ddLCorr(khi, n))*ho**2/6)
+                        a03 = (a0**3 - a0)*ho**2/6
+                        b03 = (b0**3 - b0)*ho**2/6
+                        LimbRec%Dens(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
+                            (a0*ScaledSrc(klo, s_dens, n) + b0*ScaledSrc(khi, s_dens, n) + &
+                            a03*ddDens(klo, n) + b03*ddDens(khi, n))
+                        LimbRec%DensCorr(n) = sqrt(State%TimeSteps%dpoints(n))*chi/(reall + 0.5_dl)**2* &
+                            (a0*LCorr(klo, n) + b0*LCorr(khi, n) + a03*ddLCorr(klo, n) + b03*ddLCorr(khi, n))
                     end do
                 end if
             end do
-            if (allocated(LCorr)) deallocate(LCorr, ddLCorr)
+            if (next_order) deallocate(LCorr, ddLCorr, ddDens)
         else
             max_bessels_l_index = ThisCT%ls%nl
         end if
@@ -715,17 +708,17 @@
 
     end subroutine GetLimberTransfers
 
-    logical function WindowSmoothForLimber(W) result(smooth)
+    logical function WindowSmoothForLimber(W, n1, n2) result(smooth)
     ! The next-order Limber correction needs third derivatives of the window: not used for windows with kinks or
     ! sharp features (compared to sigma_tau) on the time steps. Q = sigma_tau^3 max|W'''|/max|W| is 1.4 for a
-    ! Gaussian window.
+    ! Gaussian window. n1 and n2 are the range of time steps of the window.
     type(TRedWin), intent(in) :: W
-    integer n1, n2
+    integer, intent(out) :: n1, n2
     real(dl), allocatable :: d3(:), tmp(:)
     real(dl) Q
 
     n1 = State%TimeSteps%IndexOf(W%tau_start)
-    n2 = min(State%TimeSteps%npoints, State%TimeSteps%IndexOf(W%tau_end) + 1)
+    n2 = min(State%TimeSteps%npoints - 1, State%TimeSteps%IndexOf(W%tau_end) + 1)
     smooth = .false.
     if (n2 - n1 < 4) return
     allocate(d3(n1:n2), tmp(n1:n2))
@@ -736,14 +729,18 @@
 
     end function WindowSmoothForLimber
 
-    subroutine GetLimberDensityCorrection(s_dens, nd1, nd2, LCorr, ddLCorr)
+    subroutine GetLimberDensityCorrection(s_dens, nd1, nd2, ddDens, LCorr, ddLCorr)
     ! Next-order Limber (LoVerde & Afshordi 2008, arXiv:0809.5112): for a source S(k, chi) and nu = l + 1/2,
     ! int dchi S j_l(k chi) = sqrt(pi/(2 nu)) chi^(1/2)/k [g - L[g]/nu^2 + O(nu^-4)] at chi = nu/k, with
     ! g = chi^(-1/2) S and L[g] = (chi^2 g'' + chi^3 g'''/3)/2 = (chi^3 g'')'/6 (derivatives in chi at fixed k).
     ! Here LCorr = L[g] for the density source s_dens at the evolved k (splined in conformal time: chi = tau0 - tau),
-    ! with ddLCorr its second derivatives in k for interpolation.
+    ! with ddLCorr and ddDens the second derivatives in k of it and of the density source, for interpolation.
+    ! For narrow windows g''' is large, and the correction to C_l is only small because the leading parts of
+    ! S_A L[g_B] + S_B L[g_A] cancel when integrated over chi. So it must only be used for pairs of windows that both
+    ! have it, and only for the product of the density terms (not e.g. redshift distortions times L of the density).
+    ! With smooth kernels (lensing, magnification) the correction is O(1/nu^2) and neglected.
     integer, intent(in) :: s_dens, nd1, nd2
-    real(dl), intent(out) :: LCorr(:, nd1:), ddLCorr(:, nd1:)
+    real(dl), intent(out) :: ddDens(:, nd1:), LCorr(:, nd1:), ddLCorr(:, nd1:)
     real(dl) g(nd1:nd2), d2g(nd1:nd2), h(nd1:nd2), dh(nd1:nd2), chi(nd1:nd2)
     integer iq, n, nq
 
@@ -762,6 +759,7 @@
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
     do n = nd1, nd2
         call cubic_spline_second_derivs(ThisSources%Evolve_q%points, LCorr(:, n), nq, ddLCorr(:, n))
+        call cubic_spline_second_derivs(ThisSources%Evolve_q%points, ScaledSrc(:, s_dens, n), nq, ddDens(:, n))
     end do
     !$OMP END PARALLEL DO
 
