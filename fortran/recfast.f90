@@ -72,10 +72,7 @@
     ! CA     Yp is the primordial helium abundance
     ! CA     fHe is He/H number ratio = Yp/4(1-Yp)
     ! CA     Trad and Tmat are radiation and matter temperatures
-    ! CA     epsilon is the approximate difference (=Trad-Tmat) at high z
-    ! CA     OmegaB is Omega in baryons today
     ! CA     H is Hubble constant in units of 100 km/s/Mpc
-    ! CA     HO is Hubble constant in SI units
     ! CA     bigH is 100 km/s/Mpc in SI units
     ! CA     Hz is the value of H at the specific z (in ION)
     ! CA     G is grvitational constant
@@ -86,13 +83,11 @@
     ! CA     x_He0 is initial ionized fraction of Helium
     ! CA     rhs is dummy for calculating x0
     ! CA     zinitial and zfinal are starting and ending redshifts
-    ! CA     zeq is the redshift of matter-radiation equality
     ! CA     zstart and zend are for each pass to the integrator
     ! CA     C,k_B,h_P: speed of light, Boltzmann's and Planck's constants
     ! CA     m_e,m_H: electron mass and mass of H atom in SI
     ! CA     not4: ratio of 4He atomic mass to 1H atomic mass
     ! CA     sigma: Thomson cross-section
-    ! CA     a_rad: radiation constant for u=aT^4
     ! CA     Lambda: 2s-1s two photon rate for Hydrogen
     ! CA     Lambda_He: 2s-1s two photon rate for Helium
     ! CA     DeltaB: energy of first excited state from continuum = 3.4eV
@@ -106,7 +101,6 @@
     ! CA     Lalpha: Ly alpha wavelength in SI
     ! CA     Lalpha_He: Helium I 2p-1s wavelength in SI
     ! CA     mu_H,mu_T: mass per H atom and mass per particle
-    ! CA     H_frac: follow Tmat when t_Compton / t_Hubble > H_frac
     ! CA     CDB=DeltaB/k_B                     Constants derived from B1,B2,R
     ! CA     CDB_He=DeltaB_He/k_B  n=2-infinity for He in Kelvin
     ! CA     CB1=CDB*4.         Lalpha and sigma_Th, calculated
@@ -144,8 +138,8 @@
     ! CA wGauss2 is the width of the 2nd Gaussian
 
 
-    ! CA     tol: tolerance for the integrator
-    ! CA     rk_settings,w(3,9): work space for RungeKuttaDP45
+    ! CA     rk45_tol: tolerance for the integrator
+    ! CA     rk_settings,w(n_eq,9): work space for RungeKuttaDP45
     ! CA     Ndim: number of d.e.'s to solve (integer)
     ! CA     Nz: number of output redshitf (integer)
     ! CA     I: loop index (integer)
