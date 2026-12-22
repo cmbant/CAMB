@@ -97,9 +97,13 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   for the CMB alone, and coarser high-`k` steps (up to twice the CMB step for
   number count and 21cm windows, depending on their distance, and four times
   more where only lensing windows and magnification remain). Window runs are
-  1.4-2.9 times faster than with the accuracy changes alone, and from 1.3 times
-  slower (magnification, from its larger `k` range) to 1.6 times faster than
-  before them. See
+  about as fast as before these changes (from 1.15 times slower for narrow
+  windows to 1.5 times faster with lensing windows).
+  Number count and 21cm windows are integrated only to the `k` their own time
+  steps resolve (a broad window next to a much narrower one was up to 4% off),
+  magnification uses the same Limber approximation as CMB lensing, and windows
+  with separate peaks no longer lose the later ones in the Limber
+  approximation. See
   `docs/changelog/2026-12-21-redshift-window-accuracy.md`.
 - Number count windows use the next-order (`O(1/nu^2)`, LoVerde & Afshordi 2008)
   Limber approximation, applied to the density term, and switch to Limber at

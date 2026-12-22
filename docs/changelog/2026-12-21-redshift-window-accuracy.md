@@ -159,8 +159,8 @@ potential x window, `L >= 30` unless stated) before and after them:
 The five test cases above are unchanged (`narrow`, `medium` and `lensing` window spectra are
 identical; `magnif` and `highz` change by < 3.5e-4 and < 1e-5, with the same accuracy). Runs
 without windows are bit-identical. Not integrating the CMB at the added samples makes the narrow
-case about 1.2 times faster; the magnification `k` range makes the `magnif` case about 1.3 times
-slower, and runs with number count or 21cm windows beyond `z ~ 3.7` with other windows reaching
+case about 1.2 times faster; the magnification `k` range made the `magnif` case about 1.3 times
+slower (recovered by the Limber approximation for magnification), and runs with number count or 21cm windows beyond `z ~ 3.7` with other windows reaching
 high `k` up to about 1.2 times slower than without the high-`k` step fix.
 
 ## Not done
@@ -170,5 +170,4 @@ high `k` up to about 1.2 times slower than without the high-`k` step fix.
 - Dropping the window transfer functions above all Limber switches where the CMB is integrated
   (used only for their crosses with T and E) is not safe: those correlations reach 1e-3 at
   `L > 300` for high-redshift windows.
-- A next-order Limber approximation, which could let number counts switch to Limber earlier
-  again, was not tried here (see `2026-12-22-next-order-limber.md`).
+- A next-order Limber approximation for number counts: see `2026-12-22-next-order-limber.md`.
