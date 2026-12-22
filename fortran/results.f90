@@ -2375,8 +2375,9 @@
         ! Calculation of the visibility function
         this%dotmu(i) = this%xe(i)*State%akthom/a2
 
-        if (this%tight_tau == 0 .and. 1/(tau*this%dotmu(i)) > 0.005) this%tight_tau = tau ! 0.005
-        ! Tight coupling switch time when k/opacity is smaller than 1/(tau*opacity)
+        ! Latest end of tight coupling: limit on 1/(tau*opacity), which matters at low k
+        if (this%tight_tau == 0 .and. 1/(tau*this%dotmu(i)) > 0.005_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)) &
+            this%tight_tau = tau
     end do
 
     if (CP%Reion%Reionization .and. (this%xe(nthermo) < 0.999d0) .and. print_fortran_warnings) then

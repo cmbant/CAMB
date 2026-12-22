@@ -49,8 +49,6 @@
 
     logical :: DoTensorNeutrinos = .true.
 
-    logical, parameter :: second_order_tightcoupling = .true.
-
     ! Scalar evolution steps may run this many output intervals beyond the requested output time, with outputs
     ! inside the step interpolated; zero to step exactly to every output time
     real(dl), parameter :: dense_output_intervals = 2._dl
@@ -396,7 +394,7 @@
     type(EvolutionVars) EVout
     real(dl) yout(EV%nvar)
     integer nu_i
-    real(dl) cs2, opacity, dopacity, octg_init, next_switch
+    real(dl) cs2, opacity, dopacity, k_tau_c, taupigdot, next_switch
     real(dl) Delta_TM, xe, a
 
     next_switch = sw%next
@@ -415,25 +413,13 @@
         y(EV%g_ix + 2) = EV%pig
         call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
 
-        if (second_order_tightcoupling) then
-            ! Francis-Yan Cyr-Racine November 2010
-
-            ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
-            if (EV%lmaxg > 2) y(EV%g_ix + 3) = (3._dl/7._dl)*y(EV%g_ix + 2)*(EV%k_buf/opacity)* &
-                (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*EV%pigdot*(EV%k_buf/opacity**2)*(-1._dl)
-
-            y(EV%polind + 2) = EV%pig/4 + EV%pigdot*(1._dl/opacity)*(-5._dl/8._dl - &
-                (25._dl/16._dl)*dopacity/opacity**2) + &
-                EV%pig*(EV%k_buf/opacity)**2*(-5._dl/56._dl)
-            if (EV%lmaxgpol > 2) y(EV%polind + 3) = (3._dl/7._dl)*(EV%k_buf/opacity)*y(EV%polind + 2)* &
-                (1._dl + dopacity/opacity**2) + (3._dl/7._dl)*(EV%k_buf/opacity**2)*((EV%pigdot/4._dl)* &
-                (1._dl + (5._dl/2._dl)*dopacity/opacity**2))*(-1._dl)
-        else
-            octg_init = 3._dl/7*EV%pig*EV%k_buf/opacity
-            if (EV%lmaxg > 2) y(EV%g_ix + 3) = octg_init
-            y(EV%polind + 2) = EV%pig/4
-            if (EV%lmaxgpol > 2) y(EV%polind + 3) = octg_init/4
-        end if
+        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs
+        k_tau_c = EV%k_buf/opacity
+        taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
+        y(EV%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
+        ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
+        if (EV%lmaxg > 2) y(EV%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
+        if (EV%lmaxgpol > 2) y(EV%polind + 3) = 3._dl/7*k_tau_c*(y(EV%polind + 2) - taupigdot/4)
     else if (next_switch == sw%ktau) then
         ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
         EVout%high_ktau_neutrino_approx = .true.
@@ -1767,21 +1753,9 @@
         EV%polfack(j) = polfac(j)*k*EV%Kf(j)*denl(j)
     end do
 
-    ! Get time to switch off tight coupling
-    ! The numbers here are a bit of guesswork
-    ! The high k increase saves time for very small loss of accuracy
-    ! The lower k ones are more delicate. Need to avoid instabilities at same time
-    ! as ensuring tight coupling is accurate enough
-    if (EV%k_buf > epsw) then
-        if (EV%k_buf > epsw*5) then
-            ep = ep0*5/CP%Accuracy%AccuracyBoost*0.65
-        else
-            ep = ep0
-        end if
-    else
-        ep = ep0
-    end if
-    if (second_order_tightcoupling) ep = ep*2
+    ! Get time to switch off tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau, which
+    ! matters at low k). Errors in the C_l are < 3e-4 for ep = 0.1 with standard parameters, and grow rapidly above
+    ep = 0.1_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)
     EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
 
     y = 0
