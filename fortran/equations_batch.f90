@@ -36,7 +36,7 @@
     ! estimated work, to keep load balance between threads (the result must not depend on thread number)
     real(dl), parameter, public :: batch_max_work_fraction = 0.16_dl
     ! Number of integers in the key returned by ScalarBatchKey
-    integer, parameter, public :: batch_key_size = 9 + 5*max_nu
+    integer, parameter, public :: batch_key_size = 8 + 5*max_nu
     ! Number of regime flags returned by TestBatchedDerivs
     integer, parameter, public :: test_num_regimes = 10
 
@@ -119,13 +119,11 @@
     key(6) = EV%nvar
     ! Step size limit in SetScalarRKSettings
     key(7) = merge(1, 0, EV%q < small_step_max_q)
-    ! Tight coupling switch parameter in initial
-    key(8) = merge(1, 0, EV%k_buf > epsw*5)
     ! Late photon hierarchy truncation only above some k
     call GetScalarSwitchTimes(EV, sw)
-    key(9) = merge(1, 0, sw%no_phot_multpoles < sw%noSwitch)
+    key(8) = merge(1, 0, sw%no_phot_multpoles < sw%noSwitch)
     if (CP%Num_Nu_massive /= 0) then
-        ix = 9
+        ix = 8
         do nu_i = 1, CP%Nu_mass_eigenstates
             key(ix + 1) = EV%nq(nu_i)
             ! light eigenstates become a fluid only above some k

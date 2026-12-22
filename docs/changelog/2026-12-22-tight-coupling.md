@@ -24,24 +24,32 @@ New terms:
   isocurvature mode from the initial conditions and the first integration steps (negligible for adiabatic modes).
 
 Correcting `qgdot` alone would make the results slightly worse, since the error partly cancelled the missing third-order terms.
-The times at which tight coupling ends are unchanged. The option `second_order_tightcoupling = .false.` is removed.
+The option `second_order_tightcoupling = .false.` is removed.
 
-## Accuracy
+Since the expansion is more accurate, tight coupling now ends later at high `k`, at `k/opacity = 0.1/AccuracyBoost` rather than
+`0.065/AccuracyBoost`. The same value is used for all `k`: the previous smaller value of `0.02` for `k < 500/tau0` is not needed, as
+the separate limit `1/(opacity*tau) < 0.005` (unchanged) applies on large scales.
 
-Maximum fractional differences from a calculation ending tight coupling at ten times smaller `k/opacity` and
-`1/(opacity*tau)`, for `2 <= l <= 4000` in the flat LCDM case and `l <= 3000` otherwise (EE for `l < 1000` for the CDM
-isocurvature mode, as larger `l` is very small). This is for unlensed spectra with `IntTolBoost = 4`, to isolate the error
-from tight coupling: in CMB-only runs with default settings, integration errors of about `1e-4` (TT) and `2e-4` (EE) are larger.
+## Accuracy and speed
+
+Maximum fractional differences from a calculation ending tight coupling at `k/opacity = 0.0065` and `1/(opacity*tau) = 0.0005`,
+for `2 <= l <= 4000` in the flat LCDM case and `l <= 3000` otherwise (`l < 1000` for the isocurvature modes of matter, as the
+spectra are very small at larger `l`). This is for unlensed spectra with `IntTolBoost = 4`, to isolate the error from tight
+coupling: in CMB-only runs with default settings integration errors are about `1e-4` (TT) and `2e-4` (EE).
 
 | model | TT before | TT now | EE before | EE now |
 |---|---|---|---|---|
-| flat LCDM | 3.6e-4 | 3.2e-5 | 4.2e-4 | 3.5e-5 |
-| `omk = 0.05` | 3.0e-4 | 3.2e-5 | 3.8e-4 | 3.5e-5 |
-| `omk = -0.2` | 3.6e-4 | 3.2e-5 | 4.2e-4 | 3.5e-5 |
-| `ombh2 = 0.05` | 5.3e-4 | 7.2e-5 | 9.8e-4 | 1.5e-4 |
-| CDM isocurvature | 6.2e-4 | 6.1e-5 | 4.1e-4 | 4.4e-5 |
-| baryon isocurvature | 2.1e-2 | 1.5e-3 | 1.3e-2 | 1.3e-3 |
-| neutrino density isocurvature | 3.0e-4 | 3.2e-5 | 3.9e-4 | 4.4e-5 |
-| neutrino velocity isocurvature | 4.6e-4 | 3.5e-5 | 7.2e-4 | 4.0e-5 |
+| flat LCDM | 3.6e-4 | 1.8e-4 | 4.2e-4 | 2.0e-4 |
+| `omk = 0.05` | 3.0e-4 | 1.6e-4 | 3.8e-4 | 1.8e-4 |
+| `omk = -0.2` | 3.6e-4 | 1.7e-4 | 4.2e-4 | 2.0e-4 |
+| `ombh2 = 0.05` | 5.3e-4 | 2.1e-4 | 9.8e-4 | 2.6e-4 |
+| CDM isocurvature | 3.6e-4 | 7.1e-5 | 4.1e-4 | 8.7e-5 |
+| baryon isocurvature | 1.7e-2 | 2.1e-3 | 1.1e-2 | 3.3e-3 |
+| neutrino density isocurvature | 3.0e-4 | 1.7e-4 | 3.9e-4 | 1.9e-4 |
+| neutrino velocity isocurvature | 4.6e-4 | 1.7e-4 | 7.2e-4 | 1.8e-4 |
 
-The matter power spectrum error goes from `1.4e-5` to `2e-6`. Timing is unchanged within measurement error.
+The matter power spectrum error goes from `1.4e-5` to `4e-6`. The new expansion with the previous switch at
+`k/opacity = 0.065` has errors of only `3e-5` in flat LCDM, and ending at `0.13` gives `6e-4`.
+
+Ending tight coupling later reduces the number of derivative evaluations by about 10%, which is 4-5% of the time for
+CMB-only runs, or 7% for the transfer functions with matter power to `kmax = 10` (single thread).

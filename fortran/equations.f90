@@ -1753,16 +1753,9 @@
         EV%polfack(j) = polfac(j)*k*EV%Kf(j)*denl(j)
     end do
 
-    ! Get time to switch off tight coupling
-    ! The numbers here are a bit of guesswork
-    ! The high k increase saves time for very small loss of accuracy
-    ! The lower k ones are more delicate. Need to avoid instabilities at same time
-    ! as ensuring tight coupling is accurate enough
-    if (EV%k_buf > epsw*5) then
-        ep = ep0*6.5_dl/CP%Accuracy%AccuracyBoost
-    else
-        ep = ep0*2
-    end if
+    ! Get time to switch off tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (which matters at low k)
+    ! Errors in the C_l are < 3e-4 for AccuracyBoost = 1, and grow rapidly for larger ep
+    ep = 0.1_dl/CP%Accuracy%AccuracyBoost
     EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
 
     y = 0
