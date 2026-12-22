@@ -99,7 +99,8 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   much larger low-L tensor errors in very open models (from `omk` of about 0.1;
   EE at L=10 was 1000 times too large for `omk = 0.3`),
   and lets curved scalar integration use a single larger Numerov step. See
-  `docs/changelog/hyperspherical_bessels.tex`.
+  `docs/changelog/hyperspherical_bessels.tex`. Open modes with `l <= 12` always use
+  the recurrence, which fixes 0.5-2% errors in the L=3-4 tensor TT of open models.
 - In the documented branch comparison, default non-flat/matter-power cases were
   about three times faster than the CAMB 1.x baseline in that test set. Focused
   non-flat scalar integration timings show larger speedups in some curvature

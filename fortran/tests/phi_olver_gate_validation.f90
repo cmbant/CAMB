@@ -404,7 +404,7 @@
 
     uses_olver_fallback = .false.
     if (k == 0) return
-    if (l <= 2) then
+    if (l <= 2 .or. (k == -1 .and. l <= 12)) then
         uses_olver_fallback = .true.
         return
     end if

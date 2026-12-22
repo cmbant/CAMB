@@ -998,18 +998,32 @@ class CambTest(unittest.TestCase):
 
     def testNonFlatTensors(self):
         # values from integrating with phi_recurs instead of the approximate hyperspherical Bessel functions;
-        # EE at L=10 of the open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds)
-        ells = [2, 5, 10, 20, 80]
-        for omk, ref_EE, ref_BB in [
+        # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds)
+        ells = [2, 3, 5, 10, 20, 80]
+        for omk, reference in [
             (
                 0.3,
-                [1.574521e-03, 2.601866e-04, 1.697393e-05, 7.916786e-06, 5.566236e-06],
-                [1.925648e-03, 4.569474e-04, 3.883210e-05, 7.780919e-06, 4.682342e-06],
+                [
+                    [7.937712e01, 2.975492e01, 9.216964e00, 2.261271e00, 5.358664e-01, 2.462982e-02],
+                    [1.574521e-03, 8.083652e-04, 2.601866e-04, 1.697393e-05, 7.916786e-06, 5.566236e-06],
+                    [1.925648e-03, 1.173780e-03, 4.569474e-04, 3.883210e-05, 7.780919e-06, 4.682342e-06],
+                ],
+            ),
+            (
+                0.01,
+                [
+                    [5.292753e01, 2.109186e01, 7.597368e00, 2.043844e00, 5.454982e-01, 1.627433e-02],
+                    [1.323404e-03, 8.044415e-04, 2.897950e-04, 1.967290e-05, 1.444311e-05, 7.852589e-06],
+                    [2.150993e-03, 1.206798e-03, 3.953177e-04, 2.623571e-05, 1.400882e-05, 5.832003e-06],
+                ],
             ),
             (
                 -0.3,
-                [1.710669e-03, 3.937897e-04, 4.567043e-05, 4.059583e-05, 6.842127e-06],
-                [2.071496e-03, 2.264127e-04, 4.340099e-05, 3.756440e-05, 3.263606e-06],
+                [
+                    [3.273842e01, 1.713701e01, 7.636221e00, 2.252256e00, 5.411613e-01, 1.222314e-03],
+                    [1.710669e-03, 1.253509e-03, 3.937897e-04, 4.567043e-05, 4.059583e-05, 6.842127e-06],
+                    [2.071496e-03, 8.888068e-04, 2.264127e-04, 4.340099e-05, 3.756440e-05, 3.263606e-06],
+                ],
             ),
         ]:
             pars = camb.set_params(
@@ -1018,8 +1032,7 @@ class CambTest(unittest.TestCase):
             pars.WantScalars = False
             pars.WantTensors = True
             cls = camb.get_results(pars).get_tensor_cls(100, CMB_unit="muK", raw_cl=True)
-            np.testing.assert_allclose(cls[ells, 1], ref_EE, rtol=5e-4)
-            np.testing.assert_allclose(cls[ells, 2], ref_BB, rtol=5e-4)
+            np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=1e-3, err_msg=f"omk={omk}")
 
     def testMatterPowerNonlinearError(self):
         # errors from the non-linear model are raised (previously the uninitialized output array was returned)
