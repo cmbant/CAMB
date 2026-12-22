@@ -1422,6 +1422,14 @@ class CambTest(unittest.TestCase):
             # TT, EE, TE, BB, PP
             self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [3e-4, 1.5e-3, 1e-3, 5e-4, 1.5e-3]))
 
+    def testNonFlatLowBoost(self):
+        # recombination was dropped at high k with accuracy boosts below 1
+        pars = camb.set_params(H0=67.5, omk=-0.03, lmax=2000, DoLensing=False)
+        ref = camb.get_results(pars).get_unlensed_scalar_cls(2000, raw_cl=True)[2:]
+        pars.Accuracy.NonFlatIntAccuracyBoost = 0.6
+        cls = camb.get_results(pars).get_unlensed_scalar_cls(2000, raw_cl=True)[2:]
+        np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1e-3)
+
     def testNonFlatClosedNearPi(self):
         # strongly closed model with the last scattering surface near chi = pi (tau0/R = 2.93)
         pars = camb.set_params(H0=53, omk=-0.85, lmax=100, DoLensing=False)

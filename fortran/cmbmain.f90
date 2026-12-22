@@ -3581,7 +3581,8 @@
 
     logical function RangeIntSkipped(l, nu, dchisource, IntAccuracyBoost)
     ! Whether DoRangeInt skips a range: source time steps too coarse for the mode, and it only
-    ! contributes via Limber (or no late-time sources)
+    ! contributes via Limber (or no late-time sources). (Boosts below 1 must not reduce the limit, or recombination is
+    ! skipped at high k)
     integer, intent(in) :: l
     real(dl), intent(in) :: nu, dchisource, IntAccuracyBoost
     real(dl) :: num1, num2, scalel
@@ -3602,7 +3603,7 @@
         end if
     end if
 
-    RangeIntSkipped = num2*IntAccuracyBoost < dchisource .and. (.not. WantLateTime .or. UseLimber(l))
+    RangeIntSkipped = num2*max(1._dl, IntAccuracyBoost) < dchisource .and. (.not. WantLateTime .or. UseLimber(l))
 
     end function RangeIntSkipped
 

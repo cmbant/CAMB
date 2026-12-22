@@ -61,6 +61,11 @@ level, and flat models are bit-identical.
   downward Numerov steps reach `h^2 q/12 ~ 1`, where both forms are ill-conditioned, so
   the tensor recurrence is kept as it was.
 
+- `AccuracyBoost` or `NonFlatIntAccuracyBoost` below 1 no longer lowers the `k` above which
+  `DoRangeInt` skips a range (`RangeIntSkipped`). Recombination was dropped at high `k`: TT was up
+  to 7% off with `AccuracyBoost = 0.8` for `omk = +/-0.03` (0.4% now). Results with boosts of 1 and
+  above do not change.
+
 ## Accuracy
 
 Maximum relative change against the previous code, `L = 2-2500`, lensed scalar `C_l`. `TE`
