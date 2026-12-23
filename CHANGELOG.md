@@ -19,7 +19,7 @@ Default lensed runs take 20% (`lmax = 2500`) to 25% (`lmax = 4500`) less time. T
 changes by up to 6e-4 (also in non-flat models), and tensor E and B by 1e-3, from integrating over a longer time range.
 Runs with redshift windows or custom sources use the same method, taking about 15-30% less time.
 The lensing potential no longer has errors of several percent if `BessIntBoost` or `LimberBoost` is increased (or `TimeStepBoost` reduced) on its own,
-and is more accurate in closed models.
+and is more accurate in non-flat models, especially very closed ones.
 Custom source spectra are corrected when used with redshift windows and `Want_CMB = False`.
 See `docs/changelog/2026-12-23-batched-flat-integration.md`.
 

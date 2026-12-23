@@ -2327,6 +2327,50 @@
 
     end function LensingResolvedq
 
+    real(dl) function NonFlatLimberLensing(IV, l, nu)
+    ! Limber approximation for the lensing potential transfer function in a non-flat universe, where the
+    ! hyperspherical Bessel function is a narrow peak at S_K(chi) = (l+1/2)/nu.
+    type(IntegrationVars), intent(in) :: IV
+    integer, intent(in) :: l
+    real(dl), intent(in) :: nu
+    real(dl) :: L_half, chi, far_source, inv_cos
+
+    L_half = l + 0.5_dl
+    chi = State%invsinfunc(L_half/nu)
+    NonFlatLimberLensing = LensingSource(chi)
+    if (State%closed) then
+        ! There is a second peak at pi - chi. Their relative sign is (-1)^(nu-l-1), so the cross-term
+        ! cancels in the C_l sum over nu, and the power is the sum of the squares.
+        far_source = LensingSource(const_pi - chi)
+        if (far_source /= 0) NonFlatLimberLensing = &
+            sign(sqrt(NonFlatLimberLensing**2 + far_source**2), NonFlatLimberLensing)
+        ! 1/cos(chi) averaged over nu-1/2 to nu+1/2, since it is singular at nu = l + 1/2
+        inv_cos = sqrt((nu + 0.5_dl)**2 - L_half**2) - sqrt(max(0._dl, (nu - 0.5_dl)**2 - L_half**2))
+    else
+        inv_cos = 1/sqrt(1 + (L_half/nu)**2)
+    end if
+    NonFlatLimberLensing = NonFlatLimberLensing*sqrt(const_pi/2/L_half*inv_cos)/IV%q
+
+    contains
+
+    real(dl) function LensingSource(chi)
+    ! Lensing source interpolated to radial distance chi (in units of the curvature radius)
+    real(dl), intent(in) :: chi
+    real(dl) :: tau
+    integer :: n
+
+    LensingSource = 0
+    tau = State%tau0 - chi*State%curvature_radius
+    if (tau < State%TimeSteps%Highest .and. tau > State%TimeSteps%Lowest) then
+        n = State%TimeSteps%IndexOf(tau)
+        tau = (tau - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
+        LensingSource = IV%Source_q(n, 3)*(1 - tau) + tau*IV%Source_q(n + 1, 3)
+    end if
+
+    end function LensingSource
+
+    end function NonFlatLimberLensing
+
     pure subroutine IntegrateBlock3(nsteps, horner, bes_index, weight, src, sum1, sum2, sum3, J_all)
     ! Sum three sources times Bessel functions over time steps, for one block of multipoles, also returning the Bessel
     ! functions for use with any other sources. The local totals are needed for the compiler to keep them in registers.
@@ -2853,7 +2897,7 @@
     integer :: n, n_lo, n_hi, bes_ix, bes_index(IV%SourceSteps)
     logical :: DoInt
     real(dl) :: xlim, xlmax1, tmin, tmax
-    real(dl) :: a2, base, coeff1, coeff2, coeff3, J_l, weight, xf, x_vals(IV%SourceSteps)
+    real(dl) :: a2, base, coeff1, coeff2, coeff3, J_l, weight, x_vals(IV%SourceSteps)
     real(dl) :: nu_eff, nu_eff_tau, nu_amp
     real(dl) :: qmax_int, sums(ThisSources%SourceNum), left_weight(IV%SourceSteps)
     real(dl) :: BessIntBoost
@@ -2943,15 +2987,7 @@
             end do
         end if
         if (nu_eff_tau >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
-            xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
-            if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
-                n = State%TimeSteps%IndexOf(xf)
-                xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
-                sums(3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
-                    sqrt(const_pi/2/(l + 0.5_dl)/sqrt(1._dl - State%Ksign*real(l**2, dl)/nu**2))/IV%q
-            else
-                sums(3) = 0._dl
-            end if
+            sums(3) = NonFlatLimberLensing(IV, l, nu)
         end if
     end if
 
@@ -2972,7 +3008,7 @@
     integer :: n, n_first, n_last, n_lo, n_hi, n_mid, n_steps, bes_ix, bes_index(IV%SourceSteps)
     logical :: DoInt
     real(dl) :: xlim, xlmax1, qmax_int, BessIntBoost
-    real(dl) :: a2, base, coeff1, coeff2, coeff3, J_l, xf
+    real(dl) :: a2, base, coeff1, coeff2, coeff3, J_l
     real(dl) :: alpha2, chi, chi2, chi4, D, D0, D2, D4, ell2, F, F0, F2, F4, h, h2, h3
     real(dl) :: x_vals(IV%SourceSteps), weights(IV%SourceSteps), left_weight(IV%SourceSteps)
     real(dl) :: sums(ThisSources%SourceNum), weight
@@ -3094,15 +3130,7 @@
             end do
         end if
         if (nu/State%curvature_radius >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
-            xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
-            if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
-                n = State%TimeSteps%IndexOf(xf)
-                xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
-                sums(3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
-                    sqrt(const_pi/2/(l + 0.5_dl)/sqrt(1._dl - State%Ksign*real(l**2, dl)/nu**2))/IV%q
-            else
-                sums(3) = 0._dl
-            end if
+            sums(3) = NonFlatLimberLensing(IV, l, nu)
         end if
     end if
 
@@ -3136,7 +3164,7 @@
 
     integer :: K, n, n_first, n_last
     logical :: DoInt
-    real(dl) :: BessIntBoost, chi, chi_start, sh, phi, xlmax1, tmin, tmax, xf
+    real(dl) :: BessIntBoost, chi, chi_start, sh, phi, xlmax1, tmin, tmax
     real(dl) :: qmax_int, sums(ThisSources%SourceNum), phi_vals(IV%SourceSteps)
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
@@ -3190,15 +3218,7 @@
     end if
 
     if (ThisSources%SourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
-        xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
-        if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
-            n = State%TimeSteps%IndexOf(xf)
-            xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
-            sums(3) = (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))* &
-                sqrt(const_pi/2/(l + 0.5_dl)/sqrt(1._dl - State%Ksign*real(l**2, dl)/nu**2))/IV%q
-        else
-            sums(3) = 0._dl
-        end if
+        sums(3) = NonFlatLimberLensing(IV, l, nu)
     end if
 
     ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums
@@ -3290,7 +3310,7 @@
     real(dl), intent(in) :: nu
     logical :: DoInt
     integer :: K, nstart, ntop, nbot, nrange, nnow, nmin_osc, nbot_eff
-    real(dl) :: ChiDissipative, ChiStart, y1, y1dis, chi, miny1, xlmax1, tmin, xf, qmax_int, BessIntBoost
+    real(dl) :: ChiDissipative, ChiStart, y1, y1dis, chi, miny1, xlmax1, tmin, qmax_int, BessIntBoost
     real(dl) :: sums(ThisSources%SourceNum), out_arr(ThisSources%SourceNum)
     type(OlverMode) :: mode
 
@@ -3376,16 +3396,7 @@
 
     if (ThisSources%SourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
         ! Limber approximation for small scale lensing (better than poor version of above integral)
-        xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
-        if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
-            nbot = State%TimeSteps%IndexOf(xf)
-            xf = (xf - State%TimeSteps%points(nbot))/ &
-                (State%TimeSteps%points(nbot + 1) - State%TimeSteps%points(nbot))
-            sums(3) = (IV%Source_q(nbot, 3)*(1 - xf) + xf*IV%Source_q(nbot + 1, 3))* &
-                sqrt(const_pi/2/(l + 0.5_dl)/sqrt(1 - State%Ksign*real(l**2, dl)/nu**2))/IV%q
-        else
-            sums(3) = 0
-        end if
+        sums(3) = NonFlatLimberLensing(IV, l, nu)
     end if
 
     ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums
@@ -3659,7 +3670,7 @@
     ! Integrates source*phi from nstart to nend. phi is obtained from Numerov
     ! stepping of the hyperspherical Bessel ODE, bootstrapped by Olver
     ! evaluations, or by direct Olver evaluation when too many Numerov substeps
-    ! would be needed. dtau is the spacing of the equally spaced time steps.
+    ! would be needed, or going down into the dissipative region. dtau is the spacing of the equally spaced time steps.
     ! y1_is_olver: the incoming y1 is already u_olver(l, K, nu, chi) at the incoming chi
     ! (the first range from ChiStart), so the Numerov seed need not be re-evaluated.
     ! mode = olver_mode(l, K, nu) for the Olver evaluations.
@@ -3774,7 +3785,9 @@
         ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
         nSubSteps = max(1, ceiling(dchisource/(0.525_dl*(1._dl/nu)/IntAccuracyBoost)))
 
-        if (nSubSteps >= direct_olver_min_substeps) then
+        ! Numerov is not stable going down into the dissipative region, where the drift could end the integral early:
+        ! this matters for lensing, where the source is still smooth there (PP was up to 1e-3 low)
+        if (nSubSteps >= direct_olver_min_substeps .or. isgn < 0 .and. nSubSteps > 1 .and. .not. UseLimber(l)) then
             call FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
                 chiDispTop, minphi, chi, y1, phi_vals, last_ix)
 

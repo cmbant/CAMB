@@ -2408,6 +2408,17 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_source_cls_dict(lmax=300)["W1xW1"][20:])
         np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
 
+    def testNonFlatLensingLimber(self):
+        # The Limber approximation agrees with direct integration, including if last scattering is at chi > pi/2
+        # (omk = -0.3)
+        for omk, L_min, tol in ((-0.3, 402, 1.5e-3), (-0.1, 150, 3e-4), (0.05, 150, 3e-4)):
+            cls = []
+            for limber_boost in (0.05, 10):
+                pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=450, NonLinear="NonLinear_none")
+                pars.Accuracy.LimberBoost = limber_boost
+                cls.append(camb.get_results(pars).get_lens_potential_cls(450)[L_min:, 0])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=tol, err_msg=f"omk = {omk}")
+
     def testWindowsWithoutCMB(self):
         # Spectra with the CMB are still returned and accurate if only the windows and lensing potential are requested
         cls = []
