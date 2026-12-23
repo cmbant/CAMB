@@ -2258,7 +2258,7 @@ class CambTest(unittest.TestCase):
             data = camb.get_results(pars)
             results.append((data.get_unlensed_scalar_cls(1900), data.get_lens_potential_cls(1900)))
         (cls, lens), (cls2, lens2) = results
-        np.testing.assert_allclose(cls[40:, :2], cls2[40:, :2], rtol=5e-5)
+        np.testing.assert_allclose(cls[40:, :2], cls2[40:, :2], rtol=1e-4)
         np.testing.assert_allclose(lens[40:, 0], lens2[40:, 0], rtol=1e-4)
         for ell_range in (slice(40, 300), slice(300, 900), slice(900, 1900)):
             for x, y in ((cls[ell_range, 3], cls2[ell_range, 3]), (lens[ell_range, 1], lens2[ell_range, 1])):

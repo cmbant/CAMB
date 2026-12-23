@@ -2133,7 +2133,7 @@
     ! Integrals are done for a block of multipoles at a time, with a common range of time steps. Most of the time is
     ! spent reading the Bessel table, so the loop over blocks is outside the loop over wavenumbers: neighbouring
     ! wavenumbers use nearby parts of the table for the same block.
-    type(ClTransferData), target :: ThisCT
+    type(ClTransferData) :: ThisCT
     integer, intent(in) :: q_first, nq
     type(IntegrationVars) :: IV
     integer :: i, j, jb, j1, j2, m, n, n1, n2, l, llmax, nl_max, j_limber, nsource

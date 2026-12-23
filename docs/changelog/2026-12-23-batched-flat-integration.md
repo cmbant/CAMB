@@ -31,7 +31,7 @@ corrections (0.025s).
 
 ## Accuracy
 
-The results agree with the previous code to 2e-6 for TT, EE and TE at `l > 32`, 2e-5 for the lensing potential, and 1e-5 for its
+The results agree with the previous code to 2e-6 for TT, EE and TE at `l > 32`, 2e-5 for the lensing potential, and 1e-4 for its
 correlation with the temperature.
 
 The late-time temperature sources (integrated Sachs-Wolfe and reionization) cannot be neglected at high `l`: they only change TT by 1e-5
