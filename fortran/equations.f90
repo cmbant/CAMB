@@ -951,6 +951,7 @@
     integer lmax, i, nq
     integer nu_i, ix_off, ix_off2, ind, ind2
     real(dl) q, pert_scale
+    logical set_l4
 
     yout = 0
     yout(1:basic_num_eqns) = y(1:basic_num_eqns)
@@ -991,11 +992,15 @@
             else if (.not. EVOut%nu_fluid(nu_i)) then
                 lmax = min(EV%lmaxnu_tau(nu_i), EVOut%lmaxnu_tau(nu_i))
                 if (EV%tail_nu_tau(nu_i) /= EVOut%tail_nu_tau(nu_i)) lmax = min(lmax, 3)
+                ! If changing from modes to a truncated hierarchy, get l = 4 from the modes
+                set_l4 = EVOut%tail_nu_tau(nu_i) == 0 .and. EVOut%lmaxnu_tau(nu_i) > 3
                 nq = min(EV%nq(nu_i), EVOut%nq(nu_i))
                 do i = 1, nq
                     ind = ix_off + (i - 1)*(EV%lmaxnu_tau(nu_i) + 1)
                     ind2 = ix_off2 + (i - 1)*(EVOut%lmaxnu_tau(nu_i) + 1)
                     yout(ind2:ind2 + lmax) = y(ind:ind + lmax)
+                    if (set_l4 .and. EV%tail_nu_tau(nu_i) > 0) yout(ind2 + 4) = &
+                        sum(y(ind + 4:ind + EV%lmaxnu_tau(nu_i):2))
                 end do
                 do i = nq + 1, EVOut%nq(nu_i)
                     lmax = min(EVOut%lmaxnu_tau(nu_i), EV%lmaxnr)
@@ -1009,6 +1014,8 @@
                     lmax = min(lmax, EV%lmaxnu_pert)
                     yout(ind2:ind2 + lmax) = yout(ind2:ind2 + lmax) &
                         + y(EV%nu_pert_ix:EV%nu_pert_ix + lmax)*pert_scale
+                    if (set_l4 .and. EV%tail_nu > 0) yout(ind2 + 4) = sum(y(EV%r_ix + 4:EV%r_ix + EV%lmaxnr:2)) &
+                        + sum(y(EV%nu_pert_ix + 4:EV%nu_pert_ix + EV%lmaxnu_pert:2))*pert_scale
                 end do
             end if
         end do

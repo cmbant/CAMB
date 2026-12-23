@@ -49,7 +49,7 @@ The modes neglect curvature, which changes the equations by terms of order `l^2/
 affects EE at `l < 30`, most for nearly flat models: using the modes for `k*R > 100` gives errors of 1e-3 for `omk = 0.002`. The
 previous truncation is therefore still used for `k*R < 400`. There the neutrino hierarchy is evolved to `l = 26`, so that reflections do not
 return before the neutrinos become a fluid. Massive neutrinos also use it when no more than 4 multipoles
-are needed.
+are needed, starting from `F_4` given by the modes.
 
 The massless neutrino fluid approximation is now used after `k*tau = 41` in all cases, rather than 20 without
 `high_precision`. It was the main remaining error in the lensing potential. Tensor modes are not changed.
@@ -61,12 +61,12 @@ times longer and `IntTolBoost = 4`:
 
 | | before | now |
 |---|---|---|
-| TT, `l = 2-30`, `30-250`, `250-1000`, `1000-2000` | 1e-5, 3e-5, 1e-4, 4e-4 | 1e-5, 3e-5, 3e-5, 7e-5 |
+| TT, `l = 2-30`, `30-250`, `250-1000`, `1000-2000` | 1e-5, 3e-5, 1e-4, 4e-4 | 1e-5, 3e-5, 3e-5, 9e-5 |
 | EE, same ranges | 8e-5, 4e-5, 4e-5, 3e-4 | 7e-5, 3e-5, 5e-5, 2e-4 |
-| TE, relative to `sqrt(TT*EE)` | 4e-4 | 5e-5 |
+| TE, relative to `sqrt(TT*EE)` | 4e-4 | 6e-5 |
 | lensing potential, `L < 2000` | 6e-4 | 1e-4 |
 | total matter transfer function, `kmax = 3` | 9e-4 | 3e-4 |
-| same with `high_precision` (the default in `set_matter_power`) | 1.5e-4 | 5e-5 |
+| same with `high_precision` (the default in `set_matter_power`) | 1.5e-4 | 1.2e-4 |
 
 The integration tolerance limits TT when the smaller time steps used for lensing are not needed: with `DoLensing = False` the error is up to
 4e-4 at `l` of 250-1000, as before.

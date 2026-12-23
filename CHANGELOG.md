@@ -37,7 +37,7 @@ See `docs/changelog/2026-12-22-radiation-switches.md`.
 
 The scalar photon, polarization and neutrino hierarchies are truncated in a new way: multipoles above `l = 3` are represented by a few
 damped modes fitted to exact free streaming, rather than evolving longer hierarchies that partly reflect the signal at
-the last multipole. Matter power with the default `high_precision` is 1.3-1.4x faster and several times more accurate. The
+the last multipole. Matter power with the default `high_precision` is 1.3-1.4x faster. The
 lensing potential error is reduced from 6e-4 to 1e-4, and the 21cm polarization with `line_reionization` is corrected by up to 50%
 at high `l`. See `docs/changelog/2026-12-23-hierarchy-closure.md`.
 

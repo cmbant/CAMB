@@ -1201,7 +1201,7 @@ class CambTest(unittest.TestCase):
         _kh3, _z3, pk3 = data.get_matter_power_spectrum(1e-4, 1, 20)
         self.assertAlmostEqual(pk[-1][-3], 51.924, 2)
         self.assertAlmostEqual(pk3[-1][-3], 57.734, 2)
-        self.assertAlmostEqual(pk2[-2][-4], 56.444, 2)
+        self.assertAlmostEqual(pk2[-2][-4], 56.451, 2)
         camb.set_feedback_level(0)
 
         PKnonlin = camb.get_matter_power_interpolator(pars, nonlinear=True)
@@ -2285,6 +2285,19 @@ class CambTest(unittest.TestCase):
             pars.set_matter_power(redshifts=[0], kmax=1, silent=True)
             value = camb.get_background(pars).get_time_evolution(q, [eta], [var], lAccuracyBoost=boost)[0, 0]
             np.testing.assert_allclose(value, expected, rtol=1e-3, err_msg=f"{var}, omk = {omk}, mnu = {mnu}")
+
+        # Massive neutrinos when changing to shorter hierarchies as they become non-relativistic, most sensitive for isocurvature
+        transfers = []
+        for boost in (1, 4):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, WantCls=False)
+            pars.scalar_initial_condition = "initial_iso_neutrino_vel"
+            pars.set_matter_power(redshifts=[500, 100], kmax=0.3, silent=True)
+            pars.Accuracy.lAccuracyBoost = boost
+            data = camb.get_results(pars).get_matter_transfer_data()
+            transfers.append(data.transfer_z("delta_nu", z_index=0)[data.q > 0.01])
+            transfers.append(data.transfer_z("delta_nu", z_index=1)[data.q > 0.01])
+        for default, accurate in zip(transfers[:2], transfers[2:]):
+            self.assertLess(np.std(default - accurate), 0.03 * np.std(accurate))
 
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
