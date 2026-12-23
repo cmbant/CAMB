@@ -428,17 +428,10 @@
     integer ell, i, s_ix
     real(dl) Cl, reall, fac
     integer s_ix2, j, n
-    integer winmin
     type(LimberRec), pointer :: LimbRec, LimbRec2
 
     if (CTrans%NumSources < 3) return
-    if (CP%SourceTerms%limber_phi_lmin > 0) then
-        winmin = 0
-    else
-        winmin = 1
-    end if
-
-    do i = winmin, State%num_redshiftwindows
+    do i = 0, State%num_redshiftwindows
         s_ix = 3 + i
         if (CTrans%Limber_l_min(s_ix) /= 0) then
             do j = i, State%num_redshiftwindows
@@ -4080,10 +4073,10 @@
                     end if
 
                     if (CTrans%NumSources > 2) then
+                        if (CTrans%Limber_l_min(3) == 0 .or. j < CTrans%Limber_l_min(3)) &
+                            cl(C_Phi) = cl(C_Phi) + apowers*CTrans%Delta_p_l_k(3, j, q_ix)**2*dlnk
                         if (CP%SourceTerms%limber_phi_lmin == 0 .or. &
                             CTrans%Limber_l_min(3) == 0 .or. j < CTrans%Limber_l_min(3)) then
-                            cl(C_Phi) = cl(C_Phi) + &
-                                apowers*CTrans%Delta_p_l_k(3, j, q_ix)**2*dlnk
                             cl(C_PhiTemp) = cl(C_PhiTemp) + &
                                 apowers*CTrans%Delta_p_l_k(3, j, q_ix)*CTrans%Delta_p_l_k(1, j, q_ix)*dlnk
                             cl(C_PhiE) = cl(C_PhiE) + &

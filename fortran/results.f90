@@ -646,6 +646,16 @@
         if (any(P%Transfer%PK_redshifts(1:P%Transfer%PK_num_redshifts) < 0)) &
             call GlobalError('Matter power redshifts must be non-negative', error_unsupported_params)
     end if
+    if (P%Scalar_initial_condition == 0 .and. (P%WantScalars .or. P%WantTransfer)) then
+        ! initial_vector, needs all initial_nummodes = 5 amplitudes
+        if (allocated(P%InitialConditionVector)) then
+            i = size(P%InitialConditionVector)
+        else
+            i = 0
+        end if
+        if (i < 5) call GlobalError('initial_vector needs InitialConditionVector with 5 amplitudes', &
+            error_unsupported_params)
+    end if
     if (P%SourceTerms%line_reionization .and. P%WantScalars) then
         num_windows = 0
         if (P%WantCls .and. allocated(P%SourceWindows)) num_windows = size(P%SourceWindows)
@@ -708,6 +718,7 @@
     call this%MT%Free()
     ! (not in MT%Free, which Transfer_Allocate calls before allocating num_q_trans points)
     this%MT%num_q_trans = 0
+    if (allocated(this%ScalarTimeSources)) deallocate(this%ScalarTimeSources)
     if (allocated(this%CAMB_PK)) deallocate(this%CAMB_PK)
 
     end subroutine CAMBdata_Free
