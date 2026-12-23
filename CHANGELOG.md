@@ -35,10 +35,16 @@ See `docs/changelog/2026-12-22-tight-coupling.md`.
 The scalar approximations for photons and neutrinos are improved: the baryon-photon slip is taken from the tight coupling
 expansion for longer, radiation is no longer evolved once photon diffusion has erased the acoustic oscillations, and massive
 neutrinos become a fluid earlier at high `k`. Transfer functions are 2x faster for matter power to `kmax = 10`, 8x for `kmax = 100`, and
-15% for CMB runs. Hierarchies are longer where they limited the accuracy: linear matter power changes by up to 6e-4, CMB
+15% for CMB runs. Linear matter power changes by up to 6e-4, CMB
 spectra by up to 5e-4 at high `l`, EE by 1e-3 at `l < 30` (4e-3 for a large optical depth), and TT by 1.5e-3 at `l` of
 about 120 if all neutrinos are massless.
 See `docs/changelog/2026-12-22-radiation-switches.md`.
+
+The scalar photon, polarization and neutrino hierarchies are truncated in a new way: multipoles above `l = 3` are represented by a few
+damped modes fitted to exact free streaming, rather than evolving longer hierarchies that partly reflect the signal at
+the last multipole. Matter power with the default `high_precision` is 1.3-1.4x faster. The
+lensing potential error is reduced from 6e-4 to 1e-4, and the 21cm polarization with `line_reionization` is corrected by up to 50%
+at high `l`. See `docs/changelog/2026-12-23-hierarchy-closure.md`.
 
 `Evolve_baryon_cs` now has an effect on its own. Previously the gas temperature perturbations were only evolved with
 `Evolve_delta_xe`, `Evolve_delta_Ts` or `Do21cm`. It changes the baryon transfer function by 0.5% at `k/h = 100` and `z = 50`.
