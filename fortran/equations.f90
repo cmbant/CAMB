@@ -53,6 +53,64 @@
     ! inside the step interpolated; zero to step exactly to every output time
     real(dl), parameter :: dense_output_intervals = 2._dl
 
+    ! Truncation of the scalar photon, polarization and neutrino hierarchies: they are evolved to l = 3, with the effect of
+    ! all higher multipoles on l = 3 being that of a few damped modes u_j (complex)
+    !   F_4 = Re sum_j u_j,   u_j' = k*(p_j u_j + r_j F_3) - opacity*u_j   (k times velocity for massive neutrinos)
+    ! Each row is Re p_j, Im p_j, Re r_j, Im r_j, fitted to exact free streaming by scripts/fit_hierarchy_modes.py.
+    ! tail_modes_T is for intensity and neutrinos, tail_modes_E for polarization. If using n modes they are the n rows after
+    ! row n*(n - 1)/2.
+    ! See docs/changelog/2026-12-23-hierarchy-closure.md
+    real(dl), parameter :: tail_modes_T(4, 28) = reshape([ &
+        -0.54614337_dl, 0.90095401_dl, 0.10424857_dl, -0.95550666_dl, &
+        -0.69898876_dl, 0.84349245_dl, 0.24426639_dl, -1.03232009_dl, &
+        -0.03239169_dl, 1.01455705_dl, -0.01947692_dl, -0.00499642_dl, &
+        -0.81740680_dl, 0.77449000_dl, 0.38834939_dl, -0.99080077_dl, &
+        -0.10529578_dl, 1.02968798_dl, -0.05942489_dl, -0.03142290_dl, &
+        -0.00916496_dl, 1.00236981_dl, -0.00195723_dl, -0.00124662_dl, &
+        -0.91214553_dl, 0.68753363_dl, 0.50351466_dl, -0.87101299_dl, &
+        -0.21177688_dl, 1.03221520_dl, -0.09842230_dl, -0.09123452_dl, &
+        -0.03867345_dl, 1.00798410_dl, -0.00939049_dl, -0.00589007_dl, &
+        -0.00536960_dl, 1.00102921_dl, -0.00071696_dl, -0.00061384_dl, &
+        -0.96754412_dl, 0.59925182_dl, 0.56087571_dl, -0.71339532_dl, &
+        -0.32683098_dl, 1.01450315_dl, -0.10770875_dl, -0.16629215_dl, &
+        -0.08653102_dl, 1.01416769_dl, -0.02211361_dl, -0.01642984_dl, &
+        -0.02206402_dl, 1.00383067_dl, -0.00326618_dl, -0.00242078_dl, &
+        -0.00381563_dl, 1.00068306_dl, -0.00040215_dl, -0.00037894_dl, &
+        -0.96354818_dl, 0.47639265_dl, 0.55600330_dl, -0.46544791_dl, &
+        -0.45229950_dl, 0.95977963_dl, -0.06488690_dl, -0.25205442_dl, &
+        -0.15360537_dl, 1.01350803_dl, -0.03707374_dl, -0.03804811_dl, &
+        -0.05107529_dl, 1.00674338_dl, -0.00814482_dl, -0.00661370_dl, &
+        -0.01582593_dl, 1.00217098_dl, -0.00168731_dl, -0.00144946_dl, &
+        -0.00306624_dl, 1.00046011_dl, -0.00027283_dl, -0.00028803_dl, &
+        -0.89190774_dl, 0.26647998_dl, 0.37391009_dl, -0.15540724_dl, &
+        -0.64715552_dl, 0.73121413_dl, 0.13667640_dl, -0.28529999_dl, &
+        -0.32180973_dl, 0.96407090_dl, -0.03602883_dl, -0.12846924_dl, &
+        -0.12563044_dl, 1.00551178_dl, -0.02247963_dl, -0.02705156_dl, &
+        -0.04564537_dl, 1.00446967_dl, -0.00613550_dl, -0.00565773_dl, &
+        -0.01476717_dl, 1.00164208_dl, -0.00142928_dl, -0.00134994_dl, &
+        -0.00290641_dl, 1.00038258_dl, -0.00024397_dl, -0.00027376_dl], [4, 28])
+    real(dl), parameter :: tail_modes_E(4, 15) = reshape([ &
+        -0.68029695_dl, 0.79082779_dl, 0.16368612_dl, -1.19261535_dl, &
+        -0.86280981_dl, 0.67517279_dl, 0.49224289_dl, -1.07670685_dl, &
+        -0.17770263_dl, 0.98396871_dl, -0.12426840_dl, -0.04417629_dl, &
+        -0.94991887_dl, 0.57463679_dl, 0.61934623_dl, -0.86680173_dl, &
+        -0.32318572_dl, 0.97323288_dl, -0.17225439_dl, -0.17055140_dl, &
+        -0.08189490_dl, 0.98756056_dl, -0.02325924_dl, 0.00273515_dl, &
+        -0.98413196_dl, 0.49384915_dl, 0.64472274_dl, -0.67536913_dl, &
+        -0.44195573_dl, 0.93818519_dl, -0.14427017_dl, -0.27048844_dl, &
+        -0.15181046_dl, 0.98387347_dl, -0.05689457_dl, -0.01824923_dl, &
+        -0.04532622_dl, 0.99349049_dl, -0.00438632_dl, 0.00255554_dl, &
+        -0.85443647_dl, 0.30562263_dl, 0.49357515_dl, -0.22558046_dl, &
+        -0.57745125_dl, 0.78747630_dl, 0.05687536_dl, -0.34607605_dl, &
+        -0.26347930_dl, 0.95886272_dl, -0.07943650_dl, -0.09146034_dl, &
+        -0.10127014_dl, 0.98632752_dl, -0.02521465_dl, -0.00204491_dl, &
+        -0.03150384_dl, 0.99640912_dl, -0.00128435_dl, 0.00128592_dl], [4, 15])
+    integer, parameter :: tail_T_max = 7, tail_E_max = 5 ! largest n
+    ! Number of modes used by default
+    integer, parameter :: tail_g_default = 5, tail_pol_default = 3, tail_nu_default = 3
+    ! The modes neglect curvature, so are not used for k*(curvature radius) less than this
+    real(dl), parameter :: tail_min_kr = 100._dl
+
     ! Up to the end of recombination, scalar modes with q below this take steps of at most 2 Mpc in CMB runs: steps
     ! allowed by the tolerance alone give integration errors of a few 1e-4 at L < 100
     real(dl), parameter :: small_step_max_q = 0.02_dl
@@ -96,7 +154,10 @@
         integer nvar, nvart, nvarv
 
         ! Max_l for the various hierarchies
+        ! Maximum multipoles; if using modes for l > 3 (tail_* > 0), 3 + twice the number of (complex) modes
         integer lmaxg, lmaxnr, lmaxnu, lmaxgpol, MaxlNeeded
+        integer :: tail_g = 0, tail_pol = 0, tail_nu = 0 ! number of modes for photons, polarization, neutrinos
+        integer :: tail_nu_tau(max_nu) = 0 ! same for each massive neutrino eigenstate at time being integrated
         integer lmaxnrt, lmaxnut, lmaxt, lmaxpolt, MaxlNeededt
         logical EvolveTensorMassiveNu(max_nu)
         integer lmaxnrv, lmaxv, lmaxpolv
@@ -200,6 +261,8 @@
     real(dl) polfac(max_l_evolve), denl(max_l_evolve), vecfac(max_l_evolve), vecfacpol(max_l_evolve)
 
     real(dl), parameter :: ep0 = 1.0d-2
+    ! k*tau after which massless neutrinos use the fluid approximation of arXiv:1104.2933
+    real(dl), parameter :: nu_approx_ktau = 41._dl
     integer, parameter :: lmaxnu_high_ktau = 4 ! Jan2015, increased from 3 to fix mpk for mnu~6eV
 
     ! In CMB runs the photon hierarchies are only dropped after recombination above this k (in 1/Mpc, scaled by accuracy)
@@ -398,7 +461,7 @@
     if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) sw%evolve_TM = EV%ThermoData%recombination_Tgas_tau
 
     if (.not. EV%high_ktau_neutrino_approx .and. .not. EV%no_nu_multpoles) then
-        sw%ktau = max(20, EV%lmaxnr - 4)/EV%k_buf
+        sw%ktau = nu_approx_ktau*max(CP%Accuracy%lAccuracyBoost, 0.5_dl)/EV%k_buf
     end if
 
     if (CP%Num_Nu_massive /= 0) then
@@ -857,14 +920,19 @@
                 EV%lmaxnu_tau(nu_i) = int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor
             else
                 EV%lmaxnu_tau(nu_i) = max(min(nint(0.8_dl*EV%q*nu_tau_nonrelativistic(nu_i) &
-                    *nu_l_accuracy_boost), EV%lmaxnu), 3)
+                    *nu_l_accuracy_boost), 25), 3)
                 if (EV%nu_nonrelativistic(nu_i)) EV%lmaxnu_tau(nu_i) = &
                     min(EV%lmaxnu_tau(nu_i), nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
-            ! The equations need at least the quadrupole
-            EV%lmaxnu_tau(nu_i) = max(2, min(EV%lmaxnu, EV%lmaxnu_tau(nu_i)))
+            EV%tail_nu_tau(nu_i) = merge(EV%tail_nu, 0, EV%lmaxnu_tau(nu_i) > 4)
+            if (EV%tail_nu_tau(nu_i) > 0) then
+                EV%lmaxnu_tau(nu_i) = EV%lmaxnu
+            else
+                ! The equations need at least the quadrupole
+                EV%lmaxnu_tau(nu_i) = max(2, min(EV%lmaxnu, EV%lmaxnu_tau(nu_i)))
+            end if
 
             neq = neq + EV%nq(nu_i)*(EV%lmaxnu_tau(nu_i) + 1)
         end do
@@ -925,6 +993,7 @@
                 yout(ix_off2:ix_off2 + nu_fluid_neq - 1) = y(ix_off:ix_off + nu_fluid_neq - 1)
             else if (.not. EVOut%nu_fluid(nu_i)) then
                 lmax = min(EV%lmaxnu_tau(nu_i), EVOut%lmaxnu_tau(nu_i))
+                if (EV%tail_nu_tau(nu_i) /= EVOut%tail_nu_tau(nu_i)) lmax = min(lmax, 3)
                 nq = min(EV%nq(nu_i), EVOut%nq(nu_i))
                 do i = 1, nq
                     ind = ix_off + (i - 1)*(EV%lmaxnu_tau(nu_i) + 1)
@@ -933,6 +1002,7 @@
                 end do
                 do i = nq + 1, EVOut%nq(nu_i)
                     lmax = min(EVOut%lmaxnu_tau(nu_i), EV%lmaxnr)
+                    if (EV%tail_nu /= EVOut%tail_nu_tau(nu_i)) lmax = min(lmax, 3)
                     ind2 = ix_off2 + (i - 1)*(EVOut%lmaxnu_tau(nu_i) + 1)
                     yout(ind2:ind2 + lmax) = y(EV%r_ix:EV%r_ix + lmax)
 
@@ -1039,17 +1109,14 @@
     use MassiveNu
     ! Set the numer of equations in each hierarchy, and get total number of equations for this k
     type(EvolutionVars) EV
-    real(dl) scal, max_nu_mass, l_accuracy_boost, nu_l_accuracy_boost, transfer_lmaxnr
-    integer nu_i, q_rel, j, min_lmaxnr
+    real(dl) l_accuracy_boost
+    integer nu_i, q_rel, j, extra_modes
 
     l_accuracy_boost = CP%Accuracy%lAccuracyBoost
-    min_lmaxnr = max(3, nint(3*l_accuracy_boost))
 
     if (CP%Num_Nu_massive == 0) then
         EV%lmaxnu = 0
-        max_nu_mass = 0
     else
-        max_nu_mass = maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))
         do nu_i = 1, CP%Nu_mass_eigenstates
             ! Start with momentum modes for which t_k ~ time at which mode becomes non-relativistic
             q_rel = 0
@@ -1068,26 +1135,6 @@
             ! EV%nq(nu_i) = max(0,min(nqmax0,q_rel)) !number of momentum modes to evolve initially
             EV%nu_nonrelativistic(nu_i) = .false.
         end do
-
-        ! l_max for massive neutrinos
-        if (CP%Transfer%high_precision) then
-            EV%lmaxnu = max(3, nint(25*l_accuracy_boost))
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
-                    nu_tau_nonrelativistic_physical(nu_i))
-                EV%lmaxnu = max(EV%lmaxnu, nint(25*nu_l_accuracy_boost))
-            end do
-        else
-            EV%lmaxnu = max(3, nint(10*l_accuracy_boost))
-            if (max_nu_mass > 700) EV%lmaxnu = max(3, nint(15*l_accuracy_boost)) ! Feb13 tweak
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
-                    nu_tau_nonrelativistic_physical(nu_i))
-                EV%lmaxnu = max(EV%lmaxnu, nint(10*nu_l_accuracy_boost))
-                if (State%nu_masses(nu_i) > 700) &
-                    EV%lmaxnu = max(EV%lmaxnu, nint(15*nu_l_accuracy_boost))
-            end do
-        end if
     end if
 
     if (State%closed) then
@@ -1106,92 +1153,24 @@
         EV%saha = .true.
         EV%evolve_TM = .false.
 
-        if (CP%Accuracy%AccuratePolarization) then
-            EV%lmaxg = max(nint(14*l_accuracy_boost), 3)
+        if (State%flat .or. EV%q*State%curvature_radius > tail_min_kr*l_accuracy_boost) then
+            extra_modes = nint(2*log(max(l_accuracy_boost, 0.1_dl))/log(2._dl))
+            EV%tail_g = min(max(tail_g_default + extra_modes, 1), tail_T_max)
+            EV%tail_pol = min(max(tail_pol_default + extra_modes, 1), tail_E_max)
+            EV%tail_nu = min(max(tail_nu_default + extra_modes, 1), tail_T_max)
+            EV%lmaxg = 3 + 2*EV%tail_g
+            EV%lmaxgpol = 3 + 2*EV%tail_pol
+            EV%lmaxnr = 3 + 2*EV%tail_nu
         else
-            EV%lmaxg = max(nint(8*l_accuracy_boost), 3)
+            ! Hierarchies truncated assuming free streaming from a single time
+            EV%tail_g = 0
+            EV%tail_pol = 0
+            EV%tail_nu = 0
+            EV%lmaxg = max(nint(24*l_accuracy_boost), 3)
+            EV%lmaxgpol = max(nint(14*l_accuracy_boost), 3)
+            EV%lmaxnr = max(nint(14*l_accuracy_boost), 3)
         end if
-        EV%lmaxnr = max(nint(14*l_accuracy_boost), min_lmaxnr)
-        if (max_nu_mass > 700) EV%lmaxnr = max(nint(32*l_accuracy_boost), min_lmaxnr) ! Feb13 tweak
-
-        EV%lmaxgpol = EV%lmaxg
-        if (.not. CP%Accuracy%AccuratePolarization) then
-            EV%lmaxgpol = max(nint(4*l_accuracy_boost), 3)
-        else if (AccuracyTarget > 0 .and. CP%Want_CMB .and. EV%q > 0.15_dl) then
-            EV%lmaxg = max(EV%lmaxg, nint(15*l_accuracy_boost))
-            EV%lmaxgpol = max(EV%lmaxgpol, nint(14*l_accuracy_boost))
-        end if
-
-        if (EV%q < 0.05 .and. CP%WantCls .and. CP%Accuracy%AccurateReionization .and. &
-            CP%Accuracy%AccuratePolarization .and. AccuracyTarget > 0 .and. .not. CP%Do21cm) then
-            EV%lmaxnr = max(nint(8*l_accuracy_boost), min_lmaxnr)
-            if (.not. CP%DoLateRadTruncation .or. &
-                EV%q2 - State%curv < (late_phot_min_k*GetLatePhotSwitchBoost())**2) then
-                ! Photons are evolved through reionization (see GetScalarSwitchTimes), which needs longer hierarchies
-                EV%lmaxg = max(nint(24*l_accuracy_boost), 3)
-                EV%lmaxgpol = max(nint(14*l_accuracy_boost), 3)
-            end if
-        else if (EV%q < 0.05) then
-            ! Large scales need fewer equations
-            scal = 1
-            if (CP%Accuracy%AccuratePolarization) scal = 4 ! But need more to get polarization right
-            EV%lmaxgpol = max(3, nint(min(8, nint(scal*150*EV%q))*l_accuracy_boost))
-            EV%lmaxnr = max(min_lmaxnr, nint(min(8, nint(sqrt(scal)*150*EV%q))*l_accuracy_boost))
-            EV%lmaxg = max(3, nint(min(8, nint(sqrt(scal)*300*EV%q))*l_accuracy_boost))
-            ! Sources
-            if (CP%Do21cm .and. CP%SourceTerms%line_reionization) then
-                ! hierarchies are increased below for all scales
-            else if (CP%SourceTerms%line_phot_quadrupole) then
-                EV%lmaxg = EV%lmaxg*8
-                EV%lmaxgpol = EV%lmaxgpol*4
-            else if (CP%Accuracy%AccurateReionization) then
-                if (AccuracyTarget > 0) then
-                    EV%lmaxg = EV%lmaxg*8
-                else
-                    EV%lmaxg = EV%lmaxg*4
-                end if
-                EV%lmaxgpol = EV%lmaxgpol*merge(3, 2, AccuracyTarget > 0)
-            end if
-        end if
-
-        ! Short photon hierarchy for transfer-only runs; with high_precision keep the full hierarchy, since the
-        ! truncation gives a ~1e-3 bias in P(k) at k~0.02/Mpc that does not decrease with AccuracyBoost
-        if (EV%TransferOnly .and. .not. CP%Transfer%high_precision) then
-            ! (at least the octupoles, which the output routine reads)
-            EV%lmaxgpol = min(EV%lmaxgpol, max(3, nint(5*l_accuracy_boost)))
-            EV%lmaxg = min(EV%lmaxg, max(3, nint(6*l_accuracy_boost)))
-        end if
-        if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision .and. &
-            EV%q > 0.03_dl .and. EV%q < 0.2_dl) then
-            EV%lmaxg = max(EV%lmaxg, nint(12*l_accuracy_boost))
-            EV%lmaxgpol = max(EV%lmaxgpol, nint(5*l_accuracy_boost))
-        end if
-        if (CP%Transfer%high_precision .or. CP%Do21cm) then
-            ! Resolve the massless-neutrino hierarchy smoothly across transfer scales:
-            ! enough low-k hierarchy by equality scales, default depth by q=0.05, then the high-k target.
-            if (EV%q >= 0.005_dl) EV%lmaxnr = max(EV%lmaxnr, nint(4*l_accuracy_boost))
-            if (EV%q >= 0.010_dl .and. EV%q < 0.05_dl) then
-                transfer_lmaxnr = (8._dl + 6._dl*(EV%q - 0.010_dl)/0.040_dl)*l_accuracy_boost
-                EV%lmaxnr = max(EV%lmaxnr, nint(transfer_lmaxnr), min_lmaxnr)
-            else if (EV%q >= 0.05_dl .and. EV%q < 0.12_dl) then
-                transfer_lmaxnr = (14._dl + 31._dl*(EV%q - 0.05_dl)/0.07_dl)*l_accuracy_boost
-                EV%lmaxnr = max(EV%lmaxnr, nint(transfer_lmaxnr), min_lmaxnr)
-            else if (EV%q >= 0.12_dl) then
-                EV%lmaxnr = max(nint(45*l_accuracy_boost), min_lmaxnr)
-            end if
-            if (EV%q > 0.04 .and. EV%q < 0.5) then ! baryon oscillation scales
-                EV%lmaxg = max(EV%lmaxg, nint(10*l_accuracy_boost))
-            end if
-        end if
-        if (EV%lmaxnr < EV%lmaxnu) then
-            ! Massive-neutrino relativistic corrections subtract the massless hierarchy up to lmaxnu_pert.
-            EV%lmaxnr = EV%lmaxnu
-        end if
-
-        if (CP%Do21cm .and. CP%SourceTerms%line_reionization) then
-            EV%lmaxg = EV%lmaxg*8
-            EV%lmaxgpol = EV%lmaxgpol*3
-        end if
+        if (CP%Num_Nu_massive /= 0) EV%lmaxnu = EV%lmaxnr
 
         EV%evolve_baryon_cs = CP%Evolve_baryon_cs .or. CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts
 

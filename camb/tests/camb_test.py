@@ -1201,7 +1201,7 @@ class CambTest(unittest.TestCase):
         _kh3, _z3, pk3 = data.get_matter_power_spectrum(1e-4, 1, 20)
         self.assertAlmostEqual(pk[-1][-3], 51.924, 2)
         self.assertAlmostEqual(pk3[-1][-3], 57.734, 2)
-        self.assertAlmostEqual(pk2[-2][-4], 56.454, 2)
+        self.assertAlmostEqual(pk2[-2][-4], 56.444, 2)
         camb.set_feedback_level(0)
 
         PKnonlin = camb.get_matter_power_interpolator(pars, nonlinear=True)
@@ -2196,7 +2196,7 @@ class CambTest(unittest.TestCase):
         results = camb.get_results(pars)
         cls = results.get_source_cls_dict()
         self.assertAlmostEqual(np.sum(cls["PxW1"][10:3000:20]), 0.00020001, places=5)
-        self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
+        self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26194, places=3)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
 
     def testLowLIntegrationTolerance(self):
@@ -2245,6 +2245,20 @@ class CambTest(unittest.TestCase):
                 pars.Accuracy.IntTolBoost = 3
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:200, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-4, err_msg=str(kwargs))
+
+    def testHierarchyClosure(self):
+        # Default truncation of the hierarchies against more modes representing the higher multipoles
+        for kwargs in [{"mnu": 0}, {"mnu": 0.3, "num_massive_neutrinos": 3}, {"mnu": 0.06, "omk": -0.05}]:
+            transfers = []
+            for boost in (1, 2.5):
+                pars = camb.set_params(**{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False} | kwargs)
+                pars.set_matter_power(redshifts=[20, 0], kmax=2, silent=True)
+                pars.Accuracy.lAccuracyBoost = boost
+                pars.Accuracy.IntTolBoost = 2
+                transfers.append(
+                    camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1]
+                )
+            np.testing.assert_allclose(transfers[0], transfers[1], rtol=3e-4, err_msg=str(kwargs))
 
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
@@ -2523,7 +2537,7 @@ class CambTest(unittest.TestCase):
             pars.SourceTerms.limber_windows = False
             results.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60))
         np.testing.assert_allclose(
-            results[0]["ExE"][[2, 10, 30, 60]], [2.846e-11, 3.389e-11, 7.430e-11, 5.890e-11], rtol=2e-3
+            results[0]["ExE"][[2, 10, 30, 60]], [2.846e-11, 3.386e-11, 7.402e-11, 5.863e-11], rtol=2e-3
         )
         for key in ["ExE", "W1xW1", "TxT"]:
             np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)
@@ -2533,7 +2547,8 @@ class CambTest(unittest.TestCase):
         pars.DoLateRadTruncation = True
         pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.03)]
         cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
-        np.testing.assert_allclose(cls["ExE"][[2, 10]], [2.0893e-12, 4.6653e-12], rtol=5e-3)
+        np.testing.assert_allclose(cls["ExE"][[2, 10, 30]], [2.0893e-12, 4.6590e-12, 1.2253e-12], rtol=2e-3)
+        np.testing.assert_allclose(cls["ExE"][60], 4.76e-14, rtol=0.02)
         pars.SourceTerms.line_reionization = False
         cls_noreion = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
         np.testing.assert_allclose(cls["TxT"][2:], cls_noreion["TxT"][2:], rtol=1e-3)

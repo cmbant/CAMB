@@ -1,0 +1,82 @@
+# Truncation of the Scalar Hierarchies
+
+## Method
+
+The photon, polarization and neutrino hierarchies were truncated by assuming that the last multipoles vary like spherical Bessel
+functions, i.e. free streaming from a single time. Anything sourced at other times (for example by changing potentials or
+reionization) is partly reflected at the last multipole, and returns to low `l` after `k*tau` of about twice its value. More multipoles
+only delay this.
+
+Now the equations are only evolved to `l = 3`, and all the multipoles above are represented by a few damped modes `u_j` driven by
+the octupole. In flat space (`F_l` normalized as in the code)
+
+```
+F_3' = 3k/7 F_2 - 4k/7 F_4 - opacity*F_3
+F_4  = Re sum_j u_j
+u_j' = k*(p_j u_j + r_j F_3) - opacity*u_j
+```
+
+with complex constants `p_j` and `r_j`. This is possible because the effect of the infinite hierarchy above `l = 3` is a fixed memory
+kernel, `F_4(tau) = int dx K(x) F_3(tau - x/k)`, and `K` can be approximated by a sum of damped exponentials. Scattering damps
+all multipoles above the quadrupole at the same rate, so only adds the opacity terms. Nothing depends on when perturbations were
+sourced.
+
+- The constants were fitted once by `scripts/fit_hierarchy_modes.py`, to reproduce the response of `l <= 3` to sources at `l <= 2` for
+  all `k*tau` up to 500. There is one set for the intensity and neutrinos, and one for polarization, for each number of modes.
+- For massive neutrinos `k` is multiplied by the velocity, for each momentum. The leading mass correction to nearly relativistic
+  neutrinos also uses the same modes.
+- The multipoles of the 21cm line (`line_reionization`) are driven by the corresponding photon ones. The equations are linear, so this
+  also applies to the modes.
+
+| Number of variables | Truncation | largest error, `k*tau` up to 300 (500 for the modes) |
+|---|---|---|
+| 15 | previous, `l <= 14` | 0.12 (0.66 if sourced `k*tau = 50` after the assumed time) |
+| 25 | previous, `l <= 24` | 0.06 (0.49) |
+| 8 | 2 modes | 0.017 |
+| 10 | 3 modes | 0.0036 |
+| 14 | 5 modes | 0.00013 |
+
+These are errors in the response to an instantaneous unit source. For polarization, 3 modes give 0.0001.
+
+By default there are 5 modes for photons and 3 for polarization and neutrinos. Each doubling of `lAccuracyBoost` adds two, up to 7 and
+5, when the error of the fit is about `1e-5`. This replaces the hierarchy lengths that depended on `k` and on the accuracy settings.
+`AccuratePolarization` and `AccurateReionization` no longer change them.
+
+The modes neglect curvature, which gives errors in EE at `l < 30` of non-flat models if used for all `k`. The previous truncation is
+therefore still used for `k*R < 100`, where `R` is the curvature radius. Massive neutrinos also use it when no more than 4 multipoles
+are needed.
+
+The massless neutrino fluid approximation is now used after `k*tau = 41` in all cases, rather than 20 without
+`high_precision`. It was the main remaining error in the lensing potential. Tensor modes are not changed.
+
+## Accuracy
+
+Maximum fractional errors for the default settings, for flat LCDM with `mnu = 0.06`, against the previous truncation with hierarchies 2.5
+times longer and `IntTolBoost = 4`:
+
+| | before | now |
+|---|---|---|
+| TT, `l = 2-30`, `30-250`, `250-1000`, `1000-2000` | 1e-5, 3e-5, 1e-4, 4e-4 | 2e-5, 7e-5, 2e-4, 2e-4 |
+| EE, same ranges | 8e-5, 4e-5, 4e-5, 3e-4 | 7e-5, 1e-4, 2e-4, 2e-4 |
+| TE, relative to `sqrt(TT*EE)` | 4e-4 | 1e-4 |
+| lensing potential, `L < 2000` | 6e-4 | 1e-4 |
+| total matter transfer function, `kmax = 3` | 9e-4 | 3e-4 |
+| same with `high_precision` (the default in `set_matter_power`) | 1e-4 | 3e-5 |
+
+Another 20 models give similar results, including non-flat, no massive or 3 eV neutrinos, extreme baryon densities, dark energy and
+isocurvature. For `mnu = 0` without `high_precision` the matter transfer function error falls from 3e-3 to 3e-4.
+
+For 21cm `line_reionization`, the EE spectrum of a window at `z = 50` with width 0.03 was 50% too large at `l = 60` compared to the
+converged result, and is now within 1%.
+
+## Speed
+
+Transfer functions, single thread:
+
+| | before | now |
+|---|---|---|
+| CMB, `lmax = 2500`, `mnu = 0.06` | 0.230s | 0.222s |
+| CMB, `lmax = 2500`, `mnu = 0` | 0.188s | 0.183s |
+| matter power, `kmax = 5` | 0.075s | 0.052s |
+| matter power, `kmax = 5`, `mnu = 0` | 0.045s | 0.036s |
+| matter power, `kmax = 5`, `high_precision = False` | 0.025s | 0.027s |

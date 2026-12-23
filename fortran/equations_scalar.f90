@@ -394,7 +394,12 @@
             ! Use explicit equations for photon moments if appropriate
             if (.not. TightCoupling) then
                 ayprime(:, EV%g_ix + 2) = pigdot
-                if (EV%lmaxg > 2) then
+                if (EV%tail_g > 0) then
+                    ix = EV%g_ix + 3
+                    ayprime(:, ix) = denlk(:, 3)*ay(:, ix - 1) - opacity*ay(:, ix)
+                    call HierarchyTail(EV%tail_g, tail_modes_T, k, opacity, denlk2(:, 3), &
+                        ay(1, ix), ayprime(1, ix))
+                else if (EV%lmaxg > 2) then
                     ! Index the hierarchy loops by l directly rather than by a running index, so they vectorize
                     ix = EV%g_ix
                     do l = 3, EV%lmaxg - 1
@@ -411,7 +416,13 @@
                 !  Polarization
                 ! l = 2
                 ix = EV%polind + 2
-                if (EV%lmaxgpol > 2) then
+                if (EV%tail_pol > 0) then
+                    ayprime(:, ix) = -opacity*(ay(:, ix) - polter) - k/3._dl*Kf(:, 2)*ay(:, ix + 1)
+                    ix = EV%polind + 3
+                    ayprime(:, ix) = denlk(:, 3)*ay(:, ix - 1) - opacity*ay(:, ix)
+                    call HierarchyTail(EV%tail_pol, tail_modes_E, k, opacity, polfack(:, 3), &
+                        ay(1, ix), ayprime(1, ix))
+                else if (EV%lmaxgpol > 2) then
                     ayprime(:, ix) = -opacity*(ay(:, ix) - polter) - k/3._dl*Kf(:, 2)*ay(:, ix + 1)
                     ix = EV%polind
                     do l = 3, EV%lmaxgpol - 1
@@ -471,13 +482,20 @@
                 if (EV%lmaxnr > 2) then
                     pirdot = denlk(:, 2)*qr - denlk2(:, 2)*ay(:, ix + 1) + 8._dl/15._dl*k*sigma
                     ayprime(:, ix) = pirdot
-                    ix = EV%r_ix
-                    do l = 3, EV%lmaxnr - 1
-                        ayprime(:, ix + l) = (denlk(:, l)*ay(:, ix + l - 1) - denlk2(:, l)*ay(:, ix + l + 1))
-                    end do
-                    ! Truncate the neutrino expansion
-                    ix = EV%r_ix + EV%lmaxnr
-                    ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxnr + 1)*cothxor*ay(:, ix)
+                    if (EV%tail_nu > 0) then
+                        ix = ix + 1
+                        ayprime(:, ix) = denlk(:, 3)*ay(:, ix - 1)
+                        call HierarchyTail(EV%tail_nu, tail_modes_T, k, 0._dl, denlk2(:, 3), &
+                            ay(1, ix), ayprime(1, ix))
+                    else
+                        ix = EV%r_ix
+                        do l = 3, EV%lmaxnr - 1
+                            ayprime(:, ix + l) = (denlk(:, l)*ay(:, ix + l - 1) - denlk2(:, l)*ay(:, ix + l + 1))
+                        end do
+                        ! Truncate the neutrino expansion
+                        ix = EV%r_ix + EV%lmaxnr
+                        ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxnr + 1)*cothxor*ay(:, ix)
+                    end if
                 else
                     pirdot = denlk(:, 2)*qr + 8._dl/15._dl*k*sigma
                     ayprime(:, ix) = pirdot
@@ -544,17 +562,14 @@
                     + opacity*(polter_line - ay(:, lineoff + 2)) - 2._dl/15*k*sigma*winv_t &
                     - wing2_t*pig/4
 
-                do l = 3, EV%lmaxline - 1
-                    ayprime(:, lineoff + l) = denlk(:, l)*ay(:, lineoff + l - 1) &
-                        - denlk2(:, l)*ay(:, lineoff + l + 1) - opacity*ay(:, lineoff + l)
-                end do
-                ! truncate
-                ayprime(:, lineoff + EV%lmaxline) = k*ay(:, lineoff + EV%lmaxline - 1) &
-                    - (EV%lmaxline + 1)*cothxor*ay(:, lineoff + EV%lmaxline) &
-                    - opacity*ay(:, lineoff + EV%lmaxline)
+                ! higher multipoles (source windows are only supported in flat models, which always use the modes for l > 3)
+                ayprime(:, lineoff + 3) = denlk(:, 3)*ay(:, lineoff + 2) - opacity*ay(:, lineoff + 3)
+                call HierarchyTail(EV%tail_g, tail_modes_T, k, opacity, denlk2(:, 3), &
+                    ay(1, lineoff + 3), ayprime(1, lineoff + 3))
                 if (.not. TightCoupling) then
                     ! Photon multipoles above the quadrupole (negligible, and not evolved, in tight coupling;
-                    ! the photon hierarchy is not truncated at late times when line_reionization is set)
+                    ! the photon hierarchy is not truncated at late times when line_reionization is set). The equations
+                    ! are linear, so the same applies to the modes used for l > 3.
                     do l = 3, EV%lmaxline
                         ayprime(:, lineoff + l) = ayprime(:, lineoff + l) - wing2_t*ay(:, EV%g_ix + l)/4
                     end do
@@ -565,15 +580,11 @@
                 ayprime(:, lineoffpol + 2) = -opacity*(ay(:, lineoffpol + 2) - polter_line) &
                     - k/3._dl*Kf(:, 2)*ay(:, lineoffpol + 3)
                 ! and the rest
-                do l = 3, EV%lmaxline - 1
-                    ayprime(:, lineoffpol + l) = -opacity*ay(:, lineoffpol + l) &
-                        + denlk(:, l)*ay(:, lineoffpol + l - 1) - polfack(:, l)*ay(:, lineoffpol + l + 1)
-                end do
-
-                ! truncate
-                ayprime(:, lineoffpol + EV%lmaxline) = -opacity*ay(:, lineoffpol + EV%lmaxline) + &
-                    k*EV%poltruncfac*ay(:, lineoffpol + EV%lmaxline - 1) - &
-                    (EV%lmaxline + 3)*cothxor*ay(:, lineoffpol + EV%lmaxline)
+                ayprime(:, lineoffpol + 3) = denlk(:, 3)*ay(:, lineoffpol + 2) - opacity*ay(:, lineoffpol + 3)
+                call HierarchyTail(EV%tail_pol, tail_modes_E, k, opacity, polfack(:, 3), &
+                    ay(1, lineoffpol + 3), ayprime(1, lineoffpol + 3))
+                ! (there are fewer modes than for the temperature)
+                ayprime(:, lineoffpol + 4 + 2*EV%tail_pol:lineoffpol + EV%lmaxline) = 0
             else
                 ayprime(:, lineoff:lineoffpol + EV%lmaxline) = 0
             end if
@@ -641,13 +652,20 @@
                             ayprime(:, ind) = v*(denlk(:, 2)*ay(:, ind - 1) - denlk2(:, 2)*ay(:, ind + 1)) &
                                 + k*8._dl/15._dl*sigma
                             ind = ind - 2 ! ind + l is now the index of multipole l
-                            do l = 3, EV%lmaxnu_tau(nu_i) - 1
-                                ayprime(:, ind + l) = &
-                                    v*(denlk(:, l)*ay(:, ind + l - 1) - denlk2(:, l)*ay(:, ind + l + 1))
-                            end do
-                            ! Truncate moment expansion.
-                            ind = ind + EV%lmaxnu_tau(nu_i)
-                            ayprime(:, ind) = k*v*ay(:, ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(:, ind)
+                            if (EV%tail_nu_tau(nu_i) > 0) then
+                                ayprime(:, ind + 3) = v*denlk(:, 3)*ay(:, ind + 2)
+                                call HierarchyTail(EV%tail_nu_tau(nu_i), tail_modes_T, &
+                                    k*v, 0._dl, v*denlk2(:, 3), ay(1, ind + 3), ayprime(1, ind + 3))
+                                ind = ind + EV%lmaxnu_tau(nu_i)
+                            else
+                                do l = 3, EV%lmaxnu_tau(nu_i) - 1
+                                    ayprime(:, ind + l) = &
+                                        v*(denlk(:, l)*ay(:, ind + l - 1) - denlk2(:, l)*ay(:, ind + l + 1))
+                                end do
+                                ! Truncate moment expansion.
+                                ind = ind + EV%lmaxnu_tau(nu_i)
+                                ayprime(:, ind) = k*v*ay(:, ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(:, ind)
+                            end if
                         end if
                         ind = ind + 1
                     end do
@@ -658,7 +676,7 @@
                 ind = EV%nu_pert_ix
                 ayprime(:, ind) = +k*a2*qr - k*ay(:, ind + 1)
                 ind2 = EV%r_ix
-                do l = 1, EV%lmaxnu_pert - 1
+                do l = 1, merge(2, EV%lmaxnu_pert - 1, EV%tail_nu > 0)
                     ind = ind + 1
                     ind2 = ind2 + 1
                     ayprime(:, ind) = -a2*(denlk(:, l)*ay(:, ind2 - 1) - denlk2(:, l)*ay(:, ind2 + 1)) &
@@ -666,7 +684,16 @@
                 end do
                 ind = ind + 1
                 ind2 = ind2 + 1
-                ayprime(:, ind) = k*(ay(:, ind - 1) - a2*ay(:, ind2 - 1)) - (EV%lmaxnu_pert + 1)*cothxor*ay(:, ind)
+                if (EV%tail_nu > 0) then
+                    ayprime(:, ind) = denlk(:, 3)*ay(:, ind - 1)
+                    call HierarchyTail(EV%tail_nu, tail_modes_T, k, 0._dl, denlk2(:, 3), &
+                        ay(1, ind), ayprime(1, ind))
+                    do l = 0, 2*EV%tail_nu
+                        ayprime(:, ind + l) = ayprime(:, ind + l) - a2*ayprime(:, ind2 + l)
+                    end do
+                else
+                    ayprime(:, ind) = k*(ay(:, ind - 1) - a2*ay(:, ind2 - 1)) - (EV%lmaxnu_pert + 1)*cothxor*ay(:, ind)
+                end if
             end if
         end if
 

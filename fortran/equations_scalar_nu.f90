@@ -2,6 +2,31 @@
     ! This file is not compiled on its own: it is included (Fortran include) as internal procedures of routines
     ! that define the integer parameter W, the number of modes; y(m, i) is variable i of mode m.
 
+    subroutine HierarchyTail(nmode, all_modes, kv, scatter, coupling, y, yprime)
+    ! Effect of the multipoles l > 3 on l = 3, from nmode damped modes u_j. y(:, 0) is l = 3 and is followed by the real and
+    ! imaginary parts of each u_j. all_modes is tail_modes_T or tail_modes_E (see equations.f90).
+    integer, intent(in) :: nmode
+    real(dl), intent(in) :: all_modes(4, *), kv(W), scatter, coupling(W)
+    real(dl), intent(in) :: y(W, 0:2*nmode)
+    real(dl), intent(inout) :: yprime(W, 0:2*nmode)
+    real(dl) p_re, p_im, r_re, r_im
+    integer j, row
+
+    do j = 1, nmode
+        row = nmode*(nmode - 1)/2 + j
+        p_re = all_modes(1, row)
+        p_im = all_modes(2, row)
+        r_re = all_modes(3, row)
+        r_im = all_modes(4, row)
+        yprime(:, 0) = yprime(:, 0) - coupling*y(:, 2*j - 1)
+        yprime(:, 2*j - 1) = kv*(p_re*y(:, 2*j - 1) - p_im*y(:, 2*j) + r_re*y(:, 0)) &
+            - scatter*y(:, 2*j - 1)
+        yprime(:, 2*j) = kv*(p_re*y(:, 2*j) + p_im*y(:, 2*j - 1) + r_im*y(:, 0)) &
+            - scatter*y(:, 2*j)
+    end do
+
+    end subroutine HierarchyTail
+
     subroutine MassiveNuVars(EV, y, a, grho, gpres, dgrho, dgq, wnu_arr)
     implicit none
     type(EvolutionVars), intent(in) :: EV
