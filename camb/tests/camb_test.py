@@ -2603,6 +2603,20 @@ class CambTest(unittest.TestCase):
             with self.assertRaises(camb.CAMBError):
                 camb.get_results(pars)
 
+    def testBackgroundForNewParams(self):
+        # transfer functions and spectra of the previous parameters are not used with new ones
+        pars = camb.set_params(H0=67.5, lmax=300)
+        pars.set_matter_power(redshifts=[0], kmax=0.5)
+        results = camb.get_results(pars)
+        results.calc_background(results.Params)
+        self.assertEqual(len(results.get_sigma8()), 1)
+        pars.set_matter_power(redshifts=[0, 1, 2], kmax=0.5)
+        results.calc_background(pars)
+        with self.assertRaises(CAMBError):
+            results.get_sigma8()
+        with self.assertRaises(CAMBError):
+            results.get_unlensed_scalar_cls(lmax=300)
+
     def test_memory(self):
         if platform.system() != "Windows":
             import gc

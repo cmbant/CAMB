@@ -308,8 +308,9 @@ class CAMBdata(F2003Class):
         """
         P = (params if params is not None else self.Params).copy()
         P.z_outputs = redshifts
-        self.calc_background(P)
-        return self.get_background_outputs()
+        data = CAMBdata()
+        data.calc_background(P)
+        return data.get_background_outputs()
 
     @staticmethod
     def _check_params(params):

@@ -1172,8 +1172,8 @@
             EV%tail_g = 0
             EV%tail_pol = 0
             EV%tail_nu = 0
-            EV%lmaxg = max(nint(24*l_accuracy_boost), 3)
-            EV%lmaxgpol = max(nint(14*l_accuracy_boost), 3)
+            EV%lmaxg = min(max(nint(24*l_accuracy_boost), 3), max_l_evolve)
+            EV%lmaxgpol = min(max(nint(14*l_accuracy_boost), 3), max_l_evolve)
             ! Long enough for reflections not to return before the neutrinos become a fluid, at nu_approx_ktau
             EV%lmaxnr = min(nint(26*max(l_accuracy_boost, 0.5_dl)), max_l_evolve)
         end if
@@ -1233,7 +1233,7 @@
 
         EV%nvarv = (EV%lmaxv) + (EV%lmaxpolv - 1)*2 + 3
 
-        EV%lmaxnrv = max(3, nint(30*CP%Accuracy%lAccuracyBoost))
+        EV%lmaxnrv = min(max_l_evolve, max(3, nint(30*CP%Accuracy%lAccuracyBoost)))
 
         EV%nvarv = EV%nvarv + EV%lmaxnrv
         if (CP%Num_Nu_massive /= 0) then
