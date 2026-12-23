@@ -2197,7 +2197,113 @@ class CambTest(unittest.TestCase):
         cls = results.get_source_cls_dict()
         self.assertAlmostEqual(np.sum(cls["PxW1"][10:3000:20]), 0.00020001, places=5)
         self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26194, places=3)
-        self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
+        # (AccuracyBoost=2 gives 1.0908e-4; before the window k range followed the doubled Limber switch, 1.0966e-4)
+        self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001092, places=6)
+
+    def testWindowCMBSamples(self):
+        # multipoles added to resolve the BAO in window spectra are not used for the CMB outputs
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1825)
+        results = camb.get_results(pars)
+        cls = results.get_lensed_scalar_cls()
+        L = results.get_cmb_transfer_data().L
+        pars.SourceWindows = [GaussianSourceWindow(redshift=3.0, source_type="counts", bias=2, sigma=0.05)]
+        results = camb.get_results(pars)
+        cls_win = results.get_lensed_scalar_cls()
+        self.assertEqual(cls.shape, cls_win.shape)
+        np.testing.assert_allclose(cls_win[2:, 0], cls[2:, 0], rtol=2e-3)
+        data = results.get_cmb_transfer_data()
+        self.assertGreater(len(data.L), len(L))
+        np.testing.assert_array_equal(data.L[data.cmb_ix], L)
+        self.assertEqual(data.num_window_sources, 1)
+        L_cmb, _, delta = data.get_transfer(0)
+        np.testing.assert_array_equal(L_cmb, L[: len(L_cmb)])
+        self.assertTrue(np.all(np.any(delta != 0, axis=1)))
+        window_only = np.setdiff1d(np.arange(data.delta_p_l_k.shape[1]), data.cmb_ix)
+        self.assertFalse(np.any(data.delta_p_l_k[0:2, window_only, :]))
+        self.assertEqual(len(data.get_transfer(3)[0]), len(data.L))
+
+        # T x window over all the k range of the CMB for a broad window
+        pars.set_for_lmax(600)
+        pars.SourceWindows = [GaussianSourceWindow(redshift=2.0, source_type="counts", bias=2, sigma=0.3)]
+        cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=600)
+        self.assertAlmostEqual(cls["TxW1"][405] / 1.4752e-9, 1, delta=0.01)
+
+    def testTwoPeakWindow(self):
+        # window with two separate peaks is the sum of the two
+        from camb.sources import SplinedSourceWindow
+
+        z = np.linspace(0.38, 0.69, 1500)
+        peaks = [np.exp(-(((z - peak) / 0.01) ** 2) / 2) for peak in (0.45, 0.62)]
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1200, DoLensing=False)
+        pars.Want_CMB = False
+        pars.SourceWindows = [
+            SplinedSourceWindow(z=z, W=W, source_type="counts", bias=1) for W in (peaks[0], peaks[1], sum(peaks))
+        ]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        expected = (cls["W1xW1"] + cls["W2xW2"] + 2 * cls["W1xW2"])[30:] / 4
+        np.testing.assert_allclose(cls["W3xW3"][30:], expected, rtol=1e-2)
+
+    def testBroadWindowWithNarrow(self):
+        from camb.sources import GaussianSourceWindow
+
+        # below its Limber switch, a broad window should not depend on also having a much narrower one
+        broad = GaussianSourceWindow(redshift=0.52, source_type="counts", bias=2, sigma=0.03)
+        narrow = GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1, sigma=0.005)
+        cls = []
+        for windows in ([broad], [broad, narrow]):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1000, DoLensing=False)
+            pars.Want_CMB = False
+            pars.SourceWindows = windows
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=1000)["W1xW1"][30:220])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
+
+    def testWindowMagnificationKRange(self):
+        # magnification has the lensing kernel of the window, and needs its higher k range without Limber
+        from camb.sources import GaussianSourceWindow
+
+        def source_cls(KmaxBoost):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=400)
+            pars.SourceWindows = [
+                GaussianSourceWindow(redshift=2.0, source_type="counts", bias=2, sigma=0.3, dlog10Ndm=0.0)
+            ]
+            pars.SourceTerms.counts_lensing = True
+            pars.Accuracy.KmaxBoost = KmaxBoost
+            return camb.get_results(pars).get_source_cls_dict(lmax=400)
+
+        cls, ref = source_cls(1), source_cls(3)
+        ls = np.arange(10, 401)
+        for key in ["W1xW1", "PxW1"]:
+            a, b = key.split("x")
+            norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
+            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3)  # was 1.2e-2
+
+    def testNextOrderLimber(self):
+        # number counts use next-order Limber above 7 chi/sigma_chi (here L >= 800); compare with no Limber, for
+        # overlapping windows with different biases (so different redshift distortions) and one with kinks, which
+        # uses first-order Limber
+        from camb.sources import GaussianSourceWindow, SplinedSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1200, DoLensing=False)
+        pars.Want_CMB = False
+        z = np.linspace(0.46, 0.58, 1201)
+        trapezium = np.clip(np.minimum(z - 0.48, 0.56 - z) / 0.015, 0, 1)
+        pars.SourceWindows = [
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=0.8, sigma=0.005),
+            GaussianSourceWindow(redshift=0.505, source_type="counts", bias=3, sigma=0.005),
+            SplinedSourceWindow(z=z, W=trapezium, source_type="counts", bias=1.5),
+            # redshift distortions are significant at low bias, and have no next-order correction
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=0.3, sigma=0.005),
+        ]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        pars.SourceTerms.limber_windows = False
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        ls = np.arange(800, 1201)
+        for key in ["W1xW1", "W1xW2", "W2xW2", "W1xW3", "W2xW3", "W2xW4", "W4xW4"]:
+            a, b = key.split("x")
+            norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
+            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
 
     def testLowLIntegrationTolerance(self):
         # evolution steps through recombination are short enough for the large-scale temperature
