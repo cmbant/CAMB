@@ -2315,16 +2315,17 @@
 
     end function UseLimber
 
-    real(dl) function UnresolvedLensingBoost()
-    ! Factor by which the largest wavenumber of the Bessel integration (qmax_int, set by BessIntBoost) is beyond that
-    ! which the time steps resolve for the lensing potential. By default late time steps are tau0/500, so
-    ! qmax_int*step is just below 2*pi, above which the Bessel functions are aliased. The other sources are negligible at
-    ! late times and high k, but the lensing potential needs the Limber approximation there: a larger range of
-    ! integration is only better with smaller steps.
+    real(dl) function LensingResolvedq()
+    ! Largest wavenumber for which the late time steps (tau0/(500*AccuracyBoost*TimeStepBoost), three times finer
+    ! for bispectrum) resolve the Bessel oscillations of the lensing potential without aliasing (k*step < 2*pi;
+    ! 850*3*1.2/500 = 6.12). Above this, the lensing potential uses the Limber approximation: a larger range of
+    ! integration (from BessIntBoost, high l with LimberBoost / limber_phi_lmin, or DMt0 < tau0 in closed models)
+    ! is only better with smaller steps.
 
-    UnresolvedLensingBoost = max(1._dl, CP%Accuracy%BessIntBoost/CP%Accuracy%TimeStepBoost)
+    LensingResolvedq = 850*3*1.2_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost/State%tau0
+    if (do_bispectrum) LensingResolvedq = 3*LensingResolvedq
 
-    end function UnresolvedLensingBoost
+    end function LensingResolvedq
 
     pure subroutine IntegrateBlock3(nsteps, horner, bes_index, weight, src, sum1, sum2, sum3, J_all)
     ! Sum three sources times Bessel functions over time steps, for one block of multipoles, also returning the Bessel
@@ -2505,7 +2506,7 @@
             ! Only do the integral if any useful contribution to the CMB, or large scale effects
             ! (the Bessel table is capped at this range in TimeSourcesToCl: change both together)
             qmax_int(j) = max(850, ls(j))*3*BessIntBoostL/State%tau0*1.2
-            qmax_lens(j) = max(850, ls(j))*3*BessIntBoost/State%tau0*1.2/UnresolvedLensingBoost()
+            qmax_lens(j) = min(max(850, ls(j))*3*BessIntBoost/State%tau0*1.2, LensingResolvedq())
             if (UseLimber(ls(j))) qmax_lens(j) = 0
         end if
     end do
@@ -2611,7 +2612,7 @@
         if (allocated(window_qmax)) then
             do w_ix = 1, State%num_redshiftwindows
                 lens_win(3 + w_ix, i) = State%Redshift_W(w_ix)%kind == window_lensing .and. &
-                    IV%q > window_q_resolved(w_ix)
+                    IV%q > window_q_resolved(w_ix)*min(1._dl, CP%Accuracy%TimeStepBoost)
             end do
         end if
         lens_win(State%num_redshiftwindows + 4:first_custom - 1, i) = .true.
@@ -2941,7 +2942,7 @@
                 sums(3) = sums(3) + IV%Source_q(n, 3)*weight
             end do
         end if
-        if (nu_eff_tau*UnresolvedLensingBoost() >= qmax_int .or. UseLimber(l)) then
+        if (nu_eff_tau >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
             xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
             if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
                 n = State%TimeSteps%IndexOf(xf)
@@ -3092,7 +3093,7 @@
                 sums(3) = sums(3) + IV%Source_q(n, 3)*weight
             end do
         end if
-        if (nu/State%curvature_radius*UnresolvedLensingBoost() >= qmax_int .or. UseLimber(l)) then
+        if (nu/State%curvature_radius >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
             xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
             if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
                 n = State%TimeSteps%IndexOf(xf)
@@ -3188,7 +3189,7 @@
         end if
     end if
 
-    if (ThisSources%SourceNum == 3 .and. (IV%q*UnresolvedLensingBoost() >= qmax_int .or. UseLimber(l))) then
+    if (ThisSources%SourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
         xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
         if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
             n = State%TimeSteps%IndexOf(xf)
@@ -3373,7 +3374,7 @@
         end if
     end if ! DoInt
 
-    if (ThisSources%SourceNum == 3 .and. (IV%q*UnresolvedLensingBoost() >= qmax_int .or. UseLimber(l))) then
+    if (ThisSources%SourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
         ! Limber approximation for small scale lensing (better than poor version of above integral)
         xf = State%tau0 - State%invsinfunc((l + 0.5_dl)/nu)*State%curvature_radius
         if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then

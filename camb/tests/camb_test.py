@@ -2380,9 +2380,9 @@ class CambTest(unittest.TestCase):
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-5, err_msg=f"omk = {omk}")
 
     def testLensingIntegrationRange(self):
-        # A longer range of Bessel integration, or longer time steps, should not include lensing potential k that the time
-        # steps do not resolve
-        for omk in (0, 0.05, 0.002):
+        # A longer range of Bessel integration, longer time steps, or a higher Limber switch should not include
+        # lensing potential k that the time steps do not resolve
+        for omk in (0, 0.05, 0.002, -0.1):
             cls = []
             for accuracy in ({}, {"BessIntBoost": 2}, {"TimeStepBoost": 0.6}):
                 pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=600, NonLinear="NonLinear_none")
@@ -2391,6 +2391,38 @@ class CambTest(unittest.TestCase):
                 cls.append(camb.get_results(pars).get_lens_potential_cls(500)[20:, 0])
             for cl in cls[1:]:
                 np.testing.assert_allclose(cl, cls[0], rtol=2e-3, err_msg=f"omk = {omk}")
+        # Also at l > 850 with LimberBoost increased on its own
+        cls = []
+        for limber_boost in (1, 10):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=1200, NonLinear="NonLinear_none")
+            pars.Accuracy.LimberBoost = limber_boost
+            cls.append(camb.get_results(pars).get_lens_potential_cls(1200)[20:, 0])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
+        # Also for lensing windows with long time steps
+        cls = []
+        for time_step_boost in (1, 0.25):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=300, NonLinear="NonLinear_none")
+            pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="lensing", sigma=0.05)]
+            pars.Accuracy.TimeStepBoost = time_step_boost
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=300)["W1xW1"][20:])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
+
+    def testWindowsWithoutCMB(self):
+        # Spectra with the CMB are still returned and accurate if only the windows and lensing potential are requested
+        cls = []
+        for want_cmb in (True, False):
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.0223, omch2=0.12, lmax=400, DoLensing=want_cmb, NonLinear="NonLinear_none"
+            )
+            pars.SourceWindows = [
+                sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)
+            ]
+            pars.Want_CMB = want_cmb
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400))
+        for name in ("TxT", "ExE", "PxP", "W1xW1", "TxP", "TxW1", "PxW1"):
+            a, b = name.split("x")
+            norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
+            np.testing.assert_array_less(np.abs(cls[1][name] - cls[0][name])[2:], 5e-3 * norm, err_msg=name)
 
     def testCustomSourceWithWindow(self):
         # Custom sources are integrated over all times, also if only wanting the redshift windows
