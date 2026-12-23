@@ -88,7 +88,6 @@
         real(dl) tauminn, dlntau
         real(dl) dlntau_inv ! 1/dlntau, to avoid division in the interpolation table lookups
         real(dl) :: tight_tau, actual_opt_depth
-        ! Times when 1/(opacity*tau) = 0.01, for use switching tight coupling approximation
         real(dl) :: matter_verydom_tau
         ! Square of the comoving photon diffusion length, 1/k_D^2, with acoustic oscillations damped by exp(-(k/k_D)^2)
         real(dl), dimension(:), allocatable :: diffusion_length2

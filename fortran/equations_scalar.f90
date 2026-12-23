@@ -108,7 +108,8 @@
         mixed = W > 1 .and. any_tight .and. .not. TightCoupling
 
         ! Get background scale factor, sound speed and ionisation fraction.
-        if (any_tight) then
+        if (any_tight .or. (.not. EV%no_phot_multpoles .and. tau < EV%ThermoData%tight_tau)) then
+            ! (dopacity is also used for the slip after tight coupling, before tight_tau)
             call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
         else
             call EV%ThermoData%Values(tau, a, cs2, opacity)
@@ -324,7 +325,6 @@
                 !   3/4*qg' = vb' - slip
                 ! and slip and (in tight coupling) pig are expanded in tau_c, leaving out some small terms given in the
                 ! notebook. After tight coupling ends, the slip is found in the same way from the evolved pig.
-                if (.not. any_tight) call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
                 dln_tau_c = -dopacity*tau_c
                 dln_tau_slip = dln_tau_c + adotoa*pb43*fb
                 slip_fac = dln_tau_c - 2*adotoa*fb
@@ -675,8 +675,15 @@
                 E = 0
                 Edot = 0
             else
-                E = ay(:, EV%polind + 2:EV%polind + 3)
-                Edot = ayprime(:, EV%polind + 2:EV%polind + 3)
+                E(:, 2) = ay(:, EV%polind + 2)
+                Edot(:, 2) = ayprime(:, EV%polind + 2)
+                if (EV%lmaxgpol > 2) then
+                    E(:, 3) = ay(:, EV%polind + 3)
+                    Edot(:, 3) = ayprime(:, EV%polind + 3)
+                else ! closed case
+                    E(:, 3) = 0
+                    Edot(:, 3) = 0
+                end if
             end if
             if (EV%no_nu_multpoles) then
                 pirdot = 0
@@ -688,7 +695,10 @@
                 octgdot = 0
                 qgdot = -4*dz/3
             else
-                if (.not. TightCoupling) then
+                if (EV%lmaxg == 2) then ! closed case
+                    octg = 0
+                    octgdot = 0
+                else if (.not. TightCoupling) then
                     octg = ay(:, EV%g_ix + 3)
                     octgdot = ayprime(:, EV%g_ix + 3)
                 end if

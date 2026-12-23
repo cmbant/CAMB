@@ -2204,10 +2204,20 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_unlensed_scalar_cls()[2:100, 0])
         np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
 
+    def testNarrowReionization(self):
+        # Long time steps before reionization must not step over the transition
+        cls = []
+        for boost in (1, 5):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, tau=0.055, lmax=300)
+            pars.Reion.delta_redshift = 0.02
+            pars.Accuracy.IntTolBoost = boost
+            cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:31, :2])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
+
     def testLowLPolarizationHierarchy(self):
-        # Reionization signal against longer hierarchies: large optical depth, and closed models where the longest modes
-        # have only a few multipoles
-        for kwargs in [{"tau": 0.12}, {"tau": 0.06, "omk": -0.2, "H0": 50}]:
+        # Low l against longer hierarchies: large optical depth, closed models where the longest modes have only a few
+        # multipoles, and massless neutrinos (TT)
+        for kwargs in [{"tau": 0.12}, {"tau": 0.06, "omk": -0.2, "H0": 50}, {"tau": 0.055, "mnu": 0}]:
             cls = []
             for boost in (1, 2.5):
                 pars = camb.set_params(
@@ -2215,8 +2225,8 @@ class CambTest(unittest.TestCase):
                 )
                 pars.Accuracy.lAccuracyBoost = boost
                 pars.Accuracy.IntTolBoost = 3
-                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:100, :2])
-            np.testing.assert_allclose(cls[0], cls[1], rtol=4e-4, err_msg=str(kwargs))
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:200, :2])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=3e-4, err_msg=str(kwargs))
 
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
@@ -2231,6 +2241,18 @@ class CambTest(unittest.TestCase):
         self.assertLess(np.max(np.abs(change[data.q < 1])), 1e-5)
         self.assertGreater(change[-1], 5e-3)
         np.testing.assert_allclose(change[data.q > 10], change_xe[data.q > 10], rtol=0.15)
+
+        # Starting late, when photons would otherwise already have been dropped: they set the initial temperature
+        evolution = []
+        for truncate in (True, False):
+            pars = camb.set_params(H0=67.5, ombh2=0.0224, omch2=0.12, WantCls=False)
+            pars.Do21cm = True
+            pars.Recomb.min_a_evolve_Tm = 1 / 251.0
+            pars.Accuracy.IntTolBoost = 4
+            pars.DoLateRadTruncation = truncate
+            data = camb.get_background(pars)
+            evolution.append(data.get_redshift_evolution([0.04, 0.1], [249.999])[:, 0, model.Transfer_Tmat - 1])
+        np.testing.assert_allclose(*evolution, rtol=5e-4)
 
     def testDampedRadiation(self):
         # Photons and massless neutrinos not evolved once diffusion has erased acoustic oscillations, against evolving the
@@ -2270,6 +2292,15 @@ class CambTest(unittest.TestCase):
                 camb.get_background(pars).get_redshift_evolution(k, [1500, 1100], [*variables, "v_photon"])
             )
         np.testing.assert_allclose(*evolution, rtol=1e-2)
+
+    def testEarlyRelativisticNeutrinos(self):
+        # The initial perturbations of relativistic massive neutrinos are not dropped if early output is wanted
+        results = []
+        for method in ("Nu_best", "Nu_int"):
+            pars = camb.set_params(H0=67.5, ombh2=0.0224, omch2=0.12, mnu=0.06, WantCls=False)
+            pars.MassiveNuMethod = method
+            results.append(camb.get_background(pars).get_time_evolution(5, [39, 43, 46], ["delta_nu", "delta_tot"]))
+        np.testing.assert_allclose(*results, rtol=1e-5)
 
     def testMassiveNuFluid(self):
         # The late-time fluid evolution of massive neutrinos, delta_nu/delta_cdm in the CDM frame against a direct

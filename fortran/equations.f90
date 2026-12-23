@@ -221,7 +221,9 @@
     ! Replaces the momentum hierarchy of an eigenstate at the first time when, for any element, a*mass > nu_fluid_am
     ! (mass in units of the neutrino temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), all scaled by
     ! the accuracy settings. This is when the initial perturbation has streamed away: that needs a spread in velocities,
-    ! so when nearly relativistic takes many more wavelengths.
+    ! so when nearly relativistic takes many more wavelengths. The first element is for relativistic neutrinos, whose
+    ! initial perturbations are still oscillating (as 1/(k*tau)) but have negligible effect on later matter
+    ! perturbations; it is not used if early output is wanted.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
     ! perturbations, and errors in their density matter more.
     real(dl), parameter :: nu_fluid_am(3) = [0.01_dl, 2._dl, 6._dl], nu_fluid_ktau(3) = [200._dl, 90._dl, 30._dl]
@@ -278,14 +280,22 @@
     else if (EV%is_cosmological_constant .and. &
         (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles))) then
         ! (long steps could miss oscillations of a dark energy field)
-        rk_settings%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
+        rk_settings%max_step_size = 100._dl
+        ! Shorter soon after recombination for source output at low k, where large terms can cancel
+        if (present(tau_limit) .and. EV%q < small_step_max_q) &
+            rk_settings%max_step_size = min(rk_settings%max_step_size, 0.04_dl*tau)
+        rk_settings%max_step_size = rk_settings%max_step_size/CP%Accuracy%IntTolBoost
     else
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if
     rk_settings%reuse_first_derivative = .true.
     ! Tight coupling sets EV%pig, EV%pigdot in derivs for use at the switch, so must end on a derivs call
     rk_settings%dense_output = present(tau_limit) .and. .not. EV%TightCoupling
-    if (rk_settings%dense_output) rk_settings%dense_limit = tau_limit
+    if (rk_settings%dense_output) then
+        rk_settings%dense_limit = tau_limit
+        ! Do not step over the start of reionization, which can be narrower than the steps before it
+        if (tau < State%reion_tau_start) rk_settings%dense_limit = min(tau_limit, State%reion_tau_start)
+    end if
 
     end subroutine SetScalarRKSettings
 
@@ -355,8 +365,7 @@
 
     tau = State%tau0 + 1
     ! Evolved gas temperature and ionization, and the 21cm multipoles, use the photon multipoles
-    if (EV%EarlyOutput .or. .not. CP%DoLateRadTruncation .or. EV%evolve_baryon_cs &
-        .or. CP%Evolve_delta_xe .or. CP%Do21cm) return
+    if (EV%EarlyOutput .or. .not. CP%DoLateRadTruncation .or. EV%evolve_baryon_cs) return
     boost = max(CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost, 1._dl)
     tau = max(EV%ThermoData%DiffusionToTime(damped_exponent*boost/EV%k2_buf), damped_ktau*boost/EV%k_buf)
     if (tau < State%tau0) then
@@ -426,6 +435,8 @@
             sw%no_phot_multpoles = min(sw%no_phot_multpoles, EV%DampedTime)
             if (EV%TightSwitchoffTime < sw%noSwitch) &
                 sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
+            ! The photon density sets the initial gas temperature perturbation
+            if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) sw%no_phot_multpoles = sw%noSwitch
         end if
     end if
 
@@ -1115,11 +1126,17 @@
             EV%lmaxgpol = max(EV%lmaxgpol, nint(14*l_accuracy_boost))
         end if
 
-        if (EV%q < 0.05 .and. .not. (CP%Accuracy%AccurateReionization .and. CP%Accuracy%AccuratePolarization .and. &
-            CP%DoLateRadTruncation .and. .not. CP%Do21cm .and. .not. CP%SourceTerms%line_phot_quadrupole .and. &
-            EV%q > 1.05_dl*late_phot_min_k*GetLatePhotSwitchBoost())) then
-            ! Large scales need fewer equations, except where the photons are not evolved after recombination (see
-            ! GetScalarSwitchTimes) so that the long hierarchies used for reionization are not needed
+        if (EV%q < 0.05 .and. CP%WantCls .and. CP%Accuracy%AccurateReionization .and. &
+            CP%Accuracy%AccuratePolarization .and. AccuracyTarget > 0 .and. .not. CP%Do21cm) then
+            EV%lmaxnr = max(nint(10*l_accuracy_boost), min_lmaxnr)
+            if (.not. CP%DoLateRadTruncation .or. &
+                EV%q2 - State%curv < (late_phot_min_k*GetLatePhotSwitchBoost())**2) then
+                ! Photons are evolved through reionization (see GetScalarSwitchTimes), which needs longer hierarchies
+                EV%lmaxg = max(nint(32*l_accuracy_boost), 3)
+                EV%lmaxgpol = max(nint(18*l_accuracy_boost), 3)
+            end if
+        else if (EV%q < 0.05) then
+            ! Large scales need fewer equations
             scal = 1
             if (CP%Accuracy%AccuratePolarization) scal = 4 ! But need more to get polarization right
             EV%lmaxgpol = max(3, nint(min(8, nint(scal*150*EV%q))*l_accuracy_boost))
@@ -1775,7 +1792,7 @@
     real(dl) Rp15, tau, x, x2, x3, om, omtau, &
         Rc, Rb, Rv, Rg, grhonu, chi
     real(dl) k, k2
-    real(dl) a, a2, iqg, rhomass, ep
+    real(dl) a, a2, iqg, rhomass, ep, fluid_times(size(nu_fluid_am))
     integer l, i, nu_i, j, ind
     integer, parameter :: i_clxg = 1, i_clxr = 2, i_clxc = 3, i_clxb = 4, &
         i_qg = 5, i_qr = 6, i_vb = 7, i_pir = 8, i_eta = 9, i_aj3r = 10, i_clxde = 11, i_vde = 12
@@ -1959,9 +1976,11 @@
     EV%NuFluidTime = State%tau0 + 1
     if (CP%MassiveNuMethod /= Nu_int) then
         do nu_i = 1, CP%Nu_mass_eigenstates
-            EV%NuFluidTime(nu_i) = minval(max(nu_tau_fluid(:, nu_i), &
+            fluid_times = max(nu_tau_fluid(:, nu_i), &
                 (nu_fluid_ktau + 0.15_dl*max(0._dl, State%nu_masses(nu_i) - 600)) &
-                *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k))
+                *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k)
+            if (EV%EarlyOutput) fluid_times(1) = State%tau0 + 1
+            EV%NuFluidTime(nu_i) = minval(fluid_times)
         end do
     end if
 

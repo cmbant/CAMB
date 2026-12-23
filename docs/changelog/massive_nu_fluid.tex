@@ -238,8 +238,10 @@ or
   am>0.01\quad\text{and}\quad k\tau>200+\Delta ,
 \end{equation}
 is satisfied, with all thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} ($m=600$ is $0.1\,$eV).
-The last condition is for high $k$, where the hierarchy limits the step size until long after the neutrinos have any effect. Then
-even perturbations of relativistic neutrinos are negligible, as the fluid gives. The four
+The last condition is for high $k$, where the hierarchy limits the step size until long after the neutrinos have any effect. Relativistic
+neutrinos all stream at nearly the same speed, so their initial perturbation is then still oscillating with an amplitude falling
+as $1/(k\tau)$, but its effect on later matter perturbations is negligible. This condition is not used if output is wanted before
+the end of recombination. The four
 variables are set to the moments of the momentum hierarchy, so the total density and heat flux are continuous. An
 eigenstate that is still relativistic today is never switched, and does not affect the others.
 
