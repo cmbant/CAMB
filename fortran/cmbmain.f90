@@ -848,14 +848,7 @@
     real(dl) taustart
     type(EvolutionVars) EV
 
-    EV%q = ThisSources%Evolve_q%points(q_ix)
-
-    EV%q2 = EV%q**2
-
-    EV%q_ix = q_ix
-    EV%TransferOnly = .false.
-
-    EV%ThermoData => State%ThermoData
+    call SetModeEV(EV, ThisSources%Evolve_q%points(q_ix), q_ix, .false.)
 
     taustart = GetTauStart(EV%q)
 
@@ -1293,6 +1286,8 @@
     logical, intent(in) :: TransferOnly
 
     EV%TransferOnly = TransferOnly
+    EV%EarlyOutput = CP%CustomSources%num_custom_sources > 0
+    if (CP%WantTransfer) EV%EarlyOutput = EV%EarlyOutput .or. State%transfer_times(1) < State%taurend
     EV%q = q
     EV%q2 = EV%q**2
     EV%q_ix = q_ix

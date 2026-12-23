@@ -27,6 +27,17 @@ approximation is now used until later, which makes runs 4-7% faster. For standar
 up to 6e-4 at high l. The derivation is in the new `docs/TightCoupling.ipynb` notebook.
 See `docs/changelog/2026-12-22-tight-coupling.md`.
 
+The scalar approximations for photons and neutrinos are improved: the baryon-photon slip is taken from the tight coupling
+expansion for longer, radiation is no longer evolved once photon diffusion has erased the acoustic oscillations, and massive
+neutrinos become a fluid earlier at high `k`. Transfer functions are 2x faster for matter power to `kmax = 10`, 8x for `kmax = 100`, and
+15% for CMB runs. Hierarchies are longer where they limited the accuracy: linear matter power changes by up to 6e-4, CMB
+spectra by up to 5e-4 at high `l`, EE by 1e-3 at `l < 30` (4e-3 for a large optical depth), and TT by 1.5e-3 at `l` of
+about 120 if all neutrinos are massless.
+See `docs/changelog/2026-12-22-radiation-switches.md`.
+
+`Evolve_baryon_cs` now has an effect on its own. Previously the gas temperature perturbations were only evolved with
+`Evolve_delta_xe`, `Evolve_delta_Ts` or `Do21cm`. It changes the baryon transfer function by 0.5% at `k/h = 100` and `z = 50`.
+
 Together, the December 2026 changes (#227-#237) make a default lensed CMB run
 to `lmax = 4000` about 8% faster for flat models and 3-5% faster for non-flat
 models (`omk = ±0.01`), with or without a 25-redshift matter power grid to

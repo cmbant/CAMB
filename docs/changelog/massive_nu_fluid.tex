@@ -205,7 +205,7 @@ The remaining functions depend only on $x=am$ for a thermal distribution.
 \section{Fast relaxation at high \texorpdfstring{$k$}{k}}\label{sec:stiff}
 
 For $k\gg\Hc am$ the relaxation is much faster than the expansion, and following it would limit the step size. By then
-the neutrino density is tiny, $\delta_\nu/\delta_c\lesssim 10^{-4}$. When $\Gamma>\Gamma_{\max}=1000\Hc$ the
+the neutrino density is tiny, $\delta_\nu/\delta_c\lesssim 10^{-4}$. When $\Gamma>\Gamma_{\max}=300\Hc$ the
 derivatives are changed to
 \begin{equation}
   \dot y=(1-\mu)\,\dot y_{\rm fluid}+\mu\left[\Gamma_{\max}(y_{\rm static}-y)+\dot y_0\right],\qquad
@@ -224,17 +224,25 @@ $10^{-4}$ error in the total matter for $\sum m_\nu=1\,$eV).
 
 The effective rate is never larger than about $\Gamma_{\max}$, and it is continuous in $k$ and time: a sharp change of
 equations costs step rejections, particularly for modes evolved in batches that make the change at different times.
-The error is below $0.4\%$ in $\delta_\nu$ for $\delta_\nu/\delta_c>10^{-8}$, and below $10^{-5}$ in the total matter.
-Without the limit, transfer functions to $k_{\max}=100$ would take $3$--$20\%$ longer.
+With $\Gamma_{\max}=300\Hc$ the error is about $1\%$ in $\delta_\nu$, where $\delta_\nu/\delta_c\lesssim 10^{-3}$ (it was $0.4\%$ with
+the original value of $1000\Hc$), and below $3\times10^{-5}$ in the total matter.
 
 \section{Switching}\label{sec:switch}
 
-Each eigenstate is switched independently at the first time when either
+Each eigenstate is switched independently at the first time when any of
 \begin{equation}
   am>2\quad\text{and}\quad k\tau>90+\Delta,\qquad\text{or}\qquad am>6\quad\text{and}\quad k\tau>30+\Delta,\qquad
   \Delta=0.15\,\max(0,\,m-600),
 \end{equation}
-with all thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} ($m=600$ is $0.1\,$eV). The four
+or
+\begin{equation}
+  am>0.01\quad\text{and}\quad k\tau>200+\Delta ,
+\end{equation}
+is satisfied, with all thresholds multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} ($m=600$ is $0.1\,$eV).
+The last condition is for high $k$, where the hierarchy limits the step size until long after the neutrinos have any effect. Relativistic
+neutrinos all stream at nearly the same speed, so their initial perturbation is then still oscillating with an amplitude falling
+as $1/(k\tau)$, but its effect on later matter perturbations is negligible. This condition is not used if output is wanted before
+the end of recombination. The four
 variables are set to the moments of the momentum hierarchy, so the total density and heat flux are continuous. An
 eigenstate that is still relativistic today is never switched, and does not affect the others.
 

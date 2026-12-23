@@ -88,8 +88,9 @@
         real(dl) tauminn, dlntau
         real(dl) dlntau_inv ! 1/dlntau, to avoid division in the interpolation table lookups
         real(dl) :: tight_tau, actual_opt_depth
-        ! Times when 1/(opacity*tau) = 0.01, for use switching tight coupling approximation
         real(dl) :: matter_verydom_tau
+        ! Square of the comoving photon diffusion length, 1/k_D^2, with acoustic oscillations damped by exp(-(k/k_D)^2)
+        real(dl), dimension(:), allocatable :: diffusion_length2
         real(dl) :: recombination_saha_tau
         ! sound horizon and recombination redshifts
         real(dl) :: r_drag0 = 0, z_star = 0, z_drag = 0  !!JH for updated BAO likelihood.
@@ -104,6 +105,7 @@
     contains
     procedure :: Init => Thermo_Init
     procedure :: OpacityToTime => Thermo_OpacityToTime
+    procedure :: DiffusionToTime => Thermo_DiffusionToTime
     procedure :: Values => Thermo_values
     procedure :: ExpansionValues => Thermo_expansion_values
     procedure :: IonizationFunctionsAtTime
@@ -1981,6 +1983,30 @@
 
     end subroutine Thermo_expansion_values
 
+    function Thermo_DiffusionToTime(this, length2) result(tau)
+    ! Time when the square of the photon diffusion length is length2 (later than today if never)
+    class(TThermoData) :: this
+    real(dl), intent(in) :: length2
+    real(dl) tau
+    integer lo, hi, mid
+
+    lo = 1
+    hi = this%nthermo
+    tau = 2*this%tauminn*exp((hi - 1)*this%dlntau)
+    if (this%diffusion_length2(hi) <= length2) return
+    do while (hi - lo > 1)
+        mid = (lo + hi)/2
+        if (this%diffusion_length2(mid) > length2) then
+            hi = mid
+        else
+            lo = mid
+        end if
+    end do
+    tau = this%tauminn*exp((lo - 1 + (length2 - this%diffusion_length2(lo)) &
+        /(this%diffusion_length2(hi) - this%diffusion_length2(lo)))*this%dlntau)
+
+    end function Thermo_DiffusionToTime
+
     function Thermo_OpacityToTime(this, opacity)
     class(TThermoData) :: this
     real(dl), intent(in) :: opacity
@@ -2007,6 +2033,7 @@
     class(CAMBdata), target :: State
     real(dl), intent(in) :: taumin
     integer nthermo
+    real(dl) bg_ratio
     real(dl) tau01, a0, barssc, dtau
     real(dl) tau, a, a2
     real(dl) adot, fe, thomc0
@@ -2378,6 +2405,16 @@
         ! Latest end of tight coupling: limit on 1/(tau*opacity), which matters at low k
         if (this%tight_tau == 0 .and. 1/(tau*this%dotmu(i)) > 0.005_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)) &
             this%tight_tau = tau
+    end do
+
+    if (allocated(this%diffusion_length2)) deallocate(this%diffusion_length2)
+    allocate(this%diffusion_length2(nthermo))
+    this%diffusion_length2(1) = 0
+    do i = 2, nthermo
+        ! d(1/k_D^2)/dtau = [R^2 + 16/15*(1 + R)]/[6*opacity*(1 + R)^2], R = 3*rho_b/(4*rho_g)
+        bg_ratio = 0.75_dl*State%grhob/State%grhog*this%ScaleFactor(i)
+        this%diffusion_length2(i) = this%diffusion_length2(i - 1) + this%dlntau*this%tauminn*exp((i - 1)*this%dlntau) &
+            *(bg_ratio**2 + 16._dl/15*(1 + bg_ratio))/(6*this%dotmu(i)*(1 + bg_ratio)**2)
     end do
 
     if (CP%Reion%Reionization .and. (this%xe(nthermo) < 0.999d0) .and. print_fortran_warnings) then

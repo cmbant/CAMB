@@ -89,6 +89,8 @@
 
         integer q_ix ! index into q_evolve array that gives the value q
         logical TransferOnly
+        ! True if output is wanted before the end of recombination, so the radiation is evolved until then on all scales
+        logical EarlyOutput
 
         ! nvar  - number of scalar (tensor) equations for this k
         integer nvar, nvart, nvarv
@@ -111,6 +113,8 @@
         ! (see SwitchToNuFluid)
         logical nu_fluid(max_nu)
         real(dl) NuFluidTime(max_nu)
+        ! Time when acoustic oscillations have been erased by diffusion, so the radiation is no longer evolved
+        real(dl) DampedTime
 
         ! True when truncating at l=2,3 when k*tau>>1 (see arXiv:1104.2933)
         logical high_ktau_neutrino_approx
@@ -198,21 +202,38 @@
     real(dl), parameter :: ep0 = 1.0d-2
     integer, parameter :: lmaxnu_high_ktau = 4 ! Jan2015, increased from 3 to fix mpk for mnu~6eV
 
+    ! In CMB runs the photon hierarchies are only dropped after recombination above this k (in 1/Mpc, scaled by accuracy)
+    real(dl), parameter :: late_phot_min_k = 0.03_dl
+
+    ! After tight coupling the slip between the baryon and photon velocities, which relaxes at a rate
+    ! opacity*(1 + 1/R) that would limit the step size, is still found by expansion while k/rate < slip_ep
+    real(dl), parameter :: slip_ep = 0.05_dl
+    ! Photons and massless neutrinos are not evolved once acoustic oscillations are damped by exp(-damped_exponent), if
+    ! this is while the photons are still diffusing (opacity > k), and k*tau > damped_ktau
+    real(dl), parameter :: damped_exponent = 10._dl, damped_ktau = 100._dl
+    ! Baryons then follow their terminal velocity through the photons where the drag rate is above this limit, in units
+    ! of the conformal Hubble rate
+    real(dl), parameter :: baryon_drag_max_rate = 300._dl
+    ! slip_ep and baryon_drag_max_rate scaled by the accuracy settings (set in GaugeInterface_Init)
+    real(dl) :: slip_ep_boosted, baryon_drag_max_rate_boosted
+
     ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
-    ! Replaces the momentum hierarchy of an eigenstate at the first time when, for either element, a*mass > nu_fluid_am
+    ! Replaces the momentum hierarchy of an eigenstate at the first time when, for any element, a*mass > nu_fluid_am
     ! (mass in units of the neutrino temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), all scaled by
     ! the accuracy settings. This is when the initial perturbation has streamed away: that needs a spread in velocities,
-    ! so when nearly relativistic takes many more wavelengths.
+    ! so when nearly relativistic takes many more wavelengths. The first element is for relativistic neutrinos, whose
+    ! initial perturbations are still oscillating (as 1/(k*tau)) but have negligible effect on later matter
+    ! perturbations; it is not used if early output is wanted.
     ! Heavier states become non-relativistic before recombination and take longer to stream away from their initial
     ! perturbations, and errors in their density matter more.
-    real(dl), parameter :: nu_fluid_am(2) = [2._dl, 6._dl], nu_fluid_ktau(2) = [90._dl, 30._dl]
+    real(dl), parameter :: nu_fluid_am(3) = [0.01_dl, 2._dl, 6._dl], nu_fluid_ktau(3) = [200._dl, 90._dl, 30._dl]
     integer, parameter :: nu_fluid_neq = 4 ! density, pressure, heat flux and anisotropic stress
     ! Closure coefficients, fitted to the density response of free-streaming Fermi-Dirac neutrinos: relaxation rate
     ! k*nu_fluid_relax/sqrt(am**2 + nu_fluid_relax_am2) of the stresses, and flux of the pressure relative to that of
     ! a bulk flow
     real(dl), parameter :: nu_fluid_relax = 4.88474_dl, nu_fluid_relax_am2 = 70._dl, nu_fluid_compress = 1.25200_dl
     ! Relaxation rate, in units of the conformal Hubble rate, above which the static response is used
-    real(dl), parameter :: nu_fluid_max_rate = 1000._dl
+    real(dl), parameter :: nu_fluid_max_rate = 300._dl
     ! Times when each eigenstate reaches a*mass = nu_fluid_am (set in GaugeInterface_Init)
     real(dl) :: nu_tau_fluid(size(nu_fluid_am), max_nu)
     ! High-precision transfer functions for non-negligible massive neutrinos need
@@ -256,13 +277,21 @@
     end if
     if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) then
         rk_settings%max_step_size = min(2._dl, 20._dl/CP%Accuracy%IntTolBoost)
+    else if (EV%is_cosmological_constant .and. &
+        (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles))) then
+        ! (long steps could miss oscillations of a dark energy field)
+        rk_settings%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
     else
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if
     rk_settings%reuse_first_derivative = .true.
     ! Tight coupling sets EV%pig, EV%pigdot in derivs for use at the switch, so must end on a derivs call
     rk_settings%dense_output = present(tau_limit) .and. .not. EV%TightCoupling
-    if (rk_settings%dense_output) rk_settings%dense_limit = tau_limit
+    if (rk_settings%dense_output) then
+        rk_settings%dense_limit = tau_limit
+        ! Do not step over the start of reionization, which can be narrower than the steps before it
+        if (tau < State%reion_tau_start) rk_settings%dense_limit = min(tau_limit, State%reion_tau_start)
+    end if
 
     end subroutine SetScalarRKSettings
 
@@ -313,6 +342,36 @@
 
     end function next_nu_nq
 
+    function GetLatePhotSwitchBoost() result(boost)
+    ! Scaling for the late photon hierarchy truncation
+    real(dl) boost
+
+    boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
+    ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
+    if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) boost = max(boost, 2._dl)
+
+    end function GetLatePhotSwitchBoost
+
+    function GetDampedTime(EV) result(tau)
+    ! Time when acoustic oscillations have been erased by photon diffusion (after today if not while diffusing). The
+    ! photons then follow the metric and baryons (the late-time radiation streaming approximation with opacity), and
+    ! perturbations of the radiation density are negligible compared to those of the matter
+    type(EvolutionVars), intent(in) :: EV
+    real(dl) tau, boost, a, cs2, opacity
+
+    tau = State%tau0 + 1
+    ! Evolved gas temperature and ionization, and the 21cm multipoles, use the photon multipoles
+    if (EV%EarlyOutput .or. .not. CP%DoLateRadTruncation .or. EV%evolve_baryon_cs) return
+    boost = max(CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost, 1._dl)
+    tau = max(EV%ThermoData%DiffusionToTime(damped_exponent*boost/EV%k2_buf), damped_ktau*boost/EV%k_buf)
+    if (tau < State%tau0) then
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        if (opacity > EV%k_buf .and. tau < State%taurend) return
+    end if
+    tau = State%tau0 + 1
+
+    end function GetDampedTime
+
     subroutine GetScalarSwitchTimes(EV, sw)
     ! Times of the next changes of approximation or variables for the scalar equations (sw%next the first)
     type(EvolutionVars) EV
@@ -355,25 +414,25 @@
     end if
 
     if (CP%DoLateRadTruncation) then
-        if (.not. EV%no_nu_multpoles) & !!.and. .not. EV%has_nu_relativistic .and. tau_switch_nu_massless ==noSwitch)  &
-            sw%no_nu_multpoles = &
-            max(15/EV%k_buf*switchBoost, &
-            min(State%taurend, EV%ThermoData%matter_verydom_tau))
+        if (.not. EV%no_nu_multpoles) then
+            sw%no_nu_multpoles = max(45/EV%k_buf*switchBoost, min(State%taurend, EV%ThermoData%matter_verydom_tau))
+            sw%no_nu_multpoles = min(sw%no_nu_multpoles, EV%DampedTime)
+        end if
 
         ! The 21cm line multipole equations use the photon multipoles
         if (.not. EV%no_phot_multpoles .and. .not. (CP%Do21cm .and. CP%SourceTerms%line_reionization)) then
-            latePhotSwitchBoost = switchBoost
-            ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
-            if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) &
-                latePhotSwitchBoost = max(latePhotSwitchBoost, 2._dl)
+            latePhotSwitchBoost = GetLatePhotSwitchBoost()
             ! Not before the end of recombination (taurend) even if the boost is less than one, and only once
             ! tight coupling has ended (the tight coupling switch needs the photon variables; batched modes can
             ! have the variables without tight coupling before their own switch, see PromoteTight)
-            if (.not. CP%WantCls .or. EV%k_buf > 0.03*latePhotSwitchBoost) &
+            if (.not. CP%WantCls .or. EV%k_buf >= late_phot_min_k*latePhotSwitchBoost) &
                 sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
                 State%taurend*max(1._dl, latePhotSwitchBoost))
+            sw%no_phot_multpoles = min(sw%no_phot_multpoles, EV%DampedTime)
             if (EV%TightSwitchoffTime < sw%noSwitch) &
                 sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
+            ! The photon density sets the initial gas temperature perturbation
+            if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) sw%no_phot_multpoles = sw%noSwitch
         end if
     end if
 
@@ -634,6 +693,8 @@
     real(dl) a_nonrel, a_mass, a_fluid, time, nu_mass
 
     epsw = 100/State%tau0
+    slip_ep_boosted = slip_ep/max(CP%Accuracy%AccuracyBoost, 1._dl)
+    baryon_drag_max_rate_boosted = baryon_drag_max_rate*max(CP%Accuracy%AccuracyBoost, 1._dl)
 
     if (CP%WantScalars) then
         do j = 2, max_l_evolve
@@ -1046,7 +1107,7 @@
         EV%evolve_TM = .false.
 
         if (CP%Accuracy%AccuratePolarization) then
-            EV%lmaxg = max(nint(11*l_accuracy_boost), 3)
+            EV%lmaxg = max(nint(14*l_accuracy_boost), 3)
         else
             EV%lmaxg = max(nint(8*l_accuracy_boost), 3)
         end if
@@ -1057,11 +1118,20 @@
         if (.not. CP%Accuracy%AccuratePolarization) then
             EV%lmaxgpol = max(nint(4*l_accuracy_boost), 3)
         else if (AccuracyTarget > 0 .and. CP%Want_CMB .and. EV%q > 0.15_dl) then
-            EV%lmaxg = max(EV%lmaxg, nint(13*l_accuracy_boost))
+            EV%lmaxg = max(EV%lmaxg, nint(15*l_accuracy_boost))
             EV%lmaxgpol = max(EV%lmaxgpol, nint(14*l_accuracy_boost))
         end if
 
-        if (EV%q < 0.05) then
+        if (EV%q < 0.05 .and. CP%WantCls .and. CP%Accuracy%AccurateReionization .and. &
+            CP%Accuracy%AccuratePolarization .and. AccuracyTarget > 0 .and. .not. CP%Do21cm) then
+            EV%lmaxnr = max(nint(8*l_accuracy_boost), min_lmaxnr)
+            if (.not. CP%DoLateRadTruncation .or. &
+                EV%q2 - State%curv < (late_phot_min_k*GetLatePhotSwitchBoost())**2) then
+                ! Photons are evolved through reionization (see GetScalarSwitchTimes), which needs longer hierarchies
+                EV%lmaxg = max(nint(24*l_accuracy_boost), 3)
+                EV%lmaxgpol = max(nint(14*l_accuracy_boost), 3)
+            end if
+        else if (EV%q < 0.05) then
             ! Large scales need fewer equations
             scal = 1
             if (CP%Accuracy%AccuratePolarization) scal = 4 ! But need more to get polarization right
@@ -1080,7 +1150,7 @@
                 else
                     EV%lmaxg = EV%lmaxg*4
                 end if
-                EV%lmaxgpol = EV%lmaxgpol*2
+                EV%lmaxgpol = EV%lmaxgpol*merge(3, 2, AccuracyTarget > 0)
             end if
         end if
 
@@ -1123,7 +1193,7 @@
             EV%lmaxgpol = EV%lmaxgpol*3
         end if
 
-        EV%evolve_baryon_cs = CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts
+        EV%evolve_baryon_cs = CP%Evolve_baryon_cs .or. CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts
 
         if (CP%Do21cm .and. CP%SourceTerms%line_reionization) then
             EV%lmaxline = EV%lmaxg
@@ -1718,7 +1788,7 @@
     real(dl) Rp15, tau, x, x2, x3, om, omtau, &
         Rc, Rb, Rv, Rg, grhonu, chi
     real(dl) k, k2
-    real(dl) a, a2, iqg, rhomass, ep
+    real(dl) a, a2, iqg, rhomass, ep, fluid_times(size(nu_fluid_am))
     integer l, i, nu_i, j, ind
     integer, parameter :: i_clxg = 1, i_clxr = 2, i_clxc = 3, i_clxb = 4, &
         i_qg = 5, i_qr = 6, i_vb = 7, i_pir = 8, i_eta = 9, i_aj3r = 10, i_clxde = 11, i_vde = 12
@@ -1757,6 +1827,7 @@
     ! matters at low k). Errors in the C_l are < 3e-4 for ep = 0.1 with standard parameters, and grow rapidly above
     ep = 0.1_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)
     EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
+    EV%DampedTime = GetDampedTime(EV)
 
     y = 0
 
@@ -1901,9 +1972,11 @@
     EV%NuFluidTime = State%tau0 + 1
     if (CP%MassiveNuMethod /= Nu_int) then
         do nu_i = 1, CP%Nu_mass_eigenstates
-            EV%NuFluidTime(nu_i) = minval(max(nu_tau_fluid(:, nu_i), &
+            fluid_times = max(nu_tau_fluid(:, nu_i), &
                 (nu_fluid_ktau + 0.15_dl*max(0._dl, State%nu_masses(nu_i) - 600)) &
-                *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k))
+                *CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost/k)
+            if (EV%EarlyOutput) fluid_times(1) = State%tau0 + 1
+            EV%NuFluidTime(nu_i) = minval(fluid_times)
         end do
     end if
 

@@ -119,9 +119,9 @@
     key(6) = EV%nvar
     ! Step size limit in SetScalarRKSettings
     key(7) = merge(1, 0, EV%q < small_step_max_q)
-    ! Late photon hierarchy truncation only above some k
+    ! Late photon hierarchy truncation only above some k, and radiation not evolved after damping
     call GetScalarSwitchTimes(EV, sw)
-    key(8) = merge(1, 0, sw%no_phot_multpoles < sw%noSwitch)
+    key(8) = merge(1, 0, sw%no_phot_multpoles < sw%noSwitch) + merge(2, 0, EV%DampedTime < State%tau0)
     if (CP%Num_Nu_massive /= 0) then
         ix = 8
         do nu_i = 1, CP%Nu_mass_eigenstates
@@ -305,15 +305,16 @@
     type(TEvolutionBatch) B
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
     real(dl) w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar), tol1, tau, tauend
-    integer ind
+    integer ind, m
     real(dl), intent(in), optional :: tau_limit
 
     ! Settings depend on the mode only through the key, and tight coupling (no dense output if any mode is
-    ! tightly coupled)
+    ! tightly coupled), and whether radiation is evolved (so using the mode with most equations)
+    m = maxloc(B%lane(:)%ScalEqsToPropagate, 1)
     if (any(B%tight)) then
-        call SetScalarRKSettings(B%lane(1), tau, ind, rk_settings)
+        call SetScalarRKSettings(B%lane(m), tau, ind, rk_settings)
     else
-        call SetScalarRKSettings(B%lane(1), tau, ind, rk_settings, tau_limit)
+        call SetScalarRKSettings(B%lane(m), tau, ind, rk_settings, tau_limit)
     end if
     call RungeKuttaDP45(B, batch_width*maxval(B%lane(:)%ScalEqsToPropagate), derivs_batch, tau, y, tauend, tol1, &
         ind, rk_settings, batch_width*B%lane(1)%nvar, w)
@@ -639,6 +640,7 @@
     EV%q2 = q**2
     EV%q_ix = q_ix
     EV%TransferOnly = .false.
+    EV%EarlyOutput = .false.
     EV%ThermoData => State%ThermoData
 
     end subroutine TestModeEV
