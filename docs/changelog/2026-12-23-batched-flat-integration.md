@@ -12,9 +12,9 @@ Changes (flat models without source windows or custom sources, `FlatStandardTran
 - 32 neighbouring wavenumbers are done together, with the loop over blocks outside the loop over wavenumbers. Neighbouring
   wavenumbers use nearby parts of the table, so more of it is read from cache.
 - The range of time steps is found once for each block, and the positions in the Bessel table with a vectorized loop.
-- For the multipoles where Limber is already used for the lensing potential (`l > 400` by default), it is also used for
-  the late-time part of the temperature and polarization sources (integrated Sachs-Wolfe and reionization). The change is smooth
-  between 2.5 and 8 times the time of peak visibility. A sharp change gives errors of 6e-4, from the edge of the integral.
+- For `l > 600` (1.5 times where Limber is first used for the lensing potential), the late-time temperature and
+  polarization sources (integrated Sachs-Wolfe and reionization) are negligible, so they are not integrated. They are faded out
+  smoothly between 2.5 and 8 times the time of peak visibility. A sharp cut gives errors of 6e-4, from the edge of the integral.
 - The integrals for `l < 32` cover a longer range of time. The previous range (`x < 80 l`) gave errors of 5e-4 in TT and 1e-3 in
   the tensor E and B spectra at `l < 30`. These are now below 1e-5.
 
@@ -24,22 +24,22 @@ Time in seconds, for `camb.get_results` with `mnu = 0.06` and default accuracy s
 
 | | threads | before | after |
 |---|---|---|---|
-| `lmax = 2500` | 1 | 0.230 | 0.175 |
-| `lmax = 4500` | 1 | 0.330 | 0.220 |
-| `lmax = 2500` | 4 | 0.064 | 0.050 |
-| `lmax = 4500` | 4 | 0.090 | 0.062 |
+| `lmax = 2500` | 1 | 0.24 | 0.19 |
+| `lmax = 4500` | 1 | 0.35 | 0.235 |
+| `lmax = 2500` | 4 | 0.071 | 0.057 |
+| `lmax = 4500` | 4 | 0.098 | 0.067 |
 
 The loop over wavenumbers alone is about 3 times faster. The remaining time is mostly the evolution (0.10s) and the non-linear
 corrections (0.025s).
 
 ## Accuracy
 
-Without the Limber change the results agree with the previous code to 1e-6 for TT, EE and TE at `l > 32`, and 2e-5 for the
-lensing potential. The largest changes from using Limber at late times, for the unlensed spectra at `l > 400`, are:
+Without the cut in the late-time sources the results agree with the previous code to 1e-6 for TT, EE and TE at `l > 32`, and 2e-5 for the
+lensing potential. The largest changes from not integrating the late-time sources, for the unlensed spectra at `l > 600`, are:
 
-- 2e-5 in TT and TE at `l < 2500` for standard parameters.
-- 2e-4 in TT and 3e-4 in TE, just above `l = 400`, for an optical depth of 0.12. Here the source from reionization is larger and
-  is not completely smooth over the peak of the Bessel function.
-- At `l > 2500`, TT is not further from a calculation with 4 times more time steps than before (4e-4).
+- 1e-5 in TT at `l < 2500` for standard parameters or `w = -0.5`, and 7e-5 for an optical depth of 0.12.
+- At `l > 2500`, TT is closer to a calculation with 4 times more time steps than before (3e-4 rather than 4e-4), as the late-time
+  steps are too long for an accurate integral on these scales.
+- 1e-7 in EE and TE.
 
 Non-flat models, and models with source windows, give identical results.

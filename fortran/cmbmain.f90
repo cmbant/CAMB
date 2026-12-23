@@ -117,9 +117,11 @@
 
     ! Number of consecutive wavenumbers integrated together in flat models
     integer, parameter :: flat_q_batch = 32
-    ! Where Limber is used for lensing, it is also used for the late-time part of the other flat CMB sources. The change
-    ! is smooth, between these multiples of the time of peak visibility, as a sharp edge gives a spurious contribution.
-    real(dl), parameter :: limber_late_tau(2) = [2.5_dl, 8._dl]
+    ! Late-time integrated Sachs-Wolfe and reionization sources are negligible at multipoles larger than this factor times
+    ! where Limber is first used for lensing. The flat CMB sources are then faded out between these multiples of the time of
+    ! peak visibility (a sharp edge would give a spurious contribution).
+    real(dl), parameter :: late_fade_l_factor = 1.5_dl
+    real(dl), parameter :: late_fade_tau(2) = [2.5_dl, 8._dl]
 
     type(TTimeSources), pointer :: ThisSources => null()
     type(TTimeSources), allocatable, target :: TempSources
@@ -2139,7 +2141,7 @@
     type(ClTransferData), target :: ThisCT
     integer, intent(in) :: q_first, nq
     type(IntegrationVars) :: IV
-    integer :: i, j, jb, j1, j2, m, n, n1, n2, l, llmax, nl_max, j_limber, jb_limber, n_late, nsource
+    integer :: i, j, jb, j1, j2, m, n, n1, n2, l, llmax, nl_max, j_limber, jb_fade, n_late, nsource
     integer :: ls(max_bessels_l_index)
     ! For each wavenumber: multipoles up to index nl contribute, those from j_first are integrated over time, and
     ! source 3 is integrated up to j_hi3
@@ -2147,10 +2149,10 @@
     integer, dimension((max_bessels_l_index - 1)/bessel_block + 1, nq) :: n_start, n_end
     integer :: bes_index(State%TimeSteps%npoints, nq)
     real(dl) :: left_weight(State%TimeSteps%npoints, nq), src(3, State%TimeSteps%npoints, nq)
-    real(dl) :: src_early(3, State%TimeSteps%npoints, nq) ! excluding the part done with Limber
-    real(dl) :: x_start(max_bessels_l_index), x(State%TimeSteps%npoints), late_weight(State%TimeSteps%npoints)
+    real(dl) :: src_early(3, State%TimeSteps%npoints, nq) ! multiplied by 1 - fade
+    real(dl) :: x_start(max_bessels_l_index), x(State%TimeSteps%npoints), fade(State%TimeSteps%npoints)
     real(dl) :: sums(bessel_block, 3)
-    real(dl) :: BessIntBoost, tau, tmin, fac, fac_l
+    real(dl) :: BessIntBoost, tau, tmin, fac
     logical :: scalar_lens, full_range
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
@@ -2162,26 +2164,28 @@
     ! Cut where the Bessel function before peak is <~1e-4 of its peak
     x_start = max(0._dl, ls - BJL_pre_peak_start_factor*ls**(1._dl/3._dl))
 
-    ! From multipole index j_limber the late-time sources only vary slowly over the peak of the Bessel function, so
-    ! Limber is used for a fraction late_weight, which is one after time step n_late
     j_limber = nl_max + 1
-    n_late = State%TimeSteps%npoints
-    late_weight = 0
-    if (CP%WantScalars) then
+    if (scalar_lens) then
         do j = nl_max, 1, -1
             if (.not. UseLimber(ls(j))) exit
             j_limber = j
         end do
-        if (.not. full_range) then
-            late_weight = min(1._dl, max(0._dl, (State%TimeSteps%points/State%tau_maxvis - limber_late_tau(1))/ &
-                (limber_late_tau(2) - limber_late_tau(1))))
-            late_weight = late_weight**3*(10 - late_weight*(15 - 6*late_weight))
-            n_late = State%TimeSteps%IndexOf(limber_late_tau(2)*State%tau_maxvis)
-        end if
     end if
 
-    ! (blocks with j_limber inside are integrated over all times)
-    jb_limber = (j_limber + bessel_block - 2)/bessel_block + 1
+    ! From block jb_fade sources 1 and 2 are multiplied by 1 - fade, which is zero after time step n_late
+    jb_fade = (nl_max - 1)/bessel_block + 2
+    n_late = State%TimeSteps%npoints
+    fade = 0
+    if (CP%WantScalars .and. .not. full_range) then
+        do jb = jb_fade - 1, 1, -1
+            if (.not. UseLimber(nint(ls((jb - 1)*bessel_block + 1)/late_fade_l_factor))) exit
+            jb_fade = jb
+        end do
+        fade = min(1._dl, max(0._dl, (State%TimeSteps%points/State%tau_maxvis - late_fade_tau(1))/ &
+            (late_fade_tau(2) - late_fade_tau(1))))
+        fade = fade**3*(10 - fade*(15 - 6*fade))
+        n_late = State%TimeSteps%IndexOf(late_fade_tau(2)*State%tau_maxvis)
+    end if
 
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource))
 
@@ -2214,7 +2218,7 @@
                     if (tmin > State%TimeSteps%points(2)) n_start(jb, i) = State%TimeSteps%IndexOf(tmin)
                 end if
                 n_end(jb, i) = min(IV%SourceSteps, State%TimeSteps%IndexOf(State%tau0 - x_start(j1)/IV%q))
-                if (jb >= jb_limber) n_end(jb, i) = min(n_end(jb, i), n_late)
+                if (jb >= jb_fade) n_end(jb, i) = min(n_end(jb, i), n_late)
                 n2 = max(n2, n_end(jb, i))
             end do
             n1 = n_start((nl(i) - 1)/bessel_block + 1, i)
@@ -2225,25 +2229,20 @@
             end do
             n2 = min(n2, n_late)
             do m = 1, min(nsource, 2)
-                src_early(m, n1:n2, i) = src(m, n1:n2, i)*(1 - late_weight(n1:n2))
+                src_early(m, n1:n2, i) = src(m, n1:n2, i)*(1 - fade(n1:n2))
             end do
         end if
 
-        if (.not. CP%WantScalars) cycle
-        ! Limber approximation for small scale lensing (better than poor version of above integral) and
-        ! late-time sources
+        if (.not. scalar_lens) cycle
+        ! Limber approximation for small scale lensing (better than poor version of above integral)
         do j = 1, nl(i)
             if (j >= j_first(i) .and. j < j_limber) cycle
             tau = State%tau0 - (ls(j) + 0.5_dl)/IV%q
             if (tau >= State%TimeSteps%Highest .or. tau <= State%TimeSteps%Lowest) cycle
             n = State%TimeSteps%IndexOf(tau)
             fac = (tau - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
-            fac_l = sqrt(const_pi/2/(ls(j) + 0.5_dl))/IV%q
-            associate(Delta => ThisCT%Delta_p_l_k(:, j, IV%q_ix), source => IV%Source_q)
-                if (nsource == 3) Delta(3) = Delta(3) + fac_l*((1 - fac)*source(n, 3) + fac*source(n + 1, 3))
-                if (j >= j_first(i) .and. (j - 1)/bessel_block + 1 >= jb_limber) Delta(1:2) = Delta(1:2) + &
-                    fac_l*((1 - fac)*late_weight(n)*source(n, 1:2) + fac*late_weight(n + 1)*source(n + 1, 1:2))
-            end associate
+            ThisCT%Delta_p_l_k(3, j, IV%q_ix) = ThisCT%Delta_p_l_k(3, j, IV%q_ix) + &
+                ((1 - fac)*IV%Source_q(n, 3) + fac*IV%Source_q(n + 1, 3))*sqrt(const_pi/2/(ls(j) + 0.5_dl))/IV%q
         end do
     end do
 
@@ -2259,7 +2258,7 @@
                 call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                     src(1, n1, i), sums(1, 1), sums(1, 2), sums(1, 3))
             else
-                if (jb >= jb_limber) then
+                if (jb >= jb_fade) then
                     call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src_early(1, n1, i), sums(1, 1), sums(1, 2))
                 else
