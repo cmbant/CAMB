@@ -2355,7 +2355,7 @@ class CambTest(unittest.TestCase):
     def testFlatIntegrationMethods(self):
         from camb import symbolic
 
-        # Runs with custom sources use a different flat integration, which should give the same standard spectra
+        # Runs with custom sources should give the same standard spectra (with different time steps)
         results = []
         for custom in (False, True):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.12, lmax=2000)
@@ -2364,11 +2364,46 @@ class CambTest(unittest.TestCase):
             data = camb.get_results(pars)
             results.append((data.get_unlensed_scalar_cls(1900), data.get_lens_potential_cls(1900)))
         (cls, lens), (cls2, lens2) = results
-        np.testing.assert_allclose(cls[40:, :2], cls2[40:, :2], rtol=1e-4)
+        np.testing.assert_allclose(cls[2:, :2], cls2[2:, :2], rtol=1e-4)
         np.testing.assert_allclose(lens[40:, 0], lens2[40:, 0], rtol=1e-4)
         for ell_range in (slice(40, 300), slice(300, 900), slice(900, 1900)):
             for x, y in ((cls[ell_range, 3], cls2[ell_range, 3]), (lens[ell_range, 1], lens2[ell_range, 1])):
                 self.assertLess(np.max(np.abs(x - y)), 1e-2 * np.std(y))
+
+        # The range of time integrated is long enough for the lowest multipoles
+        for omk in (0, 0.05, -0.05):
+            cls = []
+            for boost in (1, 2):
+                pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=100, DoLensing=False)
+                pars.Accuracy.BessIntBoost = boost
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(40)[2:, :2])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=5e-5, err_msg=f"omk = {omk}")
+
+    def testCustomSourceWithWindow(self):
+        # Custom sources are integrated over all times, also if only wanting the redshift windows
+        from camb import symbolic
+        from camb.sources import GaussianSourceWindow
+
+        cls = []
+        for want_cmb in (True, False):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=300, DoLensing=False)
+            pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
+            pars.SourceWindows = [GaussianSourceWindow(redshift=0.3, source_type="counts", bias=1.5, sigma=0.03)]
+            pars.Want_CMB = want_cmb
+            pars.Want_CMB_lensing = want_cmb
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=200)["ISWxISW"])
+        np.testing.assert_allclose(cls[0][2:], cls[1][2:], rtol=2e-3)
+
+        # The total temperature source as a custom source is integrated separately, but should agree with TT (at the
+        # sampled multipoles, as the interpolation is different)
+        pars.Want_CMB = True
+        pars.set_custom_scalar_sources([sum(symbolic.get_scalar_temperature_sources())], source_names=["Temp"])
+        data = camb.get_results(pars)
+        transfer = data.get_cmb_transfer_data()
+        ls = transfer.L[transfer.cmb_ix]
+        ls = ls[ls <= 200]
+        cls = data.get_cmb_unlensed_scalar_array_dict(lmax=200)
+        np.testing.assert_allclose(cls["TempxTemp"][ls], cls["TxT"][ls], rtol=1e-8)
 
     def testHierarchyClosure(self):
         # Default truncation of the hierarchies against more modes representing the higher multipoles

@@ -102,11 +102,8 @@ narrow windows to 1.5 times faster with lensing windows).
   twice `dk` aliased for 21cm windows at `z` 35-50, where `2 chi0 dk` is close to `2 pi`: 4-8%
   errors at `z` 37.6 and 40 with a `z = 0.5` lensing window at `lmax = 1000`, against 3e-4 now.)
 
-`DoFlatIntegration` (windows and custom sources) already loops over time outside and multipoles
-inside, with unit-stride vectorized Bessel evaluation, so the loop structure is unchanged; the
-multipole list it integrates is now compacted to the samples needed at each `k`, with the CMB
-sources integrated over the CMB samples only (reusing the Bessel functions evaluated for the
-windows where both are integrated).
+The integration loops were later replaced by blocks of multipoles, see
+[2026-12-23-batched-flat-integration.md](2026-12-23-batched-flat-integration.md). The timings below are from before that.
 
 ## Accuracy
 

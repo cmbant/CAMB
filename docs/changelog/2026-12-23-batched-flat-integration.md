@@ -5,7 +5,7 @@ line-of-sight integration, although its loop over multipoles was already vectori
 function used, four times more than the arithmetic needs: most of the time was spent reading the Bessel table (tens of MB) from
 memory, and on short vector loops, as there are only about 40 multipoles for each time step.
 
-Changes (flat models without source windows or custom sources, `FlatStandardTransfers` in `cmbmain.f90`):
+Changes (`FlatSourceTransfers` in `cmbmain.f90`, used for all flat models):
 
 - The Bessel table is stored in blocks of 8 multipoles, each contiguous in `x`. An integral over time for one block reads the
   table in order, and has a fixed vector length with the sums kept in registers.
@@ -13,7 +13,15 @@ Changes (flat models without source windows or custom sources, `FlatStandardTran
   wavenumbers use nearby parts of the table, so more of it is read from cache.
 - The range of time steps is found once for each block, and the positions in the Bessel table with a vectorized loop.
 - The integrals for `l < 32` cover a longer range of time. The previous range (`x < 80 l`) gave errors of 5e-4 in TT and 1e-3 in
-  the tensor E and B spectra at `l < 30`. These are now below 1e-5.
+  the tensor E and B spectra at `l < 30`. These are now below 1e-5. The same range is used in non-flat models, where the
+  error in TT was also 6e-4.
+- Redshift windows and custom sources use the same routine. For each block, the Bessel functions are evaluated once for the time
+  steps where any source is used, then each source is integrated over the steps where it is non-zero. (The earlier separate
+  routine for these looped over all multipoles at each time step, which is slow when the table is stored in blocks.)
+- The Bessel function loop has an `!$OMP SIMD` directive, as gfortran 13 with `-march=native` otherwise gives code three times slower.
+- Batches have fewer than 32 wavenumbers if needed to share the work between many threads.
+- Custom sources with redshift windows and `Want_CMB = False` were only integrated from the start of the first window, so
+  their spectra were several times too small. They are now integrated over all times.
 
 ## Speed
 
@@ -31,10 +39,10 @@ corrections (0.025s).
 
 ## Accuracy
 
-The results agree with the previous code to 2e-6 for TT, EE and TE at `l > 32`, 2e-5 for the lensing potential, and 1e-4 for its
+Without redshift windows, the results agree with the previous code to 2e-6 for TT, EE and TE at `l > 32`, 2e-5 for the lensing potential, and 1e-4 for its
 correlation with the temperature.
 
 The late-time temperature sources (integrated Sachs-Wolfe and reionization) cannot be neglected at high `l`: they only change TT by 1e-5
 for standard parameters, but are most of the correlation with the lensing potential at `l > 900`, and change TT by over 1e-3 for an optical depth of 0.3.
 
-Non-flat models, and models with source windows, give identical results.
+Redshift window spectra agree to 2e-5 of `sqrt(C_ii C_jj)`. Non-flat models are only changed at `l < 32`, by the longer range of time.

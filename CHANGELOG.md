@@ -16,7 +16,9 @@ See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
 The flat line-of-sight integration is faster, from a Bessel table and loops that use the cache better.
 Default lensed runs take 20% (`lmax = 2500`) to 25% (`lmax = 4500`) less time. TT at `l < 30`
-changes by up to 6e-4, and tensor E and B by 1e-3, from integrating over a longer time range.
+changes by up to 6e-4 (also in non-flat models), and tensor E and B by 1e-3, from integrating over a longer time range.
+Runs with redshift windows or custom sources use the same method, taking about 15-30% less time.
+Custom source spectra are corrected when used with redshift windows and `Want_CMB = False`.
 See `docs/changelog/2026-12-23-batched-flat-integration.md`.
 
 Non-flat CMB runs are about 1.7x faster in the line-of-sight integration (single
