@@ -300,7 +300,7 @@
     type(TRanges) :: TimeStepsNongauss
     integer, allocatable :: ind(:), indP(:), indPd(:)
     real(dl), allocatable :: res(:, :, :), resP(:, :, :), resPd(:, :)
-    real(dl), allocatable :: res_l(:, :, :), resP_l(:, :, :), resPd_l(:, :)
+    real(dl), allocatable :: res_l(:, :, :, :), resP_l(:, :, :, :), resPd_l(:, :)
     real(dl) r, term
     type(TBispectrum), target, allocatable :: Bispectra(:, :, :, :), OddBispectra (:)
     ! TTT, TTE, etc; last index is bispectrum kind, default 1=fnl, 2=lensing
@@ -633,8 +633,11 @@
 
         print *, 'getting reduced local fnl bispectra'
 
-        allocate(TransferPolFac(lmax))
-        do i = 2, lmax
+        ! (the transfer functions go to higher L than the lensed spectra)
+        i = CTrans%ls%l(CTrans%ls%nl)
+        allocate(TransferPolFac(i))
+        TransferPolFac(1) = 0
+        do i = 2, size(TransferPolFac)
             TransferPolFac(i) = sqrt(real((i + 1)*i, dl)*(i + 2)*(i - 1))
         end do
 
@@ -697,21 +700,20 @@
 
         if (DebugMsgs) call Timer%Start()
 
+        allocate(res_l(1:CTrans%ls%l(CTrans%ls%nl), n, nfields, TimeStepsNongauss%npoints))
+        allocate(resP_l(1:CTrans%ls%l(CTrans%ls%nl), np, nfields, TimeStepsNongauss%npoints))
+
         ! When writing to the files is requested, then do not OMP. This is done
         ! by the IF(.not. ...).
         !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 3), &
         !$OMP IF(.not. ThisParams%export_alpha_beta) &
-        !$OMP PRIVATE(r, res, resP, resPd, res_l, resP_l, resPd_l, term, j), &
-        !$OMP PRIVATE(il1, l1, l2, l3, min_l, max_l, tmp, tmp1, tmp2, Bispectrum), &
-        !$OMP PRIVATE(bi_ix, bix, field1, field2, field3, field)
+        !$OMP PRIVATE(r, res, resP, resPd, resPd_l, field, j)
         do i = TimeStepsNongauss%npoints - 1, 2, -1
             r = (State%tau0 - TimeStepsNongauss%points(i))
 
             allocate(res(CTrans%ls%nl, n, nfields))
             allocate(resP(CTrans%ls%nl, np, nfields))
 
-            allocate(res_l(1:CTrans%ls%l(CTrans%ls%nl), n, nfields))
-            allocate(resP_l(1:CTrans%ls%l(CTrans%ls%nl), np, nfields))
             if (npd > 0) then
                 allocate(resPd(CTrans%ls%nl, npd))
                 allocate(resPd_l(1:CTrans%ls%l(CTrans%ls%nl), npd))
@@ -722,17 +724,17 @@
 
             do field = 1, nfields
                 do j = 1, n
-                    call CTrans%ls%InterpolateClArr(res(1, j, field), res_l(lmin, j, field))
+                    call CTrans%ls%InterpolateClArr(res(1, j, field), res_l(lmin, j, field, i))
                 end do
                 do j = 1, np
-                    call CTrans%ls%InterpolateClArr(resP(1, j, field), resP_l(lmin, j, field))
+                    call CTrans%ls%InterpolateClArr(resP(1, j, field), resP_l(lmin, j, field, i))
                 end do
             end do
             deallocate(res, resP)
 
             if (ThisParams%export_alpha_beta) then
-                write(file_alpha%unit, concat('(', lmax - lmin + 1, 'E15.5)')) res_l(lmin:lmax, 1, 1)
-                write(file_beta%unit, concat('(', lmax - lmin + 1, 'E15.5)')) resP_l(lmin:lmax, 1, 1)
+                write(file_alpha%unit, concat('(', lmax - lmin + 1, 'E15.5)')) res_l(lmin:lmax, 1, 1, i)
+                write(file_beta%unit, concat('(', lmax - lmin + 1, 'E15.5)')) resP_l(lmin:lmax, 1, 1, i)
                 write(file_alpha_beta_r%unit, '(1E15.5)') r
             end if
 
@@ -742,13 +744,21 @@
                 end do
                 deallocate(resPd)
             end if
+            if (npd > 0) deallocate(resPd_l)
+        end do ! TimeStepsNongauss
+        !$OMP END PARALLEL DO
 
-            term = r**2*TimeStepsNongauss%dpoints(i)*(3./5)
-
-            ! Restrict to l1<=l2<=l3
-            do il1 = 1, SampleL%nl
-                l1 = SampleL%l(il1)
+        ! Parallel over l1 rather than time, so that threads do not add to the same elements
+        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), &
+        !$OMP PRIVATE(i, r, term, l1, l2, l3, min_l, max_l, tmp1, tmp2, Bispectrum), &
+        !$OMP PRIVATE(bi_ix, bix, field1, field2, field3)
+        do il1 = 1, SampleL%nl
+            l1 = SampleL%l(il1)
+            do i = TimeStepsNongauss%npoints - 1, 2, -1
+                r = State%tau0 - TimeStepsNongauss%points(i)
+                term = r**2*TimeStepsNongauss%dpoints(i)*(3./5)
                 bi_ix = 0
+                ! Restrict to l1<=l2<=l3
                 do l2 = max(lmin, l1), lmax
                     min_l = max(abs(l1 - l2), l2)
                     if (mod(l1 + l2 + min_l, 2) /= 0) then
@@ -757,28 +767,24 @@
                     max_l = min(lmax, l1 + l2)
                     do field1 = 1, nfields
                         do field2 = 1, nfields
-                            tmp1 = 2*term*(res_l(l1, 1, field1)*resP_l(l2, 1, field2) + &
-                                res_l(l2, 1, field2)*resP_l(l1, 1, field1))
-                            tmp2 = 2*term*(resP_l(l1, 1, field1)*resP_l(l2, 1, field2))
+                            tmp1 = 2*term*(res_l(l1, 1, field1, i)*resP_l(l2, 1, field2, i) + &
+                                res_l(l2, 1, field2, i)*resP_l(l1, 1, field1, i))
+                            tmp2 = 2*term*(resP_l(l1, 1, field1, i)*resP_l(l2, 1, field2, i))
                             do field3 = 1, nfields
                                 Bispectrum => Bispectra(field1, field2, field3, fnl_bispectrum_ix)
                                 bix = bi_ix
                                 do l3 = min_l, max_l, 2
                                     bix = bix + 1
                                     Bispectrum%b(bix, il1) = Bispectrum%b(bix, il1) + &
-                                        (tmp1*resP_l(l3, 1, field3) + tmp2*res_l(l3, 1, field3))
+                                        (tmp1*resP_l(l3, 1, field3, i) + tmp2*res_l(l3, 1, field3, i))
                                 end do
                             end do
                         end do
                     end do
                     bi_ix = bix
-
                 end do ! l2
-            end do ! il1
-
-            deallocate(res_l, resP_l)
-            if (npd > 0) deallocate(resPd_l)
-        end do ! TimeStepsNongauss
+            end do ! TimeStepsNongauss
+        end do ! il1
         !$OMP END PARALLEL DO
 
         if (ThisParams%export_alpha_beta) then
@@ -786,7 +792,7 @@
             call file_beta%Close()
             call file_alpha_beta_r%Close()
         end if
-        deallocate(TransferPolFac)
+        deallocate(TransferPolFac, res_l, resP_l)
         call TimeStepsNongauss%Free()
 
         if (DebugMsgs) call Timer%WriteTime('Time for fnl bispectrum:')

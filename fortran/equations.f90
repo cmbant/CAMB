@@ -1192,6 +1192,11 @@
             EV%lmaxg = EV%lmaxg*8
             EV%lmaxgpol = EV%lmaxgpol*3
         end if
+        ! (for high lAccuracyBoost)
+        EV%lmaxg = min(EV%lmaxg, max_l_evolve)
+        EV%lmaxgpol = min(EV%lmaxgpol, max_l_evolve)
+        EV%lmaxnr = min(EV%lmaxnr, max_l_evolve)
+        EV%lmaxnu = min(EV%lmaxnu, max_l_evolve)
 
         EV%evolve_baryon_cs = CP%Evolve_baryon_cs .or. CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts
 
@@ -1247,7 +1252,7 @@
 
         EV%nvarv = (EV%lmaxv) + (EV%lmaxpolv - 1)*2 + 3
 
-        EV%lmaxnrv = max(3, nint(30*CP%Accuracy%lAccuracyBoost))
+        EV%lmaxnrv = min(max_l_evolve, max(3, nint(30*CP%Accuracy%lAccuracyBoost)))
 
         EV%nvarv = EV%nvarv + EV%lmaxnrv
         if (CP%Num_Nu_massive /= 0) then
