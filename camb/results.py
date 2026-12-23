@@ -176,7 +176,8 @@ class ClTransferData:
         :return: array of computed L, array of computed q, transfer functions T(L,q). For CMB and custom sources,
            only the L samples used for the CMB (:attr:`cmb_ix`).
         """
-        if 3 <= source < 3 + self.num_window_sources or len(self.cmb_ix) == len(self.L):
+        window = 3 <= source % self.delta_p_l_k.shape[0] < 3 + self.num_window_sources
+        if window or len(self.cmb_ix) == len(self.L):
             return self.L[: self.delta_p_l_k.shape[1]], self.q, self.delta_p_l_k[source, :, :]
         ix = self.cmb_ix[self.cmb_ix < self.delta_p_l_k.shape[1]]
         return self.L[ix], self.q, self.delta_p_l_k[source, ix, :]

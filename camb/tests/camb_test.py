@@ -2223,6 +2223,7 @@ class CambTest(unittest.TestCase):
         window_only = np.setdiff1d(np.arange(data.delta_p_l_k.shape[1]), data.cmb_ix)
         self.assertFalse(np.any(data.delta_p_l_k[0:2, window_only, :]))
         self.assertEqual(len(data.get_transfer(3)[0]), len(data.L))
+        self.assertEqual(len(data.get_transfer(-1)[0]), len(data.L))
 
         # T x window over all the k range of the CMB for a broad window
         pars.set_for_lmax(600)

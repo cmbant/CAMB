@@ -2430,8 +2430,8 @@
 
     subroutine FlatSourceTransfers(ThisCT, q_first, nq)
     ! Flat line of sight integration for nq consecutive wavenumbers, for all types of source.
-    ! Sources 1 and 2 are the scalar temperature and E polarization, or tensor/vector sources, and source 3 if present is
-    ! the third tensor/vector source or the lensing potential. For scalars these can be followed by redshift window
+    ! Sources 1 and 2 are the scalar temperature and E polarization, or tensor/vector sources, and source 3 if present
+    ! is the third tensor/vector source or the lensing potential. For scalars these can be followed by redshift window
     ! sources (with any magnification sources after the other windows) and custom sources.
     ! Integrals are done for a block of multipoles at a time, with a common range of time steps. Most of the time is
     ! spent reading the Bessel table, so the loop over blocks is outside the loop over wavenumbers: neighbouring
@@ -2612,7 +2612,7 @@
         if (allocated(window_qmax)) then
             do w_ix = 1, State%num_redshiftwindows
                 lens_win(3 + w_ix, i) = State%Redshift_W(w_ix)%kind == window_lensing .and. &
-                    IV%q > window_q_resolved(w_ix)*min(1._dl, CP%Accuracy%TimeStepBoost)
+                    IV%q > window_q_resolved(w_ix)*min(1._dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost)
             end do
         end if
         lens_win(State%num_redshiftwindows + 4:first_custom - 1, i) = .true.
