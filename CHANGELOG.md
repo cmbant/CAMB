@@ -14,8 +14,8 @@ is already false, now set the accuracy for an unlensed run by default (no lensin
 lensing `kmax` or non-linear lensing), so such runs are about 5x faster.
 See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
-The flat line-of-sight integration is about 3x faster, from a Bessel table and loops that use the cache better, and
-neglecting the late-time sources at `l > 600`. Default lensed runs take 20% (`lmax = 2500`) to 33% (`lmax = 4500`) less time. TT at `l < 30`
+The flat line-of-sight integration is faster, from a Bessel table and loops that use the cache better.
+Default lensed runs take 20% (`lmax = 2500`) to 25% (`lmax = 4500`) less time. TT at `l < 30`
 changes by up to 6e-4, and tensor E and B by 1e-3, from integrating over a longer time range.
 See `docs/changelog/2026-12-23-batched-flat-integration.md`.
 

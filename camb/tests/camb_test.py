@@ -2246,6 +2246,24 @@ class CambTest(unittest.TestCase):
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:200, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-4, err_msg=str(kwargs))
 
+    def testFlatIntegrationMethods(self):
+        from camb import symbolic
+
+        # Runs with custom sources use a different flat integration, which should give the same standard spectra
+        results = []
+        for custom in (False, True):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.12, lmax=2000)
+            if custom:
+                pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
+            data = camb.get_results(pars)
+            results.append((data.get_unlensed_scalar_cls(1900), data.get_lens_potential_cls(1900)))
+        (cls, lens), (cls2, lens2) = results
+        np.testing.assert_allclose(cls[40:, :2], cls2[40:, :2], rtol=5e-5)
+        np.testing.assert_allclose(lens[40:, 0], lens2[40:, 0], rtol=1e-4)
+        for ell_range in (slice(40, 300), slice(300, 900), slice(900, 1900)):
+            for x, y in ((cls[ell_range, 3], cls2[ell_range, 3]), (lens[ell_range, 1], lens2[ell_range, 1])):
+                self.assertLess(np.max(np.abs(x - y)), 1e-2 * np.std(y))
+
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
         transfers = []
