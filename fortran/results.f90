@@ -3852,18 +3852,28 @@
     end subroutine MatterPowerdata_Free
 
     function MatterPowerData_k(PK, kh, itf, index_cache) result(outpower)
-    ! Get matter power spectrum at particular k/h by interpolation
+    ! Get matter power spectrum at particular k/h by interpolation (zero if there is an error)
     type(MatterPowerData) :: PK
     integer, intent(in) :: itf
     real (dl), intent(in) :: kh
-    real(dl) :: logk
+    integer, optional :: index_cache
+    real(dl) outpower
+
+    outpower = exp(MatterPowerData_logk(PK, log(kh), itf, index_cache))
+
+    end function MatterPowerData_k
+
+    function MatterPowerData_logk(PK, logk, itf, index_cache) result(outpower)
+    ! Get log of the matter power spectrum at particular log(k/h) by interpolation (-huge if there is an error)
+    type(MatterPowerData) :: PK
+    integer, intent(in) :: itf
+    real (dl), intent(in) :: logk
     integer llo, lhi
     real(dl) outpower, dp
     real(dl) ho, a0, b0
     integer, optional :: index_cache
     integer, save :: i_last = 1
 
-    logk = log(kh)
     if (logk < PK%log_kh(1)) then
         dp = (PK%matpower(2, itf) - PK%matpower(1, itf))/ &
             (PK%log_kh(2) - PK%log_kh(1))
@@ -3871,8 +3881,8 @@
     else if (logk > PK%log_kh(PK%num_k)) then
         if (PK%matpower(PK%num_k, itf) >= PK%matpower(PK%num_k - 1, itf)) then
             call GlobalError(FormatString('MatterPowerData_k: cannot extrapolate rising high-k matter power tail' // &
-                ' from k/h=%f to requested k/h=%f', exp(PK%log_kh(PK%num_k)), kh), error_nonlinear)
-            outpower = 0
+                ' from k/h=%f to requested k/h=%f', exp(PK%log_kh(PK%num_k)), exp(logk)), error_nonlinear)
+            outpower = -huge(1._dl)
             return
         end if
 
@@ -3903,9 +3913,7 @@
 
     end if
 
-    outpower = exp(outpower)
-
-    end function MatterPowerData_k
+    end function MatterPowerData_logk
 
     ! Sources
     subroutine MatterPower21cm_k(PK, k, itf, monopole, vv, vd)

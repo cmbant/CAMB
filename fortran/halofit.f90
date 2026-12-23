@@ -173,6 +173,7 @@
         real(dl) :: eta_hm, kstar_hm, alpha_hm, fdamp_hm, kdamp_hm, one_minus_fnu_sq, f_star_hm
         real(dl) :: dolag_inf = 1, dolag_z = 1 ! cached Dolag (2004) concentration corrections
         integer :: n
+        integer :: n_p1h ! number of masses with non-negligible weight in the 1-halo sum
         integer :: imead = -1 ! HMcode variant these HM_tables were filled for (see HMcode)
     end type HM_tables
     !!AM - End of my additions
@@ -999,7 +1000,8 @@
     integer, intent(in) :: iz
     type(HM_cosmology) :: cosm
     integer :: i
-    real(dl) :: z, g, g2, k, Pk, Pkc
+    real(dl) :: z, g, g2, log_norm
+    real(dl), allocatable :: log_ratio(:)
     real(dl), parameter :: pi = pi_HM
     real(dl), parameter :: kmin = kmin_pk_interpolation
     real(dl), parameter :: kmax = kmax_pk_interpolation
@@ -1032,21 +1034,15 @@
     cosm%grow_z = g
     cosm%this_z = z
     index_cache = 1
-    ! Fill power table, both cold- and all-matter
-    !$OMP PARALLEL DO IF(HM_par_inner() .and. nk>256), DEFAULT(SHARED), PRIVATE(k, Pk, Pkc), &
-    !$OMP FIRSTPRIVATE(index_cache), SCHEDULE(STATIC)
+    log_norm = -log(2*pi**2*g2)
+    ! Fill power table, both cold- and all-matter, taking the power from the current redshift choice
     do i = 1, nk
-        ! Take the power from the current redshift choice
-        k = exp(cosm%log_k_plin(i))
-        Pk = MatterPowerData_k(CAMB_PK, k, iz, index_cache)*(k**3/(2*pi**2))
-        ! Pk is zero if MatterPowerData_k flagged an error; skip the log and let the check below fire
-        if (Pk > 0) then
-            Pkc = Pk*Tcb_Tcbnu_ratio(k, z, cosm)**2
-            cosm%log_plin(i) = log(Pk/g2)
-            cosm%log_plinc(i) = log(Pkc/g2)
-        end if
+        cosm%log_plin(i) = MatterPowerData_logk(CAMB_PK, cosm%log_k_plin(i), iz, index_cache) &
+            + 3*cosm%log_k_plin(i) + log_norm
+        if (global_error_flag /= 0) return
     end do
-    if (global_error_flag /= 0) return
+    call log_Tcb_Tcbnu_ratio(cosm%log_k_plin, z, cosm, log_ratio)
+    cosm%log_plinc = cosm%log_plin + 2*log_ratio
 
     if (HM_verbose) write(*, *) 'LINEAR POWER: Delta2_min:', exp(cosm%log_plin(1))*g2
     if (HM_verbose) write(*, *) 'LINEAR POWER: Delta2_max:', exp(cosm%log_plin(nk))*g2
@@ -1059,60 +1055,55 @@
 
     end subroutine fill_plintab
 
-    function Tcb_Tcbnu_ratio(k, z, cosm)
-    ! Calculates the ratio of T(k) for cold vs. all matter
+    subroutine log_Tcb_Tcbnu_ratio(log_k, z, cosm, log_ratio)
+    ! Calculates the log of the ratio of T(k) for cold vs. all matter
     ! Uses approximations in Eisenstein & Hu (1999; arXiv 9710252)
     ! Note that this assumes that there are exactly 3 species of neutrinos with
     ! Nnu<=3 of these being massive, and with the mass split evenly between the number of massive species.
-
-    real(dl) :: Tcb_Tcbnu_ratio
-    real(dl), intent(in) :: k, z
-    real(dl) :: D, Dcb, Dcbnu, pcb, zeq, q, yfs
-    real(dl) :: BigT
+    real(dl), intent(in) :: log_k(:), z
     type(HM_cosmology), intent(in) :: cosm
+    real(dl), allocatable, intent(out) :: log_ratio(:)
+    real(dl) :: D, D_fs, pcb, zeq, q_k, yfs_k2, fcb, BigT
+    integer :: i
 
-    if (cosm%f_nu == 0._dl) then
+    allocate(log_ratio(size(log_k)), source=0._dl)
+    if (cosm%f_nu == 0._dl) return
 
-        Tcb_Tcbnu_ratio = 1.
+    ! Growth exponent under the assumption that neutrinos are completely unclustered (equation 11)
+    pcb = (5 - sqrt(1 + 24*(1 - cosm%f_nu)))/4
 
+    ! Theta for temperature (BigT=T/2.7 K)
+    BigT = cosm%Tcmb/2.7_dl
+
+    ! The matter-radiation equality redshift
+    zeq = 2.5e4_dl*cosm%om_m*cosm%h**2/BigT**4
+
+    ! The growth function normalised such that D=(1.+z_eq)/(1+z) at early times (when Omega_m \approx 1)
+    if (EdS_Tcold_growth) then
+        D = (1 + zeq)/(1 + z) ! EdS solution
     else
-
-        ! Growth exponent under the assumption that neutrinos are completely unclustered (equation 11)
-        pcb = (5. - sqrt(1 + 24*(1._dl - cosm%f_nu)))/4
-
-        ! Theta for temperature (BigT=T/2.7 K)
-        BigT = cosm%Tcmb/2.7
-
-        ! The matter-radiation equality redshift
-        zeq = (2.5e4)*cosm%om_m*(cosm%h**2)*(BigT**(-4))
-
-        ! The growth function normalised such that D=(1.+z_eq)/(1+z) at early times (when Omega_m \approx 1)
-        if (EdS_Tcold_growth) then
-            D = (1. + zeq)/(1. + z) ! EdS solution
-        else
-            D = (1. + zeq)*ungrow(z, cosm) ! General solution
-        end if
-
-        ! Wave number relative to the horizon scale at equality (equation 5)
-        ! Extra factor of h because all my k are in units of h/Mpc
-        q = k*cosm%h*BigT**2/(cosm%om_m*cosm%h**2)
-
-        ! Free streaming scale (equation 14)
-        ! Note that Eisenstein & Hu (1999) only consider the case of 3 neutrinos
-        ! with Nnu of these being massve with the mass split evenly between Nnu species.
-        yfs = 17.2*cosm%f_nu*(1. + 0.488*cosm%f_nu**(-7./6.))*(cosm%Nnu*q/cosm%f_nu)**2
-
-        ! These are (almost) the scale-dependent growth functions for each component in Eisenstein & Hu (1999)
-        ! Some part is missing, but this cancels when they are divided by each other, which is all I need them for.
-        ! Equations (12) and (13)
-        Dcb = (1. + (D/(1. + yfs))**0.7)**(pcb/0.7)
-        Dcbnu = ((1 - cosm%f_nu)**(0.7/pcb) + (D/(1. + yfs))**0.7)**(pcb/0.7)
-
-        Tcb_Tcbnu_ratio = Dcb/Dcbnu
-
+        D = (1 + zeq)*ungrow(z, cosm) ! General solution
     end if
 
-    end function Tcb_Tcbnu_ratio
+    ! Wave number relative to the horizon scale at equality (equation 5), q = q_k*k
+    ! Extra factor of h because all my k are in units of h/Mpc
+    q_k = cosm%h*BigT**2/(cosm%om_m*cosm%h**2)
+
+    ! Free streaming scale (equation 14), yfs = yfs_k2*k**2
+    ! Note that Eisenstein & Hu (1999) only consider the case of 3 neutrinos
+    ! with Nnu of these being massve with the mass split evenly between Nnu species.
+    yfs_k2 = 17.2_dl*cosm%f_nu*(1 + 0.488_dl*cosm%f_nu**(-7._dl/6))*(cosm%Nnu*q_k/cosm%f_nu)**2
+
+    ! These are (almost) the scale-dependent growth functions for each component in Eisenstein & Hu (1999)
+    ! Some part is missing, but this cancels when they are divided by each other, which is all I need them for.
+    ! Equations (12) and (13): Dcb = (1 + D_fs)**(pcb/0.7), Dcbnu = (fcb + D_fs)**(pcb/0.7)
+    fcb = (1 - cosm%f_nu)**(0.7_dl/pcb)
+    do i = 1, size(log_k)
+        D_fs = (D/(1 + yfs_k2*exp(2*log_k(i))))**0.7_dl
+        log_ratio(i) = pcb/0.7_dl*log((1 + D_fs)/(fcb + D_fs))
+    end do
+
+    end subroutine log_Tcb_Tcbnu_ratio
 
     subroutine assign_HM_cosmology(this, State, cosm)
     class(THalofit) :: this
@@ -1356,6 +1347,11 @@
     end do
     lut%p1h_quad_weight(lut%n) = &
         0.5_dl*gst(lut%nu(lut%n))*lut%m(lut%n)*(lut%nu(lut%n) - lut%nu(lut%n - 1))
+    ! The mass function falls exponentially at high mass
+    lut%n_p1h = lut%n
+    do while (lut%n_p1h > 1 .and. lut%p1h_quad_weight(lut%n_p1h) <= 1e-20_dl*maxval(lut%p1h_quad_weight))
+        lut%n_p1h = lut%n_p1h - 1
+    end do
 
     if (HM_verbose) write(*, *) 'HALOMOD: m, r, nu, sig, sigf HM_tables filled'
 
@@ -1673,29 +1669,40 @@
     real(dl), intent(in) :: k
     integer, intent(in) :: itype
     type(HM_cosmology), intent(in) :: cosm
+
+    find_pk = exp(find_log_pk(log(k), itype, cosm))
+
+    end function find_pk
+
+    function find_log_pk(log_k, itype, cosm)
+    ! As find_pk, but for the log of the power as a function of log(k)
+    real(dl) :: find_log_pk
+    real(dl), intent(in) :: log_k
+    integer, intent(in) :: itype
+    type(HM_cosmology), intent(in) :: cosm
     integer :: n
     real(dl) :: log_pk_max
 
     n = cosm%nk
 
-    if (plin_extrap .and. k > cosm%kmax) then
+    if (plin_extrap .and. log_k > cosm%log_k_plin(n)) then
         ! Do some extrapolation here based on knowledge of things at high k
         if (itype == 0) then
             log_pk_max = cosm%log_plin(n)
         else
             log_pk_max = cosm%log_plinc(n)
         end if
-        find_pk = exp(log_pk_max)*((log(k)/cosm%log_k_plin(n))**2)*((k/cosm%kmax)**(cosm%ns - 1))
+        find_log_pk = log_pk_max + 2*log(log_k/cosm%log_k_plin(n)) + (cosm%ns - 1)*(log_k - cosm%log_k_plin(n))
     else
         ! Otherwise interpolate the (equal-log-spaced) table
         if (itype == 0) then
-            find_pk = exp(interp_linear_uniform(log(k), cosm%log_k_plin, cosm%log_plin, n))
+            find_log_pk = interp_linear_uniform(log_k, cosm%log_k_plin, cosm%log_plin, n)
         else
-            find_pk = exp(interp_linear_uniform(log(k), cosm%log_k_plin, cosm%log_plinc, n))
+            find_log_pk = interp_linear_uniform(log_k, cosm%log_k_plin, cosm%log_plinc, n)
         end if
     end if
 
-    end function find_pk
+    end function find_log_pk
 
     function cached_grow(z, cosm)
     ! The growth factor, using the value cached by fill_plintab where possible
@@ -1757,15 +1764,14 @@
     subroutine one_halo_sums(kh, lut, sums)
     ! Sums over halo mass for the 1-halo term at each (increasing) k. This is the slowest part of HMcode, but is
     ! very smooth in k, while the k values can be closely spaced to resolve the BAO. So only do the sums for a
-    ! subset of the k values separated by at least dlnk, and interpolate in between with a log-log cubic spline.
+    ! subset of the k values, at most dlnk apart where there are enough, with log-log cubic interpolation in between.
     real(dl), intent(in) :: kh(:)
     type(HM_tables), intent(in) :: lut
     real(dl), allocatable, intent(inout) :: sums(:)
-    real(dl), parameter :: dlnk = 0.12_dl
+    real(dl), parameter :: dlnk = 0.15_dl
     ! The sum tends to a constant on scales much larger than any halo, so needs few points there
-    real(dl), parameter :: k_large_scale = 0.01_dl, dlnk_large_scale = 0.5_dl
-    real(dl), dimension(size(kh)) :: lnk, lnk_node, ln_sum, dd_ln_sum
-    real(dl) :: a, b, h
+    real(dl), parameter :: k_large_scale = 0.01_dl, dlnk_large_scale = 0.6_dl
+    real(dl), dimension(size(kh)) :: lnk, lnk_node, ln_sum
     integer :: node(size(kh)), i, j, n, nk
 
     nk = size(kh)
@@ -1773,12 +1779,21 @@
     lnk = log(kh)
     n = 1
     node(1) = 1
-    do i = 2, nk
-        if (i == nk .or. lnk(i) - lnk(node(n)) >= merge(dlnk_large_scale, dlnk, kh(i) < k_large_scale)) then
+    do i = 2, nk - 1
+        if (lnk(i + 1) - lnk(node(n)) > merge(dlnk_large_scale, dlnk, kh(i + 1) < k_large_scale)) then
             n = n + 1
             node(n) = i
         end if
     end do
+    if (nk > 1) then
+        n = n + 1
+        node(n) = nk
+    end if
+    if (n < 4) then
+        ! too few for cubic interpolation
+        n = nk
+        node = [(i, i=1, nk)]
+    end if
 
     !$OMP PARALLEL DO IF(HM_par_inner()), DEFAULT(SHARED)
     do j = 1, n
@@ -1789,14 +1804,9 @@
 
     lnk_node(1:n) = lnk(node(1:n))
     ln_sum(1:n) = log(max(sums(node(1:n)), tiny(1._dl))) ! can underflow to zero at very high redshift
-    call cubic_spline_second_derivs(lnk_node, ln_sum, n, dd_ln_sum)
     do j = 1, n - 1
-        h = lnk_node(j + 1) - lnk_node(j)
         do i = node(j) + 1, node(j + 1) - 1
-            b = (lnk(i) - lnk_node(j))/h
-            a = 1 - b
-            sums(i) = exp(a*ln_sum(j) + b*ln_sum(j + 1) + &
-                ((a**3 - a)*dd_ln_sum(j) + (b**3 - b)*dd_ln_sum(j + 1))*h**2/6)
+            sums(i) = exp(cubic_Lagrange(lnk(i), lnk_node, ln_sum, j, n))
         end do
     end do
 
@@ -1810,7 +1820,7 @@
     integer :: i
 
     one_halo_sum = 0
-    do i = 1, lut%n
+    do i = 1, lut%n_p1h
         wk = win(k*lut%nu_eta(i), lut%rs(i), lut%c(i), lut%nfw_norm(i), lut%nfw_moment2(i))
         if (lut%imead == 5) wk = wk*lut%baryon_mass_fraction(i) + lut%f_star_hm
         one_halo_sum = one_halo_sum + lut%p1h_quad_weight(i)*wk*wk
@@ -2019,7 +2029,7 @@
     real(dl), intent(in) :: x(:) ! x coordinates
     real(dl), intent(inout) :: f(:) ! Array to smooth
     real(dl), intent(in) :: sigma ! Width of smoothing Gaussian
-    integer :: i, j, n
+    integer :: i, j, n, half_width
     real(dl), allocatable :: ff(:), kernel(:)
     real(dl) :: total, dx
     real(dl), parameter :: nsig = 3. ! Do not smooth if point lies within this number of sigma from edge
@@ -2042,13 +2052,14 @@
             kernel(i) = exp(-(i*dx)**2/(2.*sigma**2))
         end do
 
-        ! Apply Gaussian smoothing
+        ! Apply Gaussian smoothing (the kernel is < 2e-14 beyond 8 sigma)
+        half_width = ceiling(8*sigma/dx)
         do i = 1, n
             total = 0.
             if (abs(x(i) - x(1)) < nsig*sigma .or. abs(x(i) - x(n)) < nsig*sigma) then
                 f(i) = ff(i)
             else
-                do j = 1, n
+                do j = max(1, i - half_width), min(n, i + half_width)
                     f(i) = f(i) + ff(j)*kernel(abs(i - j))
                     total = total + kernel(abs(i - j))
                 end do
@@ -2114,7 +2125,7 @@
     end if
     allocate(d2(nk))
     do i = 1, nk
-        d2(i) = find_pk(exp(lnk1 + (i - 1)*dlnk), itype, cosm)
+        d2(i) = exp(find_log_pk(lnk1 + (i - 1)*dlnk, itype, cosm))
     end do
     do i = 1, nsig
         cosm%log_sigma(i) = log(dot_product(cosm%sigma_kernel((i - 1)*nk_per_r_sigma + 1: &
