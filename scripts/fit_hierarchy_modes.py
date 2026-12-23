@@ -8,7 +8,8 @@ In flat space without scattering, with x = k*tau, the hierarchy is
 
 with c_l = (l+1)/(2l+1) for the intensity and neutrinos, and c_l = (l+3)(l-1)/((l+1)(2l+1)) for polarization (l >= 2). It is kept
 for l <= 3, with F_4 = Re sum_j u_j and u_j' = p_j u_j + r_j F_3. The complex constants p_j and r_j are fitted to make the response
-of the l <= 3 multipoles to sources at l <= 2 the same as for an infinite hierarchy, for all x up to 500. Both the response to
+of the l <= 3 multipoles to sources at l <= 2 the same as for an infinite hierarchy, for all x up to 500 (up to 100
+for 2 or 3 intensity modes, which are mainly for neutrinos: these only use them for x up to about 41). Both the response to
 instantaneous sources and its integral (for slowly varying sources) are fitted, minimizing approximately the largest error.
 The starting point is a rational approximation (AAA) of the Laplace transform of the response of F_4 to F_3.
 
@@ -23,7 +24,6 @@ from scipy.interpolate import AAA
 from scipy.linalg import expm
 from scipy.optimize import least_squares
 
-x_max = 500
 dx = 0.5
 
 
@@ -38,7 +38,7 @@ def couplings(kind, lmax):
 
 
 class ModeFit:
-    def __init__(self, kind):
+    def __init__(self, kind, x_max):
         self.sources = [2] if kind == "E" else [0, 1, 2]
         self.outputs = [2, 3] if kind == "E" else [0, 1, 2, 3]
         self.xs = np.arange(int(x_max / dx) + 1) * dx
@@ -121,8 +121,9 @@ class ModeFit:
 
 if __name__ == "__main__":
     warnings.filterwarnings("ignore")  # overflows for unstable trial parameters, and AAA not converging at fixed order
-    fitter = ModeFit(sys.argv[1])
-    p, r = fitter.fit(int(sys.argv[2]))
+    kind, n = sys.argv[1], int(sys.argv[2])
+    fitter = ModeFit(kind, x_max=100 if kind == "T" and n <= 3 else 500)
+    p, r = fitter.fit(n)
     error = np.abs(fitter.response(p, r) - fitter.exact).max()
     print(f"! largest error {error:.1e}, largest growth rate {np.linalg.eigvals(fitter.matrix(p, r)).real.max():.1e}")
     for pj, rj in zip(p, r):

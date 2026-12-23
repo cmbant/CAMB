@@ -57,16 +57,14 @@
     ! all higher multipoles on l = 3 being that of a few damped modes u_j (complex)
     !   F_4 = Re sum_j u_j,   u_j' = k*(p_j u_j + r_j F_3) - opacity*u_j   (k times velocity for massive neutrinos)
     ! Each row is Re p_j, Im p_j, Re r_j, Im r_j, fitted to exact free streaming by scripts/fit_hierarchy_modes.py.
-    ! tail_modes_T is for intensity and neutrinos, tail_modes_E for polarization. If using n modes they are the n rows after
-    ! row n*(n - 1)/2.
+    ! tail_modes_T is for intensity and neutrinos, tail_modes_E for polarization, with rows for 2 modes, then 3 modes, etc.
     ! See docs/changelog/2026-12-23-hierarchy-closure.md
-    real(dl), parameter :: tail_modes_T(4, 28) = reshape([ &
-        -0.54614337_dl, 0.90095401_dl, 0.10424857_dl, -0.95550666_dl, &
-        -0.69898876_dl, 0.84349245_dl, 0.24426639_dl, -1.03232009_dl, &
-        -0.03239169_dl, 1.01455705_dl, -0.01947692_dl, -0.00499642_dl, &
-        -0.81740680_dl, 0.77449000_dl, 0.38834939_dl, -0.99080077_dl, &
-        -0.10529578_dl, 1.02968798_dl, -0.05942489_dl, -0.03142290_dl, &
-        -0.00916496_dl, 1.00236981_dl, -0.00195723_dl, -0.00124662_dl, &
+    real(dl), parameter :: tail_modes_T(4, 27) = reshape([ &
+        -0.74623729_dl, 0.81143103_dl, 0.31347689_dl, -1.00677610_dl, &
+        -0.05789404_dl, 1.02087906_dl, -0.03529576_dl, -0.01366987_dl, &
+        -0.89885080_dl, 0.69178095_dl, 0.49426011_dl, -0.87260372_dl, &
+        -0.19869808_dl, 1.03000341_dl, -0.09458046_dl, -0.08590660_dl, &
+        -0.02787362_dl, 1.00604320_dl, -0.00794699_dl, -0.00526473_dl, &
         -0.91214553_dl, 0.68753363_dl, 0.50351466_dl, -0.87101299_dl, &
         -0.21177688_dl, 1.03221520_dl, -0.09842230_dl, -0.09123452_dl, &
         -0.03867345_dl, 1.00798410_dl, -0.00939049_dl, -0.00589007_dl, &
@@ -88,9 +86,8 @@
         -0.12563044_dl, 1.00551178_dl, -0.02247963_dl, -0.02705156_dl, &
         -0.04564537_dl, 1.00446967_dl, -0.00613550_dl, -0.00565773_dl, &
         -0.01476717_dl, 1.00164208_dl, -0.00142928_dl, -0.00134994_dl, &
-        -0.00290641_dl, 1.00038258_dl, -0.00024397_dl, -0.00027376_dl], [4, 28])
-    real(dl), parameter :: tail_modes_E(4, 15) = reshape([ &
-        -0.68029695_dl, 0.79082779_dl, 0.16368612_dl, -1.19261535_dl, &
+        -0.00290641_dl, 1.00038258_dl, -0.00024397_dl, -0.00027376_dl], [4, 27])
+    real(dl), parameter :: tail_modes_E(4, 14) = reshape([ &
         -0.86280981_dl, 0.67517279_dl, 0.49224289_dl, -1.07670685_dl, &
         -0.17770263_dl, 0.98396871_dl, -0.12426840_dl, -0.04417629_dl, &
         -0.94991887_dl, 0.57463679_dl, 0.61934623_dl, -0.86680173_dl, &
@@ -104,7 +101,7 @@
         -0.57745125_dl, 0.78747630_dl, 0.05687536_dl, -0.34607605_dl, &
         -0.26347930_dl, 0.95886272_dl, -0.07943650_dl, -0.09146034_dl, &
         -0.10127014_dl, 0.98632752_dl, -0.02521465_dl, -0.00204491_dl, &
-        -0.03150384_dl, 0.99640912_dl, -0.00128435_dl, 0.00128592_dl], [4, 15])
+        -0.03150384_dl, 0.99640912_dl, -0.00128435_dl, 0.00128592_dl], [4, 14])
     integer, parameter :: tail_T_max = 7, tail_E_max = 5 ! largest n
     ! Number of modes used by default
     integer, parameter :: tail_g_default = 5, tail_pol_default = 3, tail_nu_default = 3

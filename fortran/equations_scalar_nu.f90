@@ -9,21 +9,23 @@
     real(dl), intent(in) :: all_modes(4, *), kv(W), scatter, coupling(W)
     real(dl), intent(in) :: y(W, 0:2*nmode)
     real(dl), intent(inout) :: yprime(W, 0:2*nmode)
-    real(dl) p_re, p_im, r_re, r_im
-    integer j, row
+    real(dl) :: sum_u(W), kv_y0(W), damp(W), freq(W), u_re(W), u_im(W)
+    integer j
 
-    do j = 1, nmode
-        row = nmode*(nmode - 1)/2 + j
-        p_re = all_modes(1, row)
-        p_im = all_modes(2, row)
-        r_re = all_modes(3, row)
-        r_im = all_modes(4, row)
-        yprime(:, 0) = yprime(:, 0) - coupling*y(:, 2*j - 1)
-        yprime(:, 2*j - 1) = kv*(p_re*y(:, 2*j - 1) - p_im*y(:, 2*j) + r_re*y(:, 0)) &
-            - scatter*y(:, 2*j - 1)
-        yprime(:, 2*j) = kv*(p_re*y(:, 2*j) + p_im*y(:, 2*j - 1) + r_im*y(:, 0)) &
-            - scatter*y(:, 2*j)
-    end do
+    sum_u = 0
+    kv_y0 = kv*y(:, 0)
+    associate(modes => all_modes(:, nmode*(nmode - 1)/2:(nmode + 2)*(nmode - 1)/2))
+        do j = 1, nmode
+            u_re = y(:, 2*j - 1)
+            u_im = y(:, 2*j)
+            sum_u = sum_u + u_re
+            damp = kv*modes(1, j) - scatter
+            freq = kv*modes(2, j)
+            yprime(:, 2*j - 1) = damp*u_re - freq*u_im + modes(3, j)*kv_y0
+            yprime(:, 2*j) = damp*u_im + freq*u_re + modes(4, j)*kv_y0
+        end do
+    end associate
+    yprime(:, 0) = yprime(:, 0) - coupling*sum_u
 
     end subroutine HierarchyTail
 

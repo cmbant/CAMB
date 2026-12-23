@@ -23,17 +23,19 @@ sourced.
 
 - The constants were fitted once by `scripts/fit_hierarchy_modes.py`, to reproduce the response of `l <= 3` to sources at `l <= 2` for
   all `k*tau` up to 500. There is one set for the intensity and neutrinos, and one for polarization, for each number of modes.
+  The sets of 2 and 3 modes for intensity are mostly used for neutrinos, which are only evolved this way to `k*tau = 41`, so they are
+  fitted up to 100. This makes the default errors in TT and EE several times smaller than using 500.
 - For massive neutrinos `k` is multiplied by the velocity, for each momentum. The leading mass correction to nearly relativistic
   neutrinos also uses the same modes.
 - The multipoles of the 21cm line (`line_reionization`) are driven by the corresponding photon ones. The equations are linear, so this
   also applies to the modes.
 
-| Number of variables | Truncation | largest error, `k*tau` up to 300 (500 for the modes) |
+| Number of variables | Truncation | largest error, `k*tau` up to 300 (100 for 2 and 3 modes, 500 for 5) |
 |---|---|---|
 | 15 | previous, `l <= 14` | 0.12 (0.66 if sourced `k*tau = 50` after the assumed time) |
 | 25 | previous, `l <= 24` | 0.06 (0.49) |
-| 8 | 2 modes | 0.017 |
-| 10 | 3 modes | 0.0036 |
+| 8 | 2 modes | 0.0074 |
+| 10 | 3 modes | 0.0008 |
 | 14 | 5 modes | 0.00013 |
 
 These are errors in the response to an instantaneous unit source. For polarization, 3 modes give 0.0001.
@@ -57,15 +59,15 @@ times longer and `IntTolBoost = 4`:
 
 | | before | now |
 |---|---|---|
-| TT, `l = 2-30`, `30-250`, `250-1000`, `1000-2000` | 1e-5, 3e-5, 1e-4, 4e-4 | 2e-5, 7e-5, 2e-4, 2e-4 |
-| EE, same ranges | 8e-5, 4e-5, 4e-5, 3e-4 | 7e-5, 1e-4, 2e-4, 2e-4 |
-| TE, relative to `sqrt(TT*EE)` | 4e-4 | 1e-4 |
+| TT, `l = 2-30`, `30-250`, `250-1000`, `1000-2000` | 1e-5, 3e-5, 1e-4, 4e-4 | 1e-5, 3e-5, 3e-5, 7e-5 |
+| EE, same ranges | 8e-5, 4e-5, 4e-5, 3e-4 | 7e-5, 3e-5, 5e-5, 2e-4 |
+| TE, relative to `sqrt(TT*EE)` | 4e-4 | 5e-5 |
 | lensing potential, `L < 2000` | 6e-4 | 1e-4 |
 | total matter transfer function, `kmax = 3` | 9e-4 | 3e-4 |
-| same with `high_precision` (the default in `set_matter_power`) | 1e-4 | 3e-5 |
+| same with `high_precision` (the default in `set_matter_power`) | 1.5e-4 | 5e-5 |
 
 The integration tolerance limits TT when the smaller time steps used for lensing are not needed: with `DoLensing = False` the error is up to
-5e-4 (4e-4 before) at `l` of 250-1000.
+4e-4 at `l` of 250-1000, as before.
 
 Another 20 models give similar results, including non-flat, no massive or 3 eV neutrinos, extreme baryon densities, dark energy and
 isocurvature. For `mnu = 0` without `high_precision` the matter transfer function error falls from 3e-3 to 3e-4.
