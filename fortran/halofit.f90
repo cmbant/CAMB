@@ -701,7 +701,7 @@
     real(dl), intent(in) :: kh(:)
     type(HM_cosmology) :: cosm
     type(HM_tables) :: lut
-    real(dl), allocatable :: p_den(:), plin_k(:)
+    real(dl), allocatable :: p_den(:), plin_k(:), one_halo(:)
     real(dl) :: z, k, p1h, p2h, pfull, plin
     integer :: i, ii, imead
 
@@ -734,6 +734,8 @@
         call this%halomod_init(imead, z, lut, cosm, reuse=ii > 1)
         if (global_error_flag /= 0) return
 
+        call one_halo_sums(kh, lut, one_halo)
+
         ! Loop over k values and calculate P(k)
         !$OMP PARALLEL DO IF(HM_par_inner()), DEFAULT(SHARED), PRIVATE(k, plin, pfull, p1h, p2h)
         do i = 1, CAMB_Pk%num_k
@@ -743,7 +745,7 @@
             else
                 plin = p_lin(k, z, 0, cosm)
             end if
-            call this%halomod(k, p1h, p2h, pfull, plin, lut, cosm)
+            call this%halomod(k, one_halo(i), p1h, p2h, pfull, plin, lut, cosm)
             if (npass == 1 .or. imead == 3) then
                 CAMB_Pk%nonlin_ratio(i, j) = sqrt(pfull/plin)
             else if (imead == 4) then
@@ -930,11 +932,12 @@
 
     end function r_nl
 
-    subroutine halomod(this, k, p1h, p2h, pfull, plin, lut, cosm)
+    subroutine halomod(this, k, one_halo, p1h, p2h, pfull, plin, lut, cosm)
     class(THalofit) :: this
     ! Calculates 1-halo and 2-halo terms and combines them to form the full halomodel power
+    ! one_halo is the sum over halo masses from one_halo_sums
     real(dl), intent(out) :: p1h, p2h, pfull
-    real(dl), intent(in) :: plin, k
+    real(dl), intent(in) :: plin, k, one_halo
     real(dl) :: a
     type(HM_cosmology), intent(in) :: cosm
     type(HM_tables), intent(in) :: lut
@@ -945,7 +948,7 @@
         p1h = 0.
         p2h = 0.
     else
-        p1h = this%p_1h(k, lut, cosm)
+        p1h = this%p_1h(k, one_halo, lut, cosm)
         p2h = this%p_2h(k, plin, lut, cosm)
     end if
 
@@ -1751,25 +1754,80 @@
 
     end function p_2h
 
-    function p_1h(k, lut, cosm)
-    ! Calculates the 1-halo term
-    real(dl) :: p_1h
+    subroutine one_halo_sums(kh, lut, sums)
+    ! Sums over halo mass for the 1-halo term at each (increasing) k. This is the slowest part of HMcode, but is
+    ! very smooth in k, while the k values can be closely spaced to resolve the BAO. So only do the sums for a
+    ! subset of the k values separated by at least dlnk, and interpolate in between with a log-log cubic spline.
+    real(dl), intent(in) :: kh(:)
+    type(HM_tables), intent(in) :: lut
+    real(dl), allocatable, intent(inout) :: sums(:)
+    real(dl), parameter :: dlnk = 0.12_dl
+    ! The sum tends to a constant on scales much larger than any halo, so needs few points there
+    real(dl), parameter :: k_large_scale = 0.01_dl, dlnk_large_scale = 0.5_dl
+    real(dl), dimension(size(kh)) :: lnk, lnk_node, ln_sum, dd_ln_sum
+    real(dl) :: a, b, h
+    integer :: node(size(kh)), i, j, n, nk
+
+    nk = size(kh)
+    call ensure_table_size(sums, nk)
+    lnk = log(kh)
+    n = 1
+    node(1) = 1
+    do i = 2, nk
+        if (i == nk .or. lnk(i) - lnk(node(n)) >= merge(dlnk_large_scale, dlnk, kh(i) < k_large_scale)) then
+            n = n + 1
+            node(n) = i
+        end if
+    end do
+
+    !$OMP PARALLEL DO IF(HM_par_inner()), DEFAULT(SHARED)
+    do j = 1, n
+        sums(node(j)) = one_halo_sum(kh(node(j)), lut)
+    end do
+    !$OMP END PARALLEL DO
+    if (n == nk) return
+
+    lnk_node(1:n) = lnk(node(1:n))
+    ln_sum(1:n) = log(max(sums(node(1:n)), tiny(1._dl))) ! can underflow to zero at very high redshift
+    call cubic_spline_second_derivs(lnk_node, ln_sum, n, dd_ln_sum)
+    do j = 1, n - 1
+        h = lnk_node(j + 1) - lnk_node(j)
+        do i = node(j) + 1, node(j + 1) - 1
+            b = (lnk(i) - lnk_node(j))/h
+            a = 1 - b
+            sums(i) = exp(a*ln_sum(j) + b*ln_sum(j + 1) + &
+                ((a**3 - a)*dd_ln_sum(j) + (b**3 - b)*dd_ln_sum(j + 1))*h**2/6)
+        end do
+    end do
+
+    end subroutine one_halo_sums
+
+    real(dl) function one_halo_sum(k, lut)
+    ! Trapezium rule over nu for the 1-halo term; the redshift-only node weights were cached by halomod_tables.
     real(dl), intent(in) :: k
     type(HM_tables), intent(in) :: lut
-    type(HM_cosmology), intent(in) :: cosm
-    real(dl) :: fac, ks, x
-    real(dl) :: sum, wk
+    real(dl) :: wk
     integer :: i
-    real(dl), parameter :: pi = pi_HM
 
-    ! Trapezium rule over nu; the redshift-only node weights were cached by halomod_tables.
-    sum = 0
+    one_halo_sum = 0
     do i = 1, lut%n
         wk = win(k*lut%nu_eta(i), lut%rs(i), lut%c(i), lut%nfw_norm(i), lut%nfw_moment2(i))
         if (lut%imead == 5) wk = wk*lut%baryon_mass_fraction(i) + lut%f_star_hm
-        sum = sum + lut%p1h_quad_weight(i)*wk*wk
+        one_halo_sum = one_halo_sum + lut%p1h_quad_weight(i)*wk*wk
     end do
-    sum = sum/cosmic_density(cosm)
+
+    end function one_halo_sum
+
+    function p_1h(k, one_halo, lut, cosm)
+    ! Calculates the 1-halo term from the sum over halo masses
+    real(dl) :: p_1h
+    real(dl), intent(in) :: k, one_halo
+    type(HM_tables), intent(in) :: lut
+    type(HM_cosmology), intent(in) :: cosm
+    real(dl) :: fac, ks, x, sum
+    real(dl), parameter :: pi = pi_HM
+
+    sum = one_halo/cosmic_density(cosm)
     if (lut%imead == 3 .or. lut%imead == 4) sum = sum*lut%one_minus_fnu_sq
 
     ! Numerical factors to convert from P(k) to Delta^2(k)
