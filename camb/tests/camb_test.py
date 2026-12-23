@@ -907,10 +907,14 @@ class CambTest(unittest.TestCase):
         pars = def_set_params(
             H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, redshifts=[0, 1], kmax=1, silent=True
         )
-        # super-horizon radiation era: phi = (1 + 2 R_nu / 5) psi from neutrino anisotropic stress
-        ev = camb.get_background(pars).get_time_evolution([1e-3], [1.0], ["Psi_N", "Phi_N"])
+        # super-horizon radiation era: phi = (1 + 2 R_nu / 5) psi from neutrino anisotropic stress, with a correction from
+        # matter proportional to time (-2e-3 at 3 Mpc), removed by extrapolating to zero time
+        pars.Accuracy.IntTolBoost = 3
+        ev = camb.get_background(pars).get_time_evolution([0.01], [3.0, 6.0], ["Psi_N", "Phi_N"])
+        pars.Accuracy.IntTolBoost = 1
+        ratio = ev[0, :, 1] / ev[0, :, 0]
         rho_nu = 7 / 8 * (4 / 11) ** (4 / 3) * pars.N_eff
-        self.assertAlmostEqual(ev[0, 0, 1] / ev[0, 0, 0], 1 + 2 / 5 * rho_nu / (1 + rho_nu), places=4)
+        self.assertAlmostEqual(2 * ratio[0] - ratio[1], 1 + 2 / 5 * rho_nu / (1 + rho_nu), places=4)
         pars.WantCls = False
         transfer = camb.get_transfer_functions(pars).get_matter_transfer_data().transfer_data
         weyl = transfer[model.Transfer_Weyl - 1]
@@ -2208,11 +2212,25 @@ class CambTest(unittest.TestCase):
         # Long time steps before reionization must not step over the transition
         cls = []
         for boost in (1, 5):
-            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, tau=0.055, lmax=300)
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, tau=0.08, lmax=300)
             pars.Reion.delta_redshift = 0.02
             pars.Accuracy.IntTolBoost = boost
             cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:31, :2])
         np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
+
+    def testLateTimePhotons(self):
+        # Photon multipoles are small at late times, when time steps are long
+        evolution = []
+        for boost in (1, 6):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, tau=0.055)
+            pars.Accuracy.IntTolBoost = boost
+            evolution.append(
+                camb.get_background(pars).get_redshift_evolution(
+                    [0.01, 0.028], np.geomspace(0.05, 30, 100), ["pi_photon", "delta_photon", "E_2"]
+                )
+            )
+        error = np.max(np.abs(evolution[0] - evolution[1]), axis=1) / np.max(np.abs(evolution[1]), axis=1)
+        self.assertLess(np.max(error), 3e-3)
 
     def testLowLPolarizationHierarchy(self):
         # Low l against longer hierarchies: large optical depth, closed models where the longest modes have only a few

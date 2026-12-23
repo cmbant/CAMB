@@ -32,6 +32,8 @@ with no effect on the results. All of these are in `equations.f90` (switch times
   if no photon or massless neutrino perturbations are evolved. Steps for source output do not
   cross the start of reionization, which can be narrow (this costs very little, and errors could otherwise be nearly 1e-3). Steps
   of dark energy models are not changed, as long steps can miss the oscillations of an early quintessence field.
+  `get_time_evolution` and `get_redshift_evolution` now use a smaller integration tolerance, so that the tiny late-time photon
+  multipoles they can return are still accurate.
 - **Hierarchy lengths.** In CMB runs photons are dropped after recombination for `k > 0.03/Mpc`, so only smaller `k` use the longer
   hierarchies needed for reionization.
 

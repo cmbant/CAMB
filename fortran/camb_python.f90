@@ -767,8 +767,9 @@
     tau = taustart
     ind = 1
     tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-    ! As for high precision transfer functions at high k, where steps are not limited by stability with fluid neutrinos
-    if (EV%q > 5) tol1 = min(tol1, max(tol1/100, 1.e-8_dl))
+    ! Smaller tolerance as for high precision transfer functions, as steps are long at late times and at high k: they are not
+    ! limited by stability, and the late-time photon multipoles, which can be output, are tiny
+    tol1 = min(tol1, max(tol1/100, 1.e-8_dl))
     do j = 1, size(times)
         tauend = times(j)
         if (tauend < taustart) cycle
