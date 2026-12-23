@@ -7,15 +7,15 @@
     use constants, only: const_pi
     use MathUtils, only: brentq
     use MpiUtils, only: MpiStop
-    use FlatBessels, only: bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor, BJL, &
-        Bessels_Free, bessel_horner_by_l, MakeBesselHornerByL
+    use FlatBessels, only: bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, &
+        BJL_pre_peak_start_factor, BJL, Bessels_Free, BesselTableValue, bessel_horner_by_l, MakeBesselHornerByL
     implicit none
     private
 
-    public bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
+    public bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
     public bessel_horner_by_l, MakeBesselHornerByL
     public phi_recurs, phi_derivative, phi_first_peak_chi, phi_first_peak_amplitude
-    public BJL, Bessels_Free
+    public BJL, Bessels_Free, BesselTableValue
 
     type, private :: phi_derivative_root_params
         integer :: l, K

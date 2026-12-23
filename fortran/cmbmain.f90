@@ -115,6 +115,12 @@
     ! evaluation costs about the same as 13 substeps, and avoids accumulated phase drift).
     integer, parameter :: direct_olver_min_substeps = 10
 
+    ! Number of consecutive wavenumbers integrated together in flat models
+    integer, parameter :: flat_q_batch = 32
+    ! Where Limber is used for lensing, it is also used for the late-time part of the other flat CMB sources. The change
+    ! is smooth, between these multiples of the time of peak visibility, as a sharp edge gives a spurious contribution.
+    real(dl), parameter :: limber_late_tau(2) = [2.5_dl, 8._dl]
+
     type(TTimeSources), pointer :: ThisSources => null()
     type(TTimeSources), allocatable, target :: TempSources
 
@@ -326,7 +332,7 @@
         if (State%flat .or. (CP%WantScalars .and. State%scale >= 1._dl - near_flat_scale_tol)) then
             spline_bessels_etak = max_bessels_etak
             if (State%flat .and. CP%WantScalars .and. ThisSources%SourceNum == 3 .and. .not. do_bispectrum) then
-                ! No Bessel integration is done above the range needed for the CMB (see DoFlatStandardIntegration)
+                ! No Bessel integration is done above the range needed for the CMB (see FlatStandardTransfers)
                 spline_bessels_etak = min(spline_bessels_etak, max(850, ThisCT%ls%l(max_bessels_l_index))*3* &
                     CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost*1.2_dl + 1)
             end if
@@ -348,11 +354,20 @@
         if (DebugMsgs .and. FeedbackLevel > 0) call WriteFormat('Set %d integration k values', ThisCT%q%npoints)
 
         ! Begin k-loop and integrate Sources*Bessels over time
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4)
-        do q_ix = 1, ThisCT%q%npoints
-            call SourceToTransfers(ThisCT, q_ix)
-        end do ! q loop
-        !$OMP END PARALLEL DO
+        if (State%flat .and. (.not. CP%WantScalars .or. &
+            CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0)) then
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC)
+            do q_ix = 1, ThisCT%q%npoints, flat_q_batch
+                call FlatStandardTransfers(ThisCT, q_ix, min(flat_q_batch, ThisCT%q%npoints - q_ix + 1))
+            end do
+            !$OMP END PARALLEL DO
+        else
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4)
+            do q_ix = 1, ThisCT%q%npoints
+                call SourceToTransfers(ThisCT, q_ix)
+            end do ! q loop
+            !$OMP END PARALLEL DO
+        end if
 
         if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for Integration')
     end if
@@ -1749,7 +1764,7 @@
     integer :: ntime, nsrc, npoints
     integer :: step, last
 
-    real(dl) :: q, tau, qtau, xf
+    real(dl) :: q, tau
     real(dl) :: ho, ho2o6
     real(dl) :: a0, b0, a03, b03
     real(dl) :: max_etak
@@ -1843,18 +1858,14 @@
     ! Because IV%Source_q(2:ntime,:) was already zeroed, only valid
     ! source rows need to be filled.
     !
-    ! State%TimeSteps%points is monotonically increasing, so once the
-    ! condition fails it will keep failing.
+    ! State%TimeSteps%points is monotonically increasing, so search back
+    ! for the last time that satisfies the condition.
     ! ------------------------------------------------------------------
-    do i = 2, ntime
+    do i = ntime, 2, -1
         tau = State%TimeSteps%points(i)
-        qtau = q*tau
-        xf = q*(State%tau0 - tau)
-
-        if ((ignore_etak .or. qtau < max_etak) .and. xf > eps_xf) then
+        if ((ignore_etak .or. q*tau < max_etak) .and. q*(State%tau0 - tau) > eps_xf) then
             step = i
             last = i
-        else
             exit
         end if
     end do
@@ -2060,142 +2071,223 @@
 
     end subroutine GetBesselIndices
 
-    subroutine DoFlatStandardIntegration(IV, ThisCT, llmax)
-    ! Flat integration when there are no redshift window or custom sources.
+    pure subroutine IntegrateBlock3(nsteps, horner, bes_index, weight, src, sum1, sum2, sum3)
+    ! Sum three sources times Bessel functions over time steps, for one block of multipoles. The local totals are
+    ! needed for the compiler to keep them in registers.
+    integer, intent(in) :: nsteps, bes_index(nsteps)
+    real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
+    real(dl), intent(in) :: weight(nsteps), src(3, nsteps)
+    real(dl), intent(out), dimension(bessel_block) :: sum1, sum2, sum3
+    real(dl), dimension(bessel_block) :: t1, t2, t3
+    real(dl) :: J_l
+    real(bessel_kind) :: a2
+    integer :: n, m, ix
+
+    t1 = 0
+    t2 = 0
+    t3 = 0
+    do n = 1, nsteps
+        ix = bes_index(n)
+        a2 = real(weight(n), bessel_kind)
+        do m = 1, bessel_block
+            J_l = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
+            t1(m) = t1(m) + src(1, n)*J_l
+            t2(m) = t2(m) + src(2, n)*J_l
+            t3(m) = t3(m) + src(3, n)*J_l
+        end do
+    end do
+    sum1 = t1
+    sum2 = t2
+    sum3 = t3
+
+    end subroutine IntegrateBlock3
+
+    pure subroutine IntegrateBlock2(nsteps, horner, bes_index, weight, src, sum1, sum2)
+    ! As IntegrateBlock3, for the first two sources only
+    integer, intent(in) :: nsteps, bes_index(nsteps)
+    real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
+    real(dl), intent(in) :: weight(nsteps), src(3, nsteps)
+    real(dl), intent(out), dimension(bessel_block) :: sum1, sum2
+    real(dl), dimension(bessel_block) :: t1, t2
+    real(dl) :: J_l
+    real(bessel_kind) :: a2
+    integer :: n, m, ix
+
+    t1 = 0
+    t2 = 0
+    do n = 1, nsteps
+        ix = bes_index(n)
+        a2 = real(weight(n), bessel_kind)
+        do m = 1, bessel_block
+            J_l = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
+            t1(m) = t1(m) + src(1, n)*J_l
+            t2(m) = t2(m) + src(2, n)*J_l
+        end do
+    end do
+    sum1 = t1
+    sum2 = t2
+
+    end subroutine IntegrateBlock2
+
+    subroutine FlatStandardTransfers(ThisCT, q_first, nq)
+    ! Flat integration when there are no redshift window or custom sources, for nq consecutive wavenumbers.
     ! Integrates sources 1 and 2 (scalar temperature and E, or tensor/vector sources), and source 3 if present
     ! (third tensor/vector source, or the lensing potential for the multipoles where Limber is not used).
-    ! At each time step the multipoles that are integrated form one contiguous range, which shrinks towards lower L
-    ! at later times, so the loop over L can be innermost: it has unit stride in bessel_horner and no reduction,
-    ! so it vectorizes, and each multipole's sum over time is still done in time order.
-    type(IntegrationVars) IV
-    type(ClTransferData) :: ThisCT
-    integer, intent(in) :: llmax
-    integer :: bes_index(IV%SourceSteps)
-    real(dl) :: left_weight(IV%SourceSteps)
-    integer :: j, n, l, nl, j_first, j_limber, j_lo, j_hi, j_hi3, bes_ix
-    integer :: n_start(max_bessels_l_index), n_end(max_bessels_l_index)
-    real(dl) :: sums(max_bessels_l_index, 3)
-    real(dl) :: BessIntBoost, xlim, tmin, tmax, xf, J_l, s1, s2, s3
-    real(bessel_kind) :: a2
-    logical :: scalar_lens
+    ! Integrals are done for a block of multipoles at a time, with a common range of time steps. Most of the time is
+    ! spent reading the Bessel table, so the loop over blocks is outside the loop over wavenumbers: neighbouring
+    ! wavenumbers use nearby parts of the table for the same block.
+    type(ClTransferData), target :: ThisCT
+    integer, intent(in) :: q_first, nq
+    type(IntegrationVars) :: IV
+    integer :: i, j, jb, j1, j2, m, n, n1, n2, l, llmax, nl_max, j_limber, jb_limber, n_late, nsource
+    integer :: ls(max_bessels_l_index)
+    ! For each wavenumber: multipoles up to index nl contribute, those from j_first are integrated over time, and
+    ! source 3 is integrated up to j_hi3
+    integer, dimension(nq) :: nl, j_first, j_hi3
+    integer, dimension((max_bessels_l_index - 1)/bessel_block + 1, nq) :: n_start, n_end
+    integer :: bes_index(State%TimeSteps%npoints, nq)
+    real(dl) :: left_weight(State%TimeSteps%npoints, nq), src(3, State%TimeSteps%npoints, nq)
+    real(dl) :: src_early(3, State%TimeSteps%npoints, nq) ! excluding the part done with Limber
+    real(dl) :: x_start(max_bessels_l_index), x(State%TimeSteps%npoints), late_weight(State%TimeSteps%npoints)
+    real(dl) :: sums(bessel_block, 3)
+    real(dl) :: BessIntBoost, tau, tmin, fac, fac_l
+    logical :: scalar_lens, full_range
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
-    scalar_lens = CP%WantScalars .and. ThisSources%SourceNum == 3
+    full_range = full_bessel_integration .or. do_bispectrum
+    nsource = ThisSources%SourceNum
+    scalar_lens = CP%WantScalars .and. nsource == 3
+    nl_max = max_bessels_l_index
+    ls = ThisCT%ls%l(1:nl_max)
+    ! Cut where the Bessel function before peak is <~1e-4 of its peak
+    x_start = max(0._dl, ls - BJL_pre_peak_start_factor*ls**(1._dl/3._dl))
 
-    ! Time step range for each multipole: n_start and n_end both decrease (or stay the same) as L increases
-    nl = 0
-    j_first = 1
-    j_limber = 0
-    do j = 1, max_bessels_l_index
-        l = ThisCT%ls%l(j)
-        if (l > llmax) exit
-        ! Cut where the hyperspherical Bessel before peak, approximated by
-        ! j_l(x_eff) with x_eff=nu_eff*chi, is <~1e-4 of its peak.
-        xlim = max(0._dl, l - BJL_pre_peak_start_factor*l**(1._dl/3._dl))
-        tmax = State%tau0 - xlim/IV%q
-        if (tmax < State%TimeSteps%points(2)) exit
-        nl = j
-        if (scalar_lens) then
-            if (j_limber == 0 .and. UseLimber(l)) j_limber = j
-            ! Only do the integral if any useful contribution to the CMB, or large scale effects
-            ! (the Bessel table is capped at this range in TimeSourcesToCl: change both together)
-            if (IV%q >= max(850, l)*3*BessIntBoost/State%tau0*1.2) then
-                j_first = j + 1
-                cycle
-            end if
+    ! From multipole index j_limber the late-time sources only vary slowly over the peak of the Bessel function, so
+    ! Limber is used for a fraction late_weight, which is one after time step n_late
+    j_limber = nl_max + 1
+    n_late = State%TimeSteps%npoints
+    late_weight = 0
+    if (CP%WantScalars) then
+        do j = nl_max, 1, -1
+            if (.not. UseLimber(ls(j))) exit
+            j_limber = j
+        end do
+        if (.not. full_range) then
+            late_weight = min(1._dl, max(0._dl, (State%TimeSteps%points/State%tau_maxvis - limber_late_tau(1))/ &
+                (limber_late_tau(2) - limber_late_tau(1))))
+            late_weight = late_weight**3*(10 - late_weight*(15 - 6*late_weight))
+            n_late = State%TimeSteps%IndexOf(limber_late_tau(2)*State%tau_maxvis)
         end if
-        if (full_bessel_integration .or. do_bispectrum) then
-            n_start(j) = 2
-        else
-            tmin = State%tau0 - 80*l*BessIntBoost/IV%q
-            if (tmin <= State%TimeSteps%points(2)) then
-                n_start(j) = 2
-            else
-                n_start(j) = State%TimeSteps%IndexOf(tmin)
-            end if
+    end if
+
+    ! (blocks with j_limber inside are integrated over all times)
+    jb_limber = (j_limber + bessel_block - 2)/bessel_block + 1
+
+    allocate(IV%Source_q(State%TimeSteps%npoints, nsource))
+
+    do i = 1, nq
+        call IntegrationVars_Init(IV)
+        IV%q_ix = q_first + i - 1
+        IV%q = ThisCT%q%points(IV%q_ix)
+        call InterpolateSources(IV)
+
+        llmax = nint(IV%q*State%tau0 + 6*const_pi)
+        if (nint(IV%q*State%tau0) < 15) llmax = 17 ! get l=16 smooth
+        nl(i) = count(ls <= llmax .and. x_start <= IV%q*(State%tau0 - State%TimeSteps%points(2)))
+        j_first(i) = 1
+        ! Only do the integral if any useful contribution to the CMB, or large scale effects
+        ! (the Bessel table is capped at this range in TimeSourcesToCl: change both together)
+        if (scalar_lens) j_first(i) = 1 + count(IV%q >= max(850, ls(1:nl(i)))*3*BessIntBoost/State%tau0*1.2)
+        j_hi3(i) = 0
+        if (nsource == 3) j_hi3(i) = min(nl(i), j_limber - 1)
+
+        if (j_first(i) <= nl(i)) then
+            ! Time step range for each block, then the position in the Bessel table and weight for each step used
+            n2 = 0
+            do jb = (nl(i) - 1)/bessel_block + 1, (j_first(i) - 1)/bessel_block + 1, -1
+                j1 = max((jb - 1)*bessel_block + 1, j_first(i))
+                j2 = min(jb*bessel_block, nl(i))
+                n_start(jb, i) = 2
+                if (.not. full_range) then
+                    ! (a range proportional to l is not enough at low l)
+                    tmin = State%tau0 - 80*max(ls(j2), 32)*BessIntBoost/IV%q
+                    if (tmin > State%TimeSteps%points(2)) n_start(jb, i) = State%TimeSteps%IndexOf(tmin)
+                end if
+                n_end(jb, i) = min(IV%SourceSteps, State%TimeSteps%IndexOf(State%tau0 - x_start(j1)/IV%q))
+                if (jb >= jb_limber) n_end(jb, i) = min(n_end(jb, i), n_late)
+                n2 = max(n2, n_end(jb, i))
+            end do
+            n1 = n_start((nl(i) - 1)/bessel_block + 1, i)
+            x(n1:n2) = IV%q*(State%tau0 - State%TimeSteps%points(n1:n2))
+            call BesselIndicesDescending(x(n1:n2), n2 - n1 + 1, bes_index(n1:n2, i), left_weight(n1:n2, i))
+            do m = 1, nsource
+                src(m, n1:n2, i) = IV%Source_q(n1:n2, m)*State%TimeSteps%dpoints(n1:n2)
+            end do
+            n2 = min(n2, n_late)
+            do m = 1, min(nsource, 2)
+                src_early(m, n1:n2, i) = src(m, n1:n2, i)*(1 - late_weight(n1:n2))
+            end do
         end if
-        n_end(j) = State%TimeSteps%IndexOf(tmax)
+
+        if (.not. CP%WantScalars) cycle
+        ! Limber approximation for small scale lensing (better than poor version of above integral) and
+        ! late-time sources
+        do j = 1, nl(i)
+            if (j >= j_first(i) .and. j < j_limber) cycle
+            tau = State%tau0 - (ls(j) + 0.5_dl)/IV%q
+            if (tau >= State%TimeSteps%Highest .or. tau <= State%TimeSteps%Lowest) cycle
+            n = State%TimeSteps%IndexOf(tau)
+            fac = (tau - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
+            fac_l = sqrt(const_pi/2/(ls(j) + 0.5_dl))/IV%q
+            associate(Delta => ThisCT%Delta_p_l_k(:, j, IV%q_ix), source => IV%Source_q)
+                if (nsource == 3) Delta(3) = Delta(3) + fac_l*((1 - fac)*source(n, 3) + fac*source(n + 1, 3))
+                if (j >= j_first(i) .and. (j - 1)/bessel_block + 1 >= jb_limber) Delta(1:2) = Delta(1:2) + &
+                    fac_l*((1 - fac)*late_weight(n)*source(n, 1:2) + fac*late_weight(n + 1)*source(n + 1, 1:2))
+            end associate
+        end do
     end do
-    if (nl == 0) return
 
-    ! Source 3 is integrated for multipole indices j_first..j_hi3
-    if (ThisSources%SourceNum < 3) then
-        j_hi3 = 0
-    else if (scalar_lens .and. j_limber > 0) then
-        j_hi3 = j_limber - 1
-    else
-        j_hi3 = nl
-    end if
-
-    if (j_first <= nl) then
-        call GetBesselIndices(IV, n_start(nl), bes_index, left_weight)
-        sums(j_first:nl, :) = 0
-        j_lo = nl + 1
-        j_hi = nl
-        do n = n_start(nl), min(IV%SourceSteps, n_end(j_first))
-            do while (j_lo > j_first)
-                if (n_start(j_lo - 1) > n) exit
-                j_lo = j_lo - 1
-            end do
-            do while (j_hi >= j_first)
-                if (n_end(j_hi) >= n) exit
-                j_hi = j_hi - 1
-            end do
-            if (j_lo > j_hi) cycle
-
-            bes_ix = bes_index(n)
-            a2 = real(left_weight(n), bessel_kind)
-            s1 = IV%Source_q(n, 1)*State%TimeSteps%dpoints(n)
-            s2 = IV%Source_q(n, 2)*State%TimeSteps%dpoints(n)
-            if (j_hi3 >= j_lo) s3 = IV%Source_q(n, 3)*State%TimeSteps%dpoints(n)
-            do j = j_lo, min(j_hi, j_hi3)
-                ! cubic spline in Horner form
-                J_l = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
-                    a2*(bessel_horner(j, 3, bes_ix) + a2*bessel_horner(j, 4, bes_ix)))
-                sums(j, 1) = sums(j, 1) + s1*J_l
-                sums(j, 2) = sums(j, 2) + s2*J_l
-                sums(j, 3) = sums(j, 3) + s3*J_l
-            end do
-            do j = max(j_lo, j_hi3 + 1), j_hi
-                J_l = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
-                    a2*(bessel_horner(j, 3, bes_ix) + a2*bessel_horner(j, 4, bes_ix)))
-                sums(j, 1) = sums(j, 1) + s1*J_l
-                sums(j, 2) = sums(j, 2) + s2*J_l
-            end do
-        end do
-
-        do j = j_first, nl
-            ThisCT%Delta_p_l_k(1, j, IV%q_ix) = ThisCT%Delta_p_l_k(1, j, IV%q_ix) + sums(j, 1)
-            ThisCT%Delta_p_l_k(2, j, IV%q_ix) = ThisCT%Delta_p_l_k(2, j, IV%q_ix) + sums(j, 2)
-        end do
-        do j = j_first, min(nl, j_hi3)
-            ThisCT%Delta_p_l_k(3, j, IV%q_ix) = ThisCT%Delta_p_l_k(3, j, IV%q_ix) + sums(j, 3)
-        end do
-    end if
-
-    if (scalar_lens) then
-        ! Limber approximation for small scale lensing (better than poor version of above integral)
-        do j = 1, nl
-            if (j >= j_first .and. j <= j_hi3) cycle
-            l = ThisCT%ls%l(j)
-            xf = State%tau0 - (l + 0.5_dl)/IV%q
-            if (xf < State%TimeSteps%Highest .and. xf > State%TimeSteps%Lowest) then
-                n = State%TimeSteps%IndexOf(xf)
-                xf = (xf - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
-                ThisCT%Delta_p_l_k(3, j, IV%q_ix) = ThisCT%Delta_p_l_k(3, j, IV%q_ix) + &
-                    (IV%Source_q(n, 3)*(1 - xf) + xf*IV%Source_q(n + 1, 3))*sqrt(const_pi/2/(l + 0.5_dl))/IV%q
+    do jb = 1, (maxval(nl) - 1)/bessel_block + 1
+        do i = 1, nq
+            j1 = max((jb - 1)*bessel_block + 1, j_first(i))
+            j2 = min(jb*bessel_block, nl(i))
+            if (j1 > j2) cycle
+            n1 = n_start(jb, i)
+            n = n_end(jb, i) - n1 + 1
+            if (n < 1) cycle
+            if (j1 <= j_hi3(i)) then
+                call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+                    src(1, n1, i), sums(1, 1), sums(1, 2), sums(1, 3))
+            else
+                if (jb >= jb_limber) then
+                    call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+                        src_early(1, n1, i), sums(1, 1), sums(1, 2))
+                else
+                    call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+                        src(1, n1, i), sums(1, 1), sums(1, 2))
+                end if
             end if
+            do j = j1, j2
+                m = merge(3, 2, j <= j_hi3(i))
+                l = j - (jb - 1)*bessel_block
+                associate(Delta => ThisCT%Delta_p_l_k(1:m, j, q_first + i - 1))
+                    Delta = Delta + sums(l, 1:m)
+                end associate
+            end do
         end do
-    end if
+    end do
 
-    end subroutine DoFlatStandardIntegration
+    deallocate(IV%Source_q)
+
+    end subroutine FlatStandardTransfers
 
     subroutine DoFlatIntegration(IV, ThisCT, llmax)
+    ! Flat integration for scalars with redshift windows or custom sources (see FlatStandardTransfers for other cases)
     implicit none
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: llmax
-    integer :: j, n, l, nl, win_ix, bes_ix, s_ix, noncustom
+    integer :: j, jb, n, l, nl, win_ix, bes_ix, s_ix, noncustom
     integer :: custom_source_off, nwin, j_hi, j_limber, j_hi3, j_hi3_lim
     integer :: nl_cmb, nl_win, nl_active, j_cmb_lo, j_hi_cmb, j_hi_win, j_lo_eval, j_hi_eval
     integer :: n_lo_all, n_hi_all, n_cmb_min, n_cmb_max, n_win_min, n_win_max, n_start_j
@@ -2203,19 +2295,12 @@
     integer :: n_end(max_bessels_l_index), n_cmb_start(max_bessels_l_index), n_win_start(max_bessels_l_index)
     real(dl) :: left_weight(IV%SourceSteps)
     real(dl) :: sums(max_bessels_l_index, ThisSources%SourceNum)
-    real(dl) :: Jl_buf(max_bessels_l_index), w_buf(max_bessels_l_index)
+    real(dl) :: Jl_buf(max_bessels_l_index + bessel_block), w_buf(max_bessels_l_index)
     real(dl) :: xlim, xlmax1, tmin, tmax, xf, qmax_int, src_dt, dt, s1, s2, s3
     real(dl) :: BessIntBoost, BessIntBoostL, source_window_tail_lmax
     real(bessel_kind) :: a2
     logical :: DoInt, has_narrow_source_window, do_cmb, do_win, has_custom
     logical :: use_limber_phi(max_bessels_l_index)
-
-    ! Tensors and vectors only have the three standard sources
-    if (.not. CP%WantScalars .or. &
-        CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0) then
-        call DoFlatStandardIntegration(IV, ThisCT, llmax)
-        return
-    end if
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     noncustom = ThisSources%NonCustomSourceNum
@@ -2375,9 +2460,12 @@
             j_hi_eval = max(merge(j_hi_cmb, 0, do_cmb), merge(j_hi_win, 0, do_win))
             bes_ix = bes_index(n)
             a2 = real(left_weight(n), bessel_kind)
-            do j = j_lo_eval, j_hi_eval
-                Jl_buf(j) = bessel_horner(j, 1, bes_ix) + a2*(bessel_horner(j, 2, bes_ix) + &
-                    a2*(bessel_horner(j, 3, bes_ix) + a2*bessel_horner(j, 4, bes_ix)))
+            do jb = (j_lo_eval - 1)/bessel_block + 1, (j_hi_eval - 1)/bessel_block + 1
+                do j = 1, bessel_block
+                    Jl_buf((jb - 1)*bessel_block + j) = bessel_horner(j, 1, bes_ix, jb) + &
+                        a2*(bessel_horner(j, 2, bes_ix, jb) + a2*(bessel_horner(j, 3, bes_ix, jb) + &
+                        a2*bessel_horner(j, 4, bes_ix, jb)))
+                end do
             end do
 
             if (do_cmb) then
