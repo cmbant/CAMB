@@ -158,12 +158,10 @@
         if (flat) then
             adotoa = sqrt(grho/3)
             cothxor = 1._dl/tau
-            cothxor_phot = cothxor
-            if (tau > max(State%taurend, 1.1_dl*State%tau_maxvis)) cothxor_phot = 1._dl/(tau - State%tau_maxvis)
         else
             adotoa = sqrt((grho + State%grhok)/3._dl)
             cothxor = 1._dl/State%tanfunc(tau/State%curvature_radius)/State%curvature_radius
-            cothxor_phot = cothxor
+            cothxor_phot = cothxor ! (flat models always use modes for the photons)
             if (tau > max(State%taurend, 1.1_dl*State%tau_maxvis)) cothxor_phot = &
                 1._dl/State%tanfunc((tau - State%tau_maxvis)/State%curvature_radius)/State%curvature_radius
         end if

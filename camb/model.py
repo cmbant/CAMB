@@ -193,7 +193,11 @@ class AccuracyParams(CAMB_Structure):
             c_double,
             "accuracy for sampling in ell for interpolation for the C_l (if >=50, all ell are calculated)",
         ),
-        ("lAccuracyBoost", c_double, "Boosts number of multipoles integrated in Boltzmann hierarchy"),
+        (
+            "lAccuracyBoost",
+            c_double,
+            "Boosts number of multipoles, or modes representing higher multipoles, in Boltzmann hierarchy",
+        ),
         ("AccuratePolarization", c_bool, "Do you care about the accuracy of the polarization Cls?"),
         ("AccurateBB", c_bool, "Do you care about BB accuracy (e.g. in lensing)"),
         ("AccurateReionization", c_bool, "Do you care about percent level accuracy on EE signal from reionization?"),

@@ -38,12 +38,13 @@ sourced.
 
 These are errors in the response to an instantaneous unit source. For polarization, 3 modes give 0.0001.
 
-By default there are 5 modes for photons and 3 for polarization and neutrinos. Each doubling of `lAccuracyBoost` adds two, up to 7 and
-5, when the error of the fit is about `1e-5`. This replaces the hierarchy lengths that depended on `k` and on the accuracy settings.
+By default there are 5 modes for photons and 3 for polarization and neutrinos. Each doubling of `lAccuracyBoost` adds two, up to 7 (5 for
+polarization), when the error of the fit is about `1e-5`. This replaces the hierarchy lengths that depended on `k` and on the accuracy settings.
 `AccuratePolarization` and `AccurateReionization` no longer change them.
 
-The modes neglect curvature, which gives errors in EE at `l < 30` of non-flat models if used for all `k`. The previous truncation is
-therefore still used for `k*R < 100`, where `R` is the curvature radius. Massive neutrinos also use it when no more than 4 multipoles
+The modes neglect curvature, which changes the equations by terms of order `l^2/(k*R)^2`, where `R` is the curvature radius. This
+affects EE at `l < 30`, most for nearly flat models: using the modes for `k*R > 100` gives errors of 1e-3 for `omk = 0.002`. The
+previous truncation is therefore still used for `k*R < 400`. Massive neutrinos also use it when no more than 4 multipoles
 are needed.
 
 The massless neutrino fluid approximation is now used after `k*tau = 41` in all cases, rather than 20 without
@@ -62,6 +63,9 @@ times longer and `IntTolBoost = 4`:
 | lensing potential, `L < 2000` | 6e-4 | 1e-4 |
 | total matter transfer function, `kmax = 3` | 9e-4 | 3e-4 |
 | same with `high_precision` (the default in `set_matter_power`) | 1e-4 | 3e-5 |
+
+The integration tolerance limits TT when the smaller time steps used for lensing are not needed: with `DoLensing = False` the error is up to
+5e-4 (4e-4 before) at `l` of 250-1000.
 
 Another 20 models give similar results, including non-flat, no massive or 3 eV neutrinos, extreme baryon densities, dark energy and
 isocurvature. For `mnu = 0` without `high_precision` the matter transfer function error falls from 3e-3 to 3e-4.

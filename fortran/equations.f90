@@ -108,8 +108,9 @@
     integer, parameter :: tail_T_max = 7, tail_E_max = 5 ! largest n
     ! Number of modes used by default
     integer, parameter :: tail_g_default = 5, tail_pol_default = 3, tail_nu_default = 3
-    ! The modes neglect curvature, so are not used for k*(curvature radius) less than this
-    real(dl), parameter :: tail_min_kr = 100._dl
+    ! The modes neglect curvature, which changes the equations by l^2/(k*curvature radius)^2, so they are not used for
+    ! k*(curvature radius) less than this
+    real(dl), parameter :: tail_min_kr = 400._dl
 
     ! Up to the end of recombination, scalar modes with q below this take steps of at most 2 Mpc in CMB runs: steps
     ! allowed by the tolerance alone give integration errors of a few 1e-4 at L < 100
@@ -153,8 +154,7 @@
         ! nvar  - number of scalar (tensor) equations for this k
         integer nvar, nvart, nvarv
 
-        ! Max_l for the various hierarchies
-        ! Maximum multipoles; if using modes for l > 3 (tail_* > 0), 3 + twice the number of (complex) modes
+        ! Maximum multipoles for the various hierarchies; if using modes for l > 3 (tail_* > 0), 3 + twice the number of (complex) modes
         integer lmaxg, lmaxnr, lmaxnu, lmaxgpol, MaxlNeeded
         integer :: tail_g = 0, tail_pol = 0, tail_nu = 0 ! number of modes for photons, polarization, neutrinos
         integer :: tail_nu_tau(max_nu) = 0 ! same for each massive neutrino eigenstate at time being integrated
@@ -1153,11 +1153,11 @@
         EV%saha = .true.
         EV%evolve_TM = .false.
 
-        if (State%flat .or. EV%q*State%curvature_radius > tail_min_kr*l_accuracy_boost) then
+        if (State%flat .or. EV%q*State%curvature_radius > tail_min_kr*max(l_accuracy_boost, 0.1_dl)) then
             extra_modes = nint(2*log(max(l_accuracy_boost, 0.1_dl))/log(2._dl))
-            EV%tail_g = min(max(tail_g_default + extra_modes, 1), tail_T_max)
-            EV%tail_pol = min(max(tail_pol_default + extra_modes, 1), tail_E_max)
-            EV%tail_nu = min(max(tail_nu_default + extra_modes, 1), tail_T_max)
+            EV%tail_g = min(max(tail_g_default + extra_modes, 2), tail_T_max)
+            EV%tail_pol = min(max(tail_pol_default + extra_modes, 2), tail_E_max)
+            EV%tail_nu = min(max(tail_nu_default + extra_modes, 2), tail_T_max)
             EV%lmaxg = 3 + 2*EV%tail_g
             EV%lmaxgpol = 3 + 2*EV%tail_pol
             EV%lmaxnr = 3 + 2*EV%tail_nu

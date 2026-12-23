@@ -2259,6 +2259,17 @@ class CambTest(unittest.TestCase):
                     camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1]
                 )
             np.testing.assert_allclose(transfers[0], transfers[1], rtol=3e-4, err_msg=str(kwargs))
+        # The modes neglect curvature, which matters most for low L polarization in nearly flat models
+        for omk in (0, 0.002):
+            cls = []
+            for boost in (1, 2.5):
+                pars = camb.set_params(
+                    H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, omk=omk, tau=0.08, lmax=200, DoLensing=False
+                )
+                pars.Accuracy.lAccuracyBoost = boost
+                pars.Accuracy.IntTolBoost = 2
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(200)[2:, 1])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=2.5e-4, err_msg=f"omk = {omk}")
 
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e

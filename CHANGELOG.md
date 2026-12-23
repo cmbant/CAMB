@@ -30,7 +30,7 @@ See `docs/changelog/2026-12-22-tight-coupling.md`.
 The scalar approximations for photons and neutrinos are improved: the baryon-photon slip is taken from the tight coupling
 expansion for longer, radiation is no longer evolved once photon diffusion has erased the acoustic oscillations, and massive
 neutrinos become a fluid earlier at high `k`. Transfer functions are 2x faster for matter power to `kmax = 10`, 8x for `kmax = 100`, and
-15% for CMB runs. Hierarchies are longer where they limited the accuracy: linear matter power changes by up to 6e-4, CMB
+15% for CMB runs. Linear matter power changes by up to 6e-4, CMB
 spectra by up to 5e-4 at high `l`, EE by 1e-3 at `l < 30` (4e-3 for a large optical depth), and TT by 1.5e-3 at `l` of
 about 120 if all neutrinos are massless.
 See `docs/changelog/2026-12-22-radiation-switches.md`.
