@@ -917,7 +917,7 @@
                 EV%lmaxnu_tau(nu_i) = int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor
             else
                 EV%lmaxnu_tau(nu_i) = max(min(nint(0.8_dl*EV%q*nu_tau_nonrelativistic(nu_i) &
-                    *nu_l_accuracy_boost), 25), 3)
+                    *nu_l_accuracy_boost), EV%lmaxnu), 3)
                 if (EV%nu_nonrelativistic(nu_i)) EV%lmaxnu_tau(nu_i) = &
                     min(EV%lmaxnu_tau(nu_i), nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
             end if
@@ -1155,6 +1155,8 @@
             EV%tail_g = min(max(tail_g_default + extra_modes, 2), tail_T_max)
             EV%tail_pol = min(max(tail_pol_default + extra_modes, 2), tail_E_max)
             EV%tail_nu = min(max(tail_nu_default + extra_modes, 2), tail_T_max)
+            ! Free-streaming neutrino perturbations are larger in early outputs
+            if (EV%EarlyOutput) EV%tail_nu = tail_T_max
             EV%lmaxg = 3 + 2*EV%tail_g
             EV%lmaxgpol = 3 + 2*EV%tail_pol
             EV%lmaxnr = 3 + 2*EV%tail_nu
@@ -1165,7 +1167,8 @@
             EV%tail_nu = 0
             EV%lmaxg = max(nint(24*l_accuracy_boost), 3)
             EV%lmaxgpol = max(nint(14*l_accuracy_boost), 3)
-            EV%lmaxnr = max(nint(14*l_accuracy_boost), 3)
+            ! Long enough for reflections not to return before the neutrinos become a fluid, at nu_approx_ktau
+            EV%lmaxnr = min(nint(26*max(l_accuracy_boost, 0.5_dl)), max_l_evolve)
         end if
         if (CP%Num_Nu_massive /= 0) EV%lmaxnu = EV%lmaxnr
 

@@ -2271,6 +2271,21 @@ class CambTest(unittest.TestCase):
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(200)[2:, 1])
             np.testing.assert_allclose(cls[0], cls[1], rtol=1.5e-4, err_msg=f"omk = {omk}")
 
+    def testNeutrinoHierarchyOutputs(self):
+        # Neutrino densities while free streaming, which the total matter and C_l are insensitive to. Expected values are
+        # from long hierarchies without modes for the higher multipoles.
+        q399 = 399 * 67.5 * np.sqrt(0.05) / 299792.458  # in units where the modes are used above 400
+        for omk, mnu, q, eta, boost, var, expected in [
+            (0.05, 0.06, 0.075, 788, 4, "delta_nu", 0.1055185),
+            (0.05, 0.3, q399, 1765, 1, "delta_neutrino", 0.3816741),
+            (0, 0.3, 0.056, 278, 1, "delta_neutrino", 0.0873853),
+            (0, 0.3, 0.056, 278, 1, "delta_nu", 0.1183990),
+        ]:
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=mnu, tau=0.06, omk=omk)
+            pars.set_matter_power(redshifts=[0], kmax=1, silent=True)
+            value = camb.get_background(pars).get_time_evolution(q, [eta], [var], lAccuracyBoost=boost)[0, 0]
+            np.testing.assert_allclose(value, expected, rtol=1e-3, err_msg=f"{var}, omk = {omk}, mnu = {mnu}")
+
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
         transfers = []

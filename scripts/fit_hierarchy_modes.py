@@ -125,6 +125,8 @@ if __name__ == "__main__":
     fitter = ModeFit(kind, x_max=100 if kind == "T" and n <= 3 else 500)
     p, r = fitter.fit(n)
     error = np.abs(fitter.response(p, r) - fitter.exact).max()
-    print(f"! largest error {error:.1e}, largest growth rate {np.linalg.eigvals(fitter.matrix(p, r)).real.max():.1e}")
+    first = fitter.sources[0]  # polarization starts at l = 2
+    growth = np.linalg.eigvals(fitter.matrix(p, r)[first:, first:]).real.max()
+    print(f"! largest error {error:.1e}, largest growth rate {growth:.1e}")
     for pj, rj in zip(p, r):
         print(", ".join(f"{value:.8f}_dl" for value in (pj.real, pj.imag, rj.real, rj.imag)))
