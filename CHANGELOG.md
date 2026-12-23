@@ -7,8 +7,8 @@ tuning, validation, and implementation details.
 
 HMcode (the default non-linear model) is 2.4x faster, 3x with feedback, and 5-7x with dense `k` sampling. The sum over halo
 masses for the one-halo term is interpolated in `k`, rather than being done at every `k` needed to resolve the BAO, and look-up
-tables are filled more efficiently. Non-linear matter power changes by up to 3e-5 at `k < 30 h/Mpc` (2e-4 for extreme parameters),
-and up to about 1e-3 at higher `k`, where the sum over 256 masses is only that accurate. CMB lensing spectra change by less than 1e-6.
+tables are filled more efficiently. Non-linear matter power changes by up to 6e-5 at `k < 30 h/Mpc` (2e-4 for extreme parameters),
+and up to 2e-3 at higher `k`, where the sum over 256 masses is only that accurate. CMB lensing spectra change by less than 1e-6.
 
 Flat runs with CMB lensing are about 2x faster again (default `lmax = 4000`: 1.4s to
 0.7s single thread, with 3x less memory and a faster first call): the Bessel integration

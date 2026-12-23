@@ -1080,7 +1080,7 @@ class CambTest(unittest.TestCase):
 
     def testHMcodeOneHaloInterpolation(self):
         # The one-halo sum is only done for some k if they are closely spaced, but with k_per_logint = 13
-        # it is done for all k > 0.01, so use this to check the interpolation including at the ends of the k range
+        # it is done for all k > 0.01, so use this to check the interpolation including at the high-k end
         ratios = {}
         kh = np.exp(np.linspace(0, np.log(28.5), 80))
         for k_per_logint in (13, 14, 60):
