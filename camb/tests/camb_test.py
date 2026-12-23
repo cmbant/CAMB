@@ -2291,13 +2291,13 @@ class CambTest(unittest.TestCase):
         for boost in (1, 4):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, WantCls=False)
             pars.scalar_initial_condition = "initial_iso_neutrino_vel"
-            pars.set_matter_power(redshifts=[500, 100], kmax=0.3, silent=True)
+            pars.set_matter_power(redshifts=[1100, 500, 100], kmax=0.5, silent=True)
             pars.Accuracy.lAccuracyBoost = boost
             data = camb.get_results(pars).get_matter_transfer_data()
-            transfers.append(data.transfer_z("delta_nu", z_index=0)[data.q > 0.01])
-            transfers.append(data.transfer_z("delta_nu", z_index=1)[data.q > 0.01])
-        for default, accurate in zip(transfers[:2], transfers[2:]):
-            self.assertLess(np.std(default - accurate), 0.03 * np.std(accurate))
+            # The small scales at high redshift have momenta that are first evolved separately after changing
+            transfers.append([data.transfer_z("delta_nu", i)[data.q > q] for i, q in enumerate((0.18, 0.01, 0.01))])
+        for default, accurate, tol in zip(*transfers, (0.3, 0.03, 0.03)):
+            self.assertLess(np.std(default - accurate), tol * np.std(accurate))
 
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
