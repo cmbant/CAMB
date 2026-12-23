@@ -3786,7 +3786,7 @@
         nSubSteps = max(1, ceiling(dchisource/(0.525_dl*(1._dl/nu)/IntAccuracyBoost)))
 
         ! Numerov is not stable going down into the dissipative region, where the drift could end the integral early:
-        ! this matters for lensing, where the source is still smooth there (PP was up to 1e-3 low)
+        ! this matters for lensing, where the source is still smooth there (PP was up to 1e-3 low), and low-L EE
         if (nSubSteps >= direct_olver_min_substeps .or. isgn < 0 .and. nSubSteps > 1 .and. .not. UseLimber(l)) then
             call FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
                 chiDispTop, minphi, chi, y1, phi_vals, last_ix)
@@ -3814,6 +3814,8 @@
             s2 = sh*sh
 
             rebootstrap_interval = NumerovRebootstrapInterval(l, nu, IntAccuracyBoost)
+            ! Not stable going down into the dissipative region (see above)
+            if (isgn < 0) rebootstrap_interval = min(rebootstrap_interval, 10)
 
             ! The cut-off tests can only trigger going down in chi, or past chiDispTop when closed
             ! (with a margin for rounding in chi_end)

@@ -30,10 +30,10 @@ Changes (`FlatSourceTransfers` in `cmbmain.f90`, used for all flat models):
   - In closed models `sin(chi) = (L+1/2)/nu` has two solutions, and the second (`chi > pi/2`) was neglected. This matters if last scattering is
     beyond `pi/2`: the lensing potential was 0.6%, 3% and 12% low for `omk = -0.25, -0.3, -0.4` (with `H0 = 67.5`), now 0.1% or better.
   - The amplitude used `L` rather than `L+1/2`, and for closed models is now averaged over each integer step in `nu`.
-- Direct integration of the lensing potential in non-flat models was up to 1e-3 low at `L` of 150-400, since Numerov integration is not stable going down
-  into the dissipative region. The Bessel function is now evaluated directly there if the time steps are too long
-  for a single Numerov step. Agreement with the slow Olver integration is now about
-  5e-5 for both methods.
+- Direct integration in non-flat models was not stable going down into the dissipative region with Numerov steps. The lensing potential was up to
+  1e-3 low at `L < 400`, and for `omk = 0.05-0.1` EE was 1e-3 off around `L = 30`. The Bessel function is now evaluated directly there if the time
+  steps are too long for a single Numerov step, and otherwise at least every 10 steps. The lensing potential at `L` of 10-400 now agrees with the
+  slow Olver integration to better than 1e-4 for `omk` of -0.1 to 0.3 (3e-4 for `omk = -0.3`), for up to 4% more CPU time.
 - Custom sources with redshift windows and `Want_CMB = False` were only integrated from the start of the first window, so
   their spectra were several times too small. They are now integrated over all times.
 

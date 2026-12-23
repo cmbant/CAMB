@@ -2411,7 +2411,7 @@ class CambTest(unittest.TestCase):
     def testNonFlatLensingLimber(self):
         # The Limber approximation agrees with direct integration, including if last scattering is at chi > pi/2
         # (omk = -0.3)
-        for omk, L_min, tol in ((-0.3, 402, 1.5e-3), (-0.1, 150, 3e-4), (0.05, 150, 3e-4)):
+        for omk, L_min, tol in ((-0.3, 402, 1.5e-3), (-0.1, 100, 1.5e-4), (0.05, 100, 1.5e-4)):
             cls = []
             for limber_boost in (0.05, 10):
                 pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=450, NonLinear="NonLinear_none")
