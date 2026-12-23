@@ -280,11 +280,7 @@
     else if (EV%is_cosmological_constant .and. &
         (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles))) then
         ! (long steps could miss oscillations of a dark energy field)
-        rk_settings%max_step_size = 100._dl
-        ! Shorter soon after recombination for source output at low k, where large terms can cancel
-        if (present(tau_limit) .and. EV%q < small_step_max_q) &
-            rk_settings%max_step_size = min(rk_settings%max_step_size, 0.04_dl*tau)
-        rk_settings%max_step_size = rk_settings%max_step_size/CP%Accuracy%IntTolBoost
+        rk_settings%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
     else
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if
@@ -1128,12 +1124,12 @@
 
         if (EV%q < 0.05 .and. CP%WantCls .and. CP%Accuracy%AccurateReionization .and. &
             CP%Accuracy%AccuratePolarization .and. AccuracyTarget > 0 .and. .not. CP%Do21cm) then
-            EV%lmaxnr = max(nint(10*l_accuracy_boost), min_lmaxnr)
+            EV%lmaxnr = max(nint(8*l_accuracy_boost), min_lmaxnr)
             if (.not. CP%DoLateRadTruncation .or. &
                 EV%q2 - State%curv < (late_phot_min_k*GetLatePhotSwitchBoost())**2) then
                 ! Photons are evolved through reionization (see GetScalarSwitchTimes), which needs longer hierarchies
-                EV%lmaxg = max(nint(32*l_accuracy_boost), 3)
-                EV%lmaxgpol = max(nint(18*l_accuracy_boost), 3)
+                EV%lmaxg = max(nint(24*l_accuracy_boost), 3)
+                EV%lmaxgpol = max(nint(14*l_accuracy_boost), 3)
             end if
         else if (EV%q < 0.05) then
             ! Large scales need fewer equations

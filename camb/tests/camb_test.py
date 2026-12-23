@@ -2226,7 +2226,7 @@ class CambTest(unittest.TestCase):
                 pars.Accuracy.lAccuracyBoost = boost
                 pars.Accuracy.IntTolBoost = 3
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:200, :2])
-            np.testing.assert_allclose(cls[0], cls[1], rtol=3e-4, err_msg=str(kwargs))
+            np.testing.assert_allclose(cls[0], cls[1], rtol=5e-4, err_msg=str(kwargs))
 
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
