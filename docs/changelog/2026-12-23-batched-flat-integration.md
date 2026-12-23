@@ -20,6 +20,11 @@ Changes (`FlatSourceTransfers` in `cmbmain.f90`, used for all flat models):
   routine for these looped over all multipoles at each time step, which is slow when the table is stored in blocks.)
 - The Bessel function loop has an `!$OMP SIMD` directive, as gfortran 13 with `-march=native` otherwise gives code three times slower.
 - Batches have fewer than 32 wavenumbers if needed to share the work between many threads.
+- `BessIntBoost` increases the largest wavenumber of the Bessel integration, but at `k` above about `2 pi*500/tau0` late time
+  steps are longer than the period of the Bessel functions, which are then aliased. With `BessIntBoost = 2` alone the lensing potential
+  had errors of 2-5% at `L` of 300-400 (0.1 with `TimeStepBoost = 0.5`). It now uses the Limber approximation above the
+  `k` resolved by the time steps, so these agree with the default to 1e-3, in flat and non-flat models. Default results do not change,
+  except for the lensing potential with narrow redshift windows at `L < 20` (by up to 2e-4, closer to the converged result).
 - Custom sources with redshift windows and `Want_CMB = False` were only integrated from the start of the first window, so
   their spectra were several times too small. They are now integrated over all times.
 

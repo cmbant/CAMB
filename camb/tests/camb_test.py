@@ -2379,6 +2379,19 @@ class CambTest(unittest.TestCase):
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(40)[2:, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-5, err_msg=f"omk = {omk}")
 
+    def testLensingIntegrationRange(self):
+        # A longer range of Bessel integration, or longer time steps, should not include lensing potential k that the time
+        # steps do not resolve
+        for omk in (0, 0.05, 0.002):
+            cls = []
+            for accuracy in ({}, {"BessIntBoost": 2}, {"TimeStepBoost": 0.6}):
+                pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=600, NonLinear="NonLinear_none")
+                for name, value in accuracy.items():
+                    setattr(pars.Accuracy, name, value)
+                cls.append(camb.get_results(pars).get_lens_potential_cls(500)[20:, 0])
+            for cl in cls[1:]:
+                np.testing.assert_allclose(cl, cls[0], rtol=2e-3, err_msg=f"omk = {omk}")
+
     def testCustomSourceWithWindow(self):
         # Custom sources are integrated over all times, also if only wanting the redshift windows
         from camb import symbolic
