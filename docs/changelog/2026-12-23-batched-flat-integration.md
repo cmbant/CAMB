@@ -59,4 +59,4 @@ correlation with the temperature.
 The late-time temperature sources (integrated Sachs-Wolfe and reionization) cannot be neglected at high `l`: they only change TT by 1e-5
 for standard parameters, but are most of the correlation with the lensing potential at `l > 900`, and change TT by over 1e-3 for an optical depth of 0.3.
 
-Redshift window spectra agree to 2e-5 of `sqrt(C_ii C_jj)`. Non-flat models are only changed at `l < 32`, by the longer range of time.
+Redshift window spectra agree to 2e-5 of `sqrt(C_ii C_jj)`. Apart from the fixes above, non-flat models are only changed at `l < 32`, by the longer range of time.
