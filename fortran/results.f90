@@ -3824,7 +3824,7 @@
     if (nk /= size(PK, 1) .or. nz /= size(PK, 2)) call MpiStop('Trasfer_GetUnsplinedPower wrong size')
     h = State%CP%H0/100
 
-    if (s1 == transfer_power_var .and. s2 == transfer_power_var .and. allocated(State%CAMB_PK)) then
+    if (s1 == s2 .and. s1 == Transfer_nonlinear_var() .and. allocated(State%CAMB_PK)) then
         ! Already computed
         do zix = 1, nz
             PK(:, zix) = exp(State%CAMB_PK%matpower(:, State%PK_redshifts_index(nz - zix + 1)))
@@ -3846,7 +3846,18 @@
 
     end subroutine Transfer_GetUnsplinedPower
 
-    subroutine Transfer_CacheNonLinRatios(State)
+    integer function Transfer_nonlinear_var()
+    ! Variable used for the linear power in State%CAMB_PK, which non-linear models need to be a density
+
+    if (any(transfer_power_var == [Transfer_cdm, Transfer_b, Transfer_tot, Transfer_nonu, Transfer_tot_de])) then
+        Transfer_nonlinear_var = transfer_power_var
+    else
+        Transfer_nonlinear_var = Transfer_tot
+    end if
+
+    end function Transfer_nonlinear_var
+
+    subroutine Transfer_CacheNonLinRatios(State, velocities)
     ! Calculate the non-linear ratios for all of the transfer redshifts at once, and cache them in
     ! State%CAMB_PK (indexed by transfer redshift, so use State%PK_redshifts_index to get the power
     ! spectrum redshifts). Non-linear models can share redshift-independent set-up between redshifts
@@ -3855,7 +3866,9 @@
     ! With non-linear lensing there are extra transfer redshifts for interpolating the non-linear
     ! scaling of the sources; MakeNonlinearSources has then usually filled the cache already, and this
     ! only does something if it was dropped (e.g. by CAMB_TransfersToPowers on changing the initial power).
-    type(CAMBdata) :: State
+    ! If velocities, also get the velocity ratios (an error if not supported by the non-linear model).
+    class(CAMBdata) :: State
+    logical, intent(in), optional :: velocities
 
     if (.not. allocated(State%CP%NonLinearModel)) then
         ! (can be changed after a linear calculation)
@@ -3864,35 +3877,81 @@
     end if
     if (.not. allocated(State%CAMB_PK)) then
         allocate(State%CAMB_PK)
-        call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK)
+        call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK, &
+            var1=Transfer_nonlinear_var(), var2=Transfer_nonlinear_var())
         if (global_error_flag /= 0) then
             deallocate(State%CAMB_PK)
             return
         end if
         call State%CP%NonLinearModel%GetNonLinRatios(State, State%CAMB_PK)
-        ! do not keep invalid ratios for later calls
-        if (global_error_flag /= 0) deallocate(State%CAMB_PK)
+        if (global_error_flag /= 0) then
+            ! do not keep invalid ratios for later calls
+            deallocate(State%CAMB_PK)
+            return
+        end if
     end if
+    if (DefaultFalse(velocities) .and. .not. allocated(State%CAMB_PK%nonlin_ratio_vv)) &
+        call State%CP%NonLinearModel%GetNonLinRatios_All(State, State%CAMB_PK)
 
     end subroutine Transfer_CacheNonLinRatios
+
+    function Transfer_GetNonLinRatios(State, s1, s2) result(ratio)
+    ! Cached sqrt(non-linear/linear power) to use for transfer function variables s1 and s2, for each wavenumber and
+    ! transfer redshift. The matter density result is used for everything other than velocities.
+    class(CAMBdata), target :: State
+    integer, intent(in) :: s1, s2
+    real(dl), pointer :: ratio(:, :)
+    logical :: v1, v2
+
+    nullify(ratio)
+    if (s1 == Transfer_vel_baryon_cdm .or. s2 == Transfer_vel_baryon_cdm) then
+        call GlobalError('No non-linear model for the relative baryon-CDM velocity: use the linear power spectrum', &
+            error_nonlinear)
+        return
+    end if
+    v1 = is_velocity(s1)
+    v2 = is_velocity(s2)
+    call Transfer_CacheNonLinRatios(State, velocities=v1 .or. v2)
+    if (global_error_flag /= 0) return
+    if (v1 .and. v2) then
+        ratio => State%CAMB_PK%nonlin_ratio_vv
+    else if (v1 .or. v2) then
+        ratio => State%CAMB_PK%nonlin_ratio_vd
+    else
+        ratio => State%CAMB_PK%nonlin_ratio
+    end if
+
+    contains
+
+    logical function is_velocity(s)
+    integer, intent(in) :: s
+
+    is_velocity = s == Transfer_Newt_vel_cdm .or. s == Transfer_Newt_vel_baryon .or. &
+        (State%CP%Do21cm .and. s == Transfer_vnewt)
+
+    end function is_velocity
+
+    end function Transfer_GetNonLinRatios
 
     subroutine Transfer_GetUnsplinedNonlinearPower(State, M, PK, var1, var2, hubble_units)
     ! Get 2pi^2/k^3 T_1 T_2 P_R(k) after re-scaling for non-linear evolution (if turned on)
     type(MatterTransferData), intent(in) :: M
-    type(CAMBdata) :: State
+    type(CAMBdata), target :: State
     real(dl), intent(inout) :: PK(:, :)
     integer, intent(in), optional :: var1
     integer, intent(in), optional :: var2
     logical, intent(in), optional :: hubble_units
+    real(dl), pointer :: ratio(:, :)
     integer zix, nz
 
-    call Transfer_CacheNonLinRatios(State)
+    ratio => Transfer_GetNonLinRatios(State, PresentDefault(transfer_power_var, var1), &
+        PresentDefault(transfer_power_var, var2))
     if (global_error_flag /= 0) return
 
     call Transfer_GetUnsplinedPower(State, M, PK, var1, var2, hubble_units)
     nz = State%CP%Transfer%PK_num_redshifts
     do zix = 1, nz
-        PK(:, zix) = PK(:, zix)*State%CAMB_PK%nonlin_ratio(:, State%PK_redshifts_index(nz - zix + 1))**2
+        PK(:, zix) = PK(:, zix)*ratio(:, State%PK_redshifts_index(nz - zix + 1))**2
     end do
 
     end subroutine Transfer_GetUnsplinedNonlinearPower
@@ -4195,7 +4254,7 @@
     ! Here there definition is < Delta^2(x) > = 1/(2 pi)^3 int d^3k P_k(k)
     ! We are assuming that Cls are generated so any baryonic wiggles are well sampled and that matter power
     ! sepctrum is generated to beyond the CMB k_max
-    class(CAMBdata) :: state
+    class(CAMBdata), target :: state
     type(MatterTransferData), intent(in) :: MTrans
 
     integer, intent(in) :: itf_PK, npoints
@@ -4207,6 +4266,7 @@
     real(dl) matpower(MTrans%num_q_trans), kh, kvals(MTrans%num_q_trans), ddmat(MTrans%num_q_trans)
     real(dl) atransfer, xi, a0, b0, ho, logmink, k, h
     integer itf
+    real(dl), pointer :: ratio(:, :)
     integer :: s1, s2, sign
     logical log_interp, nonlinear
 
@@ -4224,7 +4284,7 @@
     nonlinear = state%CP%NonLinear /= NonLinear_none .and. state%CP%NonLinear /= NonLinear_Lens
     if (nonlinear) then
         ! Cached for all redshifts, so this only does the calculation on the first call
-        call Transfer_CacheNonLinRatios(state)
+        ratio => Transfer_GetNonLinRatios(state, s1, s2)
         if (global_error_flag /= 0) return
     end if
 
@@ -4235,7 +4295,7 @@
         k = kh*h
         kvals(ik) = log(kh)
         atransfer = MTrans%TransferData(s1, ik, itf)*MTrans%TransferData(s2, ik, itf)
-        if (nonlinear) atransfer = atransfer*state%CAMB_PK%nonlin_ratio(ik, itf)**2
+        if (nonlinear) atransfer = atransfer*ratio(ik, itf)**2
         matpower(ik) = atransfer*k*const_pi*const_twopi*h**3
         ! Put in power spectrum later: transfer functions should be smooth, initial power may not be
     end do
@@ -4400,7 +4460,7 @@
     s1 = PresentDefault(transfer_power_var, var1)
     s2 = PresentDefault(transfer_power_var, var2)
 
-    if (allocated(State%CAMB_PK) .and. s1 == transfer_power_var .and. s2 == transfer_power_var) then
+    if (allocated(State%CAMB_PK) .and. s1 == s2 .and. s1 == Transfer_nonlinear_var()) then
         PK => State%CAMB_PK
         PK_ix = red_ix
     else
@@ -4613,9 +4673,10 @@
     use constants
     ! Export files of total  matter power spectra in h^{-1} Mpc units, against k/h.
     type(MatterTransferData), intent(in) :: MTrans
-    type(CAMBdata) :: State
+    type(CAMBdata), target :: State
     character(len=Ini_max_string_len), intent(in) :: FileNames(*)
     character(len=name_tag_len) :: columns(3)
+    real(dl), pointer :: ratio(:, :)
     integer itf, i, unit
     integer points
     real, dimension(:, :), allocatable :: outpower
@@ -4651,10 +4712,9 @@
                     ! Changed (CP%NonLinear/=NonLinear_None) to CP%NonLinear/=NonLinear_none
                     ! .and. CP%NonLinear/=NonLinear_Lens)
                     if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
-                        call Transfer_CacheNonLinRatios(State)
+                        ratio => Transfer_GetNonLinRatios(State, transfer_power_var, transfer_power_var)
                         if (global_error_flag /= 0) return
-                        PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + &
-                            2*log(State%CAMB_PK%nonlin_ratio(:, itf_PK))
+                        PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + 2*log(ratio(:, itf_PK))
                         call MatterPowerdata_getsplines(PK_data)
                     end if
                 end if
@@ -4685,6 +4745,7 @@
                 ! dlnkh = log(MTrans%TransferData(Transfer_kh,MTrans%num_q_trans,itf)/minkh)/(points-0.999)
                 allocate(outpower(points, 1))
                 call Transfer_GetMatterPowerS(State, MTrans, outpower(1, 1), itf, minkh, dlnkh, points)
+                if (global_error_flag /= 0) return
 
                 columns(1) = 'P'
                 unit = open_file_header(FileNames(itf), 'k/h', columns(:1), 15)
@@ -4705,11 +4766,17 @@
     ! In terms of k, not k/h, and k^3 P_k /2pi rather than P_k
     type(MatterTransferData), intent(in) :: MTrans
     type(CAMBdata) :: State
-    type(MatterPowerData) :: PK_data, PK_cdm
+    type(MatterPowerData) :: PK_data
     real(dl) h, k, pow
     integer ik
     integer z_ix, nz
     logical nonlinear
+
+    nonlinear = State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens
+    if (nonlinear) then
+        call Transfer_CacheNonLinRatios(State, velocities=.true.)
+        if (global_error_flag /= 0) return
+    end if
 
     nz = 1
     PK_data%num_k = MTrans%num_q_trans
@@ -4728,13 +4795,6 @@
 
     h = State%CP%H0/100
 
-    nonlinear = State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens
-    if (nonlinear) then
-        if (z_ix > 1) stop 'not tested more than one redshift with Nonlinear 21cm'
-        call Transfer_GetMatterPowerData(State, MTrans, PK_cdm, z_ix)
-        call State%CP%NonLinearModel%GetNonLinRatios_All(State, PK_cdm)
-    end if
-
     do ik = 1, MTrans%num_q_trans
         k = MTrans%TransferData(Transfer_kh, ik, z_ix)*h
         PK_data%log_k(ik) = log(k)
@@ -4749,14 +4809,12 @@
             (MTrans%TransferData(Transfer_monopole, ik, z_ix)*k**2))*pow)
 
         if (nonlinear) then
-            PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio(ik, z_ix))
-            PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vv(ik, z_ix))
-            PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vd(ik, z_ix))
+            PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio(ik, z_ix))
+            PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio_vv(ik, z_ix))
+            PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio_vd(ik, z_ix))
         end if
 
     end do
-
-    if (nonlinear) call MatterPowerdata_Free(PK_cdm)
 
     call MatterPowerdata_getsplines21cm(PK_data)
 
@@ -4861,6 +4919,7 @@
             lastl = 0
 
             call Transfer_Get21cmPowerData(MTrans, State, PK_data, itf)
+            if (global_error_flag /= 0) return
 
             unit = open_file_header(FileNames(itf_PK), 'L', Transfer_21cm_name_tags, 8)
 

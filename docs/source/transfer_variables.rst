@@ -47,8 +47,12 @@ would get the power spectrum for the cross-correlation of the baryon density wit
 All density variables :math:`\Delta_i` here are synchronous gauge.
 
 When a nonlinear spectrum is requested, the linear spectrum is formed from the requested transfer variables,
-but the same default matter-spectrum nonlinear correction is applied to every ``var1``/``var2`` pair. Thus,
-for example, nonlinear ``delta_cdm`` :math:`\times` ``delta_cdm`` is not a separately calibrated nonlinear CDM model.
+but the same default matter-spectrum nonlinear correction is applied to every ``var1``/``var2`` pair that does not include
+a velocity. Thus, for example, nonlinear ``delta_cdm`` :math:`\times` ``delta_cdm`` is not a separately calibrated
+nonlinear CDM model. Velocities have very different nonlinear corrections (usually reducing the power on quasi-linear
+scales). ``v_newtonian_cdm`` and ``v_newtonian_baryon`` are only supported by the
+:class:`~camb.nonlinear.SecondOrderPK` model, which is for high redshift; other models raise a ``CAMBError``, so use
+``nonlinear=False`` to get the linear spectrum. No model supports nonlinear ``v_baryon_cdm``.
 
 For transfer function variables (rather than matter power spectra), the variables are normalized corresponding to
 unit primordial curvature perturbation on super-horizon scales. The

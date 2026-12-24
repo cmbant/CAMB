@@ -3,6 +3,7 @@
     use MpiUtils
     use Interpolation, only: TSpline1D, TCubicSpline, TLogRegularCubicSpline
     use IniObjects
+    use config, only: GlobalError, error_nonlinear
     implicit none
 
     type MatterTransferData
@@ -172,10 +173,13 @@
     end subroutine TNonLinearModel_GetNonLinRatios
 
     subroutine TNonLinearModel_GetNonLinRatios_All(this, State, CAMB_Pk)
+    ! Models with non-linear velocities also fill CAMB_Pk%nonlin_ratio_vv and CAMB_Pk%nonlin_ratio_vd
     class(TNonLinearModel) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
-    error stop 'GetNonLinRatios_all  not supported (no non-linear velocities)'
+
+    call GlobalError('NonLinearModel does not include non-linear velocities: ' // &
+        'use linear velocity power spectra, or SecondOrderPK at high redshift', error_nonlinear)
 
     end subroutine TNonLinearModel_GetNonLinRatios_All
 

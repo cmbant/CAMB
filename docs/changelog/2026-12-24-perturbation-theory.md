@@ -19,6 +19,21 @@ at redshift zero. Tests against direct integration for the density, velocity and
 Linear power above the largest `k` calculated is extended as `log^2(k/k_0)/k^3`, matched to the slope. Results then change by less than 1e-4 if
 only calculated to `k = 0.8/Mpc`. Before, power at larger `k` was not included.
 
+## Velocities
+
+The velocity and density-velocity ratios are now used for non-linear power spectra of `v_newtonian_cdm` and `v_newtonian_baryon` (before, only for
+sharp-shell 21cm files, and other velocity spectra used the density ratio). Ratio of non-linear to linear power at `k = 0.1` and `0.2 h/Mpc`,
+where the simulation results are from the fits of [1809.09338](https://arxiv.org/abs/1809.09338) (using the `EFTNonLinear` density power for the cross spectrum):
+
+| | Density ratio (HMcode) | `SecondOrderPK` | Simulation fit |
+|---|---|---|---|
+| Velocity, `z = 0` | 1.01, 1.16 | 0.80, 0.62 | 0.85, 0.76 |
+| Velocity, `z = 1` | 1.02, 1.09 | 0.93, 0.86 | 0.94, 0.89 |
+| Density-velocity, `z = 0` | 1.01, 1.16 | 0.91, 0.92 | 0.91, 0.88 |
+| Density-velocity, `z = 1` | 1.02, 1.09 | 0.97, 0.97 | 0.97, 0.96 |
+
+Other models do not include velocities, and raise an error if they are requested. `EFTNonLinear` would need separate counterterms for each spectrum.
+
 ## Perturbation theory and HMcode
 
 Standard perturbation theory is not accurate at low redshift (4% error at `k = 0.12 h/Mpc` at redshift zero). The new `EFTNonLinear` model has infrared
@@ -159,4 +174,5 @@ about 0.02% there.
 - The emulators have errors of around 1%, and were used for the fit, so these differences are not absolute accuracies.
 - At `z = 0` there is little improvement for `k > 0.2 h/Mpc`, where the base model dominates, and it is slightly worse for `0.1 < k < 0.15`. The one-loop correction is no longer small there, and errors in `c_s^2` for each model matter more: with `c_s^2` fitted separately for each model the BACCO errors for `0.1 < k < 0.15` would halve, to 0.4-0.5%. The improvement for `k > 0.3` is small for `z < 1`.
 - The parameters are only tested for `z <= 10`, using only EuclidEmulator2 for `z > 5`, and for `sigma_8` between about 0.65 and 1. Differences from HMcode can be larger outside this range (e.g. 3-4% at `k = 0.05` and `z = 0` for `sigma_8 = 1.1`).
+- `EFTNonLinear` does not include velocities.
 - The integrals use the total matter power, and Einstein-de Sitter kernels with growth from the linear power spectrum.

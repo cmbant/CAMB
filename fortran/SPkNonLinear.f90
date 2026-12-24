@@ -288,8 +288,8 @@
     class(TCAMBdata), target :: State
 
     if (.not. allocated(this%BaseModel)) allocate(THalofit :: this%BaseModel)
+    call this%BaseModel%Init(State) ! can change Min_kh_nonlinear
     this%Min_kh_nonlinear = this%BaseModel%Min_kh_nonlinear
-    call this%BaseModel%Init(State)
 
     end subroutine TSPkNonLinear_Init
 

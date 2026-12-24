@@ -67,7 +67,7 @@
     class(TSecondOrderPK) :: this
     class(TCAMBdata), target :: State
 
-    this%Min_kh_nonlinear = 0.001
+    this%Min_kh_nonlinear = 0.001_dl
 
     end subroutine TSecondOrderPK_Init
 

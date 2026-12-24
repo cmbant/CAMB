@@ -14,7 +14,6 @@
         logical :: ratio_set = .false.
     contains
     procedure :: GetNonLinRatios => TExternalNonLinearRatio_GetNonLinRatios
-    procedure :: GetNonLinRatios_All => TExternalNonLinearRatio_GetNonLinRatios_All
     procedure :: SetRatio => TExternalNonLinearRatio_SetRatio
     procedure :: ClearRatio => TExternalNonLinearRatio_ClearRatio
     procedure, nopass :: SelfPointer => TExternalNonLinearRatio_SelfPointer
@@ -93,14 +92,5 @@
     end do
 
     end subroutine TExternalNonLinearRatio_GetNonLinRatios
-
-    subroutine TExternalNonLinearRatio_GetNonLinRatios_All(this, State, CAMB_Pk)
-    class(TExternalNonLinearRatio) :: this
-    class(TCAMBdata) :: State
-    type(MatterPowerData), target :: CAMB_Pk
-
-    error stop 'ExternalNonLinearRatio: GetNonLinRatios_All not supported (no velocity corrections)'
-
-    end subroutine TExternalNonLinearRatio_GetNonLinRatios_All
 
     end module ExternalNonLinearRatio
