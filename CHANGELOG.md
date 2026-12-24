@@ -9,8 +9,13 @@ A non-linear model giving NaN (e.g. `SPkNonLinear` outside its calibrated range)
 windows now gives a clear error, rather than one about the lensing potential amplitude. Validating an ini file no longer
 passes if the process crashes without any output.
 
-Post-Born field rotation spectra (`camb.postborn`) and custom sources with time-dependent `Piecewise` conditions (as used by
-`camb.emission_angle`) are about 2-3x faster to calculate, with results unchanged to better than 1e-6.
+Post-Born field rotation power spectra (`camb.postborn.get_field_rotation_power`) now use the full-sky mode coupling. The
+previous flat-sky result is too low by 38% at `L = 2`, 13% at `L = 10`, 2% at `L = 100` and 0.6% at `L = 1000`; it is still available
+with `flat=True`, and unchanged to 0.3%. Both are several times faster to calculate. The rotation contribution to the B modes, from
+`get_field_rotation_BB`, increases by 2% at `l <= 100` and by 1% at `l = 1000`.
+
+Custom sources with time-dependent `Piecewise` conditions (as used by `camb.emission_angle`) are about 2-3x faster to
+calculate, with results unchanged to better than 1e-6.
 
 HMcode (the default non-linear model) is 2.4x faster, 3x with feedback, and 5-7x with dense `k` sampling. The sum over halo
 masses for the one-halo term is interpolated in `k`, rather than being done at every `k` needed to resolve the BAO, and look-up

@@ -1,38 +1,31 @@
+from functools import cache
+
 import numpy as np
-from scipy.interpolate import InterpolatedUnivariateSpline, RectBivariateSpline
+from scipy.interpolate import CubicSpline, InterpolatedUnivariateSpline, RectBivariateSpline
 
 from . import camb, model
-
-
-def cl_kappa_limber(results, PK, ls, nz, chi_source, chi_source2=None):
-    chi_source = np.float64(chi_source)
-    if chi_source2 is None:
-        chi_source2 = chi_source
-    else:
-        chi_source2 = np.float64(chi_source2)
-        if chi_source2 < chi_source:
-            chi_source, chi_source2 = chi_source2, chi_source
-    chis = np.linspace(0, chi_source, nz, dtype=np.float64)
-    zs = results.redshift_at_comoving_radial_distance(chis)
-    dchis = (chis[2:] - chis[:-2]) / 2
-    chis = chis[1:-1]
-    zs = zs[1:-1]
-    win = (1 / chis - 1 / chi_source) * (1 / chis - 1 / chi_source2) / chis**2
-    k = (ls[:, np.newaxis] + 0.5) / chis
-    in_range = (k >= 1e-4) & (k < PK.kmax)
-    integrand = np.zeros(k.shape)
-    integrand[in_range] = PK.P(np.broadcast_to(zs, k.shape)[in_range], k[in_range], grid=False) / k[in_range] ** 4
-    cl = np.dot(integrand, dchis * win)
-    cl *= (ls * (ls + 1)) ** 2
-    return cl
+from .mathutils import threej
 
 
 def get_field_rotation_power(
-    params, kmax=100, lmax=20000, non_linear=True, z_source=None, k_per_logint=None, acc=1, lsamp=None
+    params, kmax=100, lmax=20000, non_linear=True, z_source=None, k_per_logint=None, acc=1, lsamp=None, flat=False
 ):
     r"""
     Get field rotation power spectrum, :math:`C_L^{\omega\omega}`,
     following `arXiv:1605.05662 <https://arxiv.org/abs/1605.05662>`_. Uses the lowest Limber approximation.
+
+    By default this uses the full-sky mode coupling. In the Limber approximation
+
+    .. math::
+
+        C_L^{\omega\omega} = 4\sum_{l+l'+L\,{\rm odd}} \frac{(2l+1)(2l'+1)}{4\pi}\, l(l+1)\,l'(l'+1)
+        \begin{pmatrix} l & l' & L \\ 1 & -1 & 0 \end{pmatrix}^2 D^2 Q_{ll'},
+        \qquad D = \frac{l(l+1) + l'(l'+1) - L(L+1)}{2},
+
+    where :math:`Q_{ll'}` is the line-of-sight integral for a lens with multipole :math:`l` behind one with multipole
+    :math:`l'`. The couplings are those of the flat sky with :math:`l^2\rightarrow l(l+1)`, because the terms from the
+    curvature of the sphere cancel. The flat-sky result is too low on large scales (by 38% at L=2, 13% at L=10 and 2% at
+    L=100).
 
     :param params: :class:`.model.CAMBparams` instance with cosmological parameters etc.
     :param kmax: maximum k (in :math:`{\rm Mpc}^{-1}` units)
@@ -41,7 +34,8 @@ def get_field_rotation_power(
     :param z_source: redshift of source. If None, use peak of CMB visibility for CMB lensing
     :param k_per_logint: sampling to use in k
     :param acc: accuracy setting, increase to test stability
-    :param lsamp: array of L values to compute output at. If not set, set to sampling good for interpolation
+    :param lsamp: array of L values to compute output at (interpolated between integers if needed). If not set, set to sampling good for interpolation
+    :param flat: use the flat-sky approximation of arXiv:1605.05662 (for comparison; it is not much faster)
     :return: :math:`L`, :math:`C_L^{\omega\omega}`: the L sample values and corresponding rotation power
     """
 
@@ -63,50 +57,40 @@ def get_field_rotation_power(
         var2=model.Transfer_Weyl,
         zmax=z_source,
     )
-    return get_field_rotation_power_from_PK(params, PK, chi_source, lmax, acc, lsamp)
+    return get_field_rotation_power_from_PK(params, PK, chi_source, lmax, acc, lsamp, flat)
 
 
-def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, lsamp=None):
+def _lens_pair_integral(results, PK, chi_source, lmax, acc=1):
+    """
+    Limber integral over the distances of two lenses with multipoles l (far) and l' < lmax (near)
+
+        Q(l, l') = int dchi W(chi, chi_source)^2 / chi^2 P(l, chi) int_0^chi dchi' W(chi', chi)^2 / chi'^2 P(l', chi'),
+
+    with W(chi, chi_s) = 1/chi - 1/chi_s and P the power spectrum of the Weyl potential at k = (l + 1/2)/chi.
+
+    :return: spline of (l + 1/2)^4 (l' + 1/2)^4 Q as a function of log(l), log(l')
+    """
+    nchi = int(100 * acc)
+    dchi = chi_source / nchi
+    chis = (np.arange(nchi) + 0.5) * dchi
+    zs = results.redshift_at_comoving_radial_distance(chis)
+    ls = np.geomspace(1, lmax, int(160 * acc))
+    k = (ls[:, np.newaxis] + 0.5) / chis
+    in_range = (k >= 1e-4) & (k < PK.kmax)
+    P = np.zeros(k.shape)
+    P[in_range] = PK.P(np.broadcast_to(zs, k.shape)[in_range], k[in_range], grid=False)
+    P *= dchi * chis**2  # P / (k^4 chi^2), times (l + 1/2)^4
+    far = P * (1 / chis - 1 / chi_source) ** 2
+    near = np.dot(P, np.maximum(1 / chis[:, np.newaxis] - 1 / chis, 0) ** 2)
+    log_ls = np.log(ls)
+    return RectBivariateSpline(log_ls, log_ls, np.dot(far, near.T))
+
+
+def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, lsamp=None, flat=False):
     results = camb.get_background(params)
-    nz = int(100 * acc)
     if lmax < 3000:
         raise ValueError("field rotation assumed lmax > 3000")
-    ls = np.hstack(
-        (
-            np.arange(2, 400, 1),
-            np.arange(401, 2600, int(10.0 / acc)),
-            np.arange(2650, lmax, int(50.0 / acc)),
-            np.arange(lmax, lmax + 1),
-        )
-    ).astype(np.float64)
-
-    # get grid of C_L(chi_s,k) for different redshifts
-    chimaxs = np.linspace(0, chi_source, nz)
-    cls = np.zeros((nz, ls.size))
-    for i, chimax in enumerate(chimaxs[1:]):
-        cl = cl_kappa_limber(results, PK, ls, nz, chimax)
-        cls[i + 1, :] = cl
-    cls[0, :] = 0
-    cl_chi = RectBivariateSpline(chimaxs, ls, cls)
-
-    # Get M(L,L') matrix
-    chis = np.linspace(0, chi_source, nz, dtype=np.float64)
-    zs = results.redshift_at_comoving_radial_distance(chis)
-    dchis = (chis[2:] - chis[:-2]) / 2
-    chis = chis[1:-1]
-    zs = zs[1:-1]
-    win = (1 / chis - 1 / chi_source) ** 2 / chis**2
-    w = np.ones(chis.shape)
-    cchi = cl_chi(chis, ls, grid=True)
-    M = np.zeros((ls.size, ls.size))
-    for i, ell in enumerate(ls):
-        k = (ell + 0.5) / chis
-        w[:] = 1
-        w[k < 1e-4] = 0
-        w[k >= PK.kmax] = 0
-        cl = np.dot(dchis * w * PK.P(zs, k, grid=False) * win / k**4, cchi)
-        M[i, :] = cl * ell**4  # note we don't attempt to be accurate beyond lowest Limber
-    Mf = RectBivariateSpline(ls, ls, np.log(M))
+    Q_spline = _lens_pair_integral(results, PK, chi_source, lmax, acc)
 
     # L sampling for output
     if lsamp is None:
@@ -119,77 +103,61 @@ def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, 
                 np.arange(3000, lmax // 2 + 1, 1000 // acc),
             )
         )
+    lsamp = np.asarray(lsamp)
+    Ls = np.unique(np.hstack((np.floor(lsamp), np.ceil(lsamp))).astype(int))
 
-    # Get field rotation (curl) spectrum.
-    diagm = np.diag(M)
-    diagmsp = InterpolatedUnivariateSpline(ls, diagm)
+    lmin = 2 if flat else 1
+    ls = np.arange(lmax + 1, dtype=np.float64)
+    log_ls = np.log(np.maximum(ls, 1))
+    log_grid = np.linspace(0, log_ls[-1], int(160 * acc))
 
-    def high_curl_integrand(_ll, _lp):
-        _lp = _lp.astype(int)
-        r2 = (np.float64(_ll) / _lp) ** 2
-        return _lp * r2 * diagmsp(_lp) / np.pi
+    @cache
+    def Q_far(lp):
+        # spline of (l + 1/2)^4 Q in log(l) of the more distant lens, for multipole lp of the nearer one
+        return CubicSpline(log_grid, Q_spline(log_grid, log_ls[lp])[:, 0] / (lp + 0.5) ** 4)
 
-    clcurl = np.zeros(lsamp.shape)
-    lsall = np.arange(2, lmax + 1, dtype=np.float64)
+    def full_sky_sum(L, lp):
+        # sum over l of the more distant lens, with l + lp + L odd
+        l_low = max(abs(L - lp), 1)
+        first = l_low + (l_low + lp + L + 1) % 2
+        far = slice(first, min(L + lp, lmax) + 1, 2)
+        a, ap = ls[far] * (ls[far] + 1), lp * (lp + 1.0)
+        if not a.size:
+            return 0.0
+        D = (a + ap - L * (L + 1.0)) / 2
+        w3j = threej(L, lp, 0, 1)[first - l_low :: 2][: a.size]
+        Q = Q_far(lp)(log_ls[far]) / (ls[far] + 0.5) ** 4
+        return (2 * lp + 1) * ap / np.pi * np.dot((2 * ls[far] + 1) * a, (w3j * D) ** 2 * Q)
 
-    for i, ll in enumerate(lsamp):
-        ell = np.float64(ll)
-        ll = int(ll)
-        lmin = lsall[0]
-        lpmax = min(lmax, int(max(1000, ell * 2)))
-        if ll < 500:
-            # Smooth for L' >> L
-            lcalc = np.hstack((lsall[0 : ll + 200], lsall[ll + 200 : lpmax - 2 : 10], lsall[lpmax - 2]))
-        else:
-            # Sample in L', with denser sampling around L~L'.
-            lcalc = np.hstack(
-                (
-                    lsall[0:20:4],
-                    lsall[29 : ll - 200 : 35],
-                    lsall[ll - 190 : ll + 210 : 6],
-                    lsall[ll + 220 : lpmax + 60 : 60],
-                )
-            )
+    def flat_sky_integral(L, lp):
+        # integral over the angle phi between L and l', where l = L - l' for the more distant lens
+        nphi = int(max(200, 2 * min(L, lp) if abs(L - lp) <= 300 else 0) * acc)
+        phi = (np.arange(nphi) + 0.5) * np.pi / nphi
+        cosphi = np.cos(phi)
+        l2 = L**2 + lp**2 - 2.0 * L * lp * cosphi
+        in_range = (l2 >= lmin**2) & (l2 <= lmax**2)
+        far = np.sqrt(np.clip(l2, lmin**2, lmax**2))
+        Q = Q_far(lp)(np.log(far)) / (far + 0.5) ** 4 * in_range
+        cross, dot = L * lp * np.sin(phi), lp * (L * cosphi - lp)
+        # (l'(l'+1))^2 rather than l'^4 for the nearer lens, as in the usual Limber approximation for C_l^kappa
+        return 2 / np.pi / nphi * lp * (1 + 1 / lp) ** 2 * np.dot((cross * dot) ** 2, Q)
 
-        tmps = np.zeros(lcalc.shape)
-        for ix, lp in enumerate(lcalc):
-            llp = int(lp)
-            lp = np.float64(lp)
-            if abs(ll - llp) > 200 and lp > 200:
-                nphi = 2 * int(min(lp / 10 * acc, 200)) + 1
-            elif ll > 2000:
-                nphi = 2 * int(lp / 10 * acc) + 1
-            else:
-                nphi = 2 * int(lp) + 1
-            dphi = 2 * np.pi / nphi
-            phi = np.linspace(dphi, (nphi - 1) / 2 * dphi, (nphi - 1) // 2)  # even and don't need zero
-            w = 2 * np.ones(phi.size)
-            cosphi = np.cos(phi)
-            lrat = lp / ell
-            lfact = np.sqrt(1 + lrat**2 - 2 * cosphi * lrat)
-            lnorm = ell * lfact
-            lfact[lfact <= 0] = 1
-            w[lnorm < lmin] = 0
-            w[lnorm > lmax] = 0
+    # Interpolate these to all lp: they are smooth, on scales of more than about 30 at lp ~ L
+    far_sum = flat_sky_integral if flat else full_sky_sum
+    l_all = np.arange(lmin, lmax + 1)
+    base = np.hstack((np.arange(lmin, 30), np.geomspace(30, lmax, int(100 * acc)).astype(int)))
+    offsets = np.arange(0, 300, max(1, int(10 / acc)))
+    clcurl = np.zeros(len(Ls))
+    for i, L in enumerate(Ls.tolist()):
+        lcalc = np.unique(np.hstack((base, L - offsets, L + offsets)))
+        lcalc = lcalc[(lcalc >= lmin) & (lcalc <= lmax)]
+        sums = np.array([far_sum(L, lp) for lp in lcalc.tolist()])
+        clcurl[i] = np.sum(InterpolatedUnivariateSpline(lcalc, sums)(l_all))
 
-            lnorm = np.maximum(lmin, np.minimum(lmax, lnorm))
-            tmps[ix] += (
-                lp
-                * np.dot(w, (np.sin(phi) / lfact**2 * (cosphi - lrat)) ** 2 * np.exp(Mf(lnorm, lp, grid=False)))
-                * dphi
-            )
-
-        sp = InterpolatedUnivariateSpline(lcalc, tmps)
-        clcurl[i] = sp.integral(2, lpmax - 1) * 4 / (2 * np.pi) ** 2
-
-        if lpmax < lmax:
-            tail = np.sum(high_curl_integrand(ll, lsall[lpmax - 2 :]))
-            clcurl[i] += tail
-
-    return lsamp, clcurl
+    return lsamp, np.interp(lsamp, Ls, clcurl)
 
 
-def get_field_rotation_BB(params, lmax=None, acc=1, CMB_unit="muK", raw_cl=False, spline=True):
+def get_field_rotation_BB(params, lmax=None, acc=1, CMB_unit="muK", raw_cl=False, spline=True, flat=False):
     r"""
     Get the B-mode power spectrum from field post-born field rotation, based on perturbative and Limber approximations.
     See `arXiv:1605.05662 <https://arxiv.org/abs/1605.05662>`_.
@@ -201,6 +169,8 @@ def get_field_rotation_BB(params, lmax=None, acc=1, CMB_unit="muK", raw_cl=False
     :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
     :param spline: return InterpolatedUnivariateSpline, otherwise return tuple of lists of :math:`\ell`
                    and :math:`C_\ell`
+    :param flat: use the flat-sky approximation for the rotation power (see :func:`get_field_rotation_power`). The B modes
+                 generated by the rotation are always calculated on the flat sky.
     :return: InterpolatedUnivariateSpline (or arrays of sampled :math:`\ell` and) :math:`\ell^2 C_\ell^{BB}/(2 \pi)`
              (unless raw_cl, in which case just :math:`C_\ell^{BB}`)
     """
@@ -213,7 +183,7 @@ def get_field_rotation_BB(params, lmax=None, acc=1, CMB_unit="muK", raw_cl=False
     results = camb.get_results(par_CMB)
     CE = results.get_unlensed_scalar_cls(lmax, CMB_unit=CMB_unit, raw_cl=True)[:, 1]
     CEsp = InterpolatedUnivariateSpline(np.arange(CE.shape[0]), CE)
-    lsamp, clcurl = get_field_rotation_power(params, acc=acc)
+    lsamp, clcurl = get_field_rotation_power(params, acc=acc, flat=flat)
     lsamp, BB = get_field_rotation_BB_integral(lsamp, clcurl, CEsp, lmax, acc=acc, raw_cl=raw_cl)
     if spline:
         return InterpolatedUnivariateSpline(lsamp, BB)

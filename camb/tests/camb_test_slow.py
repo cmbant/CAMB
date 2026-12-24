@@ -246,3 +246,24 @@ class CambSlowTest(unittest.TestCase):
 
         Bom = postborn.get_field_rotation_BB(pars, lmax=2000)
         self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.65e-11, delta=1e-12)  # type: ignore
+
+    def test_extra_field_rotation_power(self):
+        from camb import postborn
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2.1e-9, ns=0.965, tau=0.055, mnu=0.06)
+        Ls = np.array([2, 10, 100, 1000])
+        lsamp, full = postborn.get_field_rotation_power(pars, lsamp=Ls, lmax=5000)
+        self.assertTrue(np.array_equal(lsamp, Ls))
+        # full-sky values from direct sums over all pairs of lenses, with fine sampling in distance
+        np.testing.assert_allclose(full, [4.569e-14, 6.261e-13, 8.098e-12, 5.001e-12], rtol=3e-3)
+        # flat-sky values from the angular integrals used up to v2.0.5, with acc=3
+        flat = postborn.get_field_rotation_power(pars, lsamp=Ls, flat=True)[1]
+        np.testing.assert_allclose(flat, [2.828e-14, 5.462e-13, 7.912e-12, 4.980e-12], rtol=3e-3)
+        # matter power cut below lmax; very nearby source, against direct sums
+        low_k = postborn.get_field_rotation_power(pars, lsamp=Ls, kmax=1)[1]
+        np.testing.assert_allclose(low_k[:3], full[:3], rtol=0.02)
+        near = postborn.get_field_rotation_power(pars, lsamp=Ls[2:], lmax=5000, z_source=0.01)[1]
+        np.testing.assert_allclose(near, [3.21e-23, 3.95e-25], rtol=0.02)
+        # any order and non-integer L
+        mixed = postborn.get_field_rotation_power(pars, lsamp=np.array([100.5, 101, 100]))[1]
+        np.testing.assert_allclose(mixed[0], (mixed[1] + mixed[2]) / 2)
