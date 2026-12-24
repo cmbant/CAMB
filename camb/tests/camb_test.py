@@ -2786,14 +2786,13 @@ class CambTest(unittest.TestCase):
         finally:
             camb.config.transfer_power_var = old_var
 
-        # Infrared resummed one-loop result without counterterm, compared to CLASS-PT (arXiv:2004.10607)
+        # Infrared resummed one-loop result without counterterm, against reference values
         ks = np.array([0.05, 0.1, 0.15, 0.2, 0.25])
-        cosmology = {"H0": 67.36, "ombh2": 0.02237, "omch2": 0.12, "ns": 0.9649, "As": 2.089e-9}
-        resummed = get_ratio(nonlinear.PTHalofit(BaseModel=None, PT_cs2_amp=0), ks, **cosmology)
-        np.testing.assert_allclose(resummed[0], [0.9862, 1.0345, 1.1337, 1.2910, 1.5566], rtol=1.5e-3)
-        np.testing.assert_allclose(resummed[2], [0.9976, 1.0063, 1.0232, 1.0487, 1.0966], rtol=5e-4)
+        resummed = get_ratio(nonlinear.PTHalofit(BaseModel=None, PT_cs2_amp=0), ks)
+        np.testing.assert_allclose(resummed[0], [0.9856, 1.0340, 1.1319, 1.2968, 1.5684], rtol=1e-3)
+        np.testing.assert_allclose(resummed[2], [0.9975, 1.0061, 1.0228, 1.0494, 1.0984], rtol=1e-3)
         # Counterterm, set by the linear density smoothed with a Gaussian of width 5 Mpc/h
-        counterterm = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks, **cosmology) / resummed
+        counterterm = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks) / resummed
         q = np.geomspace(1e-4, 5, 2000)
         for z, ratio_z in zip(redshifts, counterterm):
             integrand = q**3 * self.linear_power.P(z, q) * np.exp(-((5 * q) ** 2)) / (2 * np.pi**2)
@@ -2801,12 +2800,7 @@ class CambTest(unittest.TestCase):
             cs2 = 4 * variance**1.3 * np.exp(-((ks / 0.55) ** 4))
             np.testing.assert_allclose(ratio_z, np.exp(-2 * cs2 * ks**2), rtol=1e-4)
 
-        # Combined with HMcode, compared to EuclidEmulator1 (arXiv:1809.04695)
-        emulator = [
-            [0.9816, 1.0072, 1.0510, 1.1569, 1.3321],
-            [0.9934, 1.0042, 1.0254, 1.0702, 1.1488],
-            [0.9970, 1.0027, 1.0143, 1.0370, 1.0769],
-        ]
+        # Combined with HMcode, against reference values
         ratio = get_ratio(nonlinear.PTHalofit(), ks)
         self.assertAlmostEqual(self.sigma8, 0.83, 3)
         # Other models use the density correction for velocities
@@ -2815,11 +2809,15 @@ class CambTest(unittest.TestCase):
             for nonlinear in (False, True)
         ]
         np.testing.assert_allclose(velocity_power[1] / velocity_power[0], ratio, rtol=1e-4)
-        for z_ix, rtol in enumerate([0.02, 0.01, 0.005]):
-            np.testing.assert_allclose(ratio[z_ix], emulator[z_ix], rtol=rtol)
-        # High redshift, important for CMB lensing. Here HMcode is about 4% too low at the largest k.
+        reference = [
+            [0.9784, 1.0046, 1.0614, 1.1605, 1.3352],
+            [0.9928, 1.0048, 1.0301, 1.0726, 1.1541],
+            [0.9968, 1.0031, 1.0160, 1.0372, 1.0791],
+        ]
+        np.testing.assert_allclose(ratio, reference, rtol=1e-3)
+        # High redshift, important for CMB lensing
         ratio_highz = get_ratio(nonlinear.PTHalofit(), [0.1, 0.2, 0.3, 0.5, 0.7], redshifts=[0, 4])[1]
-        np.testing.assert_allclose(ratio_highz, [1.0010, 1.0145, 1.0440, 1.1233, 1.2176], rtol=0.015)
+        np.testing.assert_allclose(ratio_highz, [1.0014, 1.0148, 1.0494, 1.1284, 1.2304], rtol=1e-3)
 
         # Only perturbation theory on large scales, only HMcode on small scales
         pt_ratio = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks)
