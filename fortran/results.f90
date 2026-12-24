@@ -2896,12 +2896,38 @@
 
     end subroutine Thermo_Init
 
+    logical function SmoothLateSources(State)
+    ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
+    class(CAMBdata), intent(in) :: State
+
+    SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
+        .not. do_bispectrum .and. State%num_redshiftwindows == 0 .and. &
+        State%CP%CustomSources%num_custom_sources == 0 .and. State%CP%DarkEnergy%SmoothEvolution()
+
+    end function SmoothLateSources
+
+    real(dl) function LateTimeStepFactor(State, tau_start, tau_end)
+    ! Factor by which time steps are longer between tau_start and tau_end, where the late-time sources are smooth
+    class(CAMBdata), intent(in) :: State
+    real(dl), intent(out), optional :: tau_start, tau_end
+    real(dl) :: smooth_start, smooth_end
+
+    ! After the early ISW (which is later for low matter densities)
+    smooth_start = max(1500._dl, 2.5_dl*State%taurend)
+    ! Before the lensing kernel varies rapidly at small distances
+    smooth_end = State%tau0 - 500
+    LateTimeStepFactor = merge(1.5_dl, 1._dl, SmoothLateSources(State) .and. smooth_end > smooth_start)
+    if (present(tau_start)) tau_start = smooth_start
+    if (present(tau_end)) tau_end = smooth_end
+
+    end function LateTimeStepFactor
+
     subroutine SetTimeSteps(this, State, TimeSteps)
     ! Set time steps to use for sampling the source functions for the CMB power spectra
     class(TThermoData) :: this
     type(TRanges) :: TimeSteps
     class(CAMBdata) State
-    real(dl) dtau0
+    real(dl) dtau0, late_factor, smooth_start, smooth_end
     integer nri0, nstep
     ! Sources
     integer ix, i, nwindow, L_limb
@@ -2923,7 +2949,18 @@
         !  if (CP%AccurateBB) dtau0=dtau0/3 !Need to get C_Phi accurate on small scales
     end if
 
-    call TimeSteps%Add_delta(State%taurend, State%tau0, dtau0)
+    late_factor = LateTimeStepFactor(State, smooth_start, smooth_end)
+    if (late_factor > 1) then
+        call TimeSteps%Add_delta(State%taurend, smooth_start, dtau0)
+        call TimeSteps%Add_delta(smooth_start, smooth_end, dtau0*late_factor)
+        call TimeSteps%Add_delta(smooth_end, State%tau0, dtau0)
+        ! The visibility falls quickly after reionization (steps during reionization are also limited below)
+        if (State%CP%Reion%Reionization .and. State%reion_tau_complete < smooth_end) &
+            call TimeSteps%Add_delta(max(smooth_start, State%reion_tau_complete), &
+            min(smooth_end, max(State%reion_tau_complete + 1000._dl, 6500._dl)), dtau0)
+    else
+        call TimeSteps%Add_delta(State%taurend, State%tau0, dtau0)
+    end if
 
     ! Sources
 

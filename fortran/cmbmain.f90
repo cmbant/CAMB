@@ -2329,7 +2329,8 @@
     ! integration (from BessIntBoost, high l with LimberBoost / limber_phi_lmin, or DMt0 < tau0 in closed models)
     ! is only better with smaller steps.
 
-    LensingResolvedq = 850*3*1.2_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost/State%tau0
+    LensingResolvedq = 850*3*1.2_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost/ &
+        (State%tau0*LateTimeStepFactor(State))
     if (do_bispectrum) LensingResolvedq = 3*LensingResolvedq
 
     end function LensingResolvedq
