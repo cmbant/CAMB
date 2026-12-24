@@ -5,6 +5,9 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+Post-Born field rotation spectra (`camb.postborn`) and custom sources with time-dependent `Piecewise` conditions (as used by
+`camb.emission_angle`) are about 2-3x faster to calculate, with results unchanged to better than 1e-6.
+
 HMcode (the default non-linear model) is 2.4x faster, 3x with feedback, and 5-7x with dense `k` sampling. The sum over halo
 masses for the one-halo term is interpolated in `k`, rather than being done at every `k` needed to resolve the BAO, and look-up
 tables are filled more efficiently. Non-linear matter power changes by up to 6e-5 at `k < 30 h/Mpc` (2e-4 for extreme parameters),

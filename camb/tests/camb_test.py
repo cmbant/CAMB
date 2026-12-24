@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -254,7 +255,28 @@ class CambTest(unittest.TestCase):
             # intentionally trigger Fortran warnings on read; silence them to keep the test output clean.
             prior_print_fortran_warnings = camb.config.print_fortran_warnings
             camb.config.print_fortran_warnings = False
+            # Reading an invalid file can stop the process, so by default each one is first read in a new process.
+            # This is slow, so check all the files in one process, then read and compare them without validation.
+            # (testWriteIniFromPythonParams tests with validation)
+            validate = (
+                "import sys, camb\ncamb.config.print_fortran_warnings = False\n"
+                "for ini_file in sys.stdin.read().splitlines():\n"
+                "    print(ini_file, flush=True)\n    camb.read_ini(ini_file, no_validate=True)"
+            )
             try:
+                check = subprocess.run(
+                    [sys.executable, "-c", validate],
+                    check=False,
+                    input="\n".join(ini_files),
+                    env=os.environ | {"PYTHONPATH": repo_root},
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                self.assertEqual(check.returncode, 0, check.stdout[-2000:])
+                validation = mock.patch("camb.camb.validate_ini_file")
+                validation.start()
+                self.addCleanup(validation.stop)
                 for ini_file in ini_files:
                     with self.subTest(ini=os.path.basename(ini_file)):
                         pars = camb.read_ini(ini_file)

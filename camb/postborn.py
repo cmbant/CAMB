@@ -18,14 +18,11 @@ def cl_kappa_limber(results, PK, ls, nz, chi_source, chi_source2=None):
     chis = chis[1:-1]
     zs = zs[1:-1]
     win = (1 / chis - 1 / chi_source) * (1 / chis - 1 / chi_source2) / chis**2
-    cl = np.zeros(ls.shape)
-    w = np.ones(chis.shape)
-    for i, ell in enumerate(ls):
-        k = (ell + 0.5) / chis
-        w[:] = 1
-        w[k < 1e-4] = 0
-        w[k >= PK.kmax] = 0
-        cl[i] = np.dot(dchis, w * PK.P(zs, k, grid=False) * win / k**4)
+    k = (ls[:, np.newaxis] + 0.5) / chis
+    in_range = (k >= 1e-4) & (k < PK.kmax)
+    integrand = np.zeros(k.shape)
+    integrand[in_range] = PK.P(np.broadcast_to(zs, k.shape)[in_range], k[in_range], grid=False) / k[in_range] ** 4
+    cl = np.dot(integrand, dchis * win)
     cl *= (ls * (ls + 1)) ** 2
     return cl
 
@@ -140,7 +137,8 @@ def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, 
         lmin = lsall[0]
         lpmax = min(lmax, int(max(1000, ell * 2)))
         if ll < 500:
-            lcalc = lsall[0 : lpmax - 2]
+            # Smooth for L' >> L
+            lcalc = np.hstack((lsall[0 : ll + 200], lsall[ll + 200 : lpmax - 2 : 10], lsall[lpmax - 2]))
         else:
             # Sample in L', with denser sampling around L~L'.
             lcalc = np.hstack(
@@ -228,10 +226,16 @@ def get_field_rotation_BB_integral(lsamp, clcurl, cl_E_unlensed_sp, lmax=None, l
     if lsamp_out is None:
         lsamp_out = np.array([L for L in lsamp if L <= lmax // 2])
     Bcurl = np.zeros(lsamp_out.shape)
+    lsall = np.arange(10, lmax)
+    cl_E = cl_E_unlensed_sp(lsall) * lsall
 
     for i, ll in enumerate(lsamp_out):
         ell = np.float64(ll)
-        for llp in range(10, lmax):
+        # The angular integral is smooth in L' away from L'~L, so interpolate it there (unlike the E spectrum)
+        dense = (lsall < 200) | (np.abs(lsall - ll) <= 220)
+        lcalc = lsall[dense | (lsall % max(1, 20 // acc) == 0) | (lsall == lsall[-1])]
+        angular = np.zeros(lcalc.shape)
+        for ix, llp in enumerate(lcalc):
             lp = np.float64(llp)
             if abs(ll - llp) > 200 and lp > 200:
                 nphi = 2 * int(min(lp / 10 * acc, 200)) + 1
@@ -240,18 +244,15 @@ def get_field_rotation_BB_integral(lsamp, clcurl, cl_E_unlensed_sp, lmax=None, l
             else:
                 nphi = 2 * int(lp) + 1
             dphi = 2 * np.pi / nphi
-            phi = np.linspace(dphi, (nphi - 1) / 2 * dphi, (nphi - 1) // 2)
-            w = 2 * np.ones(phi.size)
+            phi = np.arange(1, (nphi - 1) // 2 + 1) * dphi
             cosphi = np.cos(phi)
             sinphi = np.sin(phi)
-            sin2phi = np.sin(2 * phi)
-            lpp = np.sqrt(lp**2 + ell**2 - 2 * cosphi * ell * lp)
-            w[lpp < 2] = 0
-            w[lpp > lmax] = 0
-            curls = CurlSp(lpp)
-            dCEs = cl_E_unlensed_sp(lp) * lp * dphi
-            crossterm = sinphi * ell * lp / lpp**2
-            Bcurl[i] += np.dot(w, curls * (crossterm * sin2phi) ** 2) * dCEs
+            lpp2 = lp**2 + ell**2 - 2 * cosphi * ell * lp
+            lpp = np.sqrt(lpp2)
+            w = np.where((lpp < 2) | (lpp > lmax), 0, 2 * dphi)
+            # sin(phi)*sin(2*phi) = 2*sin(phi)**2*cos(phi)
+            angular[ix] = np.dot(w, CurlSp(lpp) * (2 * sinphi**2 * cosphi * ell * lp / lpp2) ** 2)
+        Bcurl[i] = np.dot(InterpolatedUnivariateSpline(lcalc, angular)(lsall), cl_E)
 
     Bcurl *= 4 / (2 * np.pi) ** 2
     if not raw_cl:
