@@ -269,7 +269,7 @@ class CambTest(unittest.TestCase):
                     [sys.executable, "-c", read_all],
                     check=False,
                     input="\n".join(files),
-                    env=os.environ | {"PYTHONPATH": repo_root},
+                    env=os.environ | {"PYTHONPATH": os.path.dirname(os.path.dirname(camb.__file__))},
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,

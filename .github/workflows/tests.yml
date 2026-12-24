@@ -16,9 +16,6 @@ jobs:
           - name: "Latest Python 3.10"
             os: ubuntu-latest
             python-version: "3.10"
-          - name: "Windows Python 3.15"
-            os: windows-latest
-            python-version: "3.15"
 
     steps: &test_steps
       - uses: actions/checkout@v5
@@ -55,7 +52,7 @@ jobs:
 
       - name: Install dependencies
         env:
-          # test AVX2 as used by the wheels on Windows, and the standard x86-64 build on Linux
+          # test AVX2 on Windows, as used by the wheels
           CAMB_AVX2: ${{ matrix.os == 'windows-latest' && '1' || '0' }}
         run: |
           python --version
@@ -67,31 +64,23 @@ jobs:
           python -c "import camb; print(camb.__version__)"
           python -c "import os, subprocess, sys; modules=['camb.tests.camb_test', 'camb.tests.mathutils_test', 'camb.tests.batched_evolution_test', 'camb.tests.spk_test']; modules += [] if os.getenv('CAMB_TEST_FAST') else ['camb.tests.camb_test_slow']; print('Running', ', '.join(modules)); subprocess.run([sys.executable, '-m', 'unittest', *modules], check=True)"
 
-      - name: Check AVX instructions are safe on Windows
-        if: matrix.os == 'windows-latest' && !cancelled()
-        shell: python
-        # aligned moves of AVX registers can crash, see https://gcc.gnu.org/PR54412 and setup.py
-        run: |
-          import re, subprocess
-          code = subprocess.check_output(["objdump", "-d", "--no-show-raw-insn", "camb/cambdll.dll"], text=True)
-          avx = [line for line in code.splitlines() if re.search("%[yz]mm", line)]
-          aligned = [line for line in avx if re.search(r"\bvmov(ap[sd]|dqa\d*|ntp[sd]|ntdqa?)\b", line) and "(" in line]
-          print(len(avx), "AVX instructions,", len(aligned), "aligned moves")
-          assert avx and not aligned, aligned[:5]
-
       - name: HM code tests
         if: matrix.os == 'ubuntu-latest'
         run: |
           git clone https://github.com/alexander-mead/HMcode_test_outputs.git
           python -m unittest camb.tests.hmcode_test
 
-  macos_tests:
-    # Only run when requested: started manually from the Actions tab, or with [macos] in the commit message
+  other_os_tests:
+    # Only when started manually from the Actions tab (build_wheels.yml tests the wheels before they are uploaded to PyPI)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[macos]')
     strategy:
+      fail-fast: false
       matrix:
         include:
+          - name: "Windows Python 3.15"
+            os: windows-latest
+            python-version: "3.15"
           - name: "macOS Python 3.14"
             os: macos-latest
             python-version: "3.14"

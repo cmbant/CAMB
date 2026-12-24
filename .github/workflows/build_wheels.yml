@@ -1,11 +1,20 @@
 name: Wheels
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  # builds and tests the wheels without uploading them
+  workflow_dispatch:
+
+env:
+  # Test each wheel after building it, so that failures stop the upload. Uses the tests in the source directory, as some
+  # need other source files (all except hmcode_test, which needs separate data)
+  CIBW_TEST_COMMAND: python -m unittest discover -s {project}/camb/tests -p "[!h]*_test*.py"
 
 jobs:
   build_wheels:
     name: Build wheels on ${{ matrix.os }}
-    if: ${{ startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[pypi]') }}
+    if: ${{ startsWith(github.ref, 'refs/tags/') || contains(github.event.head_commit.message, '[pypi]') || github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -59,6 +68,20 @@ jobs:
           CIBW_ENVIRONMENT: CAMB_AVX2=${{ (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest') && '1' || '0' }}
         run: python -m cibuildwheel --output-dir wheelhouse
 
+      - name: Check AVX instructions are safe on Windows
+        if: matrix.os == 'windows-latest'
+        shell: python
+        # aligned moves of AVX registers can crash, see https://gcc.gnu.org/PR54412 and setup.py
+        run: |
+          import glob, re, subprocess, zipfile
+          wheel, = glob.glob("wheelhouse/*.whl")
+          dll = zipfile.ZipFile(wheel).extract("camb/cambdll.dll", "wheel_check")
+          code = subprocess.check_output(["objdump", "-d", "--no-show-raw-insn", dll], text=True)
+          avx = [line for line in code.splitlines() if re.search("%[yz]mm", line)]
+          aligned = [line for line in avx if re.search(r"\bvmov(ap[sd]|dqa\d*|ntp[sd]|ntdqa?)\b", line) and "(" in line]
+          print(len(avx), "AVX instructions,", len(aligned), "aligned moves")
+          assert avx and not aligned, aligned[:5]
+
       - uses: actions/upload-artifact@v7
         with:
           name: wheels-${{ matrix.os }}
@@ -70,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: ["build_wheels"]
     environment: wheels
-    if: github.repository_owner == 'cmbant'
+    if: github.repository_owner == 'cmbant' && github.event_name != 'workflow_dispatch'
     permissions:
       id-token: write
 
