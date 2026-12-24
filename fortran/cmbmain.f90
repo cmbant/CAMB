@@ -291,8 +291,11 @@
 
     max_etak_tensor = initAccuracyBoost*maximum_qeta/10
     ! Without lensing or other late-time sources, k*tau up to about 500 is still needed after recombination
-    ! to get the late-time ISW contribution to the large-scale temperature
-    max_etak_scalar = initAccuracyBoost*max(10000._dl, maximum_qeta)/20
+    ! to get the late-time ISW contribution to the large-scale temperature, or higher in very closed models, where
+    ! l < k*curvature_radius
+    max_etak_scalar = 10000
+    if (State%closed) max_etak_scalar = max_etak_scalar*max(1._dl, State%tau0/State%curvature_radius)
+    max_etak_scalar = initAccuracyBoost*max(max_etak_scalar, maximum_qeta)/20
     max_etak_vector = initAccuracyBoost*max(1700._dl, maximum_qeta)/20
     if (maximum_qeta < 3500 .and. CP%Accuracy%AccuracyBoost < 2) max_etak_vector = max_etak_vector*1.5
 
@@ -332,6 +335,8 @@
         if (allocated(window_qmax_l)) deallocate(window_qmax_l)
         if (allocated(window_q_resolved)) deallocate(window_q_resolved)
         if (CP%WantScalars) call GetLimberTransfers(ThisCT)
+        ! The limits on k*tau0 for the CMB are for l < k*DMt0, and closed models with DMt0 << tau0 need larger k
+        if (State%closed) max_bessels_etak = max_bessels_etak*max(1._dl, State%tau0/State%DMt0)
         ! Not beyond the largest k sampled: the limits for very narrow windows can be much larger, giving a huge table
         max_bessels_etak = min(max_bessels_etak, max(maximum_qeta, qmax*State%tau0))
         ThisCT%max_index_nonlimber = max_bessels_l_index
@@ -3959,7 +3964,7 @@
     real(dl), intent(in) :: dchisource, sgn, chiDispTop, minphi
     real(dl), intent(inout) :: chi
     real(dl), intent(out) :: y1
-    real(dl), intent(out) :: phi_vals(:)
+    real(dl), intent(inout) :: phi_vals(:)
     integer, intent(out) :: last_ix
     integer i
     real(dl) phi, sh, dsh, alpha_sh

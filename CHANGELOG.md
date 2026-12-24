@@ -72,7 +72,10 @@ Some models and options change by more:
 - **Source windows:** errors fall from about 1% to 0.1-0.4%. Number counts use a next-order Limber approximation
   ([note](docs/changelog/2026-12-21-redshift-window-accuracy.md),
   [note](docs/changelog/2026-12-22-next-order-limber.md)).
-- **Closed models:** the lensing potential at `L = 2` changes by up to 1%.
+- **Closed models:** the lensing potential at `L = 2` changes by up to 1%. Without lensing, TT and EE were too low at high `l` in very closed
+  models, by 4% at `l = 2000` for `omk = -0.3` and 40% at `l = 500` for `omk = -0.5`, as the wavenumber integration stopped too early.
+  With low `max_eta_k` the lensing potential also increases at high `L` (by 3% at `L = 2500` for `omk = -0.1`), and tensors
+  above `L = 1000` (by up to 10% at `L = 1500` for `omk = -0.05`).
 - **Features in the primordial power spectrum:** oscillations in `k` faster than about `cos(6000 k)` (`k` in 1/Mpc) can need
   `IntkAccuracyBoost` of 2, as fewer wavenumbers are used for the CMB (errors are up to 6e-3 for `cos(18000 k)` with 10% amplitude).
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
@@ -154,6 +157,7 @@ Clear errors rather than crashes, hangs or wrong values:
 
 - Requesting spectra, `sigma8` or transfer functions that were not calculated, and errors in `get_lensed_cls_with_spectrum` and
   `get_lensed_gradient_cls`, including a custom `clpp` that is not one-dimensional.
+- `NonLinearModel`, `Reion` or `Recomb` set to `None`.
 - Non-linear models that fail or give NaN, and `get_sigmaR` or `Transfer.kmax` with too small a range of wavenumbers.
 - Invalid dark energy parameters. Early dark energy that remains today changes `H(z=0)`, which gives a warning above 1e-4 and an
   error above 1e-2.

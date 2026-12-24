@@ -925,6 +925,35 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             results.get_matter_power_interpolator()
 
+    def testUnsetModels(self):
+        # errors rather than crashing
+        def get_pars(**kwargs):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, lmax=300, **kwargs)
+            pars.set_matter_power(redshifts=[0.0], kmax=0.5, silent=True)
+            return pars
+
+        for name in ["Reion", "Recomb"]:
+            pars = get_pars()
+            setattr(pars, name, None)
+            for func in [camb.get_results, camb.get_background, camb.get_transfer_functions]:
+                with self.assertRaisesRegex(CAMBError, f"{name} not set"):
+                    func(pars)
+            self.assertFalse(pars.validate())
+
+        pars = get_pars()
+        pars.NonLinearModel = None
+        for nonlinear in [model.NonLinear_pk, model.NonLinear_lens, model.NonLinear_both]:
+            pars.NonLinear = nonlinear
+            with self.assertRaisesRegex(CAMBError, "NonLinearModel not set"):
+                camb.get_results(pars)
+        pars.NonLinear = model.NonLinear_none
+        results = camb.get_results(pars)
+        with self.assertRaisesRegex(CAMBError, "NonLinearModel not set"):
+            results.get_nonlinear_matter_power_spectrum()
+        results.Params.NonLinear = model.NonLinear_pk
+        with self.assertRaisesRegex(CAMBError, "NonLinearModel not set"):
+            results.get_matter_power_spectrum()
+
     def testEvolution(self):
         redshifts = [0.4, 31.5]
         pars = def_set_params(
@@ -1678,6 +1707,17 @@ class CambTest(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls[:, :2] > 0))
         # TT, EE, TE
         self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [4e-4, 2e-3, 1e-3]))
+
+    def testNonFlatClosedMaxk(self):
+        # DMt0 << tau0, so that the high l are from k much larger than max_eta_k/tau0. For omk = -0.6 last scattering is
+        # so close to chi = pi that a third of TT at l = 300 is from the late ISW effect at k*tau > 500
+        for omk, ells, rtol in [(-0.5, [300, 400, 500], [2e-3, 1e-3]), (-0.6, [200, 250, 300], [0.06, 1e-3])]:
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, omk=omk, lmax=500, DoLensing=False)
+            cls = camb.get_results(pars).get_unlensed_scalar_cls(500)[ells, :2]
+            pars.max_eta_k *= 2
+            pars.Accuracy.TimeStepBoost = 2
+            ref = camb.get_results(pars).get_unlensed_scalar_cls(500)[ells, :2]
+            self.assertTrue(np.all(np.abs(cls / ref - 1) < rtol), msg=f"{omk}: {cls / ref - 1}")
 
     def testVectorTransfers(self):
         # vector mode sources have their own k*eta cutoff: fixed values where the transfers are sensitive to it
