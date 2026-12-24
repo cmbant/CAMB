@@ -134,6 +134,7 @@ def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, 
 
     for i, ll in enumerate(lsamp):
         ell = np.float64(ll)
+        ll = int(ll)
         lmin = lsall[0]
         lpmax = min(lmax, int(max(1000, ell * 2)))
         if ll < 500:
@@ -228,12 +229,14 @@ def get_field_rotation_BB_integral(lsamp, clcurl, cl_E_unlensed_sp, lmax=None, l
     Bcurl = np.zeros(lsamp_out.shape)
     lsall = np.arange(10, lmax)
     cl_E = cl_E_unlensed_sp(lsall) * lsall
+    # The angular integral is smooth in L' away from L'~L and the cut at lmax, so interpolate it there (unlike the
+    # E spectrum) unless lmax is low
+    lstep = int(max(1, 20 // max(1, acc))) if lmax > 3000 else 1
 
     for i, ll in enumerate(lsamp_out):
         ell = np.float64(ll)
-        # The angular integral is smooth in L' away from L'~L, so interpolate it there (unlike the E spectrum)
         dense = (lsall < 200) | (np.abs(lsall - ll) <= 220)
-        lcalc = lsall[dense | (lsall % max(1, 20 // acc) == 0) | (lsall == lsall[-1])]
+        lcalc = lsall[dense | (lsall % lstep == 0) | (lsall == lsall[-1])]
         angular = np.zeros(lcalc.shape)
         for ix, llp in enumerate(lcalc):
             lp = np.float64(llp)

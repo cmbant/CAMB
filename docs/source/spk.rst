@@ -70,7 +70,7 @@ The boundary choices are designed for stable sampling:
 
 - **CMB lensing and source windows**: if the NaN values are needed for these (``NonLinear_lens`` or
   ``NonLinear_both`` when calculating :math:`C_\ell`), a :class:`~camb.baseconfig.CAMBError` is raised instead, as
-  all the spectra would be NaN. This is also treated as a rejected sample by Cobaya (unless ``stop_at_error`` is set).
+  the lensed or window spectra would be NaN. This is also treated as a rejected sample by Cobaya (unless ``stop_at_error`` is set).
   Lensing uses a wider range of redshifts than those requested for the matter power, so there can be an error even
   if the requested P(k) is finite. To get the P(k) in this case, use ``NonLinear_pk`` or ``WantCls=False``.
 

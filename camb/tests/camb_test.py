@@ -279,13 +279,15 @@ class CambTest(unittest.TestCase):
 
             try:
                 check_files(ini_files)
-                written_inis = []
+                written_inis = {}
                 for ini_file in ini_files:
-                    written_inis.append(os.path.join(ini_dir, "written_" + os.path.basename(ini_file)))
-                    camb.write_ini(camb.read_ini(ini_file, no_validate=True), written_inis[-1], validate=False)
-                check_files(written_inis)
+                    with self.subTest(ini=os.path.basename(ini_file)):
+                        written_ini = os.path.join(ini_dir, "written_" + os.path.basename(ini_file))
+                        camb.write_ini(camb.read_ini(ini_file, no_validate=True), written_ini, validate=False)
+                        written_inis[ini_file] = written_ini
+                check_files(written_inis.values())
                 with mock.patch("camb.camb.validate_ini_file"):
-                    for ini_file, written_ini in zip(ini_files, written_inis):
+                    for ini_file, written_ini in written_inis.items():
                         with self.subTest(ini=os.path.basename(ini_file)):
                             # write again, now checking that reading it back gives the same parameters
                             camb.write_ini(camb.read_ini(ini_file), written_ini)

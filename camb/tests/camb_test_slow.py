@@ -179,6 +179,8 @@ class CambSlowTest(unittest.TestCase):
             self.assertAlmostEqual(derived[name], expected_value, delta=5e-5 * abs(expected_value))
 
     def testSymbolic(self):
+        import sympy
+
         import camb.symbolic as s
 
         monopole_source, ISW, doppler, quadrupole_source = s.get_scalar_temperature_sources()
@@ -223,6 +225,15 @@ class CambSlowTest(unittest.TestCase):
             self.assertTrue(np.allclose(dic1["unlensed_scalar"][2:2000, 1], dic["ExE"][2:2000]))
         finally:
             pars.set_accuracy(lSampleBoost=1)
+
+        # Piecewise conditions on time and curvature (K must not be confused with the wavenumber k in Fortran)
+        pars = _planck_recfast_set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.05)
+        data = camb.get_background(pars)
+        conditions = [s.K < 0, s.K > 0, s.K_fac > 1, s.a < sympy.Rational(1, 31), 1 / s.a - 1 <= 30]
+        sources = [sympy.Piecewise((s.Delta_g, condition), (0, True)) for condition in conditions]
+        ev = data.get_time_evolution(0.05, [300, 5000], [s.Delta_g, *sources])
+        for i, expected in enumerate([[1, 1], [0, 0], [1, 1], [1, 0], [0, 1]]):
+            np.testing.assert_allclose(ev[:, i + 1], ev[:, 0] * expected, rtol=1e-6, err_msg=str(conditions[i]))
 
         s.internal_consistency_checks()
 

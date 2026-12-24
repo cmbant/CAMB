@@ -795,11 +795,16 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
     ]
 
     # Piecewise conditions that only depend on time are very slow to simplify, so use dummies for them
+    # (not if there are any other symbols, e.g. K and K_fac, which need substituting below)
     conditions = {}
     if isinstance(expr, sympy.Basic):
         for piecewise in expr.atoms(sympy.Piecewise):
             for _, condition in piecewise.args:
-                if isinstance(condition, Relational) and condition.atoms(Function) <= {a}:
+                if (
+                    isinstance(condition, Relational)
+                    and condition.atoms(Function) <= {a}
+                    and condition.free_symbols <= {t}
+                ):
                     conditions.setdefault(condition, sympy.Dummy(f"condition{len(conditions)}"))
         expr = expr.subs(conditions)
 

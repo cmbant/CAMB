@@ -1565,7 +1565,7 @@
     if (global_error_flag /= 0) return
 
     ! Non-linear models can give NaN outside their valid range (e.g. SPkNonLinear). This is allowed for the matter
-    ! power spectrum, but would make all the C_l NaN. Only check values that are used below.
+    ! power spectrum, but would make the lensed or source window C_l NaN. Only check values that are used below.
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
             valid = abs(State%CAMB_PK%nonlin_ratio(ik, 1)) <= huge(1._dl)
