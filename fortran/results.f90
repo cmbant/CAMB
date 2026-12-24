@@ -1231,7 +1231,9 @@
             else
 
                 NL_Boost = Params%Accuracy%AccuracyBoost*Params%Accuracy%NonlinSourceBoost
-                P%kmax = max(P%kmax, 5._dl*NL_Boost)
+                ! (the power beyond this is extrapolated for the halo mass integrals, giving C_phiphi up to 0.3% low at
+                ! L = 2000 when using 5)
+                P%kmax = max(P%kmax, 10._dl*NL_Boost)
                 maxRedshift = 10._dl
 
                 ! Number of z^{3/2}-spaced nodes for non-linear lensing interpolation

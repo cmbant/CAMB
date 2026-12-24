@@ -25,6 +25,15 @@ the magnification of number counts (`counts_lensing`).
 - `Transfer.high_precision` reduces the integration tolerance by 100 only for `k < 0.02/Mpc`, where the baryon-CDM relative velocity needs it, and by
   10 for larger `k`. The matter transfer functions change by about 1e-6.
 
+## Non-linear lensing
+
+The non-linear correction for lensing now uses linear matter power calculated to at least `k = 10/Mpc` (times
+the accuracy boosts) rather than 5, as the power beyond this is
+extrapolated in the integrals over halo mass. The non-linear lensing potential was low because of this, by 0.16% at `L = 2000` and 0.25% at
+`L = 4000` compared to `k = 40` and more redshifts. This is now 0.10% and 0.16%, for 1% more time.
+The change is larger in some models: `C_phiphi` rises by 0.28% at `L = 2000` in the `nonlin_lmax2500` regression case. Matter power
+outputs calculated with `NonLinear_both` also extend to this `k`.
+
 ## Tensors
 
 In flat models scalars and tensors now use the same multipoles, so the Bessel function table is not calculated twice in each call.

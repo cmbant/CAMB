@@ -20,7 +20,7 @@ convergence: the physical ``k_max`` is not normally changed between the input an
 reference.  Exceptions include optional lensing parameters that increase the
 convolution margin or ``k_max``, and nonlinear lensing runs where
 ``AccuracyBoost * NonlinSourceBoost`` can increase the nonlinear source
-``Transfer.kmax`` through ``P%kmax = max(P%kmax, 5 * NL_Boost)`` in
+``Transfer.kmax`` through ``P%kmax = max(P%kmax, 10 * NL_Boost)`` in
 ``results.f90``.  Nonlinear power-spectrum modelling uncertainties may of course
 be much larger than either numerical or ``k_max`` effects.
 
