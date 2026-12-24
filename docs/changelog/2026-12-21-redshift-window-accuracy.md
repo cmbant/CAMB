@@ -37,6 +37,8 @@ narrow windows to 1.5 times faster with lensing windows).
   The limit is at least `8/sigma_tau`, so that very narrow windows (e.g. 21cm with 0.01 MHz
   width) keep their radial modes, and the `k` range covers `min(0.5, 1/sigma_tau)`: counts at
   `z = 1` with `sigma_z = 0.001` were 5-15% low at `lmax = 300`, now 1-2%.
+  The Bessel table only covers the `k` sampled (`Max_eta_k`), which can be much less than
+  `8/sigma_tau`: a 0.01 MHz window at `z = 50` needs 0.5 GB rather than 1.4 GB.
 - **Magnification as CMB lensing.** The magnification source of number counts has a broad lensing
   kernel over the whole line of sight, where the time steps do not resolve `j_l(k chi)` at high
   `k`. Its transfer functions now use the same single-point Limber approximation as the CMB
