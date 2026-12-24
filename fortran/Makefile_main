@@ -156,7 +156,7 @@ directories_so:
 	@mkdir -p $(DLL_DIR)
 
 libforutils_so:
-	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) $(notdir $(DLL_DIR))
+	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) compiler_ver="$(compiler_ver)" $(notdir $(DLL_DIR))
 
 libforutils:
 	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) $(notdir $(OUTPUT_DIR))

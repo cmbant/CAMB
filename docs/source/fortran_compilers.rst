@@ -61,6 +61,11 @@ pulled or local changes use::
 
 This will also work on Windows as long as you have MinGW-w64 installed under Program Files as described above.
 
+By default the library is optimized for the machine it is built on. If it will be used on machines with different CPUs,
+set the environment variable ``CAMB_CLUSTER_SAFE=1`` when building to use only standard x86-64 instructions, or ``CAMB_AVX2=1`` for
+any x86-64 CPU with AVX2 and FMA (gfortran only, as used for the PyPI wheels). On Windows, native and AVX2 builds need a gfortran
+with binutils 2.38 or later; with older versions only standard instructions are used by default.
+
 NOTE: gfortran occasionally produces `memory leaks <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=120637>`_: if you see
 leaks running your code, try adding final methods to explicitly free any allocatable arrays or subcomponents.
 

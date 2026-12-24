@@ -36,7 +36,8 @@ the Fortran library on all systems (including Windows without directly using a M
 a source installation after changes or pulling an updated version.
 
 The standard pip installation includes binary pre-compiled code, so no need for a Fortran compiler
-(unless you want to use custom sources/symbolic compilation features).
+(unless you want to use custom sources/symbolic compilation features). On Linux and Windows x86-64 it needs a CPU with
+AVX2 and FMA (most since about 2015); otherwise use conda-forge or compile from source.
 Anaconda users can also install from conda-forge, best making a new clean environment using::
 
   conda create -n camb -c conda-forge python=3.13 camb

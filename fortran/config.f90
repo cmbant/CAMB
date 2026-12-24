@@ -5,6 +5,13 @@
 
     character(len=*), parameter :: version = '2.0.6'
 
+    ! Whether the library was built to need a CPU with AVX2 and FMA (checked by camb/baseconfig.py)
+#ifdef CAMB_AVX2
+    logical :: requires_avx2 = .true.
+#else
+    logical :: requires_avx2 = .false.
+#endif
+
     integer :: FeedbackLevel = 0 ! if >0 print out useful information about the model
 
     logical :: print_fortran_warnings = .true. ! Whether Fortran code prints warnings (resolution, narrow window, etc.)
