@@ -378,6 +378,7 @@ class CAMBdata(F2003Class):
             params = params.copy()
         if not (only_transfers or only_time_sources):
             self._check_powers(params)
+        self._nonlinear_settings = None
         if CAMBdata_gettransfers(
             byref(self),
             byref(params),
@@ -385,7 +386,8 @@ class CAMBdata(F2003Class):
             byref(c_int(1 if only_time_sources else 0)),
         ):
             config.check_global_error("calc_transfer")
-        self._nonlinear_settings = self._get_nonlinear_settings()
+        if self.Params.NonLinear != model.NonLinear_none:  # otherwise the non-linear model was not initialized
+            self._nonlinear_settings = self._get_nonlinear_settings()
 
     def _get_nonlinear_settings(self):
         non_linear_model = self.Params.NonLinearModel
@@ -395,8 +397,11 @@ class CAMBdata(F2003Class):
         # The non-linear ratios are cached, so reset them if the parameters of the non-linear model were changed
         settings = self._get_nonlinear_settings()
         if settings is None or settings != getattr(self, "_nonlinear_settings", None):
+            self._nonlinear_settings = None
             CAMBdata_ResetNonLinear(byref(self))
-            self._nonlinear_settings = settings
+            config.check_global_error("reset_nonlinear")
+            # (initializing the model can change its settings)
+            self._nonlinear_settings = self._get_nonlinear_settings()
 
     def _check_powers(self, params=None):
         if params is None:
@@ -417,7 +422,8 @@ class CAMBdata(F2003Class):
             self.calc_transfers(params, only_transfers=False)
         else:
             self._check_powers()
-            self._check_nonlinear_model()
+            if self.Params.NonLinear != model.NonLinear_none:
+                self._check_nonlinear_model()
             CAMBdata_transferstopowers(byref(self))
             config.check_global_error()
 
@@ -450,7 +456,8 @@ class CAMBdata(F2003Class):
         if initial_power_params:
             self.Params.set_initial_power(initial_power_params)
         self._check_powers()
-        self._check_nonlinear_model()
+        if self.Params.NonLinear != model.NonLinear_none:
+            self._check_nonlinear_model()
         CAMBdata_transferstopowers(byref(self))
         config.check_global_error()
 
@@ -1140,7 +1147,8 @@ class CAMBdata(F2003Class):
         var1, var2 = self._transfer_var(var1, var2)
 
         dlnkh = (np.log(maxkh) - np.log(minkh)) / (npoints - 1)
-        self._check_nonlinear_model()
+        if self.Params.NonLinear in (model.NonLinear_pk, model.NonLinear_both):
+            self._check_nonlinear_model()
         CAMBdata_GetMatterPower(
             byref(self),
             PK,

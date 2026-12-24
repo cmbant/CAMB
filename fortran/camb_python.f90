@@ -564,6 +564,7 @@
     ! Initialize a changed non-linear model, and drop the ratios cached using the previous one
     type(CAMBdata) :: Data
 
+    global_error_flag = 0
     if (allocated(Data%CAMB_PK)) deallocate(Data%CAMB_PK)
     if (allocated(Data%CP%NonLinearModel)) call Data%CP%NonLinearModel%Init(Data)
 

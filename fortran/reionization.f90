@@ -264,7 +264,7 @@
 
     call this%SetParamsForZre()
 
-    if (abs(fzero) > 0.002 .and. global_error_flag == 0) then
+    if (.not. abs(fzero) <= 0.002 .and. global_error_flag == 0) then ! (also if NaN)
         write(*, *) 'TBaseTauWithHeReionization_zreFromOptDepth: Did not converge to optical depth'
         write(*, *) 'tau =', fzero + this%optical_depth, 'optical_depth = ', this%optical_depth
         write(*, *) try_t, try_b
@@ -415,6 +415,22 @@
     class(TExpReionization) :: this
     class(TCAMBdata), target :: State
 
+    if (this%Reionization) then
+        if (this%reion_exp_power <= 0 .or. this%reion_exp_smooth_width < 0 .or. this%reion_redshift_complete < 0) then
+            call GlobalError('ExpReionization: reion_exp_power must be positive, and reion_exp_smooth_width and ' // &
+                'reion_redshift_complete not negative', error_reionization)
+            return
+        end if
+        if (this%use_optical_depth) then
+            if (this%optical_depth >= 0.001_dl .and. this%max_redshift <= this%reion_redshift_complete) &
+                call GlobalError('ExpReionization: max_redshift must be larger than reion_redshift_complete', &
+                error_reionization)
+        else if (this%redshift >= 0.001_dl .and. this%redshift <= this%reion_redshift_complete) then
+            call GlobalError('ExpReionization: redshift must be larger than reion_redshift_complete', &
+                error_reionization)
+        end if
+        if (global_error_flag /= 0) return
+    end if
     this%min_redshift = this%reion_redshift_complete
     call this%TBaseTauWithHeReionization%Init(State)
 
@@ -461,6 +477,10 @@
     integer i
 
     n_steps = nint(50*this%timestep_boost)
+    z_complete = this%reion_redshift_complete
+    z_start = z_complete
+    ! Can be equal when searching for the redshift for an optical depth
+    if (this%redshift <= this%reion_redshift_complete) return
     lam = -log(0.5)/(this%redshift - this%reion_redshift_complete)**this%reion_exp_power
     ! Redshift where the exponential in x_e is exp_reion_frac_start. Newton iteration in log(dz) for the smoothing,
     ! which converges from below as the logarithm of the exponent is concave
@@ -473,7 +493,6 @@
         if (abs(log_diff) < 1e-10_dl) exit
     end do
     z_start = this%reion_redshift_complete + dz
-    z_complete = this%reion_redshift_complete
 
     end subroutine TExpReionization_get_timesteps
 

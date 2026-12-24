@@ -184,7 +184,9 @@ class SPkNonLinear(NonLinearModel):
         self.set_params(**kwargs)
 
     def get_settings_key(self) -> str | None:
-        return super().get_settings_key() if self.BaseModel and self.BaseModel.get_settings_key() else None
+        if not self.BaseModel or (base_key := self.BaseModel.get_settings_key()) is None:
+            return None
+        return f"{super().get_settings_key()}:{base_key}"
 
     def _validate(self):
         if self.SPk_SO not in (200, 500):
