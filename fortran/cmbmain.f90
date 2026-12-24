@@ -4453,20 +4453,20 @@
     ! Total transfer function of output source w_ix for n multipoles from index j1
     integer, intent(in) :: w_ix, j1, n, q_ix
     real(dl), intent(inout) :: delta(l_block)
+    integer :: s_ix
 
-    if (w_ix > 3 + State%num_redshiftwindows) then
-        delta(1:n) = CTrans%Delta_p_l_k(w_ix + State%num_extra_redshiftwindows, j1:j1 + n - 1, q_ix)
-    else
-        delta(1:n) = CTrans%Delta_p_l_k(w_ix, j1:j1 + n - 1, q_ix)
-        if (w_ix > 3) then
-            associate(win => State%Redshift_W(w_ix - 3), l => CTrans%ls%l(j1:j1 + n - 1))
-                if (win%kind == window_lensing) delta(1:n) = delta(1:n)/2*l*(l + 1._dl)
-                ! want delta f/f - 2kappa; grad^2 = -l(l+1)
-                if (win%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
-                    delta(1:n) = delta(1:n) + l*(l + 1._dl)* &
-                    CTrans%Delta_p_l_k(3 + win%mag_index + State%num_redshiftwindows, j1:j1 + n - 1, q_ix)
-            end associate
-        end if
+    ! Custom sources are after any magnification sources
+    s_ix = w_ix
+    if (w_ix > 3 + State%num_redshiftwindows) s_ix = w_ix + State%num_extra_redshiftwindows
+    delta(1:n) = CTrans%Delta_p_l_k(s_ix, j1:j1 + n - 1, q_ix)
+    if (w_ix > 3 .and. w_ix <= 3 + State%num_redshiftwindows) then
+        associate(win => State%Redshift_W(w_ix - 3), l => CTrans%ls%l(j1:j1 + n - 1))
+            if (win%kind == window_lensing) delta(1:n) = delta(1:n)/2*l*(l + 1._dl)
+            ! want delta f/f - 2kappa; grad^2 = -l(l+1)
+            if (win%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
+                delta(1:n) = delta(1:n) + l*(l + 1._dl)* &
+                CTrans%Delta_p_l_k(3 + win%mag_index + State%num_redshiftwindows, j1:j1 + n - 1, q_ix)
+        end associate
     end if
     if (State%closed) then
         ! cut off at nu = l + 1

@@ -1392,8 +1392,8 @@
     ! Natural cubic spline second derivatives y2(i, :) of y(i, :), sampled at x(1:n), for rows i = 1 to nrow of
     ! arrays with first dimension ld. Same as cubic_spline_second_derivs for each row, but vectorized over rows.
     integer, intent(in) :: n, ld, nrow
-    real(dl), intent(in) :: x(n), y(ld, n)
-    real(dl), intent(inout) :: y2(ld, n)
+    real(dl), intent(in) :: x(n), y(ld, *)
+    real(dl), intent(inout) :: y2(ld, *)
     real(dl) :: c(n), sig, p, fac_left, fac_right
     integer :: i, k
 
