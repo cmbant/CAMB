@@ -48,11 +48,6 @@
     procedure :: SupportsBatchedEvolution => TAxionEffectiveFluid_SupportsBatchedEvolution
     end type TAxionEffectiveFluid
 
-    ! Well inside the sound horizon the fluid perturbations are negligible, but following the sound waves would need
-    ! many short time steps. The sound speed c_s is limited so that c_s*k/(aH) is no larger than this, and they
-    ! oscillate more slowly there (still quickly compared to the expansion rate).
-    real(dl), parameter :: max_sound_k_aH = 200_dl
-
     contains
 
     subroutine TDarkEnergyFluid_ReadParams(this, Ini)
