@@ -5,15 +5,17 @@
     !
     ! The perturbation theory model has infrared resummation of the BAO wiggles and an effective field theory
     ! counterterm, following arXiv:1605.02149 and arXiv:2004.10607:
-    !   P_PT = P_nw + e^{-k^2 Sigma^2}(1 + k^2 Sigma^2) P_w + P_loop[P_LO] - 2 c_s^2 k^2 P_LO,
+    !   P_PT = {P_nw + e^{-k^2 Sigma^2}(1 + k^2 Sigma^2) P_w + P_loop[P_LO]} e^{-2 c_s^2 k^2},
     !   P_LO = P_nw + e^{-k^2 Sigma^2} P_w
-    ! where P_w and P_nw are the linear power spectrum with and without BAO wiggles.
+    ! where P_w and P_nw are the linear power spectrum with and without BAO wiggles. Using an exponential for the
+    ! counterterm is the same as the usual -2 c_s^2 k^2 P_LO at one-loop order, but fits better at low redshift.
     !
     ! The counterterm c_s^2 and the scale k_pt up to which perturbation theory is used are functions of
     ! sigma_g(z), the rms linear density smoothed with a Gaussian of width 2 Mpc/h:
     !   c_s^2 = EFT_cs2_amp sigma_g^EFT_cs2_pow (Mpc/h)^2,    k_pt = EFT_kpt_amp sigma_g^EFT_kpt_pow h/Mpc
-    ! The default parameters are an empirical fit to EuclidEmulator1 (arXiv:1809.04695) for z <= 3, so c_s^2 also
-    ! absorbs higher-order effects. The combined result is
+    ! The default parameters are an empirical fit to EuclidEmulator1, EuclidEmulator2 and BACCO (arXiv:1809.04695,
+    ! arXiv:2010.11288, arXiv:2004.06245) for z <= 3, so c_s^2 also absorbs higher-order effects.
+    ! The combined result is
     !   P = P_base (P_PT/P_base,dm)^W,     W = exp(-(k/k_pt)^4)
     ! where P_base,dm is the base model without baryonic feedback, so any feedback in the base model is retained.
     ! For SP(k) feedback, use this model as the base model of SPkNonLinear.
@@ -31,10 +33,10 @@
 
     type, extends(TNonLinearModel) :: TEFTNonLinear
         class(THalofit), allocatable :: BaseModel ! only use perturbation theory if not allocated
-        real(dl) :: EFT_cs2_amp = 0.95_dl
-        real(dl) :: EFT_cs2_pow = 2.8_dl
-        real(dl) :: EFT_kpt_amp = 0.34_dl
-        real(dl) :: EFT_kpt_pow = -0.5_dl
+        real(dl) :: EFT_cs2_amp = 0.8_dl
+        real(dl) :: EFT_cs2_pow = 2.5_dl
+        real(dl) :: EFT_kpt_amp = 0.28_dl
+        real(dl) :: EFT_kpt_pow = -1._dl
     contains
     procedure :: Init => TEFTNonLinear_Init
     procedure :: ReadParams => TEFTNonLinear_ReadParams
@@ -144,8 +146,8 @@
                 smooth = grid%Interpolate(ik, P_nw(grid%j1:grid%j2))
                 wiggle = exp(CAMB_Pk%matpower(ik, itf)) - smooth
                 damp = exp(-Sigma2*k**2)
-                ratio2 = max(min_ratio2, (smooth*(1 - 2*cs2*k**2) + grid%Interpolate(ik, loop) + &
-                    damp*(1 + (Sigma2 - 2*cs2)*k**2)*wiggle)/(smooth + wiggle))
+                ratio2 = max(min_ratio2, exp(-2*cs2*k**2)*(smooth + damp*(1 + Sigma2*k**2)*wiggle + &
+                    grid%Interpolate(ik, loop))/(smooth + wiggle))
                 if (allocated(base_ratio)) then
                     W = exp(-(k/k_pt)**4)
                     base_ratio(ik, itf) = base_ratio(ik, itf)*(sqrt(ratio2)/CAMB_Pk%nonlin_ratio(ik, itf))**W

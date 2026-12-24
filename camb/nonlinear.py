@@ -402,7 +402,7 @@ class EFTNonLinear(NonLinearModel):
     The perturbation theory power spectrum :math:`P_{\rm PT}` uses the one-loop integrals with infrared resummation
     of the BAO wiggles (`arXiv:1605.02149 <https://arxiv.org/abs/1605.02149>`_,
     `arXiv:2004.10607 <https://arxiv.org/abs/2004.10607>`_) and an effective field theory counterterm
-    :math:`-2 c_s^2 k^2 P`. The combined result is
+    :math:`e^{-2 c_s^2 k^2}`. The combined result is
 
     .. math::
 
@@ -418,11 +418,12 @@ class EFTNonLinear(NonLinearModel):
        c_s^2 = {\tt EFT\_cs2\_amp}\, \sigma_g^{\tt EFT\_cs2\_pow}\, ({\rm Mpc}/h)^2, \qquad
        k_{\rm pt} = {\tt EFT\_kpt\_amp}\, \sigma_g^{\tt EFT\_kpt\_pow}\, h/{\rm Mpc}.
 
-    The default parameters are an empirical fit to
-    EuclidEmulator1 (`arXiv:1809.04695 <https://arxiv.org/abs/1809.04695>`_), for
-    :math:`\Lambda` CDM and constant-w models with massless neutrinos at :math:`z\le 3`. They have not been tested for
-    models with a very different amplitude or shape of the power spectrum. At higher redshift
-    the model tends to standard perturbation theory. Total matter power is used for the
+    The default parameters are an empirical fit to EuclidEmulator1 (`arXiv:1809.04695 <https://arxiv.org/abs/1809.04695>`_),
+    EuclidEmulator2 (`arXiv:2010.11288 <https://arxiv.org/abs/2010.11288>`_) and
+    BACCO (`arXiv:2004.06245 <https://arxiv.org/abs/2004.06245>`_) at :math:`z\le 3`, and also agree with the
+    last two for massive neutrinos and :math:`w_0,w_a` dark energy.
+    They have not been tested for models with a very different amplitude or shape of the power spectrum. At higher
+    redshift the model tends to standard perturbation theory. Total matter power is used for the
     integrals, which is a good approximation for light neutrinos.
 
     ``BaseModel`` is a :class:`Halofit` model. Use ``BaseModel=None`` to only use perturbation theory, which is not useful
@@ -453,10 +454,10 @@ class EFTNonLinear(NonLinearModel):
         HMCode_eta_baryon=0.603,
         HMCode_logT_AGN=7.8,
         HMCode_wiggle_max_fnu=0.01,
-        EFT_cs2_amp=0.95,
-        EFT_cs2_pow=2.8,
-        EFT_kpt_amp=0.34,
-        EFT_kpt_pow=-0.5,
+        EFT_cs2_amp=0.8,
+        EFT_cs2_pow=2.5,
+        EFT_kpt_amp=0.28,
+        EFT_kpt_pow=-1.0,
     ):
         """
         Set model parameters. The first parameters are for the base model (if it is not None).

@@ -88,10 +88,11 @@ Some models and options change by more:
 ### New features and changed defaults
 
 - New `EFTNonLinear` non-linear model (set `non_linear_model="EFTNonLinear"`), which uses one-loop perturbation theory on quasi-linear scales
-  and HMcode (or another `halofit_version`) on smaller scales. Compared to EuclidEmulator1, rms differences at `k < 0.2 h/Mpc` and
-  `z <= 3` are 0.3%, compared to 0.65% with HMcode only. The default model has not changed
+  and HMcode (or another `halofit_version`) on smaller scales. Compared to EuclidEmulator1, EuclidEmulator2 and BACCO, rms differences at
+  `k < 0.2 h/Mpc` are 0.25-0.45%, compared to 0.6-0.85% with HMcode only. The default model has not changed
   ([note](docs/changelog/2026-12-24-perturbation-theory.md)).
 - `SecondOrderPK` (standard one-loop perturbation theory) is about 10,000 times faster, and more accurate on large scales.
+- `SPkNonLinear` with a base model that already includes feedback gives a `CAMBError` rather than ending the Python process.
 - `get_lensed_gradient_cls` has a `full_sky` option, which is faster and more accurate than the flat-sky calculation. The new
   `get_lensed_gradient_gradient_cls` calculates the spectra needed for the second-order lensing response
   ([note](docs/changelog/2026-12-18-lensed-gradient-gradient-cls.md)).
