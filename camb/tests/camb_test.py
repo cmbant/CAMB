@@ -2577,6 +2577,17 @@ class CambTest(unittest.TestCase):
             power.append(transfer.transfer_z("delta_tot")[kh > 0.2])
         np.testing.assert_allclose(power[1], power[0], rtol=1e-4)
         np.testing.assert_allclose(power[2], power[0], rtol=1e-4)
+        # ... but they are if the dark energy perturbations are used directly
+        from camb import symbolic
+
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, w=-0.8, wa=0.1, lmax=1000)
+        self.assertIsInstance(pars.DarkEnergy, dark_energy.DarkEnergyFluid)
+        delta_de = camb.get_background(pars).get_redshift_evolution([0.02, 0.1, 1], [0], [symbolic.Delta_de])
+        np.testing.assert_allclose(delta_de[:2, 0, 0], [-0.08893, -0.01644], rtol=1e-2)
+        self.assertLess(abs(delta_de[2, 0, 0]), 2e-3)
+        pars.set_custom_scalar_sources([symbolic.Delta_de], source_names=["DE"])
+        cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=1000)["DExDE"]
+        np.testing.assert_allclose(cls[[500, 1000]], [1.398e-6, 1.381e-7], rtol=2e-2)
 
     def testHierarchyClosure(self):
         # Default truncation of the hierarchies against more modes representing the higher multipoles

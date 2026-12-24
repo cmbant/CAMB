@@ -191,11 +191,8 @@
     real(dl), intent(out) :: clxdot, vdot
     real(dl) :: Hv3_over_k, one_plus_w, ramp, cs2
     real(dl), parameter :: w_freeze = 1e-6_dl
-    real(dl), parameter :: max_sound_k_aH = 200_dl ! largest c_s*k/(aH)
 
-    ! Well inside the sound horizon the perturbations are negligible, but following the sound waves would need many
-    ! short time steps. Limit the sound speed so that they oscillate more slowly there (still quickly compared to the
-    ! expansion rate). This must be the same in all terms: the oscillations are only stable for any cs2 as terms cancel.
+    ! The limited sound speed must be used in all terms: the oscillations are only stable for any cs2 as terms cancel
     cs2 = min(cs2_lam, (max_sound_k_aH*adotoa/k)**2)
     one_plus_w = 1 + w
     Hv3_over_k = 3*adotoa*v/k
