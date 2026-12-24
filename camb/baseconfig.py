@@ -131,8 +131,11 @@ def import_property(tp, module, func):
 def _check_cpu():
     # The PyPI wheels for Linux and Windows on x86-64 use AVX2 and FMA. Without this check, running on a CPU (or virtual
     # machine) that does not have them ends Python with an illegal instruction error.
-    if not import_property(c_bool, "config", "requires_avx2").f.value:
-        return
+    try:
+        if not import_property(c_bool, "config", "requires_avx2").f.value:
+            return
+    except ValueError:
+        return  # library built from an older version, see check_fortran_version
     try:
         from numpy._core._multiarray_umath import __cpu_features__ as features
     except ImportError:

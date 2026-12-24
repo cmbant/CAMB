@@ -78,7 +78,7 @@ jobs:
           dll = zipfile.ZipFile(wheel).extract("camb/cambdll.dll", "wheel_check")
           code = subprocess.check_output(["objdump", "-d", "--no-show-raw-insn", dll], text=True)
           avx = [line for line in code.splitlines() if re.search("%[yz]mm", line)]
-          aligned = [line for line in avx if re.search(r"\bvmov(ap[sd]|dqa\d*|ntp[sd]|ntdqa?)\b", line) and "(" in line]
+          aligned = [line for line in avx if re.search(r"\bvmov(ap[sd]|dqa\d*|ntp[sd]|ntdqa?)\b", line) and not re.search(r"%[yz]mm\d+,\s*%[yz]mm\d+", line)]
           print(len(avx), "AVX instructions,", len(aligned), "aligned moves")
           assert avx and not aligned, aligned[:5]
 

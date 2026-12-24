@@ -132,9 +132,12 @@ endif
 ifeq ($(CAMB_AVX2),1)
 #For any x86-64 CPU with AVX2 and FMA, as used by the PyPI wheels (checked on import by camb/baseconfig.py)
 FFLAGS+=-march=x86-64-v3 -DCAMB_AVX2
+#(compiler_ver is used to rebuild everything when it changes)
+compiler_ver += avx2
 else ifndef NONNATIVE
 #Note this seems to make code slightly slower in some cases, use CLUSTER_SAFE=1 to test without
 FFLAGS+=-march=native
+compiler_ver += native
 endif
 
 else

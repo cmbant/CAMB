@@ -123,7 +123,7 @@ def make_library(cluster=False):
     # where the host's GITHUB_ACTIONS environment is not a reliable signal.
     # CAMB_AVX2=1 instead builds for any x86-64 CPU with AVX2 and FMA.
     local_build = not any(os.getenv(name) for name in ("CIBUILDWHEEL", "GITHUB_ACTIONS", "CONDA_BUILD"))
-    cluster_safe = int(cluster or os.getenv("CAMB_CLUSTER_SAFE", "0" if local_build else "1"))
+    cluster_safe = int(cluster or os.getenv("CAMB_CLUSTER_SAFE") or not local_build)
     os.chdir(os.path.join(file_dir, "fortran"))
     pycamb_path = ".."
     lib_file = os.path.join(pycamb_path, "camb", DLLNAME)
