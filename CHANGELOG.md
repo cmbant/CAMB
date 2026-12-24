@@ -39,7 +39,8 @@ The main reasons are:
   non-relativistic ([note](docs/changelog/2026-12-22-massive-nu-fluid.md)), and radiation is dropped once damped
   ([note](docs/changelog/2026-12-22-radiation-switches.md)). Sources are interpolated between time steps
   ([note](docs/changelog/2026-12-13-dense-output-scalar-evolution.md)), and dark energy sound waves are not followed deep inside the
-  sound horizon ([note](docs/changelog/2026-12-24-profile-speedups.md)).
+  sound horizon ([note](docs/changelog/2026-12-24-profile-speedups.md)). The late-time CMB sources use longer time steps where they
+  are smooth ([note](docs/changelog/2026-12-24-late-time-sources.md)).
 - **Line of sight integration:** this is vectorized over multipoles for flat models, over a shorter range of time and wavenumber
   ([note](docs/changelog/2026-12-18-flat-source-integration.md), [note](docs/changelog/2026-12-23-batched-flat-integration.md)).
   Non-flat Bessel functions are faster to evaluate ([note](docs/changelog/2026-12-21-nonflat-los-speed.md)). The
@@ -99,6 +100,8 @@ Some models and options change by more:
 - `camb.get_matter_power_interpolator` no longer calculates the CMB. Set `k_per_logint` when using transfer-only runs to
   interpolate a power spectrum with features (the default is increased to 30 if the initial power is not a power law).
   Transfer-only runs include some larger scales, so their output has a few more rows.
+- `EarlyQuintessence` prints a warning if `n` is within 0.15 of 2, as perturbations can then grow resonantly until today
+  ([note](docs/changelog/2026-12-13-early-dark-energy-review.md)).
 - `EarlyQuintessence` parameters can be set in `.ini` files, and `theta_i` is 3.1 by default. `zc` and `fde_zc` are no longer
   overwritten if `use_zc` is set.
 - `Evolve_baryon_cs` has an effect without the other perturbed recombination options.

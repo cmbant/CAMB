@@ -337,13 +337,7 @@
         ind = 2
     end if
     ! Long steps could miss oscillations of a dark energy field, or features in a tabulated w(a)
-    smooth_dark_energy = EV%is_cosmological_constant
-    if (.not. smooth_dark_energy) then
-        select type (DE => CP%DarkEnergy)
-        class is (TDarkEnergyEqnOfState)
-            smooth_dark_energy = .not. DE%use_tabulated_w
-        end select
-    end if
+    smooth_dark_energy = CP%DarkEnergy%SmoothEvolution()
     if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) then
         rk_settings%max_step_size = min(2._dl, 20._dl/CP%Accuracy%IntTolBoost)
     else if (smooth_dark_energy .and. &
