@@ -32,6 +32,8 @@
     ! Early dark energy remaining today is added to the cosmological constant, so it makes H(z=0) larger than
     ! the input H0: warn, or for larger changes stop, if the fractional change exceeds these
     real(dl), parameter :: ede_H0_shift_warn = 1e-4_dl, ede_H0_shift_error = 1e-2_dl
+    ! Range of |n-2| for the warning about resonant perturbations
+    real(dl), parameter :: ede_resonance_width = 0.15_dl
 
     ! Options for treating the field perturbations, see LatePerturbationApprox
     integer, parameter :: perturb_evolve = 0, perturb_subhorizon = 1, perturb_neglect = 2
@@ -601,6 +603,13 @@
     else if (abs(H0_shift) > ede_H0_shift_warn .and. print_fortran_warnings) then
         write(*, '(a, es10.2, a)') 'Warning: the dark energy density today changes H(z=0) by', H0_shift, &
             ' relative to the input H0'
+    end if
+
+    if (abs(this%n - 2) < ede_resonance_width .and. print_fortran_warnings) then
+        ! The field oscillates with constant conformal frequency omega in a quartic potential, so perturbations with
+        ! k close to 1.5*omega grow exponentially until today
+        write(*, '(a)') 'Warning: EarlyQuintessence with n close to 2 can have resonant growth of perturbations, ' // &
+            'so linear results (including C_l at L < 300) may be unreliable'
     end if
 
     if (.not. this%use_zc) then
