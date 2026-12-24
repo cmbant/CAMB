@@ -129,7 +129,10 @@ FISHER_LINK = -lblas -llapack
 ifeq ($(shell uname -s),Darwin)
 NONNATIVE = 1
 endif
-ifndef NONNATIVE
+ifeq ($(CAMB_AVX2),1)
+#For any x86-64 CPU with AVX2 and FMA, as used by the PyPI wheels (checked on import by camb/baseconfig.py)
+FFLAGS+=-march=x86-64-v3 -DCAMB_AVX2
+else ifndef NONNATIVE
 #Note this seems to make code slightly slower in some cases, use CLUSTER_SAFE=1 to test without
 FFLAGS+=-march=native
 endif

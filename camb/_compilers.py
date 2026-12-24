@@ -3,6 +3,7 @@ import platform
 import re
 import shutil
 import subprocess
+import tempfile
 
 is_windows = platform.system() == "Windows"
 
@@ -27,6 +28,15 @@ def get_gfortran_version(command="gfortran"):
     if ver and "." not in ver:
         ver = call_command(command + " -dumpfullversion")
     return ver
+
+
+def supports_assembler_flag(compiler, flag):
+    """Whether gfortran can assemble with the given flag (e.g. -Wa,-option), which depends on the binutils version"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        source = os.path.join(tmpdir, "empty.s")
+        with open(source, "w"):
+            pass
+        return call_command(f'{compiler} {flag} -c "{source}" -o "{os.path.join(tmpdir, "empty.o")}"') is not None
 
 
 def check_ifort():
@@ -120,7 +130,7 @@ def makefile_dict(filename):
         if "?=" in line:
             key, _ = line.split("?=")
             if env := os.environ.get(key.strip(), None):
-                vals[key] = env
+                vals[key.strip()] = env
                 lastval = None
                 append = False
                 continue

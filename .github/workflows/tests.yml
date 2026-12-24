@@ -51,10 +51,25 @@ jobs:
           exit 1
 
       - name: Install dependencies
+        env:
+          # test AVX2 as used by the wheels on Windows, and the standard x86-64 build on Linux
+          CAMB_AVX2: ${{ matrix.os == 'windows-latest' && '1' || '0' }}
         run: |
           python --version
           gfortran --version
           pip install -e .
+
+      - name: Check AVX instructions are safe on Windows
+        if: matrix.os == 'windows-latest'
+        shell: python
+        # aligned moves of AVX registers can crash, see https://gcc.gnu.org/PR54412 and setup.py
+        run: |
+          import re, subprocess
+          code = subprocess.check_output(["objdump", "-d", "--no-show-raw-insn", "camb/cambdll.dll"], text=True)
+          avx = [line for line in code.splitlines() if re.search("%[yz]mm", line)]
+          aligned = [line for line in avx if re.search(r"\bvmov(ap[sd]|dqa\d*|ntp[sd]|ntdqa?)\b", line) and "(" in line]
+          print(len(avx), "AVX instructions,", len(aligned), "aligned moves")
+          assert avx and not aligned, aligned[:5]
 
       - name: Run tests
         run: |

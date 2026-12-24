@@ -128,6 +128,25 @@ def import_property(tp, module, func):
     return _dll_value(f)
 
 
+def _check_cpu():
+    # The PyPI wheels for Linux and Windows on x86-64 use AVX2 and FMA. Without this check, running on a CPU (or virtual
+    # machine) that does not have them ends Python with an illegal instruction error.
+    if not import_property(c_bool, "config", "requires_avx2").f.value:
+        return
+    try:
+        from numpy._core._multiarray_umath import __cpu_features__ as features
+    except ImportError:
+        from numpy.core._multiarray_umath import __cpu_features__ as features
+    if not (features.get("AVX2", True) and features.get("FMA3", True)):
+        raise ImportError(
+            "This CAMB binary needs a CPU with AVX2 and FMA. To use CAMB on this machine compile it from source, using "
+            '"pip install --force-reinstall --no-deps --no-binary camb camb" (needs gfortran), or install from conda-forge.'
+        )
+
+
+_check_cpu()
+
+
 def lib_import(module_name, class_name, func_name, restype=None):
     if class_name:
         class_name += "_"

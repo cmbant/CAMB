@@ -503,3 +503,6 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   high-l lensing.
 - 32 bit builds no longer supported
 - Added experimental support for LLVM flang compiler (all platforms)
+- From 2.0.6 the PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an
+  error on import without them. Default flat runs with these wheels take about 30% less time. Otherwise install from conda-forge
+  or compile from source. Local Windows builds with a recent gfortran are now optimized for the machine they are built on.
