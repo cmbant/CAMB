@@ -174,7 +174,7 @@ class ExpReionization(BaseTauWithHeReionization):
 
     _fields_ = (
         ("reion_redshift_complete", c_double, "end of reionization"),
-        ("reion_exp_smooth_width", c_double, "redshift scale to smooth exponential"),
+        ("reion_exp_smooth_width", c_double, "square of the redshift scale to smooth the end of reionization"),
         ("reion_exp_power", c_double, "power in exponential, exp(-lambda(z-redshift_complete)^exp_power)"),
     )
 
@@ -188,7 +188,8 @@ class ExpReionization(BaseTauWithHeReionization):
 
         :param reion_redshift_complete: redshift at which reionization complete (e.g. around 6)
         :param reion_exp_power: power in exponential decay with redshift
-        :param reion_exp_smooth_width: smoothing parameter to keep derivative smooth
+        :param reion_exp_smooth_width: smoothing parameter to keep derivatives smooth at the end of reionization, equal to
+                                       the square of the redshift range smoothed (default 0.1)
         :param max_zrei: maximum redshift allowed when mapping tau into reionization
         """
         super().set_extra_params(max_zrei)

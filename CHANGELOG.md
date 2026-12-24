@@ -78,6 +78,8 @@ Some models and options change by more:
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
   1000 times too large for `omk = 0.3`). With neutrino masses of about 0.4 eV or more, tensor spectra were wrong by 2-10%.
 - **Early quintessence:** EE changes by up to 5e-3.
+- **`ExpReionization`:** TT had errors of 4% at `L = 2` and 1% at `L = 10`. The start and end of reionization are now smoother, with a
+  default `reion_exp_smooth_width` of 0.1 rather than 0.02 ([note](docs/changelog/2026-12-24-exp-reionization.md)).
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times. This has little effect on
   the total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include self-absorption.
@@ -129,6 +131,7 @@ Wrong results:
 - `get_dark_energy_rho_w` gave unscaled densities for `EarlyQuintessence`, and critical redshifts below a few hundred failed.
 - Time evolution outputs, and spectra from saved time sources, could depend on other calculations done in between. After
   `calc_background` with new parameters, results could mix old and new parameters. `get_BAO` changed the results object.
+- Non-linear matter power spectra used the previous non-linear model if its parameters were changed after a calculation.
 - Spectra above the last sampled multipole were zero with `Log_lvalues`.
 - `limber_phi_lmin = 0` gave zero lensing potential spectra with source windows.
 - Custom source spectra were wrong with source windows if `Want_CMB = False`, and their cross-spectra did not include
