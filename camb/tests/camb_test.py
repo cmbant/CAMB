@@ -2462,6 +2462,41 @@ class CambTest(unittest.TestCase):
         cls = data.get_cmb_unlensed_scalar_array_dict(lmax=200)
         np.testing.assert_allclose(cls["TempxTemp"][ls], cls["TxT"][ls], rtol=1e-8)
 
+        # Cross-correlation with windows includes their magnification and lensing convergence factors
+        pars.SourceWindows = [
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.1),
+            GaussianSourceWindow(redshift=0.8, source_type="lensing", sigma=0.05),
+        ]
+        pars.SourceTerms.counts_lensing = True
+        data = camb.get_results(pars)
+        transfer = data.get_cmb_transfer_data()
+        ls = transfer.L[transfer.cmb_ix]
+        ls = ls[ls <= 200]
+        cls = data.get_cmb_unlensed_scalar_array_dict(lmax=200)
+        for window in ("W1", "W2"):
+            np.testing.assert_allclose(cls[f"Tempx{window}"][ls], cls[f"Tx{window}"][ls], rtol=1e-6)
+
+    def testIntegrationKSampling(self):
+        # Sampling in k above the range needed for the CMB temperature, for the lensing potential
+        cls = []
+        for boost in (1, 5):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=1500)
+            pars.Accuracy.IntkAccuracyBoost = boost
+            cls.append(camb.get_results(pars).get_lens_potential_cls(lmax=1500)[2:, 0])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=2e-4)
+
+    def testFluidSoundWaves(self):
+        # Dark energy sound waves are not followed well inside the sound horizon, where c_s should not matter
+        power = []
+        for cs2 in (1, 0.5):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, w=-0.8, cs2=cs2, dark_energy_model="fluid")
+            pars.WantCls = False
+            pars.set_matter_power(redshifts=[0], kmax=10, silent=True)
+            transfer = camb.get_results(pars).get_matter_transfer_data()
+            kh = transfer.transfer_z("k/h")
+            power.append(transfer.transfer_z("delta_tot")[kh > 0.2])
+        np.testing.assert_allclose(power[0], power[1], rtol=1e-4)
+
     def testHierarchyClosure(self):
         # Default truncation of the hierarchies against more modes representing the higher multipoles
         for kwargs in [{"mnu": 0}, {"mnu": 0.3, "num_massive_neutrinos": 3}, {"mnu": 0.06, "omk": -0.05}]:

@@ -12,6 +12,7 @@
     procedure, nopass :: PythonClass => TDarkEnergyPPF_PythonClass
     procedure :: Init => TDarkEnergyPPF_Init
     procedure :: PerturbedStressEnergy => TDarkEnergyPPF_PerturbedStressEnergy
+    procedure :: PerturbedStressEnergyModes => TDarkEnergyPPF_PerturbedStressEnergyModes
     procedure :: diff_rhopi_Add_Term => TDarkEnergyPPF_diff_rhopi_Add_Term
     procedure :: PerturbationEvolveModes => TDarkEnergyPPF_PerturbationEvolveModes
     procedure :: SupportsBatchedEvolution => TDarkEnergyPPF_SupportsBatchedEvolution
@@ -110,30 +111,60 @@
     real(dl), intent(in) :: ay(*)
     real(dl), intent(inout) :: ayprime(*)
     integer, intent(in) :: w_ix
-    real(dl) :: Gamma, S_Gamma, ckH, ckH2, Gamma_quasi_static, Gammadot, Fa, sigma
-    real(dl) :: vT, grhoT, k2, adotoa_rec
-    real(dl), parameter :: quasi_static_ckH2 = 30._dl
 
     if (this%no_perturbations) then
         dgrhoe = 0
         dgqe = 0
         ayprime(w_ix) = 0
-        return
+    else
+        ! (the derivative is set here, not in PerturbationEvolve)
+        call PPFStressEnergy(this%c_Gamma_ppf, dgrhoe, dgqe, dgq, dgrho, grho, grhov_t, w, gpres_noDE, &
+            etak, adotoa, k, kf1, ay(w_ix), ayprime(w_ix))
     end if
+
+    end subroutine TDarkEnergyPPF_PerturbedStressEnergy
+
+    subroutine TDarkEnergyPPF_PerturbedStressEnergyModes(this, dgrhoe, dgqe, &
+        a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
+    class(TDarkEnergyPPF), intent(inout) :: this
+    real(dl), intent(out) :: dgrhoe(:), dgqe(:)
+    real(dl), intent(in) :: a, dgq(:), dgrho(:), grho, grhov_t, w, gpres_noDE, etak(:), adotoa, k(:), kf1(:)
+    real(dl), intent(in) :: ay(:, :)
+    real(dl), intent(inout) :: ayprime(:, :)
+    integer, intent(in) :: w_ix
+
+    if (this%no_perturbations) then
+        dgrhoe = 0
+        dgqe = 0
+        ayprime(:, w_ix) = 0
+    else
+        call PPFStressEnergy(this%c_Gamma_ppf, dgrhoe, dgqe, dgq, dgrho, grho, grhov_t, w, gpres_noDE, &
+            etak, adotoa, k, kf1, ay(:, w_ix), ayprime(:, w_ix))
+    end if
+
+    end subroutine TDarkEnergyPPF_PerturbedStressEnergyModes
+
+    elemental subroutine PPFStressEnergy(c_Gamma_ppf, dgrhoe, dgqe, dgq, dgrho, grho, grhov_t, w, gpres_noDE, &
+        etak, adotoa, k, kf1, Gamma, Gammadot)
+    ! Dark energy perturbations and derivative of Gamma, for one or an array of modes
+    real(dl), intent(in) :: c_Gamma_ppf, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, Gamma
+    real(dl), intent(out) :: dgrhoe, dgqe, Gammadot
+    real(dl) :: S_Gamma, ckH, ckH2, Gamma_quasi_static, Fa, sigma
+    real(dl) :: vT, grhoT, k2, adotoa_rec
+    real(dl), parameter :: quasi_static_ckH2 = 30._dl
 
     k2 = k**2
     adotoa_rec = 1._dl/adotoa
     ! ppf
     grhoT = grho - grhov_t
     vT = dgq/(grhoT + gpres_noDE)
-    Gamma = ay(w_ix)
 
     ! sigma for ppf
     sigma = ((etak + (dgrho + 3*adotoa/k*dgq)/(2._dl*k))/kf1 - &
         k*Gamma)*adotoa_rec
 
     S_Gamma = grhov_t*(1 + w)*(vT + sigma)*adotoa_rec/(2._dl*k)
-    ckH = this%c_Gamma_ppf*k*adotoa_rec
+    ckH = c_Gamma_ppf*k*adotoa_rec
     ckH2 = ckH*ckH
 
     if (ckH2 > quasi_static_ckH2) then
@@ -148,14 +179,13 @@
         Gammadot = S_Gamma/(1._dl + ckH2) - (1._dl + ckH2)*Gamma
         Gammadot = Gammadot*adotoa
     end if
-    ayprime(w_ix) = Gammadot ! Set this here, and don't use PerturbationEvolve
 
     Fa = 1 + 3*(grhoT + gpres_noDE)/(2._dl*k2*kf1)
     dgqe = S_Gamma - Gammadot*adotoa_rec - Gamma
     dgqe = -dgqe/Fa*2._dl*k*adotoa + vT*grhov_t*(1 + w)
     dgrhoe = -2*k2*kf1*Gamma - 3*adotoa/k*dgqe
 
-    end subroutine TDarkEnergyPPF_PerturbedStressEnergy
+    end subroutine PPFStressEnergy
 
     subroutine TDarkEnergyPPF_PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
     ! Nothing to do: the derivative is set in PerturbedStressEnergy (PerturbationEvolve is not overridden)

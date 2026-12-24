@@ -125,9 +125,14 @@
     real(dl), intent(inout) :: ayprime(:)
     real(dl), intent(in) :: a, adotoa, w, k, z, y(:)
     integer, intent(in) :: w_ix
-    real(dl) Hv3_over_k, loga, one_plus_w, ramp
+    real(dl) Hv3_over_k, loga, one_plus_w, ramp, cs2
     real(dl), parameter :: w_freeze = 1e-6_dl
+    real(dl), parameter :: max_sound_k_aH = 200_dl ! largest c_s*k/(aH)
 
+    ! Well inside the sound horizon the perturbations are negligible, but following the sound waves would need many
+    ! short time steps. Limit the pressure gradient so that they oscillate more slowly there (still quickly compared to
+    ! the expansion rate, so they stay negligible).
+    cs2 = min(this%cs2_lam, (max_sound_k_aH*adotoa/k)**2)
     one_plus_w = 1 + w
     Hv3_over_k = 3*adotoa*y(w_ix + 1)/k
     ! density perturbation
@@ -148,7 +153,7 @@
     ramp = (abs(one_plus_w) - w_freeze/2)/(w_freeze/2)
     if (ramp > 0) then
         ayprime(w_ix + 1) = -adotoa*(1 - 3*this%cs2_lam)*y(w_ix + 1) + &
-            k*this%cs2_lam*y(w_ix)/one_plus_w
+            k*cs2*y(w_ix)/one_plus_w
         if (ramp < 1) ayprime(w_ix + 1) = ramp**2*(3 - 2*ramp)*ayprime(w_ix + 1)
     else
         ayprime(w_ix + 1) = 0

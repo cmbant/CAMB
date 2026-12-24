@@ -81,6 +81,7 @@
         ! Contribution to C_l integral from this k
         real(dl), dimension(:, :), pointer :: Source_q
         ! Interpolated sources for this k
+        real(dl), dimension(:), pointer, contiguous :: phi_vals ! workspace for non-flat integrals
         integer SourceSteps ! number of steps up to where source is zero
     end type IntegrationVars
 
@@ -129,9 +130,8 @@
     type(TTimeSources), pointer :: ThisSources => null()
     type(TTimeSources), allocatable, target :: TempSources
 
-    real(dl), dimension(:, :, :), allocatable :: ddScaledSrc ! temporary source second derivative array
     real(dl), dimension(:, :, :), pointer :: ScaledSrc => null() ! linear source with optional non-linear scaling
-    ! Copies indexed (time, source, k), for unit stride in InterpolateSources
+    ! Copy indexed (time, source, k), for unit stride in InterpolateSources, and its second derivatives in k
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
 
     ! Near-flat non-flat integration: chi = (tau0 - tau_n)/curvature_radius at the time steps, and the time
@@ -393,7 +393,6 @@
         if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for Integration')
     end if
 
-    if (allocated(ddScaledSrc)) deallocate(ddScaledSrc)
     if (allocated(ScaledSrcT)) deallocate(ScaledSrcT)
     if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
     ! Always nullify: if ScaledSrc only points at LinearSrc it must not be left dangling, or a later call
@@ -647,12 +646,12 @@
 
                         LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
                             (a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
-                            (a03*ddScaledSrc(klo, s_ix, n) + b03*ddScaledSrc(khi, s_ix, n))*ho2o6)
+                            (a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))*ho2o6)
                         if (s_ix_lens > 0) then
                             LimbRec%Source(n) = LimbRec%Source(n) + reall*(reall + 1)* &
                                 sqrt(chi*State%TimeSteps%dpoints(n))*(a0*ScaledSrc(klo, s_ix_lens, n) + &
-                                b0*ScaledSrc(khi, s_ix_lens, n) + (a03*ddScaledSrc(klo, s_ix_lens, n) + &
-                                b03*ddScaledSrc(khi, s_ix_lens, n))*ho2o6)
+                                b0*ScaledSrc(khi, s_ix_lens, n) + (a03*ddScaledSrcT(n, s_ix_lens, klo) + &
+                                b03*ddScaledSrcT(n, s_ix_lens, khi))*ho2o6)
                         end if
                     else
                         LimbRec%Source(n) = 0
@@ -832,7 +831,7 @@
     integer q_ix
     type(IntegrationVars) :: IV
 
-    allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum))
+    allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum), IV%phi_vals(State%TimeSteps%npoints))
 
     call IntegrationVars_Init(IV)
 
@@ -843,7 +842,7 @@
     call InterpolateSources(IV)
     call DoSourceIntegration(IV, ThisCT)
 
-    deallocate(IV%Source_q)
+    deallocate(IV%Source_q, IV%phi_vals)
 
     end subroutine SourceToTransfers
 
@@ -1357,7 +1356,7 @@
     tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
 
     if (CP%WantTransfer) then
-        if (CP%Transfer%high_precision) tol1 = tol1/100
+        if (CP%Transfer%high_precision) tol1 = tol1/HighPrecisionTolFactor(EV%q)
         do while (itf <= State%num_transfer_redshifts .and. State%TimeSteps%points(2) > State%transfer_times(itf))
             ! Just in case someone wants to get the transfer outputs well before recombination
             call GaugeInterface_EvolveScal(EV, tau, y, State%transfer_times(itf), tol1, ind, rk_settings, w)
@@ -1631,7 +1630,7 @@
     tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
 
     if (CP%WantTransfer) then
-        if (CP%Transfer%high_precision) tol1 = tol1/100
+        if (CP%Transfer%high_precision) tol1 = tol1/HighPrecisionTolFactor(B%lane(1)%q)
         do while (itf <= State%num_transfer_redshifts .and. State%TimeSteps%points(2) > State%transfer_times(itf))
             call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(itf), tol1, ind, rk_settings, w)
             if (global_error_flag /= 0) return
@@ -1727,6 +1726,16 @@
 
     end subroutine EvolveTransferBatch
 
+    pure real(dl) function HighPrecisionTolFactor(q) result(factor)
+    ! Reduction of the integration tolerance for transfer functions with Transfer%high_precision. Large scales need
+    ! more, as there the baryon-CDM relative velocity is a tiny difference of the velocities. (small_step_max_q
+    ! also separates batches of modes, see ScalarBatchKey)
+    real(dl), intent(in) :: q
+
+    factor = merge(100._dl, 10._dl, q < small_step_max_q)
+
+    end function HighPrecisionTolFactor
+
     subroutine GetTransferBatch(q_first, nmodes)
     ! As GetTransfer, for a batch of modes
     integer, intent(in) :: q_first, nmodes
@@ -1741,7 +1750,7 @@
     allocate(w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar))
     w = 0
     atol = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-    if (CP%Transfer%high_precision) atol = atol/100
+    if (CP%Transfer%high_precision) atol = atol/HighPrecisionTolFactor(B%lane(1)%q)
 
     ind = 1
     B%lane(:)%tau_dense_limit = 0
@@ -1765,7 +1774,7 @@
     real(dl) atol
 
     atol = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-    if (CP%Transfer%high_precision) atol = atol/100
+    if (CP%Transfer%high_precision) atol = atol/HighPrecisionTolFactor(EV%q)
 
     ind = 1
     ! No dense output; set explicitly since EV may be an OpenMP private copy left over from a source calculation
@@ -1846,36 +1855,30 @@
     end subroutine MakeNonlinearSources
 
     subroutine InitSourceInterpolation
-    integer i, j, k, nq, nsrc, ntime
-    !     get the interpolation matrix for the sources to interpolate them
-    !     for other k-values
+    ! Get the second derivatives of the sources needed to interpolate them to other k-values
+    use MathUtils, only: cubic_spline_second_derivs_rows
+    integer, parameter :: time_block = 64
+    integer i, i1, i2, j, k, nq, nsrc, ntime
 
     nq = ThisSources%Evolve_q%npoints
     nsrc = ThisSources%SourceNum
     ntime = State%TimeSteps%npoints
 
-    if (allocated(ddScaledSrc)) deallocate(ddScaledSrc)
-    allocate(ddScaledSrc(nq, nsrc, ntime))
     if (allocated(ScaledSrcT)) deallocate(ScaledSrcT)
     if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
     allocate(ScaledSrcT(ntime, nsrc, nq), ddScaledSrcT(ntime, nsrc, nq))
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(i, j)
-    do i = 1, ntime
-        do j = 1, nsrc
-            call cubic_spline_second_derivs(ThisSources%Evolve_q%points, ScaledSrc(:, j, i), &
-                nq, ddScaledSrc(:, j, i))
-        end do
-    end do
-    !$OMP END PARALLEL DO
-
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(k, j, i)
-    do k = 1, nq
-        do j = 1, nsrc
-            do i = 1, ntime
-                ScaledSrcT(i, j, k) = ScaledSrc(k, j, i)
-                ddScaledSrcT(i, j, k) = ddScaledSrc(k, j, i)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k)
+    do j = 1, nsrc
+        do i1 = 1, ntime, time_block
+            i2 = min(i1 + time_block - 1, ntime)
+            do k = 1, nq
+                do i = i1, i2
+                    ScaledSrcT(i, j, k) = ScaledSrc(k, j, i)
+                end do
             end do
+            call cubic_spline_second_derivs_rows(ThisSources%Evolve_q%points, nq, ntime*nsrc, i2 - i1 + 1, &
+                ScaledSrcT(i1, j, 1), ddScaledSrcT(i1, j, 1))
         end do
     end do
     !$OMP END PARALLEL DO
@@ -1922,7 +1925,7 @@
         end if
         ! Split up into logarithmically spaced intervals from qmin up to k=lognum*dk0
         ! then no-lognum*dk0 linearly spaced at dk0 up to no*dk0
-        ! then at dk up to max_k_dk, then dk2 up to qmax_int
+        ! then at dk up to max_k_dk, then log spaced up to qmax_int (or dk2 and dk_lens with redshift windows)
         lognum = nint(10*LowQIntBoost)
         dlnk1 = 1._dl/lognum
         no = nint(600*IntSampleBoost)
@@ -1934,8 +1937,6 @@
 
         if (do_bispectrum) k_max_0 = max(10.d0, k_max_0)
 
-        dk2 = 0.04/IntSampleBoost ! very small scales
-        dk_lens = dk2
         q_win = huge(1._dl)
         if (State%num_redshiftwindows > 0) then
             ! Windows need a much finer step than 0.04 at high k. The C_l integrand of a narrow window at
@@ -1971,13 +1972,17 @@
 
         if (qmax_int > k_max_0) then
             max_k_dk = max(3000, 2*maximum_l)/State%tau0
+            ! At high l the CMB sources are damped well before k = 2*l/tau0
+            if (State%num_redshiftwindows == 0 .and. CP%CustomSources%num_custom_sources == 0) &
+                max_k_dk = min(max_k_dk, max(3000._dl, maximum_l + unlensed_etak_margin)/min(State%tau0, State%DMt0))
             if (CP%WantScalars .and. .not. CP%DoLensing) &
                 max_k_dk = max(max_k_dk, (maximum_l + unlensed_etak_margin)/State%tau0)
 
             call ThisCT%q%Add_delta(k_max_0, min(qmax_int, max_k_dk), dk)
-            if (qmax_int > max_k_dk) then
-                ! This allows inclusion of high k modes for computing BB lensed spectrum accurately
-                ! without taking ages to compute.
+            if (qmax_int > max_k_dk .and. State%num_redshiftwindows == 0) then
+                ! High k are needed for the lensing potential (and accurate lensed BB), which is smooth in log(k)
+                call ThisCT%q%Add_delta(max_k_dk, qmax_int, 0.015_dl/IntSampleBoost, IsLog=.true.)
+            else if (qmax_int > max_k_dk) then
                 ! Above q_lens_only (the k of the CMB and of number count windows) only lensing windows and
                 ! magnification are integrated (to WindowKmaxNonLimber, for L below their Limber switch). Their
                 ! broad kernels give transfer functions smooth in k: 4 times larger steps change C_l in tests by
@@ -2717,11 +2722,14 @@
     integer, intent(in) :: i
     integer :: j, n, s_ix
 
+    n = State%TimeSteps%npoints - 1
     do j = 1, nl(i)
         if (.not. limber_phi(j, i)) cycle
         tau = State%tau0 - (ls(j) + 0.5_dl)/IV%q
         if (tau >= State%TimeSteps%Highest .or. tau <= State%TimeSteps%Lowest) cycle
-        n = State%TimeSteps%IndexOf(tau)
+        do while (State%TimeSteps%points(n) > tau) ! (tau decreases with j)
+            n = n - 1
+        end do
         fac = (tau - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
         do s_ix = 3, first_custom - 1
             if (s_ix > 3) then
@@ -3705,11 +3713,12 @@
 
     real(dl), parameter :: MINPHI1 = 0.5e-4_dl
 
-    real(dl) :: phi_vals(abs(nstart - nend) + 1)
+    real(dl), pointer, contiguous :: phi_vals(:)
 
     logical :: use_shifted_nu_near_flat
     logical :: check_cutoff, y_now_is_olver
 
+    phi_vals => IV%phi_vals
     out = 0._dl
     last_ix = 0
 
@@ -4115,13 +4124,15 @@
     real(dl) dchimax, dchisource, sgn, sgndelchi, minphi
     real(dl) y_prev, y_next, y2_est, q_prev, q_next
     real(dl), parameter :: MINPHI1 = 1.d-6 ! cut-off point for small phi l=1
-    real(dl) out(ThisSources%SourceNum), phi_vals(abs(nstart - nend) + 1)
+    real(dl) out(ThisSources%SourceNum)
+    real(dl), pointer, contiguous :: phi_vals(:)
     real(dl) IntAccuracyBoost
     real(dl) h2_12, ch, step_c, step_s, step_s_for_ch, sh_new, ch_new
     logical need_y2
     logical, intent(in) :: y1_is_olver
     real(dl) chi_now, y_now
 
+    phi_vals => IV%phi_vals
     if (nend == nstart) then
         out = 0
         return
@@ -4312,17 +4323,17 @@
     end subroutine GetInitPowerArrayTens
 
     subroutine CalcScalCls(CTrans)
-    use Bispectrum
-    implicit none
     type(ClTransferData) :: CTrans
-    integer j, q_ix, w_ix, w_ix2
-    real(dl) apowers
-    real(dl) dlnk, ell, ctnorm, dbletmp, Delta1, Delta2
+    integer, parameter :: l_block = 8
+    integer j, j1, j2, m, n, q_ix, w_ix, w_ix2, nout
+    real(dl) weight, ell, ctnorm, dbletmp
     real(dl), allocatable :: ks(:), dlnks(:), pows(:)
     real(dl) fac(3 + State%num_redshiftwindows + State%CP%CustomSources%num_custom_sources)
-    ! Each multipole is accumulated in thread-private arrays (from the Limber terms already stored) and written once:
-    ! accumulating in the shared arrays, whose first index is the multipole, made threads share cache lines
+    ! Each block of multipoles is accumulated in thread-private arrays and written once: accumulating in the shared
+    ! arrays, whose first index is the multipole, made threads share cache lines
+    real(dl) delta(l_block, size(fac)), sums(l_block, size(fac), size(fac))
     real(dl) cl(C_Temp:State%Scalar_C_last), cl_arr(CTrans%NumSources, CTrans%NumSources)
+    integer limber_min(size(fac))
     integer nscal, i
 
     allocate(ks(CTrans%q%npoints), dlnks(CTrans%q%npoints), pows(CTrans%q%npoints))
@@ -4338,149 +4349,131 @@
         if (global_error_flag /= 0) return
     end do
 
+    nout = min(CTrans%NumSources, 3)
+    if (State%CP%Want_cl_2D_Array) nout = CTrans%NumSources - State%num_extra_redshiftwindows
+    ! Pairs of sources use the direct Limber result (from CalcLimberScalCls) from the larger limber_min
+    do w_ix = 1, nout
+        limber_min(w_ix) = huge(1)
+        if (w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows) cycle
+        if (CTrans%Limber_l_min(w_ix) /= 0) limber_min(w_ix) = CTrans%Limber_l_min(w_ix)
+    end do
+
 #ifndef __INTEL_COMPILER
     ! Can't use OpenMP here on ifort. Does not terminate.
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4), &
-    !$OMP PRIVATE(ell, q_ix, dlnk, apowers, ctnorm, dbletmp, Delta1, Delta2, w_ix, w_ix2, fac, nscal, i, cl, cl_arr)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 1), PRIVATE(j, j1, j2, m, n, q_ix, w_ix, w_ix2), &
+    !$OMP PRIVATE(weight, ell, ctnorm, dbletmp, delta, sums, fac, nscal, i, cl, cl_arr)
 #endif
-    do j = 1, CTrans%ls%nl
+    do j1 = 1, CTrans%ls%nl, l_block
+        j2 = min(j1 + l_block - 1, CTrans%ls%nl)
         ! Integrate dk/k Delta_l_q**2 * Power(k)
-        ell = real(CTrans%ls%l(j), dl)
-        cl = iCl_scalar(j, :)
-        if (State%CP%Want_cl_2D_Array) cl_arr = iCl_Array(j, :, :)
-        if (j <= CTrans%max_index_nonlimber) then
+        sums = 0
+        delta = 0
+        n = min(j2, CTrans%max_index_nonlimber) - j1 + 1
+        if (n > 0) then
             do q_ix = 1, CTrans%q%npoints
-                if (.not. (State%closed .and. &
-                    nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j))) then
-                    ! cut off at nu = l + 1
-                    dlnk = dlnks(q_ix)
-                    apowers = pows(q_ix)
-
-                    cl(C_Temp:C_E) = cl(C_Temp:C_E) + &
-                        apowers*CTrans%Delta_p_l_k(1:2, j, q_ix)**2*dlnk
-                    cl(C_Cross) = cl(C_Cross) + &
-                        apowers*CTrans%Delta_p_l_k(1, j, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)*dlnk
-
-                    if (CTrans%NumSources > 2 .and. State%CP%Want_cl_2D_Array) then
-
-                        do w_ix = 1, 3 + State%num_redshiftwindows
-                            Delta1 = CTrans%Delta_p_l_k(w_ix, j, q_ix)
-                            if (w_ix > 3) then
-                                associate(win => State%Redshift_W(w_ix - 3))
-                                    if (win%kind == window_lensing) &
-                                        Delta1 = Delta1/2*ell*(ell + 1)
-                                    if (win%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
-                                        ! want delta f/f - 2kappa;
-                                        ! grad^2 = -l(l+1);
-                                        Delta1 = Delta1 + ell*(ell + 1)* &
-                                            CTrans%Delta_p_l_k(3 + win%mag_index + &
-                                            State%num_redshiftwindows, j, q_ix)
-                                    end if
-                                end associate
-                            end if
-                            do w_ix2 = w_ix, 3 + State%num_redshiftwindows
-                                if (w_ix2 >= 3 .and. w_ix >= 3) then
-                                    ! Skip if the auto or cross-correlation is included in direct Limber result
-                                    ! Otherwise we need to include the sources e.g. to get counts-Temperature correct
-                                    if (CTrans%Limber_l_min(w_ix2) /= 0 .and. j >= CTrans%Limber_l_min(w_ix2) &
-                                        .and. CTrans%Limber_l_min(w_ix) /= 0 .and. j >= CTrans%Limber_l_min(w_ix)) cycle
-
-                                end if
-                                Delta2 = CTrans%Delta_p_l_k(w_ix2, j, q_ix)
-                                if (w_ix2 > 3) then
-                                    associate(win => State%Redshift_W(w_ix2 - 3))
-                                        if (win%kind == window_lensing) &
-                                            Delta2 = Delta2/2*ell*(ell + 1)
-                                        if (win%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
-                                            ! want delta f/f - 2kappa;
-                                            ! grad^2 = -l(l+1);
-                                            Delta2 = Delta2 + ell*(ell + 1)* &
-                                                CTrans%Delta_p_l_k(3 + win%mag_index + &
-                                                State%num_redshiftwindows, j, q_ix)
-                                        end if
-                                    end associate
-                                end if
-                                cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) + Delta1*Delta2*apowers*dlnk
-                            end do
-                        end do
-                        if (CP%CustomSources%num_custom_sources > 0) then
-                            do w_ix = 1, 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
-                                if (w_ix > 3 + State%num_redshiftwindows) then
-                                    Delta1 = CTrans%Delta_p_l_k(w_ix + State%num_extra_redshiftwindows, j, q_ix)
-                                else
-                                    Delta1 = CTrans%Delta_p_l_k(w_ix, j, q_ix)
-                                end if
-                                do w_ix2 = max(w_ix, 3 + State%num_redshiftwindows + 1), &
-                                    3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
-                                    Delta2 = CTrans%Delta_p_l_k(w_ix2 + State%num_extra_redshiftwindows, j, q_ix)
-                                    cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) &
-                                        + Delta1*Delta2*apowers*dlnk
-                                end do
-                            end do
-                        end if
-                    end if
-
-                    if (CTrans%NumSources > 2) then
-                        if (CTrans%Limber_l_min(3) == 0 .or. j < CTrans%Limber_l_min(3)) &
-                            cl(C_Phi) = cl(C_Phi) + apowers*CTrans%Delta_p_l_k(3, j, q_ix)**2*dlnk
-                        if (CP%SourceTerms%limber_phi_lmin == 0 .or. &
-                            CTrans%Limber_l_min(3) == 0 .or. j < CTrans%Limber_l_min(3)) then
-                            cl(C_PhiTemp) = cl(C_PhiTemp) + &
-                                apowers*CTrans%Delta_p_l_k(3, j, q_ix)*CTrans%Delta_p_l_k(1, j, q_ix)*dlnk
-                            cl(C_PhiE) = cl(C_PhiE) + &
-                                apowers*CTrans%Delta_p_l_k(3, j, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)*dlnk
-                        end if
-                    end if
-                end if
-            end do
-
-        end if ! limber (j<= max_bessels_l_index)
-
-        ! Output l(l+1)C_l/OutputDenominator
-        ctnorm = (ell*ell - 1)*(ell + 2)*ell
-        dbletmp = (ell*(ell + 1))/OutputDenominator*const_fourpi
-        if (State%CP%Want_cl_2D_Array) then
-            fac = 1
-            fac(2) = sqrt(ctnorm)
-            if (CTrans%NumSources > 2) then
-                fac(3) = sqrt(ell*(ell + 1)*CP%Alens) ! Changed Dec18 for consistency
-                do w_ix = 3 + State%num_redshiftwindows + 1, 3 + State%num_redshiftwindows &
-                    + CP%CustomSources%num_custom_sources
-                    nscal = CP%CustomSources%custom_source_ell_scales(w_ix - State%num_redshiftwindows - 3)
-                    do i = 1, nscal
-                        fac(w_ix) = fac(w_ix)*(ell + i)*(ell - i + 1)
+                weight = dlnks(q_ix)*pows(q_ix)
+                do w_ix = 1, nout
+                    call GetSourceDelta(w_ix, j1, n, q_ix, delta(1, w_ix))
+                end do
+                do w_ix2 = 1, nout
+                    do w_ix = 1, w_ix2
+                        if (j1 >= max(limber_min(w_ix), limber_min(w_ix2))) cycle
+                        sums(:, w_ix, w_ix2) = sums(:, w_ix, w_ix2) + weight*delta(:, w_ix)*delta(:, w_ix2)
                     end do
-                    fac(w_ix) = sqrt(fac(w_ix))
+                end do
+            end do
+        end if
+
+        do j = j1, j2
+            m = j - j1 + 1
+            ell = real(CTrans%ls%l(j), dl)
+            cl = iCl_scalar(j, :)
+            cl(C_Temp) = sums(m, 1, 1)
+            cl(C_E) = sums(m, 2, 2)
+            cl(C_Cross) = sums(m, 1, 2)
+            if (CTrans%NumSources > 2) then
+                if (j < limber_min(3)) cl(C_Phi) = sums(m, 3, 3)
+                if (CP%SourceTerms%limber_phi_lmin == 0 .or. j < limber_min(3)) then
+                    cl(C_PhiTemp) = sums(m, 1, 3)
+                    cl(C_PhiE) = sums(m, 2, 3)
+                end if
+            end if
+
+            ! Output l(l+1)C_l/OutputDenominator
+            ctnorm = (ell*ell - 1)*(ell + 2)*ell
+            dbletmp = (ell*(ell + 1))/OutputDenominator*const_fourpi
+            if (State%CP%Want_cl_2D_Array) then
+                fac = 1
+                fac(2) = sqrt(ctnorm)
+                if (CTrans%NumSources > 2) then
+                    fac(3) = sqrt(ell*(ell + 1)*CP%Alens) ! Changed Dec18 for consistency
+                    do w_ix = 3 + State%num_redshiftwindows + 1, 3 + State%num_redshiftwindows &
+                        + CP%CustomSources%num_custom_sources
+                        nscal = CP%CustomSources%custom_source_ell_scales(w_ix - State%num_redshiftwindows - 3)
+                        do i = 1, nscal
+                            fac(w_ix) = fac(w_ix)*(ell + i)*(ell - i + 1)
+                        end do
+                        fac(w_ix) = sqrt(fac(w_ix))
+                    end do
+                end if
+
+                cl_arr = iCl_Array(j, :, :)
+                do w_ix2 = 1, nout
+                    do w_ix = 1, w_ix2
+                        if (j < max(limber_min(w_ix), limber_min(w_ix2))) cl_arr(w_ix, w_ix2) = sums(m, w_ix, w_ix2)
+                        cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2)*fac(w_ix)*fac(w_ix2)*dbletmp
+                        cl_arr(w_ix2, w_ix) = cl_arr(w_ix, w_ix2)
+                    end do
                 end do
             end if
 
-            do w_ix = 1, CTrans%NumSources - State%num_extra_redshiftwindows
-                do w_ix2 = w_ix, CTrans%NumSources - State%num_extra_redshiftwindows
-                    cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2) &
-                        *fac(w_ix)*fac(w_ix2)*dbletmp
-                    cl_arr(w_ix2, w_ix) = cl_arr(w_ix, w_ix2)
-                end do
-            end do
-        end if
-
-        cl(C_Temp) = cl(C_Temp)*dbletmp
-        cl(C_E) = cl(C_E)*dbletmp*ctnorm
-        cl(C_Cross) = cl(C_Cross)*dbletmp*sqrt(ctnorm)
-        if (CTrans%NumSources > 2) then
-            cl(C_Phi) = CP%Alens*cl(C_Phi)*const_fourpi*ell**4
-            ! The lensing power spectrum computed is l^4 C_l^{\phi\phi}
-            ! We put pix extra factors of l here to improve interpolation in l
-            cl(C_PhiTemp) = sqrt(CP%Alens)*cl(C_PhiTemp)*const_fourpi*ell**3
-            ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi T}
-            cl(C_PhiE) = sqrt(CP%Alens)*cl(C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
-            ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi E}
-        end if
-        iCl_scalar(j, :) = cl
-        if (State%CP%Want_cl_2D_Array) iCl_Array(j, :, :) = cl_arr
+            cl(C_Temp) = cl(C_Temp)*dbletmp
+            cl(C_E) = cl(C_E)*dbletmp*ctnorm
+            cl(C_Cross) = cl(C_Cross)*dbletmp*sqrt(ctnorm)
+            if (CTrans%NumSources > 2) then
+                cl(C_Phi) = CP%Alens*cl(C_Phi)*const_fourpi*ell**4
+                ! The lensing power spectrum computed is l^4 C_l^{\phi\phi}
+                ! We put pix extra factors of l here to improve interpolation in l
+                cl(C_PhiTemp) = sqrt(CP%Alens)*cl(C_PhiTemp)*const_fourpi*ell**3
+                ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi T}
+                cl(C_PhiE) = sqrt(CP%Alens)*cl(C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
+                ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi E}
+            end if
+            iCl_scalar(j, :) = cl
+            if (State%CP%Want_cl_2D_Array) iCl_Array(j, :, :) = cl_arr
+        end do
     end do
 #ifndef __INTEL_COMPILER
     !$OMP END PARALLEL DO
 #endif
+
+    contains
+
+    subroutine GetSourceDelta(w_ix, j1, n, q_ix, delta)
+    ! Total transfer function of output source w_ix for n multipoles from index j1
+    integer, intent(in) :: w_ix, j1, n, q_ix
+    real(dl), intent(inout) :: delta(l_block)
+
+    if (w_ix > 3 + State%num_redshiftwindows) then
+        delta(1:n) = CTrans%Delta_p_l_k(w_ix + State%num_extra_redshiftwindows, j1:j1 + n - 1, q_ix)
+    else
+        delta(1:n) = CTrans%Delta_p_l_k(w_ix, j1:j1 + n - 1, q_ix)
+        if (w_ix > 3) then
+            associate(win => State%Redshift_W(w_ix - 3), l => CTrans%ls%l(j1:j1 + n - 1))
+                if (win%kind == window_lensing) delta(1:n) = delta(1:n)/2*l*(l + 1._dl)
+                ! want delta f/f - 2kappa; grad^2 = -l(l+1)
+                if (win%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
+                    delta(1:n) = delta(1:n) + l*(l + 1._dl)* &
+                    CTrans%Delta_p_l_k(3 + win%mag_index + State%num_redshiftwindows, j1:j1 + n - 1, q_ix)
+            end associate
+        end if
+    end if
+    if (State%closed) then
+        ! cut off at nu = l + 1
+        where (nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j1:j1 + n - 1)) delta(1:n) = 0
+    end if
+
+    end subroutine GetSourceDelta
 
     end subroutine CalcScalCls
 
