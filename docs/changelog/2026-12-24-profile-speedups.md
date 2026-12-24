@@ -28,7 +28,7 @@ the magnification of number counts (`counts_lensing`).
 ## Tensors
 
 In flat models scalars and tensors now use the same multipoles, so the Bessel function table is not calculated twice in each call.
-Tensor EE changes by 2e-3 at `l = 16`, which was interpolated, and by < 6e-4 at `l >= 20`.
+Tensor EE changes by 2e-3 at `l = 16`, which was interpolated, and by < 3e-5 at `l >= 20`.
 
 ## Speed
 
