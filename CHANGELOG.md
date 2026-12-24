@@ -5,6 +5,10 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+A non-linear model giving NaN (e.g. `SPkNonLinear` outside its calibrated range) where it is needed for CMB lensing or source
+windows now gives a clear error, rather than one about the lensing potential amplitude. Validating an ini file no longer
+passes if the process crashes without any output.
+
 Post-Born field rotation spectra (`camb.postborn`) and custom sources with time-dependent `Piecewise` conditions (as used by
 `camb.emission_angle`) are about 2-3x faster to calculate, with results unchanged to better than 1e-6.
 

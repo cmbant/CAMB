@@ -255,37 +255,57 @@ class CambTest(unittest.TestCase):
             # intentionally trigger Fortran warnings on read; silence them to keep the test output clean.
             prior_print_fortran_warnings = camb.config.print_fortran_warnings
             camb.config.print_fortran_warnings = False
-            # Reading an invalid file can stop the process, so by default each one is first read in a new process.
-            # This is slow, so check all the files in one process, then read and compare them without validation.
-            # (testWriteIniFromPythonParams tests with validation)
-            validate = (
+            # Reading an invalid file can stop (or crash) the process, so by default each file is first read in a new
+            # process. This is slow, so instead check all the files in one new process before reading them here.
+            # (testIniValidation and testWriteIniFromPythonParams test the default validation)
+            read_all = (
                 "import sys, camb\ncamb.config.print_fortran_warnings = False\n"
                 "for ini_file in sys.stdin.read().splitlines():\n"
                 "    print(ini_file, flush=True)\n    camb.read_ini(ini_file, no_validate=True)"
             )
-            try:
+
+            def check_files(files):
                 check = subprocess.run(
-                    [sys.executable, "-c", validate],
+                    [sys.executable, "-c", read_all],
                     check=False,
-                    input="\n".join(ini_files),
+                    input="\n".join(files),
                     env=os.environ | {"PYTHONPATH": repo_root},
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                 )
+                # the last file listed is the one that failed
                 self.assertEqual(check.returncode, 0, check.stdout[-2000:])
-                validation = mock.patch("camb.camb.validate_ini_file")
-                validation.start()
-                self.addCleanup(validation.stop)
+
+            try:
+                check_files(ini_files)
+                written_inis = []
                 for ini_file in ini_files:
-                    with self.subTest(ini=os.path.basename(ini_file)):
-                        pars = camb.read_ini(ini_file)
-                        written_ini = os.path.join(ini_dir, "written_" + os.path.basename(ini_file))
-                        camb.write_ini(pars, written_ini)
-                        self.assertTrue(os.path.exists(written_ini))
+                    written_inis.append(os.path.join(ini_dir, "written_" + os.path.basename(ini_file)))
+                    camb.write_ini(camb.read_ini(ini_file, no_validate=True), written_inis[-1], validate=False)
+                check_files(written_inis)
+                with mock.patch("camb.camb.validate_ini_file"):
+                    for ini_file, written_ini in zip(ini_files, written_inis):
+                        with self.subTest(ini=os.path.basename(ini_file)):
+                            # write again, now checking that reading it back gives the same parameters
+                            camb.write_ini(camb.read_ini(ini_file), written_ini)
             finally:
                 camb.config.print_fortran_warnings = prior_print_fortran_warnings
                 os.chdir(cwd)
+
+    def testIniValidation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_file = os.path.join(temp_dir, "bad.ini")
+            with open(ini_file, "w") as f:
+                f.write("hubble = 70\n")
+            with self.assertRaisesRegex(CAMBValueError, "key not found"):
+                camb.read_ini(ini_file)
+        # a crash with no output must also be an error
+        with (
+            mock.patch("subprocess.run", side_effect=subprocess.CalledProcessError(-11, "camb", "", "")),
+            self.assertRaisesRegex(CAMBValueError, "return code -11"),
+        ):
+            camb.read_ini(os.path.join(os.path.dirname(__file__), "..", "..", "inifiles", "planck_2018.ini"))
 
     def testWriteIniFromPythonParams(self):
         pars = new_def_params()
