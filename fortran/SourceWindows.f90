@@ -78,6 +78,8 @@
         real(dl) sigma_tau ! approx width in conformal time (set by code)
         real(dl) chi0, chimin
         integer :: mag_index = 0 ! The index into the extra sources used for adding magnification to counts
+        ! Index (after the sources integrated over l) of the density-only source for next-order Limber, or 0
+        integer :: limber_dens_index = 0
         real(dl), dimension(:), allocatable :: winF, wing, wing2, wingtau, dwing, dwing2, dwingtau, ddwing, ddwing2, &
             ddwingtau, winV, dwinV, ddwinV, win_lens, comoving_density_ev
         real(dl) Fq, optical_depth_21

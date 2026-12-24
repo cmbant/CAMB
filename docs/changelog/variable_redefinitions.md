@@ -35,13 +35,9 @@ fiducial Planck 2018 parameters.
 It is initialized to `1` while the background distances are being built, then
 updated after `z_drag` and the sound horizon are known.
 
-This ratio is used to decide whether the existing flat-model `l` sampling and
-flat spherical-Bessel table machinery can be reused. The actual guards in
-`cmbmain.f90`/`results.f90` are one-sided on `State%scale >= 1 - near_flat_scale_tol`
-with `near_flat_scale_tol = 0.03` (there is no corresponding upper-side check for
-`State%scale` far above `1`); when this holds, CAMB
-treats the peak shift as small enough to keep
-the near-flat table strategy, enlarging the tabulated Bessel argument range when
-needed for shifted-`q` calls. If `State%scale < 1 - near_flat_scale_tol`, the
+This ratio is used to decide whether the existing flat-model `l` sampling can be
+reused. The guard in `results.f90` is one-sided on `State%scale >= 1 - lsample_scale_tol`
+with `lsample_scale_tol = 0.03` (there is no corresponding upper-side check for
+`State%scale` far above `1`). If `State%scale < 1 - lsample_scale_tol`, the
 acoustic scale has moved enough that the `l` sampling is scaled by
 `State%scale` instead of assuming the fiducial flat sampling.

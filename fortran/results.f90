@@ -45,8 +45,17 @@
         derived_DAstar = 5, derived_zdrag = 6, derived_rdrag = 7, derived_kD = 8, derived_thetaD = 9, &
         derived_zEQ = 10, derived_keq = 11, derived_thetaEQ = 12, derived_theta_rs_EQ = 13
     integer, parameter :: nthermo_derived = 13
-    real(dl), parameter :: near_flat_scale_tol = 0.03_dl
+    real(dl), parameter :: lsample_scale_tol = 0.03_dl
     real(dl), parameter :: template_shift_scale_tol = 0.01_dl
+    ! Limber switch for number counts with the next-order Limber approximation, in units of chi0/sigma_chi
+    ! (first-order Limber uses 12; next order is 2-4 times more accurate at 6-8 than first order at 12)
+    real(dl), parameter :: limber_next_order_switch = 7._dl
+    ! Largest sigma_tau^3 max|S'''|/max|S| of the density source S of a window (1.4 for a Gaussian, 2.4 for a top hat
+    ! with tanh edges, 6.6 for a Tukey window) for next-order Limber; sharper ones (e.g. with kinks) use first order
+    real(dl), parameter :: limber_next_order_max_sharpness = 10._dl
+    ! Next order only switches lower if the other terms of the source (mainly redshift distortions), which have no
+    ! correction, are below this fraction of the density there: errors just above the switch are 1.4e-3 at 0.03
+    real(dl), parameter :: limber_next_order_max_other = 0.025_dl
     integer, parameter :: arr_omp_min_n = 128
     integer, parameter :: redshift_arr_omp_min_n = 256
     ! Fiducial r_s(zdrag)/D_M from inifiles/planck_2018.ini, matching the high-l template cosmology.
@@ -58,11 +67,15 @@
         integer :: nl = 0
         integer :: lmin = 2
         integer, allocatable :: l(:)
+        ! When samples are added only for redshift windows (ResolveWindowBAO), the indices in l of the samples
+        ! used for the CMB spectra (the multipoles there would be without the windows)
+        integer, allocatable :: cmb_ix(:)
         logical :: use_spline_template = .true.
         real(dl) :: template_l_scale = 1._dl
     contains
     procedure :: Init => lSamples_init
     procedure :: IndexOf => lSamples_indexOf
+    procedure :: CMBSamples => lSamples_CMBSamples
     procedure :: InterpolateClArr
     procedure :: InterpolateClArrTemplated
     end type lSamples
@@ -123,6 +136,9 @@
         integer n1, n2 ! corresponding time step array indices
         real(dl), dimension(:), allocatable :: k
         real(dl), dimension(:), allocatable :: Source
+        ! next-order Limber (number counts), if used: density term and its correction, for which
+        ! P(k) [Dens DensCorr' + DensCorr Dens'] is subtracted from C_l for pairs of windows that both have it
+        real(dl), dimension(:), allocatable :: Dens, DensCorr
     end type LimberRec
 
     type ClTransferData
@@ -252,6 +268,8 @@
 
         integer :: num_redshiftwindows = 0
         integer :: num_extra_redshiftwindows = 0
+        ! number of density-only sources kept (after the others) for next-order Limber
+        integer :: num_limber_dens_sources = 0
         type(TRedWin), allocatable :: Redshift_W(:)
         real(dl), dimension(:), allocatable :: optical_depths_for21cm
 
@@ -561,11 +579,12 @@
         this%CP%SourceTerms%limber_windows = .false.
     end if
 
+    this%num_extra_redshiftwindows = 0
+    this%num_limber_dens_sources = 0
     if (this%CP%WantScalars .and. this%CP%WantCls .and. this%num_redshiftwindows > 0) then
         eta_k = this%CP%Max_eta_k
         if (allocated(this%Redshift_W)) deallocate(this%Redshift_W)
         allocate(this%Redshift_W(this%num_redshiftwindows))
-        this%num_extra_redshiftwindows = 0
         !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(zpeak, sigma_z, zpeakstart, zpeakend, nu_i, Win)
         do nu_i = 1, this%num_redshiftwindows
             Win => this%Redshift_W(nu_i)
@@ -585,12 +604,26 @@
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
             !$OMP CRITICAL
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxForL(Win, this%CP, this%CP%Max_l))
+            ! Magnification has a lensing kernel, so needs the k range of a lensing window
+            if (AccuracyTarget > 0 .and. Win%kind == window_counts .and. this%CP%SourceTerms%counts_lensing) &
+                this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*this%CP%Accuracy%AccuracyBoost* &
+                this%CP%Accuracy%KmaxBoost*18*this%CP%Max_l/Win%chi0)
+            ! k used without Limber below the switch (more than the above for lensing at low Max_l)
+            this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
+                min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
             if (Win%Window%source_type == window_21cm) this%CP%Do21cm = .true.
             if (Win%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
                 this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
                 Win%mag_index = this%num_extra_redshiftwindows
             end if
             !$OMP END CRITICAL
+        end do
+        ! (assigned in order, so that saved time sources match a later calculation with the same windows)
+        do nu_i = 1, this%num_redshiftwindows
+            if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
+                this%num_limber_dens_sources = this%num_limber_dens_sources + 1
+                this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
+            end if
         end do
         if (eta_k /= this%CP%Max_eta_k .and. FeedbackLevel > 0) &
             write(*, *) 'source max_eta_k: ', this%CP%Max_eta_k, 'kmax = ', this%CP%Max_eta_k/this%tau0
@@ -1198,7 +1231,9 @@
             else
 
                 NL_Boost = Params%Accuracy%AccuracyBoost*Params%Accuracy%NonlinSourceBoost
-                P%kmax = max(P%kmax, 5._dl*NL_Boost)
+                ! (the power beyond this is extrapolated for the halo mass integrals, giving C_phiphi up to 0.3% low at
+                ! L = 2000 when using 5)
+                P%kmax = max(P%kmax, 10._dl*NL_Boost)
                 maxRedshift = 10._dl
 
                 ! Number of z^{3/2}-spaced nodes for non-linear lensing interpolation
@@ -1614,12 +1649,53 @@
     else
         ! On large scales power can be aliased from smaller, so make sure k goes up until at least the turnover
         ! in the matter power spectrum
-        res = CP%Accuracy%AccuracyBoost*max(0.05_dl, 2.5*ell/W%chimin)
+        res = max(0.05_dl, 2.5*ell/W%chimin)
+        ! Very narrow windows at low lmax also get power from radial modes up to k ~ 1/sigma_tau
+        if (AccuracyTarget > 0) res = max(res, min(0.5_dl, 1/W%sigma_tau))
+        res = CP%Accuracy%AccuracyBoost*res
     end if
 
     res = res*CP%Accuracy%KmaxBoost
 
     end function WindowKmaxForL
+
+    function WindowKmaxNonLimber(W, CP, ell) result(res)
+    ! k to which a window is integrated without Limber below its switch L = ell. Lensing kernels reach small
+    ! chi, where k ~ l/chi: 18 l/chi0 left lensing C_l about 1% low just below the switch. The magnification
+    ! source of number counts has the lensing kernel of the window (and only it goes beyond WindowKmaxForL).
+    class(CAMBParams), intent(in) :: CP
+    type(TRedWin), intent(in) :: W
+    integer, intent(in) :: ell
+    real(dl) res
+
+    res = WindowKmaxForL(W, CP, ell)
+    if (AccuracyTarget > 0) then
+        if (W%kind == window_lensing) then
+            res = 2*res
+        else if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
+            res = max(res, 2*CP%Accuracy%AccuracyBoost*CP%Accuracy%KmaxBoost*18*ell/W%chi0)
+        end if
+    end if
+
+    end function WindowKmaxNonLimber
+
+    function lSamples_CMBSamples(this) result(lCMB)
+    ! The samples used for the CMB spectra: all, or those listed in cmb_ix when samples were added for windows
+    class(lSamples), intent(in) :: this
+    type(lSamples) :: lCMB
+
+    lCMB%lmin = this%lmin
+    lCMB%use_spline_template = this%use_spline_template
+    lCMB%template_l_scale = this%template_l_scale
+    if (allocated(this%cmb_ix)) then
+        lCMB%nl = size(this%cmb_ix)
+        lCMB%l = this%l(this%cmb_ix)
+    else
+        lCMB%nl = this%nl
+        lCMB%l = this%l
+    end if
+
+    end function lSamples_CMBSamples
 
     function lSamples_indexOf(lSet, l)
     class(lSamples) :: lSet
@@ -1648,6 +1724,7 @@
 
     allocate(ls(max_l))
     if (allocated(this%l)) deallocate(this%l)
+    if (allocated(this%cmb_ix)) deallocate(this%cmb_ix)
     this%lmin = lmin
     this%use_spline_template = State%CP%use_cl_spline_template
     this%template_l_scale = 1._dl
@@ -1655,7 +1732,7 @@
         this%template_l_scale = State%scale
     lmin_log = State%CP%min_l_logl_sampling
     associate(Accuracy => State%CP%Accuracy)
-        if (State%scale < 1._dl - near_flat_scale_tol) then
+        if (State%scale < 1._dl - lsample_scale_tol) then
             AScale = State%scale/Accuracy%lSampleBoost
         else
             AScale = 1._dl/Accuracy%lSampleBoost
@@ -1683,7 +1760,8 @@
             call AddRange(11, 14, 1)
             if (Accuracy%lSampleBoost > 1) then
                 call AddRange(15, 37, 1)
-            else if (AccuracyTarget > 0 .and. State%CP%WantScalars) then
+            else if (AccuracyTarget > 0 .and. (State%CP%WantScalars .or. State%flat .and. State%CP%WantTensors)) then
+                ! (flat tensors use the same values as scalars so that they can share a Bessel function table)
                 call AddRange(15, 18, 1)
                 call AddRange(19, 37, 2)
             else
@@ -1791,11 +1869,43 @@
                 call AddRange(max_l, max_l, 1)
             end if
         end if
+        if (State%num_redshiftwindows > 0 .and. AccuracyTarget > 0) call ResolveWindowBAO
     end associate
     this%nl = lind
     allocate(this%l, source=ls(1:lind))
 
     contains
+
+    subroutine ResolveWindowBAO
+    ! Number count and 21cm windows narrower than a few BAO scales have C_l oscillating with period
+    ! 2 pi chi/r_s (chi the window distance), out to l ~ k chi where the BAO in P(k) have damped away.
+    ! Subdivide longer gaps so each period has about six samples (spline error ~1e-3 of the BAO amplitude).
+    real(dl), parameter :: r_bao = 147._dl, k_bao_max = 0.35_dl
+    integer, allocatable :: old(:), cmb_ix(:)
+    integer i, j, n, cap
+
+    old = ls(1:lind)
+    allocate(cmb_ix(size(old)))
+    cmb_ix(1) = 1
+    lind = 1
+    do i = 2, size(old)
+        cap = huge(cap)
+        do j = 1, State%num_redshiftwindows
+            associate(W => State%Redshift_W(j))
+                if (W%kind /= window_lensing .and. W%sigma_tau < 3*r_bao .and. old(i - 1) < k_bao_max*W%chi0) &
+                    cap = min(cap, max(2, nint(AScale*W%chi0/r_bao)))
+            end associate
+        end do
+        n = (old(i) - old(i - 1) - 1)/cap + 1
+        do j = 1, n
+            lind = lind + 1
+            ls(lind) = old(i - 1) + (j*(old(i) - old(i - 1)))/n
+        end do
+        cmb_ix(i) = lind
+    end do
+    if (lind > size(old)) call move_alloc(cmb_ix, this%cmb_ix)
+
+    end subroutine ResolveWindowBAO
 
     subroutine AddRange(first, last, step)
     ! Append first, first+step, ... up to last, dropping any values above max_l
@@ -2275,6 +2385,9 @@
                             RedWin%tau_end = min(State%tau0, tau + dtau)
                             if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', &
                                 RW_i, RedWin%tau_start, RedWin%tau_end)
+                        else if (RedWin%tau_end /= State%tau0 .and. winamp > 1e-8) then
+                            ! window with separate peaks: not the end yet
+                            RedWin%tau_end = State%tau0
                         end if
                     else
                         if (RedWin%kind == window_lensing .or. RedWin%kind == window_counts &
@@ -2783,12 +2896,38 @@
 
     end subroutine Thermo_Init
 
+    logical function SmoothLateSources(State)
+    ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
+    class(CAMBdata), intent(in) :: State
+
+    SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
+        .not. do_bispectrum .and. State%num_redshiftwindows == 0 .and. &
+        State%CP%CustomSources%num_custom_sources == 0 .and. State%CP%DarkEnergy%SmoothEvolution()
+
+    end function SmoothLateSources
+
+    real(dl) function LateTimeStepFactor(State, tau_start, tau_end)
+    ! Factor by which time steps are longer between tau_start and tau_end, where the late-time sources are smooth
+    class(CAMBdata), intent(in) :: State
+    real(dl), intent(out), optional :: tau_start, tau_end
+    real(dl) :: smooth_start, smooth_end
+
+    ! After the early ISW (which is later for low matter densities)
+    smooth_start = max(1500._dl, 2.5_dl*State%taurend)
+    ! Before the lensing kernel varies rapidly at small distances
+    smooth_end = State%tau0 - 500
+    LateTimeStepFactor = merge(1.5_dl, 1._dl, SmoothLateSources(State) .and. smooth_end > smooth_start)
+    if (present(tau_start)) tau_start = smooth_start
+    if (present(tau_end)) tau_end = smooth_end
+
+    end function LateTimeStepFactor
+
     subroutine SetTimeSteps(this, State, TimeSteps)
     ! Set time steps to use for sampling the source functions for the CMB power spectra
     class(TThermoData) :: this
     type(TRanges) :: TimeSteps
     class(CAMBdata) State
-    real(dl) dtau0
+    real(dl) dtau0, late_factor, smooth_start, smooth_end
     integer nri0, nstep
     ! Sources
     integer ix, i, nwindow, L_limb
@@ -2810,7 +2949,21 @@
         !  if (CP%AccurateBB) dtau0=dtau0/3 !Need to get C_Phi accurate on small scales
     end if
 
-    call TimeSteps%Add_delta(State%taurend, State%tau0, dtau0)
+    late_factor = LateTimeStepFactor(State, smooth_start, smooth_end)
+    if (late_factor > 1) then
+        call TimeSteps%Add_delta(State%taurend, smooth_start, dtau0)
+        call TimeSteps%Add_delta(smooth_start, smooth_end, dtau0*late_factor)
+        call TimeSteps%Add_delta(smooth_end, State%tau0, dtau0)
+        ! The visibility falls quickly after reionization (steps during reionization are also limited below)
+        if (State%CP%Reion%Reionization .and. State%reion_tau_complete < smooth_end) then
+            smooth_start = max(smooth_start, State%reion_tau_complete)
+            smooth_end = min(smooth_end, max(State%reion_tau_complete + 1000._dl, 6500._dl))
+            ! (this range can be before smooth_start for very low matter densities)
+            if (smooth_end > smooth_start) call TimeSteps%Add_delta(smooth_start, smooth_end, dtau0)
+        end if
+    else
+        call TimeSteps%Add_delta(State%taurend, State%tau0, dtau0)
+    end if
 
     ! Sources
 
@@ -2836,6 +2989,8 @@
                     State%CP%SourceTerms%line_phot_quadrupole)) nwindow = nwindow*3
 
                 L_limb = Win_Limber_ell(win, State%CP, State%CP%Max_l)
+                ! (lensing windows are integrated to higher k, WindowKmaxNonLimber, but sampling for that k
+                ! does not change their C_l)
                 keff = WindowKmaxForL(win, State%CP, L_limb)
 
                 ! Keep sampling in x better than Nyquist
@@ -3243,7 +3398,7 @@
     subroutine Init_ClTransfer(CTrans)
     ! Need to set the Ranges array q before calling this
     type(ClTransferData) :: CTrans
-    integer st
+    integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     call CTrans%q%GetArray(.true.)
@@ -3251,7 +3406,12 @@
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
         min(CTrans%max_index_nonlimber, CTrans%ls%nl), CTrans%q%npoints), stat=st)
     if (st /= 0) call MpiStop('Init_ClTransfer: Error allocating memory for transfer functions')
-    CTrans%Delta_p_l_k = 0
+    ! (a large array: much of the time is for the first access to each page of memory)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    do q_ix = 1, CTrans%q%npoints
+        CTrans%Delta_p_l_k(:, :, q_ix) = 0
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine Init_ClTransfer
 
@@ -3273,6 +3433,7 @@
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     if (allocated(CTrans%ls%l)) deallocate(CTrans%ls%l)
+    if (allocated(CTrans%ls%cmb_ix)) deallocate(CTrans%ls%cmb_ix)
     call CTrans%q%Free()
     call Free_Limber(CTrans)
 
@@ -3286,10 +3447,25 @@
 
     end subroutine Free_Limber
 
-    function Win_Limber_ell(W, CP, lmax) result(ell_limb)
+    logical function Win_NextOrderLimber(W, CP)
+    ! Whether number counts use the next-order (O(1/nu^2), LoVerde & Afshordi 2008) Limber approximation, which
+    ! allows a lower Limber switch. The correction is applied to the density term only (other terms are
+    ! smaller by (aH/k)^2 or, for redshift distortions, already O(1/nu^2) relative to it).
+    type(TRedWin), intent(in) :: W
+    class(CAMBParams), intent(in) :: CP
+
+    Win_NextOrderLimber = AccuracyTarget > 0 .and. CP%SourceTerms%limber_windows .and. &
+        W%kind == window_counts .and. CP%SourceTerms%counts_density
+
+    end function Win_NextOrderLimber
+
+    function Win_Limber_ell(W, CP, lmax, next_order) result(ell_limb)
+    ! Limber switch L; with next_order (default false), the lower switch of next-order Limber where it is used.
+    ! The time steps and k sampling follow the first-order switch, so that only window results change with it.
     type(TRedWin) :: W
     type(CAMBParams) :: CP
     integer, intent(in) :: lmax
+    logical, intent(in), optional :: next_order
     integer ell_limb
     real(dl) LimBoost
 
@@ -3299,7 +3475,14 @@
         if (W%kind == window_lensing) then
             ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(50*LimBoost))
         else
-            ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(LimBoost*6*W%chi0/W%sigma_tau))
+            ! First-order Limber is about 1% off at L = 6 chi/sigma_chi, ~1e-3 at twice that
+            if (PresentDefault(.false., next_order) .and. Win_NextOrderLimber(W, CP)) then
+                ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
+                    nint(LimBoost*limber_next_order_switch*W%chi0/W%sigma_tau))
+            else
+                ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
+                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*W%chi0/W%sigma_tau))
+            end if
         end if
     else
         ell_limb = lmax

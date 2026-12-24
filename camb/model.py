@@ -193,7 +193,11 @@ class AccuracyParams(CAMB_Structure):
             c_double,
             "accuracy for sampling in ell for interpolation for the C_l (if >=50, all ell are calculated)",
         ),
-        ("lAccuracyBoost", c_double, "Boosts number of multipoles integrated in Boltzmann hierarchy"),
+        (
+            "lAccuracyBoost",
+            c_double,
+            "Boosts number of multipoles, or modes representing higher multipoles, in Boltzmann hierarchy",
+        ),
         ("AccuratePolarization", c_bool, "Do you care about the accuracy of the polarization Cls?"),
         ("AccurateBB", c_bool, "Do you care about BB accuracy (e.g. in lensing)"),
         ("AccurateReionization", c_bool, "Do you care about percent level accuracy on EE signal from reionization?"),
@@ -236,7 +240,10 @@ class SourceTermParams(CAMB_Structure):
             "limber_windows",
             c_bool,
             "Use Limber approximation where appropriate. CMB lensing uses Limber even if limber_window is false, "
-            + "but method is changed to be consistent with other sources if limber_windows is true",
+            + "but method is changed to be consistent with other sources if limber_windows is true. "
+            + "Number counts use the next-order Limber approximation above 7 chi/sigma_chi (12 chi/sigma_chi for "
+            + "low bias, and first order above that for sharp windows or counts_density off; "
+            + "6 chi/sigma_chi with AccuracyTarget = 0)",
         ),
         (
             "limber_phi_lmin",

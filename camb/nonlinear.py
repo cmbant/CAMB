@@ -24,6 +24,13 @@ class NonLinearModel(F2003Class):
     def write_ini(self, state) -> None:
         raise CAMBValueError(f"write_ini does not support non-linear model class {self.__class__.__name__}")
 
+    def get_settings_key(self) -> str | None:
+        """
+        Get string which changes if any settings are changed, so that cached results have to be recalculated.
+        Must be None (always recalculate) for models with settings that are not in the fields visible from python.
+        """
+        return repr(self)
+
 
 halofit_original = "original"
 halofit_bird = "bird"
@@ -175,6 +182,11 @@ class SPkNonLinear(NonLinearModel):
         super().__init__()
         self.BaseModel = Halofit()
         self.set_params(**kwargs)
+
+    def get_settings_key(self) -> str | None:
+        if not self.BaseModel or (base_key := self.BaseModel.get_settings_key()) is None:
+            return None
+        return f"{super().get_settings_key()}:{base_key}"
 
     def _validate(self):
         if self.SPk_SO not in (200, 500):
@@ -416,6 +428,9 @@ class ExternalNonLinearRatio(NonLinearModel):
 
     _fortran_class_module_ = "ExternalNonLinearRatio"
     _fortran_class_name_ = "TExternalNonLinearRatio"
+
+    def get_settings_key(self) -> None:
+        return None  # the ratios are only stored in Fortran
 
     _methods_ = (
         (

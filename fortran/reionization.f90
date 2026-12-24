@@ -78,8 +78,9 @@
         ! This model has a minimum non-zero tau
         ! Similar to e.g.  arXiv:1509.02785, arXiv:2006.16828
         real(dl) :: reion_redshift_complete = 6.1_dl
-        real(dl) :: reion_exp_smooth_width = 0.02_dl ! modifies expential at reion_redshift_complete
-        ! so derivatives continuous
+        ! The exponent is multiplied by 1/(1 + reion_exp_smooth_width/(z - reion_redshift_complete)**2) so that
+        ! derivatives are continuous (i.e. it is smoothed over a redshift range of about the square root of this)
+        real(dl) :: reion_exp_smooth_width = 0.1_dl
         real(dl) :: reion_exp_power = 1._dl ! scaling propto exp(-lambda (z-reion_redshift_complete)**reion_exp_power)
         ! at high z
     contains
@@ -89,6 +90,9 @@
     procedure :: ReadParams => TExpReionization_ReadParams
     procedure, nopass :: SelfPointer => TExpReionization_SelfPointer
     end type TExpReionization
+
+    ! Exponential model ionization fraction (relative to its final value) at which reionization starts
+    real(dl), parameter :: exp_reion_frac_start = 1e-4_dl
 
     public TBaseTauWithHeReionization, TTanhReionization, TExpReionization
 
@@ -260,7 +264,7 @@
 
     call this%SetParamsForZre()
 
-    if (abs(fzero) > 0.002 .and. global_error_flag == 0) then
+    if (.not. abs(fzero) <= 0.002 .and. global_error_flag == 0) then ! (also if NaN)
         write(*, *) 'TBaseTauWithHeReionization_zreFromOptDepth: Did not converge to optical depth'
         write(*, *) 'tau =', fzero + this%optical_depth, 'optical_depth = ', this%optical_depth
         write(*, *) try_t, try_b
@@ -411,6 +415,22 @@
     class(TExpReionization) :: this
     class(TCAMBdata), target :: State
 
+    if (this%Reionization) then
+        if (this%reion_exp_power <= 0 .or. this%reion_exp_smooth_width < 0 .or. this%reion_redshift_complete < 0) then
+            call GlobalError('ExpReionization: reion_exp_power must be positive, and reion_exp_smooth_width and ' // &
+                'reion_redshift_complete not negative', error_reionization)
+            return
+        end if
+        if (this%use_optical_depth) then
+            if (this%optical_depth >= 0.001_dl .and. this%max_redshift <= this%reion_redshift_complete) &
+                call GlobalError('ExpReionization: max_redshift must be larger than reion_redshift_complete', &
+                error_reionization)
+        else if (this%redshift >= 0.001_dl .and. this%redshift <= this%reion_redshift_complete) then
+            call GlobalError('ExpReionization: redshift must be larger than reion_redshift_complete', &
+                error_reionization)
+        end if
+        if (global_error_flag /= 0) return
+    end if
     this%min_redshift = this%reion_redshift_complete
     call this%TBaseTauWithHeReionization%Init(State)
 
@@ -424,7 +444,7 @@
     real(dl), intent(in) :: z
     real(dl), intent(in), optional :: tau, xe_recomb
     real(dl) TExpReionization_xe
-    real(dl) lam, xstart, smoothing
+    real(dl) lam, xstart, smoothing, frac
 
     xstart = PresentDefault(0._dl, xe_recomb)
 
@@ -433,8 +453,13 @@
     else
         lam = -log(0.5)/(this%redshift - this%reion_redshift_complete)**this%reion_exp_power
         smoothing = 1/(1 + this%reion_exp_smooth_width/(z - this%reion_redshift_complete)**2)
-        TExpReionization_xe = exp(-lam*(z - this%reion_redshift_complete)**this%reion_exp_power*smoothing) &
-            *(this%fraction - xstart) + xstart
+        frac = exp(-lam*(z - this%reion_redshift_complete)**this%reion_exp_power*smoothing)
+        if (frac > exp_reion_frac_start) then
+            ! Go smoothly to zero at the start, as the CMB sources depend on derivatives of the visibility
+            TExpReionization_xe = frac*(1 - (exp_reion_frac_start/frac)**2)**2*(this%fraction - xstart) + xstart
+        else
+            TExpReionization_xe = xstart
+        end if
     end if
 
     TExpReionization_xe = TExpReionization_xe + this%SecondHelium_xe(z)
@@ -448,12 +473,26 @@
     class(TExpReionization) :: this
     integer, intent(out) :: n_steps
     real(dl), intent(out) :: z_start, z_complete
-    real(dl) lam
+    real(dl) lam, dz, log_diff
+    integer i
 
     n_steps = nint(50*this%timestep_boost)
-    lam = -log(0.5)/(this%redshift - this%reion_redshift_complete)**this%reion_exp_power
-    z_start = this%reion_redshift_complete + (-log(0.0001)/lam)**(1/this%reion_exp_power)
     z_complete = this%reion_redshift_complete
+    z_start = z_complete
+    ! Can be equal when searching for the redshift for an optical depth
+    if (this%redshift <= this%reion_redshift_complete) return
+    lam = -log(0.5)/(this%redshift - this%reion_redshift_complete)**this%reion_exp_power
+    ! Redshift where the exponential in x_e is exp_reion_frac_start. Newton iteration in log(dz) for the smoothing,
+    ! which converges from below as the logarithm of the exponent is concave
+    dz = (-log(exp_reion_frac_start)/lam)**(1/this%reion_exp_power)
+    do i = 1, 50
+        log_diff = log(-log(exp_reion_frac_start)*(1 + this%reion_exp_smooth_width/dz**2) &
+            /(lam*dz**this%reion_exp_power))
+        dz = dz*exp(log_diff/(this%reion_exp_power + &
+            2*this%reion_exp_smooth_width/(dz**2 + this%reion_exp_smooth_width)))
+        if (abs(log_diff) < 1e-10_dl) exit
+    end do
+    z_start = this%reion_redshift_complete + dz
 
     end subroutine TExpReionization_get_timesteps
 

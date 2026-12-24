@@ -133,6 +133,14 @@ gives an error above 1e-2. The estimate agrees with `hubble_parameter(0)` to the
 - Potentials with `n` below about 2.5 have unstable (resonant) field perturbations for large
   initial angles; `n=2`, `theta_i=3.1` fails in the transfer functions, and results for `n=2.5` are
   not numerically stable at low multipoles.
+- For `n=2` the potential is quartic near the minimum, so the field oscillates with a constant conformal
+  frequency `omega` and stays in resonance with perturbations at `k` of about `1.45` to `1.55 omega`. For
+  `zc=3000`, `theta_i=2.8` these (`k` of 0.063 to 0.067/Mpc) grow by about 4e10 between `z=1000` and
+  today, so would be non-linear. The default `k` sampling mostly misses the narrow peak: with
+  `fde_zc=0.01`, TT at `L=30` is 4% above LCDM, but 4 times larger with `SourcekAccuracyBoost=3`. TT at
+  `L=1000` is not affected. The growth is larger for higher `zc`, where it also affects `n` of 1.9 and 2.1, and
+  not significant for `zc=1000`, or for `zc=3000` with `theta_i` of 1 or 2. Added 2026-12-24: a
+  warning is printed if `n` is within 0.15 of 2 (when Fortran warnings are on).
 - For `n < 2` the field keeps oscillating ever faster in `a` and does not dilute quickly, so the
   table is large (6e5 points for `n=1`, `zc=1000`), there is an error if it would need more than
   5e6 points (`n=1` with `zc` of 5000 or more), and the default `min_steps_per_osc = 10` is not

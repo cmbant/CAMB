@@ -539,6 +539,13 @@ def getTestParams():
             ]
         )
 
+    for omk in [-0.05, 0.05]:
+        params.append([f"tensor_omk_{omk}", "get_scalar_cls = F", "get_tensor_cls = T", f"omk = {omk}"])
+    params.append(["vector", "get_scalar_cls = F", "get_vector_cls = T", "do_lensing = F", "omnuh2 = 0"])
+    params.append(["isocurvature_cdm", "initial_condition = 2"])
+    params.append(["isocurvature_neutrino_density", "initial_condition = 4"])
+    params.append(["isocurvature_mixed", "initial_condition = 0", "initial_vector = -1 0.2 0 0.1 0"])
+
     params.append(["tensoronly", "get_scalar_cls=F", "get_tensor_cls = T"])
     params.append(
         ["tensor_transfer", "get_scalar_cls=F", "get_tensor_cls = T", "get_transfer= T", "transfer_high_precision = T"]
@@ -609,6 +616,21 @@ def getTestParams():
     params.append(["HMcode", "transfer_kmax=100", "halofit_version=5", "do_nonlinear=1", "get_transfer= T"])
     params.append(["halomodel", "transfer_kmax=100", "halofit_version=6", "do_nonlinear=1", "get_transfer= T"])
     # AM - End of edits
+
+    for version, name in [(4, "takahashi"), (10, "HMcode2020_feedback")]:
+        params.append(
+            [
+                name,
+                f"halofit_version = {version}",
+                "do_nonlinear = 3",
+                "get_transfer = T",
+                "transfer_kmax = 10",
+                "transfer_num_redshifts = 2",
+                "transfer_redshift(1) = 1.5",
+                "transfer_filename(2) = transfer_out_z0.dat",
+                "transfer_matterpower(2) = matterpower_z0.dat",
+            ]
+        )
 
     params.append(["zre", "re_use_optical_depth = F", "re_redshift  = 8.5"])
     params.append(["noderived", "derived_parameters = F"])
@@ -735,6 +757,9 @@ def getTestParams():
             ]
         )
 
+    for omk in [-0.1, 0.15]:
+        params.append([f"curved_omk_{omk}", f"omk = {omk}", "l_max_scalar = 2500", "do_nonlinear = 2"])
+
     for omk in [-1e-6, -5.1e-7, 5.1e-7, 1e-6]:
         label = f"pp_continuity_omk_{omk:+.2g}".replace("+", "p").replace("-", "m").replace(".", "p")
         params.append(
@@ -811,6 +836,41 @@ def getTestParams():
                 "get_transfer= T",
                 "transfer_high_precision = T",
                 "dark_energy_model=PPF",
+            ]
+        )
+
+        dark_energy_transfer = [
+            "do_nonlinear = 2",
+            "get_transfer = T",
+            "transfer_kmax = 5",
+            "transfer_num_redshifts = 2",
+            "transfer_redshift(1) = 1.0",
+            "transfer_filename(2) = transfer_out_z0.dat",
+            "transfer_matterpower(2) = matterpower_z0.dat",
+        ]
+        for cs2 in [0, 0.01]:
+            params.append([f"fluid_cs2_{cs2}", "w = -0.8", "wa = 0.1", f"cs2_lam = {cs2}", *dark_energy_transfer])
+        params.append(
+            [
+                "early_quintessence",
+                "dark_energy_model = EarlyQuintessence",
+                "EarlyQuintessence_n = 3",
+                "EarlyQuintessence_use_zc = T",
+                "EarlyQuintessence_zc = 3500",
+                "EarlyQuintessence_fde_zc = 0.1",
+                "EarlyQuintessence_theta_i = 2.8",
+                *dark_energy_transfer,
+            ]
+        )
+        params.append(
+            [
+                "axion_effective_fluid",
+                "dark_energy_model = AxionEffectiveFluid",
+                "AxionEffectiveFluid_w_n = 0.5",
+                "AxionEffectiveFluid_fde_zc = 0.1",
+                "AxionEffectiveFluid_zc = 3500",
+                "AxionEffectiveFluid_theta_i = 2.8",
+                *dark_energy_transfer,
             ]
         )
 
@@ -1159,6 +1219,9 @@ def scale_tolerance(tolerance):
 
 def check_accuracy_rows_failed(filename, rows):
     scale = tolerance_scale()
+    if "isocurvature" in filename:
+        # the default l sampling is for adiabatic acoustic peaks
+        scale *= 4
     failed = False
     for row in rows:
         tolerance = row.tolerance * scale

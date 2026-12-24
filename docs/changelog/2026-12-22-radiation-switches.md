@@ -37,7 +37,8 @@ with no effect on the results. All of these are in `equations.f90` (switch times
 - **Hierarchy lengths.** In CMB runs photons are dropped after recombination for `k > 0.03/Mpc`, so only smaller `k` use the longer
   hierarchies needed for reionization.
 
-Some of the time saved is used to reduce the largest remaining errors:
+Some of the time saved is used to reduce the largest remaining errors (the hierarchies are now truncated in a different way, see
+[2026-12-23-hierarchy-closure.md](2026-12-23-hierarchy-closure.md)):
 
 - massless neutrinos are evolved (as a fluid) to `k*tau = 45` rather than 15, which mattered for the matter power
   spectrum at `k = 0.01-0.1/Mpc` and the temperature spectrum at `l = 200-1000`;
