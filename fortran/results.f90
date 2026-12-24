@@ -382,6 +382,10 @@
     if (.not. allocated(P%DarkEnergy)) then
         call GlobalError('DarkEnergy not set', error_darkenergy)
     end if
+    if (.not. allocated(P%Reion)) call GlobalError('Reion not set', error_reionization)
+    if (.not. allocated(P%Recomb)) call GlobalError('Recomb not set', error_recombination)
+    if (P%NonLinear /= NonLinear_none .and. .not. allocated(P%NonLinearModel) .and. &
+        .not. DefaultFalse(background_only)) call GlobalError('NonLinearModel not set', error_nonlinear)
 
     if (.not. DefaultFalse(background_only)) call CheckSupportedParams(P)
 
@@ -3853,6 +3857,11 @@
     ! only does something if it was dropped (e.g. by CAMB_TransfersToPowers on changing the initial power).
     type(CAMBdata) :: State
 
+    if (.not. allocated(State%CP%NonLinearModel)) then
+        ! (can be changed after a linear calculation)
+        call GlobalError('NonLinearModel not set', error_nonlinear)
+        return
+    end if
     if (.not. allocated(State%CAMB_PK)) then
         allocate(State%CAMB_PK)
         call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK)
