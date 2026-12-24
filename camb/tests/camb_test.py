@@ -2573,6 +2573,13 @@ class CambTest(unittest.TestCase):
             np.testing.assert_allclose(cls[0][400:, 0], cls[1][400:, 0], rtol=rtol_high)
             np.testing.assert_allclose(cls[0][:, 1], cls[1][:, 1], rtol=1e-3)
 
+        # late recombination, with reionization ending before the longer steps start
+        pars = camb.set_params(H0=67.5, ombh2=0.0005, omch2=0.0005, TCMB=1, lmax=300, DoLensing=False)
+        pars.Reion.use_optical_depth = False
+        pars.Reion.redshift = 420
+        pars.Reion.delta_redshift = 0.2
+        self.assertTrue(np.all(np.isfinite(camb.get_results(pars).get_unlensed_scalar_cls(lmax=300))))
+
         # sources that are narrow in time must still be resolved
         from camb import symbolic
 

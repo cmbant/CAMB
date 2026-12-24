@@ -2955,9 +2955,12 @@
         call TimeSteps%Add_delta(smooth_start, smooth_end, dtau0*late_factor)
         call TimeSteps%Add_delta(smooth_end, State%tau0, dtau0)
         ! The visibility falls quickly after reionization (steps during reionization are also limited below)
-        if (State%CP%Reion%Reionization .and. State%reion_tau_complete < smooth_end) &
-            call TimeSteps%Add_delta(max(smooth_start, State%reion_tau_complete), &
-            min(smooth_end, max(State%reion_tau_complete + 1000._dl, 6500._dl)), dtau0)
+        if (State%CP%Reion%Reionization .and. State%reion_tau_complete < smooth_end) then
+            smooth_start = max(smooth_start, State%reion_tau_complete)
+            smooth_end = min(smooth_end, max(State%reion_tau_complete + 1000._dl, 6500._dl))
+            ! (this range can be before smooth_start for very low matter densities)
+            if (smooth_end > smooth_start) call TimeSteps%Add_delta(smooth_start, smooth_end, dtau0)
+        end if
     else
         call TimeSteps%Add_delta(State%taurend, State%tau0, dtau0)
     end if
