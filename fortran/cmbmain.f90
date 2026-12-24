@@ -1905,10 +1905,11 @@
     call ThisCT%q%Init()
 
     ! Accurate-reionization polarization needs denser CMB integration sampling at low q (reionization bump
-    ! is at low l). Only the log block (lognum) and the first linear block step (dk0) are scaled here.
+    ! is at low l), as do tensors at low l. Only the log block (lognum) and the first linear block step (dk0)
+    ! are scaled here.
     LowQIntBoost = IntSampleBoost
-    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%WantScalars .and. CP%Accuracy%AccuratePolarization &
-        .and. CP%Accuracy%AccurateReionization) then
+    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. &
+        CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization) then
         LowQIntBoost = LowQIntBoost*1.8_dl
         if (State%closed) then
             LowQCurvBoost = min(1._dl, abs(State%curv_flat_DM_ratio - 1._dl)/0.01_dl)
@@ -4470,85 +4471,6 @@
     end subroutine GetSourceDelta
 
     end subroutine CalcScalCls
-
-    subroutine CalcScalCls2(CTrans)
-    ! Calculate C_ll' for non-isotropic models
-    ! Run with l_sample_boost=50 to get every l
-    ! not used in normal CAMB
-    use FileUtils
-    implicit none
-    type(ClTransferData) :: CTrans
-    integer j, j2
-    real(dl) apowers, pows(CTrans%q%npoints)
-    integer q_ix
-    real(dl) ks(CTrans%q%npoints), dlnks(CTrans%q%npoints), dlnk
-    real(dl) ctnorm, dbletmp
-    real(dl), allocatable :: iCl_Scalar2(:, :, :)
-    type(TTextFile) :: F
-
-    allocate(iCl_Scalar2(CTrans%ls%nl, CTrans%ls%nl, C_Temp:State%Scalar_C_last))
-    iCl_Scalar2 = 0
-
-    do q_ix = 1, CTrans%q%npoints
-        if (State%flat) then
-            ks(q_ix) = CTrans%q%points(q_ix)
-            dlnks(q_ix) = CTrans%q%dpoints(q_ix)/CTrans%q%points(q_ix)
-        else
-            ks(q_ix) = sqrt(CTrans%q%points(q_ix)**2 - State%curv)
-            dlnks(q_ix) = CTrans%q%dpoints(q_ix)*CTrans%q%points(q_ix)/ks(q_ix)**2
-        end if
-
-        pows(q_ix) = CP%InitPower%ScalarPower(ks(q_ix))
-        if (global_error_flag /= 0) return
-    end do
-
-    do j = 1, CTrans%ls%nl
-        do j2 = 1, CTrans%ls%nl
-            ! Integrate dk/k Delta_l_q**2 * Power(k)
-            do q_ix = 1, CTrans%q%npoints
-                if (.not. (State%closed .and. &
-                    nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j))) then
-                    ! cut off at nu = l + 1
-                    dlnk = dlnks(q_ix)
-                    apowers = pows(q_ix)
-
-                    iCl_Scalar2(j, j2, C_Temp:C_E) = iCl_Scalar2(j, j2, C_Temp:C_E) + &
-                        apowers*CTrans%Delta_p_l_k(1:2, j, q_ix)*CTrans%Delta_p_l_k(1:2, j2, q_ix)*dlnk
-                    iCl_Scalar2(j, j2, C_Cross) = iCl_Scalar2(j, j2, C_Cross) + &
-                        apowers*CTrans%Delta_p_l_k(1, j, q_ix)*CTrans%Delta_p_l_k(2, j2, q_ix)*dlnk
-                end if
-            end do
-
-            ! Output l(l+1)C_l/OutputDenominator
-
-            ! ctnorm = (CTrans%ls%l + 2)!/(CTrans%ls%l-2)! - beware of int overflow
-            ctnorm = (CTrans%ls%l(j)*CTrans%ls%l(j) - 1)*real((CTrans%ls%l(j) + 2)*CTrans%ls%l(j), dl)
-            ctnorm = sqrt(ctnorm*(CTrans%ls%l(j2)*CTrans%ls%l(j2) - 1)*real((CTrans%ls%l(j2) + 2)*CTrans%ls%l(j2), dl))
-
-            dbletmp = (CTrans%ls%l(j)*(CTrans%ls%l(j) + 1))/OutputDenominator*const_fourpi
-            dbletmp = sqrt(dbletmp*(CTrans%ls%l(j2)*(CTrans%ls%l(j2) + 1))/OutputDenominator*const_fourpi)
-
-            iCl_Scalar2(j, j2, C_Temp) = iCl_Scalar2(j, j2, C_Temp)*dbletmp
-            iCl_Scalar2(j, j2, C_E) = iCl_Scalar2(j, j2, C_E)*dbletmp*ctnorm
-            iCl_Scalar2(j, j2, C_Cross) = iCl_Scalar2(j, j2, C_Cross)*dbletmp*sqrt(ctnorm)
-        end do
-    end do
-
-    call F%CreateFile('cl2.dat')
-    do j = 1, CTrans%ls%nl
-        do j2 = 1, CTrans%ls%nl
-            call F%Write(CTrans%ls%l(j), CTrans%ls%l(j2), iCl_Scalar2(j, j2, 1)*7.4311e12)
-        end do
-    end do
-    call F%Close()
-    call F%CreateFile('cl1l2.dat')
-    do j = 1, 999
-        call F%Write(iCl_Scalar2(j, 1:999, 1)*7.4311e12)
-    end do
-    call F%Close()
-    stop
-
-    end subroutine CalcScalCls2
 
     subroutine CalcTensCls(CTrans, GetInitPowers)
     implicit none

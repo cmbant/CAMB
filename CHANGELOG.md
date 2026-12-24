@@ -29,11 +29,12 @@ take about 10% less time, with matter power spectra 15% less, and with tensors 3
 up to 3e-3 for low `lmax` are now below 1e-4), and cross-spectra of custom sources with redshift windows now include the lensing factors.
 See `docs/changelog/2026-12-24-profile-speedups.md`.
 
-Closed models with `omk` below about -0.04 are 1.5-4x faster (`omk = -0.05`, `lmax = 2500`: 5.2s to 1.2s single thread). They no longer
-sum over every integer wavenumber up to the lensing `kmax`, and use the near-flat Bessel approximations where these are
-accurate. Their lensing potential at `L = 2` increases by up to 1%, closer to converged results. The `AxionEffectiveFluid` dark energy model is
+Lensed closed models with `omk` below about -0.04 are up to 4x faster (single thread, `lmax = 2500`: 5.2s to 1.2s for `omk = -0.05`,
+4.3s to 2.7s for `omk = -0.1`). They no longer sum over every integer wavenumber up to the lensing `kmax`, and use the near-flat Bessel
+approximations where these are accurate. This changes temperature spectra by up to 5e-4. Their lensing potential at `L = 2` increases by up to 1%, closer to converged results. The `AxionEffectiveFluid` dark energy model is
 3x faster. In all models, the line of sight integration no longer changes its wavenumber step suddenly, which
-gave errors of up to 6e-4 in the temperature spectra at `l` of 300 to 600.
+gave errors of up to 6e-4 in the temperature spectra at `l` of 300 to 600. Tensor spectra at `l < 20` are sampled more finely in
+wavenumber, reducing errors of 5e-3 to below 2e-3.
 
 Non-flat CMB runs are about 1.7x faster in the line-of-sight integration (single
 thread, `lmax = 2500`: `omk = +0.05` 1.4s to 0.8s, `omk = -0.05` 9.1s to 5.5s), from a
