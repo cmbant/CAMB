@@ -44,7 +44,7 @@ Boundary behavior
      - Clamp to k = 12
      - Suppression saturates at high k; avoids breaking P(k) integrals (σ₈, lensing).
    * - f_b outside calibrated limits
-     - ``nonlin_ratio`` set to NaN
+     - ``nonlin_ratio`` set to NaN; error if used for CMB lensing or source windows
      - Model invalid — no reliable prediction possible.
 
 When ``FeedbackLevel > 0``, a one-time warning is printed for each out-of-range
@@ -67,6 +67,12 @@ The boundary choices are designed for stable sampling:
   ratio, which propagates through
   :meth:`~camb.results.CAMBdata.get_matter_power_interpolator` and causes
   Cobaya to assign −∞ log-likelihood (sample rejected).
+
+- **CMB lensing and source windows**: if the NaN values are needed for these (``NonLinear_lens`` or
+  ``NonLinear_both`` when calculating :math:`C_\ell`), a :class:`~camb.baseconfig.CAMBError` is raised instead, as
+  all the spectra would be NaN. This is also treated as a rejected sample by Cobaya (unless ``stop_at_error`` is set).
+  Lensing uses a wider range of redshifts than those requested for the matter power, so there can be an error even
+  if the requested P(k) is finite. To get the P(k) in this case, use ``NonLinear_pk`` or ``WantCls=False``.
 
 .. note::
 

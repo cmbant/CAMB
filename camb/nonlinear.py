@@ -318,7 +318,8 @@ class SPkNonLinear(NonLinearModel):
 
         NaN propagates through
         :meth:`~camb.results.CAMBdata.get_matter_power_interpolator`
-        (Cobaya rejects the sample). Set priors to keep f_b in range.
+        (Cobaya rejects the sample). If the NaN values are needed for CMB lensing or source windows, a
+        :class:`~camb.baseconfig.CAMBError` is raised instead. Set priors to keep f_b in range.
 
         .. warning::
            :meth:`~camb.results.CAMBdata.get_matter_power_spectrum` does not
