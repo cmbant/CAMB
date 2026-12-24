@@ -31,6 +31,9 @@
         type(c_ptr) Delta_p_l_k
         integer l_size
         type(c_ptr) ls
+        integer cmb_ix_size
+        type(c_ptr) cmb_ix
+        integer num_window_sources
         ! skip limber for now...
     end type c_ClTransferData
 
@@ -503,6 +506,7 @@
 
     if (i == 0) then
         call Convert_ClTransferData(Data%CLdata%CTransScal, cData)
+        cData%num_window_sources = Data%num_redshiftwindows + Data%num_extra_redshiftwindows
     else if (i == 1) then
         call Convert_ClTransferData(Data%CLdata%CTransVec, cData)
     else if (i == 2) then
@@ -536,6 +540,13 @@
     else
         cData%l_size = 0
     end if
+    if (allocated(CTrans%ls%cmb_ix)) then
+        cData%cmb_ix_size = size(CTrans%ls%cmb_ix)
+        cData%cmb_ix = c_loc(CTrans%ls%cmb_ix)
+    else
+        cData%cmb_ix_size = 0
+    end if
+    cData%num_window_sources = 0
 
     end subroutine Convert_ClTransferData
 
@@ -548,6 +559,16 @@
     call Transfer_GetUnsplinedPower(Data, Data%MT, PK, var1, var2, hubble_units)
 
     end subroutine CAMBdata_GetLinearMatterPower
+
+    subroutine CAMBdata_ResetNonLinear(Data)
+    ! Initialize a changed non-linear model, and drop the ratios cached using the previous one
+    type(CAMBdata) :: Data
+
+    global_error_flag = 0
+    if (allocated(Data%CAMB_PK)) deallocate(Data%CAMB_PK)
+    if (allocated(Data%CP%NonLinearModel)) call Data%CP%NonLinearModel%Init(Data)
+
+    end subroutine CAMBdata_ResetNonLinear
 
     subroutine CAMBdata_GetNonLinearMatterPower(Data, PK, var1, var2, hubble_units)
     type(CAMBdata) :: Data
@@ -874,6 +895,7 @@
     this%CP%WantVectors = .false.
     ! Neutrino switch times etc. are module variables, so may be from a different calculation done since
     call GaugeInterface_Init
+    max_sound_k_aH = unlimited_sound_k_aH ! as can output the dark energy perturbations
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
     do q_ix = 1, nq
         if (global_error_flag == 0) then

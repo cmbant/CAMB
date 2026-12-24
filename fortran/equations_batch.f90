@@ -41,7 +41,8 @@
     integer, parameter, public :: test_num_regimes = 10
 
     type, public :: TEvolutionBatch
-        ! Number of distinct modes; lanes nmodes+1:batch_width repeat the last mode (results discarded)
+        ! Number of distinct modes; lanes nmodes+1:batch_width repeat the last mode (results discarded).
+        ! If 1, lane(1) is evolved on its own by the single-mode routines, with y(1:nvar) its variables
         integer :: nmodes = 0
         ! Full state of each mode, as when evolved alone
         type(EvolutionVars) :: lane(batch_width)
@@ -110,11 +111,11 @@
     call initial(EV, y, tau)
     key = 0
     ! Layout. Closed-model hierarchies stopping at l=2 (the lowest few modes) are left to the single-mode code
-    supported = EV%lmaxg > 2 .and. EV%lmaxgpol > 2 .and. EV%lmaxnr > 2
+    supported = BatchedEvolutionSupported() .and. EV%lmaxg > 2 .and. EV%lmaxgpol > 2 .and. EV%lmaxnr > 2
     key(1) = merge(1, 0, supported)
     key(2) = EV%lmaxg
     key(3) = EV%lmaxgpol
-    key(4) = EV%lmaxnr
+    key(4) = merge(1, -1, EV%tail_nu > 0)*EV%lmaxnr
     key(5) = EV%lmaxnu
     key(6) = EV%nvar
     ! Step size limit in SetScalarRKSettings
@@ -129,15 +130,15 @@
             ! light eigenstates become a fluid only above some k
             key(ix + 2) = merge(1, 0, EV%NuFluidTime(nu_i) < State%tau0)
             ! massive neutrino hierarchy lmax in each regime
-            key(ix + 3) = EV%lmaxnu_tau(nu_i)
+            key(ix + 3) = merge(1, -1, EV%tail_nu_tau(nu_i) > 0)*EV%lmaxnu_tau(nu_i)
             EVs = EV
             EVs%nu_nonrelativistic(nu_i) = .true.
             call SetupScalarArrayIndices(EVs)
-            key(ix + 4) = EVs%lmaxnu_tau(nu_i)
+            key(ix + 4) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
             EVs = EV
             EVs%high_ktau_neutrino_approx = .true.
             call SetupScalarArrayIndices(EVs)
-            key(ix + 5) = EVs%lmaxnu_tau(nu_i)
+            key(ix + 5) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
             ix = ix + 5
         end do
     end if
@@ -184,6 +185,10 @@
     real(dl) ylane(B%lane(1)%nvar)
     integer m, lmax
 
+    if (B%nmodes == 1) then
+        call initial(B%lane(1), y, tau)
+        return
+    end if
     do m = 1, batch_width
         if (B%lane(m)%nvar /= B%lane(1)%nvar) call MpiStop('InitialBatch: modes must have the same nvar')
         call initial(B%lane(m), ylane, tau)
@@ -332,6 +337,10 @@
     real(dl), allocatable :: ylane(:)
     integer m, ind_lane
 
+    if (B%nmodes == 1) then
+        call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk_settings, w)
+        return
+    end if
     tau_lane = tau
     do
         next_switch = minval(B%sw(:)%next)
@@ -424,12 +433,15 @@
     type(EvolutionVars) EV
     integer m
 
-    if (B%uniform) then
+    if (B%nmodes == 1) then
+        call output(B%lane(1), y, j, tau, sources(1, :), num_custom_sources)
+    else if (B%uniform) then
         if (.not. allocated(B%yprime)) allocate(B%yprime(batch_width*B%lane(1)%nvar))
         B%lane(1)%OutputStep = j
         B%OutputSources => sources
         if (num_custom_sources > 0) &
-            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1:)
+            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
+            State%CLdata%CTransScal%NumSources)
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
         nullify(B%OutputSources, B%CustomSources)
     else
@@ -454,6 +466,10 @@
     type(EvolutionVars) EV
     integer m
 
+    if (B%nmodes == 1) then
+        call outtransf(B%lane(1), y, tau, TransferData(:, B%lane(1)%q_ix, itf))
+        return
+    end if
     do m = 1, B%nmodes
         call LaneView(B, y, m, EV, ylane)
         call outtransf(EV, ylane, tau, TransferData(:, B%lane(m)%q_ix, itf))

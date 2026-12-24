@@ -255,6 +255,12 @@ class EarlyQuintessence(Quintessence):
 
      V(\phi) = m^2f^2 (1 - cos(\phi/f))^n + \Lambda_{cosmological constant}
 
+    .. warning::
+        For :math:`n` close to 2 the field perturbations can grow resonantly by many orders of magnitude in a narrow
+        range of :math:`k`, becoming non-linear. Linear results are then not reliable, in particular CMB power spectra at
+        :math:`L < 300`, and do not converge if the accuracy is increased. This is worse for high zc (it is large
+        for :math:`n=2`, zc=3000 and theta_i=2.8 even if fde_zc=0.003, but not for zc=1000).
+
     """
 
     _fields_ = (
@@ -300,7 +306,8 @@ class EarlyQuintessence(Quintessence):
         Set the parameters of the potential and initial field value.
 
         :param n: power index for the potential (:math:`n\ge 1`). Note that perturbations can grow resonantly
-                  for :math:`n` significantly less than 3, in which case linear results are not reliable.
+                  for :math:`n` significantly less than 3, especially close to 2, in which case linear results are not
+                  reliable (a warning is printed if :math:`n` is within 0.15 of 2).
         :param f: :math:`f/M_{\rm pl}`; only the starting value for the search if use_zc is True
         :param m: mass parameter in reduced Planck mass units; only the starting value for the search if use_zc is True
         :param theta_i: initial field value :math:`\phi/f` (must be non-zero for there to be any early dark energy)
