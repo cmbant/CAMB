@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -254,16 +255,59 @@ class CambTest(unittest.TestCase):
             # intentionally trigger Fortran warnings on read; silence them to keep the test output clean.
             prior_print_fortran_warnings = camb.config.print_fortran_warnings
             camb.config.print_fortran_warnings = False
+            # Reading an invalid file can stop (or crash) the process, so by default each file is first read in a new
+            # process. This is slow, so instead check all the files in one new process before reading them here.
+            # (testIniValidation and testWriteIniFromPythonParams test the default validation)
+            read_all = (
+                "import sys, camb\ncamb.config.print_fortran_warnings = False\n"
+                "for ini_file in sys.stdin.read().splitlines():\n"
+                "    print(ini_file, flush=True)\n    camb.read_ini(ini_file, no_validate=True)"
+            )
+
+            def check_files(files):
+                check = subprocess.run(
+                    [sys.executable, "-c", read_all],
+                    check=False,
+                    input="\n".join(files),
+                    env=os.environ | {"PYTHONPATH": repo_root},
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                # the last file listed is the one that failed
+                self.assertEqual(check.returncode, 0, check.stdout[-2000:])
+
             try:
+                check_files(ini_files)
+                written_inis = {}
                 for ini_file in ini_files:
                     with self.subTest(ini=os.path.basename(ini_file)):
-                        pars = camb.read_ini(ini_file)
                         written_ini = os.path.join(ini_dir, "written_" + os.path.basename(ini_file))
-                        camb.write_ini(pars, written_ini)
-                        self.assertTrue(os.path.exists(written_ini))
+                        camb.write_ini(camb.read_ini(ini_file, no_validate=True), written_ini, validate=False)
+                        written_inis[ini_file] = written_ini
+                check_files(written_inis.values())
+                with mock.patch("camb.camb.validate_ini_file"):
+                    for ini_file, written_ini in written_inis.items():
+                        with self.subTest(ini=os.path.basename(ini_file)):
+                            # write again, now checking that reading it back gives the same parameters
+                            camb.write_ini(camb.read_ini(ini_file), written_ini)
             finally:
                 camb.config.print_fortran_warnings = prior_print_fortran_warnings
                 os.chdir(cwd)
+
+    def testIniValidation(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_file = os.path.join(temp_dir, "bad.ini")
+            with open(ini_file, "w") as f:
+                f.write("hubble = 70\n")
+            with self.assertRaisesRegex(CAMBValueError, "key not found"):
+                camb.read_ini(ini_file)
+        # a crash with no output must also be an error
+        with (
+            mock.patch("subprocess.run", side_effect=subprocess.CalledProcessError(-11, "camb", "", "")),
+            self.assertRaisesRegex(CAMBValueError, "return code -11"),
+        ):
+            camb.read_ini(os.path.join(os.path.dirname(__file__), "..", "..", "inifiles", "planck_2018.ini"))
 
     def testWriteIniFromPythonParams(self):
         pars = new_def_params()
@@ -1077,6 +1121,25 @@ class CambTest(unittest.TestCase):
             pars.WantTensors = True
             cls = camb.get_results(pars).get_tensor_cls(100, CMB_unit="muK", raw_cl=True)
             np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=1e-3, err_msg=f"omk={omk}")
+
+    def testHMcodeOneHaloInterpolation(self):
+        # The one-halo sum is only done for some k if they are closely spaced, but with k_per_logint = 13
+        # it is done for all k > 0.01, so use this to check the interpolation including at the high-k end
+        ratios = {}
+        kh = np.exp(np.linspace(0, np.log(28.5), 80))
+        for k_per_logint in (13, 14, 60):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, WantCls=False, halofit_version="mead2020_feedback")
+            pars.set_matter_power(redshifts=[0, 1, 3, 1100], kmax=20, k_per_logint=k_per_logint, silent=True)
+            pars.NonLinear = model.NonLinear_both
+            results = camb.get_results(pars)
+            linear = results.get_matter_power_interpolator(nonlinear=False)
+            nonlinear = results.get_matter_power_interpolator(nonlinear=True)
+            ratios[k_per_logint] = [nonlinear.P(z, kh) / linear.P(z, kh) for z in (0, 1, 3, 1100)]
+        self.assertGreater(ratios[13][0][-1], 5)
+        np.testing.assert_allclose(ratios[14], ratios[13], rtol=3e-4)
+        np.testing.assert_allclose(ratios[60], ratios[13], rtol=3e-4)
+        # one-halo sum underflows at very high redshift
+        np.testing.assert_allclose(ratios[60][3], 1, rtol=1e-6)
 
     def testMatterPowerNonlinearError(self):
         # errors from the non-linear model are raised (previously the uninitialized output array was returned)
