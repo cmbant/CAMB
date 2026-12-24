@@ -1575,6 +1575,20 @@ class CambTest(unittest.TestCase):
             # TT, EE, TE, BB, PP
             self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [3e-4, 1.5e-3, 1e-3, 5e-4, 1.5e-3]))
 
+    def testIntegrationkSampling(self):
+        # spectra are stable to the wavenumbers used for the line of sight integration. Flat models have no error from
+        # the change of step size (previously 6e-4 at l of about 400). Closed models do not use every nu up to the lensing kmax.
+        for omk, lmin, rtol in [(0, 100, 5e-5), (-0.05, 2, 1e-3)]:
+            pars = camb.set_params(H0=67.5, omk=omk, lmax=1200)
+            all_cls = []
+            for boost in [1, 5]:
+                pars.Accuracy.IntkAccuracyBoost = boost
+                results = camb.get_results(pars)
+                all_cls.append(results.get_unlensed_scalar_cls(800, raw_cl=True)[lmin:, :2])
+                if boost == 1:
+                    self.assertLess(len(results.get_cmb_transfer_data().q), 5000)
+            np.testing.assert_allclose(*all_cls, rtol=rtol)
+
     def testNonFlatLowBoost(self):
         # recombination was dropped at high k with accuracy boosts below 1
         pars = camb.set_params(H0=67.5, omk=-0.03, lmax=2000, DoLensing=False)

@@ -45,7 +45,7 @@
         derived_DAstar = 5, derived_zdrag = 6, derived_rdrag = 7, derived_kD = 8, derived_thetaD = 9, &
         derived_zEQ = 10, derived_keq = 11, derived_thetaEQ = 12, derived_theta_rs_EQ = 13
     integer, parameter :: nthermo_derived = 13
-    real(dl), parameter :: near_flat_scale_tol = 0.03_dl
+    real(dl), parameter :: lsample_scale_tol = 0.03_dl
     real(dl), parameter :: template_shift_scale_tol = 0.01_dl
     ! Limber switch for number counts with the next-order Limber approximation, in units of chi0/sigma_chi
     ! (first-order Limber uses 12; next order is 2-4 times more accurate at 6-8 than first order at 12)
@@ -1732,7 +1732,7 @@
         this%template_l_scale = State%scale
     lmin_log = State%CP%min_l_logl_sampling
     associate(Accuracy => State%CP%Accuracy)
-        if (State%scale < 1._dl - near_flat_scale_tol) then
+        if (State%scale < 1._dl - lsample_scale_tol) then
             AScale = State%scale/Accuracy%lSampleBoost
         else
             AScale = 1._dl/Accuracy%lSampleBoost

@@ -40,10 +40,18 @@
     procedure :: w_de => TAxionEffectiveFluid_w_de
     procedure :: grho_de => TAxionEffectiveFluid_grho_de
     procedure :: PerturbedStressEnergy => TAxionEffectiveFluid_PerturbedStressEnergy
+    procedure :: PerturbedStressEnergyModes => TAxionEffectiveFluid_PerturbedStressEnergyModes
     procedure :: PerturbationEvolve => TAxionEffectiveFluid_PerturbationEvolve
+    procedure :: PerturbationEvolveModes => TAxionEffectiveFluid_PerturbationEvolveModes
+    procedure, private :: PerturbationCoefficients => TAxionEffectiveFluid_PerturbationCoefficients
     procedure :: assume_scale_indep_lowz_growth => TAxionEffectiveFluid_assume_scale_indep_lowz_growth
     procedure :: SupportsBatchedEvolution => TAxionEffectiveFluid_SupportsBatchedEvolution
     end type TAxionEffectiveFluid
+
+    ! Well inside the sound horizon the fluid perturbations are negligible, but following the sound waves would need
+    ! many short time steps. The sound speed c_s is limited so that c_s*k/(aH) is no larger than this, and they
+    ! oscillate more slowly there (still quickly compared to the expansion rate).
+    real(dl), parameter :: max_sound_k_aH = 200_dl
 
     contains
 
@@ -191,11 +199,8 @@
     real(dl), intent(out) :: clxdot, vdot
     real(dl) :: Hv3_over_k, one_plus_w, ramp, cs2
     real(dl), parameter :: w_freeze = 1e-6_dl
-    real(dl), parameter :: max_sound_k_aH = 200_dl ! largest c_s*k/(aH)
 
-    ! Well inside the sound horizon the perturbations are negligible, but following the sound waves would need many
-    ! short time steps. Limit the sound speed so that they oscillate more slowly there (still quickly compared to the
-    ! expansion rate). This must be the same in all terms: the oscillations are only stable for any cs2 as terms cancel.
+    ! The limited sound speed must be used in all terms: the oscillations are only stable for any cs2 as terms cancel
     cs2 = min(cs2_lam, (max_sound_k_aH*adotoa/k)**2)
     one_plus_w = 1 + w
     Hv3_over_k = 3*adotoa*v/k
@@ -353,31 +358,59 @@
     real(dl), intent(inout) :: ayprime(:)
     real(dl), intent(in) :: a, adotoa, w, k, z, y(:)
     integer, intent(in) :: w_ix
-    real(dl) Hv3_over_k, deriv, apow, acpow, apc, cs2, fac, k2
+    real(dl) :: k2_osc, dlogw_dloga
 
-    k2 = k**2
-    apow = a**this%pow
-    acpow = this%acpow
-    if (this%w_n < 0.9999) then
-        ! a**(2-6*this%w_n) = a**8/apow**2 since pow = 3*(1+w_n)
-        fac = 2*this%freq**2*a**8/apow**2
-        cs2 = (fac*(this%n - 1) + k2)/(fac*(this%n + 1) + k2)
-    else
-        cs2 = 1
-    end if
-    apc = apow + acpow
-    Hv3_over_k = 3*adotoa*y(w_ix + 1)/k
-    ! dw/dlog a/(1+w)
-    deriv = (acpow**2*(this%om + this%omL) + this%om*acpow - apow**2*this%omL)*this%pow &
-        /(apc*(this%omL*apc + this%om*(1 + acpow)))
-    ! density perturbation
-    ayprime(w_ix) = -3*adotoa*(cs2 - w)*(y(w_ix) + Hv3_over_k) &
-        - k*y(w_ix + 1) - (1 + w)*k*z - adotoa*deriv*Hv3_over_k
-    ! (1+w)v
-    ayprime(w_ix + 1) = -adotoa*(1 - 3*cs2 - deriv)*y(w_ix + 1) + &
-        k*cs2*y(w_ix)
+    call this%PerturbationCoefficients(a, k2_osc, dlogw_dloga)
+    call AxionPerturbationEvolve(this%n, k2_osc, dlogw_dloga, w, adotoa, k, z, &
+        y(w_ix), y(w_ix + 1), ayprime(w_ix), ayprime(w_ix + 1))
 
     end subroutine TAxionEffectiveFluid_PerturbationEvolve
+
+    subroutine TAxionEffectiveFluid_PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
+    class(TAxionEffectiveFluid), intent(in) :: this
+    real(dl), intent(inout) :: ayprime(:, :)
+    real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
+    integer, intent(in) :: w_ix
+    real(dl) :: k2_osc, dlogw_dloga
+
+    call this%PerturbationCoefficients(a, k2_osc, dlogw_dloga)
+    call AxionPerturbationEvolve(this%n, k2_osc, dlogw_dloga, w, adotoa, k, z, &
+        y(:, w_ix), y(:, w_ix + 1), ayprime(:, w_ix), ayprime(:, w_ix + 1))
+
+    end subroutine TAxionEffectiveFluid_PerturbationEvolveModes
+
+    subroutine TAxionEffectiveFluid_PerturbationCoefficients(this, a, k2_osc, dlogw_dloga)
+    ! Time-dependent coefficients of the perturbation equations: k2_osc = 2*(a*omega)^2 for field oscillation
+    ! frequency omega (zero if w_n = 1, where the sound speed is one), and dw/dlog a/(1+w)
+    class(TAxionEffectiveFluid), intent(in) :: this
+    real(dl), intent(in) :: a
+    real(dl), intent(out) :: k2_osc, dlogw_dloga
+    real(dl) :: apow, apc
+
+    apow = a**this%pow
+    apc = apow + this%acpow
+    k2_osc = 0
+    ! a**(2-6*this%w_n) = a**8/apow**2 since pow = 3*(1+w_n)
+    if (this%w_n < 0.9999) k2_osc = 2*this%freq**2*a**8/apow**2
+    dlogw_dloga = (this%acpow**2*(this%om + this%omL) + this%om*this%acpow - apow**2*this%omL)*this%pow &
+        /(apc*(this%omL*apc + this%om*(1 + this%acpow)))
+
+    end subroutine TAxionEffectiveFluid_PerturbationCoefficients
+
+    elemental subroutine AxionPerturbationEvolve(n, k2_osc, dlogw_dloga, w, adotoa, k, z, clx, u, clxdot, udot)
+    ! Derivatives of the density perturbation clx and u=(1+w)v, for one or an array of modes
+    real(dl), intent(in) :: n, k2_osc, dlogw_dloga, w, adotoa, k, z, clx, u
+    real(dl), intent(out) :: clxdot, udot
+    real(dl) :: Hv3_over_k, cs2
+
+    cs2 = 1
+    if (k2_osc > 0) cs2 = (k2_osc*(n - 1) + k**2)/(k2_osc*(n + 1) + k**2)
+    cs2 = min(cs2, (max_sound_k_aH*adotoa/k)**2)
+    Hv3_over_k = 3*adotoa*u/k
+    clxdot = -3*adotoa*(cs2 - w)*(clx + Hv3_over_k) - k*u - (1 + w)*k*z - adotoa*dlogw_dloga*Hv3_over_k
+    udot = -adotoa*(1 - 3*cs2 - dlogw_dloga)*u + k*cs2*clx
+
+    end subroutine AxionPerturbationEvolve
 
     subroutine TAxionEffectiveFluid_PerturbedStressEnergy(this, dgrhoe, dgqe, &
         a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
@@ -392,6 +425,20 @@
     dgqe = ay(w_ix + 1)*grhov_t
 
     end subroutine TAxionEffectiveFluid_PerturbedStressEnergy
+
+    subroutine TAxionEffectiveFluid_PerturbedStressEnergyModes(this, dgrhoe, dgqe, &
+        a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
+    class(TAxionEffectiveFluid), intent(inout) :: this
+    real(dl), intent(out) :: dgrhoe(:), dgqe(:)
+    real(dl), intent(in) :: a, dgq(:), dgrho(:), grho, grhov_t, w, gpres_noDE, etak(:), adotoa, k(:), kf1(:)
+    real(dl), intent(in) :: ay(:, :)
+    real(dl), intent(inout) :: ayprime(:, :)
+    integer, intent(in) :: w_ix
+
+    dgrhoe = ay(:, w_ix)*grhov_t
+    dgqe = ay(:, w_ix + 1)*grhov_t
+
+    end subroutine TAxionEffectiveFluid_PerturbedStressEnergyModes
 
     function TAxionEffectiveFluid_SupportsBatchedEvolution(this) result(OK)
     class(TAxionEffectiveFluid), intent(in) :: this
