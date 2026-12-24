@@ -18,10 +18,10 @@ the magnification of number counts (`counts_lensing`).
 ## Evolution
 
 - Dark energy with smooth `w(a)` can use the same long time steps as a cosmological constant (100 rather than 20 Mpc). Results change by < 1e-6.
-- PPF dark energy perturbations are calculated for a batch of modes together.
+- PPF and fluid dark energy perturbations are calculated for a batch of modes together.
 - Fluid dark energy (`dark_energy_model = "fluid"`, the default for `w /= -1`) followed its sound waves at all wavenumbers, which took most of the
-  time. The dark energy perturbations are negligible well inside the sound horizon, so the pressure term is now limited to that for
-  `c_s k = 200 a H`. The total matter transfer function changes by < 1e-5 for `w = -0.8, wa = 0.1`, and by 1e-4 for the extreme `w = -0.7, wa = 0.65`.
+  time. The dark energy perturbations are negligible well inside the sound horizon, so the sound speed is now limited to `c_s k = 200 a H`.
+  The total matter transfer function changes by about 2e-6 for `w = -0.8, wa = 0.1`, and by 2e-5 for the extreme `w = -0.7, wa = 0.65`.
 - `Transfer.high_precision` reduces the integration tolerance by 100 only for `k < 0.02/Mpc`, where the baryon-CDM relative velocity needs it, and by
   10 for larger `k`. The matter transfer functions change by about 1e-6.
 
@@ -43,7 +43,7 @@ timings are noisier.
 | `lmax = 4000`, non-linear matter power at 50 redshifts to `kmax = 10` | 457 | 392 |
 | only the matter power | 93 | 76 |
 | `lmax = 4000`, `w = -0.9, wa = 0.2`, PPF | 479 | 339 |
-| `lmax = 4000`, `w = -0.9, wa = 0.05`, fluid | 1351 | 366 |
+| `lmax = 4000`, `w = -0.9, wa = 0.05`, fluid | 1356 | 328 |
 | `lmax = 4000` with tensors | 572 | 404 |
 | `lmax = 4000`, `omk = 0.05` | 1594 | 1379 |
 | `lmax = 4000`, `omk = -0.02` | 1226 | 1035 |

@@ -79,9 +79,9 @@
         integer q_ix
         real(dl) q, dq ! q value we are doing and delta q
         ! Contribution to C_l integral from this k
-        real(dl), dimension(:, :), pointer :: Source_q
+        real(dl), dimension(:, :), pointer :: Source_q => null()
         ! Interpolated sources for this k
-        real(dl), dimension(:), pointer, contiguous :: phi_vals ! workspace for non-flat integrals
+        real(dl), dimension(:), pointer, contiguous :: phi_vals => null() ! workspace for non-flat integrals
         integer SourceSteps ! number of steps up to where source is zero
     end type IntegrationVars
 

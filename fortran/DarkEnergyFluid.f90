@@ -15,7 +15,9 @@
     procedure, nopass :: SelfPointer => TDarkEnergyFluid_SelfPointer
     procedure :: Init => TDarkEnergyFluid_Init
     procedure :: PerturbedStressEnergy => TDarkEnergyFluid_PerturbedStressEnergy
+    procedure :: PerturbedStressEnergyModes => TDarkEnergyFluid_PerturbedStressEnergyModes
     procedure :: PerturbationEvolve => TDarkEnergyFluid_PerturbationEvolve
+    procedure :: PerturbationEvolveModes => TDarkEnergyFluid_PerturbationEvolveModes
     procedure :: SupportsBatchedEvolution => TDarkEnergyFluid_SupportsBatchedEvolution
     end type TDarkEnergyFluid
 
@@ -119,47 +121,99 @@
 
     end subroutine TDarkEnergyFluid_PerturbedStressEnergy
 
+    subroutine TDarkEnergyFluid_PerturbedStressEnergyModes(this, dgrhoe, dgqe, &
+        a, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, ay, ayprime, w_ix)
+    class(TDarkEnergyFluid), intent(inout) :: this
+    real(dl), intent(out) :: dgrhoe(:), dgqe(:)
+    real(dl), intent(in) :: a, dgq(:), dgrho(:), grho, grhov_t, w, gpres_noDE, etak(:), adotoa, k(:), kf1(:)
+    real(dl), intent(in) :: ay(:, :)
+    real(dl), intent(inout) :: ayprime(:, :)
+    integer, intent(in) :: w_ix
+
+    if (this%no_perturbations) then
+        dgrhoe = 0
+        dgqe = 0
+    else
+        dgrhoe = ay(:, w_ix)*grhov_t
+        dgqe = ay(:, w_ix + 1)*(grhov_t*(1 + w))
+    end if
+
+    end subroutine TDarkEnergyFluid_PerturbedStressEnergyModes
+
     subroutine TDarkEnergyFluid_PerturbationEvolve(this, ayprime, w, w_ix, &
         a, adotoa, k, z, y)
     class(TDarkEnergyFluid), intent(in) :: this
     real(dl), intent(inout) :: ayprime(:)
     real(dl), intent(in) :: a, adotoa, w, k, z, y(:)
     integer, intent(in) :: w_ix
-    real(dl) Hv3_over_k, loga, one_plus_w, ramp, cs2
+    real(dl) :: dw_dloga
+
+    dw_dloga = Fluid_dw_dloga(this, a)
+    call FluidPerturbationEvolve(this%cs2_lam, w, dw_dloga, adotoa, k, z, &
+        y(w_ix), y(w_ix + 1), ayprime(w_ix), ayprime(w_ix + 1))
+
+    end subroutine TDarkEnergyFluid_PerturbationEvolve
+
+    subroutine TDarkEnergyFluid_PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
+    class(TDarkEnergyFluid), intent(in) :: this
+    real(dl), intent(inout) :: ayprime(:, :)
+    real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
+    integer, intent(in) :: w_ix
+    real(dl) :: dw_dloga
+
+    dw_dloga = Fluid_dw_dloga(this, a)
+    call FluidPerturbationEvolve(this%cs2_lam, w, dw_dloga, adotoa, k, z, &
+        y(:, w_ix), y(:, w_ix + 1), ayprime(:, w_ix), ayprime(:, w_ix + 1))
+
+    end subroutine TDarkEnergyFluid_PerturbationEvolveModes
+
+    real(dl) function Fluid_dw_dloga(this, a) result(dw_dloga)
+    class(TDarkEnergyFluid), intent(in) :: this
+    real(dl), intent(in) :: a
+    real(dl) :: loga
+
+    dw_dloga = 0._dl
+    if (this%use_tabulated_w) then
+        loga = log(a)
+        if (loga > this%equation_of_state%Xmin_interp .and. loga < this%equation_of_state%Xmax_interp) then
+            dw_dloga = this%equation_of_state%Derivative(loga)
+        end if
+    else if (this%wa /= 0) then
+        dw_dloga = -this%wa*a
+    end if
+
+    end function Fluid_dw_dloga
+
+    elemental subroutine FluidPerturbationEvolve(cs2_lam, w, dw_dloga, adotoa, k, z, &
+        clx, v, clxdot, vdot)
+    ! Derivatives of the density and velocity perturbations, for one or an array of modes
+    real(dl), intent(in) :: cs2_lam, w, dw_dloga, adotoa, k, z, clx, v
+    real(dl), intent(out) :: clxdot, vdot
+    real(dl) :: Hv3_over_k, one_plus_w, ramp, cs2
     real(dl), parameter :: w_freeze = 1e-6_dl
     real(dl), parameter :: max_sound_k_aH = 200_dl ! largest c_s*k/(aH)
 
     ! Well inside the sound horizon the perturbations are negligible, but following the sound waves would need many
-    ! short time steps. Limit the pressure gradient so that they oscillate more slowly there (still quickly compared to
-    ! the expansion rate, so they stay negligible).
-    cs2 = min(this%cs2_lam, (max_sound_k_aH*adotoa/k)**2)
+    ! short time steps. Limit the sound speed so that they oscillate more slowly there (still quickly compared to the
+    ! expansion rate). This must be the same in all terms: the oscillations are only stable for any cs2 as terms cancel.
+    cs2 = min(cs2_lam, (max_sound_k_aH*adotoa/k)**2)
     one_plus_w = 1 + w
-    Hv3_over_k = 3*adotoa*y(w_ix + 1)/k
+    Hv3_over_k = 3*adotoa*v/k
     ! density perturbation
-    ayprime(w_ix) = -3*adotoa*(this%cs2_lam - w)*(y(w_ix) + one_plus_w*Hv3_over_k) &
-        - one_plus_w*k*(y(w_ix + 1) + z)
-    if (this%use_tabulated_w) then
-        ! account for derivatives of w
-        loga = log(a)
-        if (loga > this%equation_of_state%Xmin_interp .and. loga < this%equation_of_state%Xmax_interp) then
-            ayprime(w_ix) = ayprime(w_ix) - adotoa*this%equation_of_state%Derivative(loga)*Hv3_over_k
-        end if
-    else if (this%wa /= 0) then
-        ayprime(w_ix) = ayprime(w_ix) + Hv3_over_k*this%wa*adotoa*a
-    end if
+    clxdot = -3*adotoa*(cs2 - w)*(clx + one_plus_w*Hv3_over_k) &
+        - one_plus_w*k*(v + z) - adotoa*dw_dloga*Hv3_over_k
     ! velocity: the equation is singular as 1 + w -> 0, so the velocity is frozen for abs(1 + w) <= w_freeze/2.
     ! Between w_freeze/2 and w_freeze it is switched on continuously (cubic smoothstep): a jump in the derivatives
     ! where w(a) crosses the threshold stops RungeKuttaDP45 (error -3) at tight tolerances.
     ramp = (abs(one_plus_w) - w_freeze/2)/(w_freeze/2)
     if (ramp > 0) then
-        ayprime(w_ix + 1) = -adotoa*(1 - 3*this%cs2_lam)*y(w_ix + 1) + &
-            k*cs2*y(w_ix)/one_plus_w
-        if (ramp < 1) ayprime(w_ix + 1) = ramp**2*(3 - 2*ramp)*ayprime(w_ix + 1)
+        vdot = -adotoa*(1 - 3*cs2)*v + k*cs2*clx/one_plus_w
+        if (ramp < 1) vdot = ramp**2*(3 - 2*ramp)*vdot
     else
-        ayprime(w_ix + 1) = 0
+        vdot = 0
     end if
 
-    end subroutine TDarkEnergyFluid_PerturbationEvolve
+    end subroutine FluidPerturbationEvolve
 
     function TDarkEnergyFluid_SupportsBatchedEvolution(this) result(OK)
     class(TDarkEnergyFluid), intent(in) :: this

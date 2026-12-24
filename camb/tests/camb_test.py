@@ -2488,14 +2488,15 @@ class CambTest(unittest.TestCase):
     def testFluidSoundWaves(self):
         # Dark energy sound waves are not followed well inside the sound horizon, where c_s should not matter
         power = []
-        for cs2 in (1, 0.5):
+        for cs2 in (1, 0.5, 100):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, w=-0.8, cs2=cs2, dark_energy_model="fluid")
             pars.WantCls = False
             pars.set_matter_power(redshifts=[0], kmax=10, silent=True)
             transfer = camb.get_results(pars).get_matter_transfer_data()
             kh = transfer.transfer_z("k/h")
             power.append(transfer.transfer_z("delta_tot")[kh > 0.2])
-        np.testing.assert_allclose(power[0], power[1], rtol=1e-4)
+        np.testing.assert_allclose(power[1], power[0], rtol=1e-4)
+        np.testing.assert_allclose(power[2], power[0], rtol=1e-4)
 
     def testHierarchyClosure(self):
         # Default truncation of the hierarchies against more modes representing the higher multipoles
