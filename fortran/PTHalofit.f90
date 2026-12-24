@@ -15,9 +15,10 @@
     ! The counterterm c_s^2 and the scale k_pt up to which perturbation theory is used are functions of
     ! sigma_g(z), the rms linear density smoothed with a Gaussian of width 5 Mpc/h:
     !   c_s^2 = PT_cs2_amp sigma_g^PT_cs2_pow (Mpc/h)^2,    k_pt = PT_kpt_amp sigma_g^PT_kpt_pow h/Mpc
-    ! The default parameters are an empirical fit to EuclidEmulator1, EuclidEmulator2 and BACCO (arXiv:1809.04695,
-    ! arXiv:2010.11288, arXiv:2004.06245) for z <= 2, 10 and 1.45 respectively, so c_s^2 also absorbs higher-order
-    ! effects.
+    ! These forms, and those of T(k) and of W(k) below, are empirical, not from a reference. The default parameters are
+    ! a fit to EuclidEmulator1, EuclidEmulator2 and BACCO (arXiv:1809.04695, arXiv:2010.11288, arXiv:2004.06245) for
+    ! z <= 2, 10 and 1.45 respectively, so c_s^2 also absorbs higher-order effects. These are all for gravity only:
+    ! baryonic feedback is only from the base model. EuclidEmulator2 is less accurate for z > 3.
     ! The combined result is
     !   P = P_base (P_PT/P_base,dm)^W,     W = exp(-(k/k_pt)^4)
     ! where P_base,dm is the base model without baryonic feedback, so any feedback in the base model is retained.
@@ -168,8 +169,9 @@
     end subroutine TPTHalofit_GetNonLinRatios
 
     subroutine GetNoWiggle(n, P, P_nw)
-    ! Power spectrum without BAO wiggles, from smoothing log(P) over log(k). The kernel leaves cubics unchanged, so
-    ! that the broad-band shape is preserved without having to divide by a no-wiggle fitting formula first.
+    ! Power spectrum without BAO wiggles, from smoothing over log(k) as in Appendix A of arXiv:1509.02120. Here log(P)
+    ! is smoothed, with a kernel that leaves cubics unchanged (a Gaussian times a quadratic), so that the broad-band
+    ! shape is preserved without having to divide by a no-wiggle fitting formula first.
     integer, intent(in) :: n
     real(dl), intent(in) :: P(n)
     real(dl), intent(out) :: P_nw(n)
@@ -199,6 +201,7 @@
     real(dl) function BAO_Sigma2(grid, P_nw)
     ! Damping scale squared for the BAO wiggles from long-wavelength displacements,
     !   1/(6 pi^2) int_0^k_s dq P_nw(q) [1 - j_0(q l_BAO) + 2 j_2(q l_BAO)]
+    ! from arXiv:1605.02149, with k_s and l_BAO as used by arXiv:2004.10607.
     ! Dependence on the choice of k_s and l_BAO is higher order and very small.
     type(TOneLoopGrid), intent(in) :: grid
     real(dl), intent(in) :: P_nw(:)

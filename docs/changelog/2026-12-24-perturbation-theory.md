@@ -44,6 +44,9 @@ P_{\rm PT} = \left\{P_{\rm nw} + e^{-k^2\Sigma^2}(1+k^2\Sigma^2)P_{\rm w} + P_{\
 P_{\rm LO} = P_{\rm nw} + e^{-k^2\Sigma^2}P_{\rm w},\qquad T(k) = e^{-(k/k_{\rm cut})^4}.
 \]
 
+The power without wiggles is from smoothing in `log(k)`, similar to [1509.02120](https://arxiv.org/abs/1509.02120), and `Sigma^2` uses the scales in [2004.10607](https://arxiv.org/abs/2004.10607). The forms of
+`T(k)`, and of `c_s^2` and the matching to HMcode below, are empirical rather than from a reference.
+
 The exponential is the same as the usual `-2 c_s^2 k^2 P_LO` to one-loop order. With the exponential, the `c_s^2` needed to match simulations is
 nearly independent of `k` for `0.05 < k < 0.3 h/Mpc`. Using `-2 c_s^2 k^2 P_LO` was about 1% too low for `0.06 < k < 0.15` at `z = 0`.
 At higher `k` the correction needed goes to zero for `k` around `1 h/Mpc`, with nearly the same shape at all redshifts from 0 to 6, due to higher-order terms.
@@ -51,7 +54,8 @@ This is approximated by `T(k)`, with `k_cut = 0.55 h/Mpc`. It only matters for `
 
 The model for the counterterm is `c_s^2 = 4 sigma_g^2.6 (Mpc/h)^2`, where `sigma_g` is the rms linear density smoothed by a Gaussian of width `5 Mpc/h` (0.67 at `z = 0`, so `c_s^2` is about 1.4). This is an
 empirical fit to EuclidEmulator1 ([1809.04695](https://arxiv.org/abs/1809.04695)), EuclidEmulator2 ([2010.11288](https://arxiv.org/abs/2010.11288))
-and BACCO ([2004.06245](https://arxiv.org/abs/2004.06245)), using redshifts up to 2, 10 and 1.45 respectively. The emulators are consistent with each other. With separate fits for each model, `c_s^2` depends on both the amplitude and shape of the linear power spectrum,
+and BACCO ([2004.06245](https://arxiv.org/abs/2004.06245)), using redshifts up to 2, 10 and 1.45 respectively. All are for gravity only (for BACCO, without its separate
+baryonic correction), so nothing here is calibrated to baryonic effects, which are only from the base model. The emulators are consistent with each other. With separate fits for each model, `c_s^2` depends on both the amplitude and shape of the linear power spectrum,
 in a similar way for all emulators and `z <= 1`. This is close to a power of the rms density smoothed on 5-10 `Mpc/h`. Using a smaller width of `2 Mpc/h` gives larger errors for `k < 0.2 h/Mpc`, by up to 25% for BACCO at `z = 0`,
 but slightly smaller errors for `0.2 < k < 0.5`.
 
@@ -98,6 +102,9 @@ At higher redshift HMcode is several percent too low on quasi-linear scales. Mea
 | 4 | PTHalofit | 0.0 | 0.0 | 0.2 | 1.0 | 1.1 |
 | 4.9 | HMcode | -0.3 | -1.2 | -2.2 | -3.7 | -4.6 |
 | 4.9 | PTHalofit | 0.0 | 0.1 | 0.3 | 1.2 | 2.1 |
+
+EuclidEmulator2 is only recommended by its authors for `z <= 3`, as the simulations are less well converged at higher redshift, though the code allows `z <= 10`. The results at `z > 3`,
+including for CMB lensing below, are therefore less certain. The agreement with EuclidEmulator1 in the table is a separate check of these redshifts up to `z = 4.9`.
 
 The models with massive neutrinos (total mass up to 0.14 eV for EuclidEmulator2, 0.36 eV for BACCO) and `w0, wa` were not used in the fit.
 
@@ -173,6 +180,6 @@ about 0.02% there.
 
 - The emulators have errors of around 1%, and were used for the fit, so these differences are not absolute accuracies.
 - At `z = 0` there is little improvement for `k > 0.2 h/Mpc`, where the base model dominates, and it is slightly worse for `0.1 < k < 0.15`. The one-loop correction is no longer small there, and errors in `c_s^2` for each model matter more: with `c_s^2` fitted separately for each model the BACCO errors for `0.1 < k < 0.15` would halve, to 0.4-0.5%. The improvement for `k > 0.3` is small for `z < 1`.
-- The parameters are only tested for `z <= 10`, using only EuclidEmulator2 for `z > 5`, and for `sigma_8` between about 0.65 and 1. Differences from HMcode can be larger outside this range (e.g. 3-4% at `k = 0.05` and `z = 0` for `sigma_8 = 1.1`).
+- The parameters are only tested for `z <= 10`, using only EuclidEmulator2 for `z > 5` (which is less accurate for `z > 3`), and for `sigma_8` between about 0.65 and 1. Differences from HMcode can be larger outside this range (e.g. 3-4% at `k = 0.05` and `z = 0` for `sigma_8 = 1.1`).
 - `PTHalofit` does not include velocities.
 - The integrals use the total matter power, and Einstein-de Sitter kernels with growth from the linear power spectrum.

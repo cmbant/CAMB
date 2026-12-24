@@ -96,7 +96,8 @@
     end function cubic_weights
 
     pure function Kernel_13(r) result(K)
-    ! P_13 = k^3/(4 pi^2) P(k) int dr K(r) P(kr), for each term
+    ! P_13 = k^3/(4 pi^2) P(k) int dr K(r) P(kr), for each term, from Appendix F of astro-ph/0702600.
+    ! Series expansions are used for small and large r, where there are large cancellations.
     real(dl), intent(in) :: r
     real(dl) K(num_terms), r2, x, logterm
 
@@ -122,7 +123,7 @@
     end function Kernel_13
 
     subroutine OneLoop_Init(n)
-    ! Set up weights for spectra on grids with up to n points
+    ! Set up weights for spectra on grids with up to n points (P_22 kernels from Appendix F of astro-ph/0702600)
     integer, intent(in) :: n
     integer, parameter :: ng = 4
     real(dl) xg(ng), wg(ng), edges(3), r, r_lo, r_hi, wr, v, v1, v2, va, vb, wv, x, y2, dens, vel
