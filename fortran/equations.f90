@@ -763,6 +763,8 @@
     epsw = 100/State%tau0
     slip_ep_boosted = slip_ep/max(CP%Accuracy%AccuracyBoost, 1._dl)
     baryon_drag_max_rate_boosted = baryon_drag_max_rate*max(CP%Accuracy%AccuracyBoost, 1._dl)
+    max_sound_k_aH = default_max_sound_k_aH*max(CP%Accuracy%AccuracyBoost, 1._dl)
+    if (CP%CustomSources%num_custom_sources > 0) max_sound_k_aH = unlimited_sound_k_aH
 
     if (CP%WantScalars) then
         do j = 2, max_l_evolve
