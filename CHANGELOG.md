@@ -72,6 +72,8 @@ Some models and options change by more:
   ([note](docs/changelog/2026-12-21-redshift-window-accuracy.md),
   [note](docs/changelog/2026-12-22-next-order-limber.md)).
 - **Closed models:** the lensing potential at `L = 2` changes by up to 1%.
+- **Features in the primordial power spectrum:** oscillations in `k` faster than about `cos(6000 k)` (`k` in 1/Mpc) can need
+  `IntkAccuracyBoost` of 2, as fewer wavenumbers are used for the CMB (errors are up to 6e-3 for `cos(18000 k)` with 10% amplitude).
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
   1000 times too large for `omk = 0.3`). With neutrino masses of about 0.4 eV or more, tensor spectra were wrong by 2-10%.
 - **Early quintessence:** EE changes by up to 5e-3.

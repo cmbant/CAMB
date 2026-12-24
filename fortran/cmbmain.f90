@@ -1788,6 +1788,7 @@
     else
         ! The C_l integrand has period at least pi/tau0. The integral is accurate for any smaller step (aliasing starts
         ! at the period), so use 0.84 of it. Changes of integer step in closed models need shorter steps.
+        ! (primordial power oscillating in k faster than cos(6000*k), for k in 1/Mpc, needs IntkAccuracyBoost > 1)
         dk = 2.625_dl/State%tau0/IntSampleBoost
     end if
 

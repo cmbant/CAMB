@@ -292,6 +292,8 @@
             return
         end if
         this%num_perturb_equations = 2
+        this%freq = 0
+        this%n = 0 ! (not used if w_n = 1)
         if (this%w_n < 0.9999) then
             ! n <> infinity
             if (.not. (this%theta_i > 0 .and. this%theta_i < const_pi)) then
