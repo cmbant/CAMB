@@ -362,6 +362,8 @@ def validate_ini_file(filename):
         subprocess.run(command, capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as error:
         err = "\n".join(filter(None, [error.stdout, error.stderr])).replace("ERROR STOP", "").strip()
+        # there may be no output, e.g. from a segmentation fault (negative return code)
+        err = err or f"Reading .ini file failed with return code {error.returncode}"
     if err:
         raise CAMBValueError(err + f" ({filename})")
     return True

@@ -794,6 +794,20 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
         (diff(p_b, t), 0),
     ]
 
+    # Piecewise conditions that only depend on time are very slow to simplify, so use dummies for them
+    # (not if there are any other symbols, e.g. K and K_fac, which need substituting below)
+    conditions = {}
+    if isinstance(expr, sympy.Basic):
+        for piecewise in expr.atoms(sympy.Piecewise):
+            for _, condition in piecewise.args:
+                if (
+                    isinstance(condition, Relational)
+                    and condition.atoms(Function) <= {a}
+                    and condition.free_symbols <= {t}
+                ):
+                    conditions.setdefault(condition, sympy.Dummy(f"condition{len(conditions)}"))
+        expr = expr.subs(conditions)
+
     if frame != "CDM":
         expr = make_frame_invariant(expr, frame)
 
@@ -826,7 +840,7 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
                 camb_var_subs.append((var, camb_sub))
 
     camb_subs = camb_var_subs + [(p_b, 0), (E_2, E[2]), (E_3, E[3]), (J_3, octg), (K_fac, Kf[1])]
-    res = res.subs(camb_subs).simplify()
+    res = res.subs(camb_subs).simplify().subs({dummy: condition for condition, dummy in conditions.items()})
     no_arg_funcs = [f for f in res.atoms(Function) if f.args[0] == t and f is not f_K]
     res = res.subs(zip(no_arg_funcs, [Symbol(str(x.func)) for x in no_arg_funcs]))
     res = res.subs(t, tau)

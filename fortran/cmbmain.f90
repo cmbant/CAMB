@@ -1791,6 +1791,7 @@
     real(dl) scaling(State%num_transfer_redshifts), ddScaling(State%num_transfer_redshifts)
     real(dl) ho, a0, b0, ascale
     integer tf_lo, tf_hi
+    logical valid
 
     if (.not. allocated(State%MT%TransferData)) then
         call GlobalError('Non-linear sources need the matter transfer functions', error_unsupported_params)
@@ -1800,6 +1801,23 @@
     if (allocated(State%CAMB_PK)) deallocate(State%CAMB_PK)
     call Transfer_CacheNonLinRatios(State)
     if (global_error_flag /= 0) return
+
+    ! Non-linear models can give NaN outside their valid range (e.g. SPkNonLinear). This is allowed for the matter
+    ! power spectrum, but would make the lensed or source window C_l NaN. Only check values that are used below.
+    do ik = 1, ThisSources%Evolve_q%npoints
+        if (CP%Do21cm) then
+            valid = abs(State%CAMB_PK%nonlin_ratio(ik, 1)) <= huge(1._dl)
+        else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
+            valid = all(abs(State%CAMB_PK%nonlin_ratio(ik, 1:State%num_transfer_redshifts)) <= huge(1._dl))
+        else
+            valid = .true.
+        end if
+        if (.not. valid) then
+            call GlobalError('Non-linear model gives NaN at k and z used for CMB lensing or source windows ' // &
+                '(parameters may be outside its valid range)', error_nonlinear)
+            return
+        end if
+    end do
 
     first_step = 1
     do while (State%TimeSteps%points(first_step) < State%transfer_times(1))
