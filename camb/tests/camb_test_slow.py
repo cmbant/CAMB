@@ -179,6 +179,8 @@ class CambSlowTest(unittest.TestCase):
             self.assertAlmostEqual(derived[name], expected_value, delta=5e-5 * abs(expected_value))
 
     def testSymbolic(self):
+        import sympy
+
         import camb.symbolic as s
 
         monopole_source, ISW, doppler, quadrupole_source = s.get_scalar_temperature_sources()
@@ -224,14 +226,23 @@ class CambSlowTest(unittest.TestCase):
         finally:
             pars.set_accuracy(lSampleBoost=1)
 
+        # Piecewise conditions on time and curvature (K must not be confused with the wavenumber k in Fortran)
+        pars = _planck_recfast_set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.05)
+        data = camb.get_background(pars)
+        conditions = [s.K < 0, s.K > 0, s.K_fac > 1, s.a < sympy.Rational(1, 31), 1 / s.a - 1 <= 30]
+        sources = [sympy.Piecewise((s.Delta_g, condition), (0, True)) for condition in conditions]
+        ev = data.get_time_evolution(0.05, [300, 5000], [s.Delta_g, *sources])
+        for i, expected in enumerate([[1, 1], [0, 0], [1, 1], [1, 0], [0, 1]]):
+            np.testing.assert_allclose(ev[:, i + 1], ev[:, 0] * expected, rtol=1e-6, err_msg=str(conditions[i]))
+
         s.internal_consistency_checks()
 
     def test_extra_EmissionAnglePostBorn(self):
         from camb import emission_angle, postborn
 
         pars = _planck_recfast_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, tau=0.055)
-        BB = emission_angle.get_emission_delay_BB(pars, lmax=3500)
+        BB = emission_angle.get_emission_delay_BB(pars, lmax=2000)
         self.assertAlmostEqual(BB(80) * 2 * np.pi / 80 / 81.0, 1.1e-10, delta=1e-11)  # type: ignore
 
-        Bom = postborn.get_field_rotation_BB(pars, lmax=3500)
+        Bom = postborn.get_field_rotation_BB(pars, lmax=2000)
         self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.65e-11, delta=1e-12)  # type: ignore
