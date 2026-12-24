@@ -2647,6 +2647,101 @@ class CambTest(unittest.TestCase):
         power = results.get_matter_power_spectrum(maxkh=1, npoints=20, have_power_spectra=True)[2]
         self.assertTrue(np.all(power > 0))
 
+    def testPerturbationTheory(self):
+        nonlinear = camb.nonlinear
+        redshifts = [0, 1, 2]
+
+        def get_ratio(non_linear_model, kh, kmax=10, **kwargs):
+            # non-linear/linear power at redshifts
+            args = {"H0": 67, "ombh2": 0.0219961, "omch2": 0.121203, "mnu": 0, "ns": 0.96, "As": 2.1109e-9} | kwargs
+            pars = camb.set_params(**args)
+            pars.set_matter_power(redshifts=redshifts, kmax=kmax, silent=True)
+            pars.NonLinearModel = non_linear_model
+            pars.NonLinear = model.NonLinear_pk
+            data = camb.get_results(pars)
+            self.sigma8 = data.get_sigma8_0()
+            power = [data.get_matter_power_interpolator(nonlinear=nonlinear) for nonlinear in (False, True)]
+            self.linear_power = power[0]
+            return power[1].P(redshifts, kh) / power[0].P(redshifts, kh)
+
+        # Standard one-loop power spectrum against direct integration, using r = q/k and x for the angle
+        def one_loop(k, z):
+            def power(q):
+                return self.linear_power.P(z, q, grid=False)
+
+            def panels(edges):
+                x, w = np.polynomial.legendre.leggauss(12)
+                mid, half = (edges[1:] + edges[:-1]) / 2, np.diff(edges) / 2
+                return (mid[:, None] + half[:, None] * x).ravel(), (half[:, None] * w).ravel()
+
+            # q < |k-q|, and double for P_22
+            edges = [np.linspace(np.log(q1 / k), np.log(q2 / k), 40) for q1, q2 in [(2e-4, k / 2), (k, 25)]]
+            log_r, w_r = panels(np.concatenate(edges))
+            r = np.exp(log_r)
+            loop_22 = []
+            for r_i in r:
+                x, w_x = panels(np.linspace(-1, min(1, 1 / (2 * r_i)), 12))
+                y2 = 1 + r_i**2 - 2 * r_i * x
+                kernel = (3 * r_i + x * (7 - 10 * r_i * x)) ** 2 / y2**2
+                loop_22.append(np.dot(w_x, kernel * power(k * np.sqrt(y2))) / 49)
+            log_term = 3 / r**3 * (r**2 - 1) ** 3 * (7 * r**2 + 2) * np.log((1 + r) / np.abs(1 - r))
+            kernel_13 = (12 / r**2 - 158 + 100 * r**2 - 42 * r**4 + log_term) / 252
+            kernel_13[r < 0.01] = -2 / 3 + 232 / 315 * r[r < 0.01] ** 2
+            integrand = r * power(k * r) * (loop_22 + kernel_13 * power(k))
+            return k**3 / (4 * np.pi**2) * np.dot(w_r, integrand)
+
+        ks = np.array([0.03, 0.1, 0.25])
+        ratio = get_ratio(nonlinear.SecondOrderPK(), ks, kmax=20)
+        for z_ix, z in enumerate(redshifts):
+            for k_ix, k in enumerate(ks):
+                expected = 1 + one_loop(k, z) / self.linear_power.P(z, k)
+                self.assertAlmostEqual(ratio[z_ix, k_ix], expected, delta=3e-4)
+
+        # Combined with HMcode, compared to EuclidEmulator1 (arXiv:1809.04695)
+        ks = np.array([0.05, 0.1, 0.15, 0.2, 0.25])
+        emulator = [
+            [0.9816, 1.0072, 1.0510, 1.1569, 1.3321],
+            [0.9934, 1.0042, 1.0254, 1.0702, 1.1488],
+            [0.9970, 1.0027, 1.0143, 1.0370, 1.0769],
+        ]
+        ratio = get_ratio(nonlinear.EFTNonLinear(), ks)
+        self.assertAlmostEqual(self.sigma8, 0.83, 3)
+        for z_ix, rtol in enumerate([0.02, 0.01, 0.005]):
+            np.testing.assert_allclose(ratio[z_ix], emulator[z_ix], rtol=rtol)
+        # Only perturbation theory on large scales, only HMcode on small scales
+        eft_ratio = get_ratio(nonlinear.EFTNonLinear(BaseModel=None), ks)
+        np.testing.assert_allclose(eft_ratio[:, :2], ratio[:, :2], rtol=1e-3)
+        # Integrals should not be sensitive to maximum wavenumber calculated
+        np.testing.assert_allclose(get_ratio(nonlinear.EFTNonLinear(BaseModel=None), ks, kmax=1), eft_ratio, rtol=1e-4)
+        np.testing.assert_allclose(get_ratio(nonlinear.EFTNonLinear(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-6)
+        # Baryonic feedback should be the same as in the base model
+        feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)
+        spk = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
+        spk_eft = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
+        spk_eft.BaseModel = nonlinear.EFTNonLinear()
+        no_feedback = get_ratio(nonlinear.Halofit(), ks)
+        for eft_model, base_model in [(nonlinear.EFTNonLinear(BaseModel=feedback), feedback), (spk_eft, spk)]:
+            suppression = get_ratio(base_model, ks) / no_feedback
+            self.assertLess(suppression[0, -1], 0.995)
+            np.testing.assert_allclose(get_ratio(eft_model, ks) / ratio, suppression, rtol=1e-6)
+
+        # Feedback cannot be included twice
+        spk_eft.BaseModel = nonlinear.EFTNonLinear(BaseModel=feedback)
+        for invalid_model in (spk_eft, nonlinear.EFTNonLinear(EFT_kpt_amp=0)):
+            with self.assertRaises(CAMBError):
+                get_ratio(invalid_model, ks)
+        with self.assertRaises(TypeError):
+            nonlinear.EFTNonLinear(BaseModel=spk)
+
+        # Setting parameters and .ini files
+        pars = camb.set_params(H0=67, non_linear_model="EFTNonLinear", halofit_version="takahashi", EFT_cs2_amp=1.1)
+        for base_model in (pars.NonLinearModel.BaseModel, None):
+            pars.NonLinearModel.BaseModel = base_model
+            with tempfile.TemporaryDirectory() as tmpdir:
+                filename = os.path.join(tmpdir, "eft.ini")
+                camb.write_ini(pars, filename)
+                self.assertEqual(repr(camb.read_ini(filename).NonLinearModel), repr(pars.NonLinearModel))
+
     def testLateTimeSources(self):
         # Longer steps at late times, where the sources are smooth, against short steps. Most sensitive for early or
         # sharp reionization, and low matter density, where the early ISW lasts longer (other errors are also larger).

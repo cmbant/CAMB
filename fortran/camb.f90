@@ -379,6 +379,7 @@
     logical function CAMB_ReadParams(P, Ini, ErrMsg)
     use NonLinear
     use SPkNonLinear, only: TSPkNonLinear
+    use EFTNonLinear, only: TEFTNonLinear
     use DarkEnergyFluid
     use DarkEnergyPPF
     use Quintessence
@@ -704,6 +705,8 @@
     if (allocated(P%NonLinearModel)) deallocate(P%NonLinearModel)
     if (S == 'SPKNONLINEAR') then
         allocate(TSPkNonLinear :: P%NonLinearModel)
+    else if (S == 'EFTNONLINEAR') then
+        allocate(TEFTNonLinear :: P%NonLinearModel)
     else if (S == 'HALOFIT') then
         allocate(THalofit :: P%NonLinearModel)
     else

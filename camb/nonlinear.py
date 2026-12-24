@@ -394,15 +394,119 @@ class SPkNonLinear(NonLinearModel):
 
 
 @fortran_class
+class EFTNonLinear(NonLinearModel):
+    r"""
+    One-loop perturbation theory on quasi-linear scales, combined with a base model
+    (by default HMcode-2020) for smaller scales.
+
+    The perturbation theory power spectrum :math:`P_{\rm PT}` uses the one-loop integrals with infrared resummation
+    of the BAO wiggles (`arXiv:1605.02149 <https://arxiv.org/abs/1605.02149>`_,
+    `arXiv:2004.10607 <https://arxiv.org/abs/2004.10607>`_) and an effective field theory counterterm
+    :math:`-2 c_s^2 k^2 P`. The combined result is
+
+    .. math::
+
+       P = P_{\rm base} \left(\frac{P_{\rm PT}}{P_{\rm base,dm}}\right)^{W(k)}, \qquad
+       W(k) = e^{-(k/k_{\rm pt})^4},
+
+    where :math:`P_{\rm base,dm}` is the base model without baryonic feedback (so feedback is kept if the base model
+    includes it). The counterterm and transition scale are set at each redshift by
+    :math:`\sigma_g(z)`, the rms linear density contrast smoothed with a Gaussian of width :math:`2\,{\rm Mpc}/h`:
+
+    .. math::
+
+       c_s^2 = {\tt EFT\_cs2\_amp}\, \sigma_g^{\tt EFT\_cs2\_pow}\, ({\rm Mpc}/h)^2, \qquad
+       k_{\rm pt} = {\tt EFT\_kpt\_amp}\, \sigma_g^{\tt EFT\_kpt\_pow}\, h/{\rm Mpc}.
+
+    The default parameters are an empirical fit to
+    EuclidEmulator1 (`arXiv:1809.04695 <https://arxiv.org/abs/1809.04695>`_), for
+    :math:`\Lambda` CDM and constant-w models with massless neutrinos at :math:`z\le 3`. They have not been tested for
+    models with a very different amplitude or shape of the power spectrum. At higher redshift
+    the model tends to standard perturbation theory. Total matter power is used for the
+    integrals, which is a good approximation for light neutrinos.
+
+    ``BaseModel`` is a :class:`Halofit` model. Use ``BaseModel=None`` to only use perturbation theory, which is not useful
+    on small scales at low redshift. To include SP(k) baryonic feedback, use this model as the ``BaseModel`` of
+    :class:`SPkNonLinear` (from Python only, not supported in .ini files).
+    """
+
+    _fields_ = (
+        ("BaseModel", AllocatableObject(Halofit)),
+        ("EFT_cs2_amp", c_double, "counterterm for sigma_g=1, in (Mpc/h)^2"),
+        ("EFT_cs2_pow", c_double, "power of sigma_g for the counterterm"),
+        ("EFT_kpt_amp", c_double, "transition scale for sigma_g=1, in h/Mpc"),
+        ("EFT_kpt_pow", c_double, "power of sigma_g for the transition scale"),
+    )
+
+    _fortran_class_module_ = "EFTNonLinear"
+    _fortran_class_name_ = "TEFTNonLinear"
+
+    def __init__(self, **kwargs):
+        # use the default base model unless a model (or None) is given
+        kwargs.setdefault("BaseModel", Halofit())
+        super().__init__(**kwargs)
+
+    def set_params(
+        self,
+        halofit_version=halofit_default,
+        HMCode_A_baryon=3.13,
+        HMCode_eta_baryon=0.603,
+        HMCode_logT_AGN=7.8,
+        HMCode_wiggle_max_fnu=0.01,
+        EFT_cs2_amp=0.95,
+        EFT_cs2_pow=2.8,
+        EFT_kpt_amp=0.34,
+        EFT_kpt_pow=-0.5,
+    ):
+        """
+        Set model parameters. The first parameters are for the base model (if it is not None).
+
+        :param halofit_version: Halofit version for the base model, see :meth:`Halofit.set_params`
+        :param HMCode_A_baryon: HMcode A_baryon parameter (mead2015/2016 only). Default 3.13.
+        :param HMCode_eta_baryon: HMcode eta_baryon parameter (mead2015/2016 only). Default 0.603.
+        :param HMCode_logT_AGN: HMcode log10(T_AGN/K) parameter (mead2020_feedback only). Default 7.8.
+        :param HMCode_wiggle_max_fnu: Largest neutrino mass fraction for reusing the HMcode-2020 BAO wiggle.
+                                     Default 0.01.
+        :param EFT_cs2_amp: counterterm for sigma_g=1, in (Mpc/h)^2
+        :param EFT_cs2_pow: power of sigma_g for the counterterm
+        :param EFT_kpt_amp: transition scale for sigma_g=1, in h/Mpc
+        :param EFT_kpt_pow: power of sigma_g for the transition scale
+        """
+        if EFT_kpt_amp <= 0:
+            raise CAMBValueError("EFT_kpt_amp must be positive")
+        if self.BaseModel is not None:
+            self.BaseModel.set_params(
+                halofit_version=halofit_version,
+                HMCode_A_baryon=HMCode_A_baryon,
+                HMCode_eta_baryon=HMCode_eta_baryon,
+                HMCode_logT_AGN=HMCode_logT_AGN,
+                HMCode_wiggle_max_fnu=HMCode_wiggle_max_fnu,
+            )
+        self.EFT_cs2_amp = EFT_cs2_amp
+        self.EFT_cs2_pow = EFT_cs2_pow
+        self.EFT_kpt_amp = EFT_kpt_amp
+        self.EFT_kpt_pow = EFT_kpt_pow
+        return self
+
+    def write_ini(self, state) -> None:
+        base_model = self.BaseModel
+        if base_model is not None:
+            base_model.write_ini(state, write_model_name=False)
+        state.set("nonlinear_model", "EFTNonLinear")
+        state.set("EFT_use_base_model", base_model is not None)
+        state.write_fields(self, names=("EFT_cs2_amp", "EFT_cs2_pow", "EFT_kpt_amp", "EFT_kpt_pow"))
+
+
+@fortran_class
 class SecondOrderPK(NonLinearModel):
     """
-    Third-order Newtonian perturbation theory results for the non-linear correction.
-    Only intended for use at very high redshift (z>10) where corrections are perturbative, it will not give
-    sensible results at low redshift.
+    Third-order (one-loop) standard Newtonian perturbation theory results for the non-linear correction.
+    Only intended for use at high redshift where corrections are perturbative, it will not give
+    sensible results at low redshift. See :class:`EFTNonLinear` for a perturbation theory model for use at low redshift.
 
     See Appendix F of `astro-ph/0702600 <https://arxiv.org/abs/astro-ph/0702600>`_ for equations and references.
 
-    Not intended for production use, it's mainly to serve as an example alternative non-linear model implementation.
+    This is the only model that includes non-linear velocities, for use with 21cm power spectra.
     """
 
     _fortran_class_module_ = "SecondOrderPK"
