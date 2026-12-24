@@ -208,8 +208,8 @@
         ThisCT%NumSources = ThisSources%SourceNum
         call ThisCT%ls%Init(State, CP%Min_l, maximum_l)
 
-        if (CP%WantScalars .and. BatchedEvolutionSupported()) then
-            call SourcesBatched
+        if (CP%WantScalars) then
+            call ScalarSources
             TransfersWithSources = CP%WantTransfer
         else
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
@@ -1059,6 +1059,7 @@
     end function GetTauStart
 
     subroutine DoSourcek(EV, q_ix)
+    ! Vector or tensor sources of one mode (for scalars see ScalarSources)
     integer q_ix
     real(dl) taustart
     type(EvolutionVars) EV
@@ -1069,7 +1070,6 @@
 
     call GetNumEqns(EV)
 
-    if (CP%WantScalars .and. global_error_flag == 0) call CalcScalarSources(EV, taustart)
     if (CP%WantVectors .and. global_error_flag == 0) call CalcVectorSources(EV, taustart)
     if (CP%WantTensors .and. global_error_flag == 0) call CalcTensorSources(EV, taustart)
 
@@ -1330,85 +1330,6 @@
 
     end subroutine SetClosedkValuesFromArr
 
-    subroutine CalcScalarSources(EV, taustart)
-    use FileUtils
-    use MpiUtils
-    implicit none
-    type(EvolutionVars) EV
-    real(dl) tau, tol1, tauend, taustart
-    integer j, ind, itf
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), sources(size(ThisSources%LinearSrc, 2))
-
-    w = 0
-    y = 0
-    call initial(EV, y, taustart)
-    if (global_error_flag /= 0) return
-
-    tau = taustart
-    ind = 1
-    EV%tau_dense_limit = State%TimeSteps%points(State%TimeSteps%npoints)
-
-    ! Begin timestep loop.
-    itf = 1
-    tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-
-    if (CP%WantTransfer) then
-        if (CP%Transfer%high_precision) tol1 = tol1/HighPrecisionTolFactor(EV%q)
-        do while (itf <= State%num_transfer_redshifts .and. State%TimeSteps%points(2) > State%transfer_times(itf))
-            ! Just in case someone wants to get the transfer outputs well before recombination
-            call GaugeInterface_EvolveScal(EV, tau, y, State%transfer_times(itf), tol1, ind, rk_settings, w)
-            if (global_error_flag /= 0) return
-            call outtransf(EV, y, tau, State%MT%TransferData(:, EV%q_ix, itf))
-            itf = itf + 1
-        end do
-    end if
-
-    do j = 2, State%TimeSteps%npoints
-        tauend = State%TimeSteps%points(j)
-
-        if (.not. DebugEvolution .and. (EV%q*tauend > max_etak_scalar .and. tauend > State%taurend) &
-            .and. .not. WantLateTime .and. (.not. CP%WantTransfer &
-            .or. tau > State%transfer_times(State%num_transfer_redshifts))) then
-            ThisSources%LinearSrc(EV%q_ix, :, j) = 0
-        else
-            ! Integrate over time, calculate end point derivs and calc output
-            call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
-            if (global_error_flag /= 0) return
-
-            call output(EV, y, j, tau, sources, CP%CustomSources%num_custom_sources)
-            ThisSources%LinearSrc(EV%q_ix, :, j) = sources
-
-            ! Calculation of transfer functions.
-101         if (CP%WantTransfer .and. itf <= State%num_transfer_redshifts) then
-                if (j < State%TimeSteps%npoints) then
-                    if (tauend < State%transfer_times(itf) .and. State%TimeSteps%points(j + 1) &
-                        > State%transfer_times(itf)) then
-                        call GaugeInterface_EvolveScal(EV, tau, y, State%transfer_times(itf), tol1, ind, &
-                            rk_settings, w)
-                        if (global_error_flag /= 0) return
-                    end if
-                end if
-                ! output transfer functions for this k-value.
-
-                if (abs(tau - State%transfer_times(itf)) < 1.e-5_dl .or. j == State%TimeSteps%npoints) then
-                    call outtransf(EV, y, tau, State%MT%TransferData(:, EV%q_ix, itf))
-                    itf = itf + 1
-                    if (j < State%TimeSteps%npoints) then
-                        if (itf <= State%num_transfer_redshifts .and. &
-                            State%TimeSteps%points(j + 1) > State%transfer_times(itf)) goto 101
-                    else
-                        if (abs(tau - State%transfer_times(itf - 1)) > 5.e-5_dl .and. print_fortran_warnings) then
-                            write(*, *) 'WARNING: mismatch in integrated times (CAMB: CalcScalarSources)'
-                        end if
-                    end if
-                end if
-            end if
-        end if
-    end do ! time step loop
-
-    end subroutine CalcScalarSources
-
     subroutine CalcTensorSources(EV, taustart)
     implicit none
     type(EvolutionVars) EV
@@ -1472,38 +1393,20 @@
 
     subroutine TransferOut
     ! Output transfer functions for k larger than used for C_l computation
-    implicit none
-    integer q_ix
-    type(EvolutionVars) EV
+    integer, allocatable :: batch_first(:), batch_n(:)
+    integer nbatch, ib
 
     if (DebugMsgs .and. FeedbackLevel > 0) &
         call WriteFormat('Transfer k values: %d', State%MT%num_q_trans - n_source_points)
 
-    ! loop over wavenumbers.
-    if (BatchedEvolutionSupported()) then
-        call TransfersBatched
-    else
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
-        do q_ix = State%MT%num_q_trans, n_source_points + 1, -1
-            call DoTransferk(EV, q_ix)
-        end do
-        !$OMP END PARALLEL DO
-    end if
+    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
+    do ib = 1, nbatch
+        if (global_error_flag == 0) call GetTransfer(n_source_points + batch_first(ib), batch_n(ib))
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine TransferOut
-
-    subroutine DoTransferk(EV, q_ix)
-    type(EvolutionVars) EV
-    integer, intent(in) :: q_ix
-    real(dl) tau
-
-    ! TransferOnly in case we want to do something to speed it up
-    call SetModeEV(EV, State%MT%q_trans(q_ix), q_ix, .true.)
-    tau = GetTauStart(EV%q)
-    call GetNumEqns(EV)
-    call GetTransfer(EV, tau)
-
-    end subroutine DoTransferk
 
     subroutine SetModeEV(EV, q, q_ix, TransferOnly)
     type(EvolutionVars) EV
@@ -1564,56 +1467,45 @@
 
     end subroutine SetupBatch
 
-    subroutine SourcesBatched
-    ! Evolve the source wavenumbers, batching modes that can be evolved together (see equations_batch.f90).
+    subroutine ScalarSources
+    ! Evolve the scalar source wavenumbers, batching modes that can be evolved together (see equations_batch.f90).
     ! Any transfer-only wavenumbers (above the source k range) are evolved first in the same loop, so that
     ! they overlap with the sources rather than running on their own afterwards.
     integer, allocatable :: batch_first(:), batch_n(:), tbatch_first(:), tbatch_n(:)
     integer nbatch, ntbatch, ib
-    type(EvolutionVars) EV
 
     call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., &
         batch_first, batch_n, nbatch)
     ntbatch = 0
     if (CP%WantTransfer) call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., &
         tbatch_first, tbatch_n, ntbatch)
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
     do ib = 1, ntbatch + nbatch
         if (global_error_flag /= 0) cycle
         if (ib <= ntbatch) then
-            call EvolveTransferBatch(EV, n_source_points + tbatch_first(ib), tbatch_n(ib))
-        else if (batch_n(ib - ntbatch) == 1) then
-            call DoSourcek(EV, batch_first(ib - ntbatch))
+            call GetTransfer(n_source_points + tbatch_first(ib), tbatch_n(ib))
         else
-            call DoSourceBatch(batch_first(ib - ntbatch), batch_n(ib - ntbatch))
+            call CalcScalarSources(batch_first(ib - ntbatch), batch_n(ib - ntbatch))
         end if
     end do
     !$OMP END PARALLEL DO
 
-    end subroutine SourcesBatched
+    end subroutine ScalarSources
 
-    subroutine DoSourceBatch(q_first, nmodes)
+    subroutine CalcScalarSources(q_first, nmodes)
+    ! Evolve the scalar modes with source wavenumbers q_first:q_first+nmodes-1 together, storing their sources and
+    ! any transfer functions
     integer, intent(in) :: q_first, nmodes
     type(TEvolutionBatch), allocatable :: B
-    real(dl) taustart
-
-    allocate(B)
-    call SetupBatch(B, ThisSources%Evolve_q%points, q_first, nmodes, .false., taustart)
-    call CalcScalarSourcesBatch(B, taustart)
-
-    end subroutine DoSourceBatch
-
-    subroutine CalcScalarSourcesBatch(B, taustart)
-    ! As CalcScalarSources, for a batch of modes
-    type(TEvolutionBatch) B
-    real(dl), intent(in) :: taustart
-    real(dl) tau, tol1, tauend
+    real(dl) tau, tol1, tauend, taustart
     integer j, ind, itf, m
     type(RungeKuttaDP45Settings) :: rk_settings
     real(dl), allocatable :: w(:, :), y(:)
     real(dl) sources(batch_width, size(ThisSources%LinearSrc, 2))
     logical skip(batch_width)
 
+    allocate(B)
+    call SetupBatch(B, ThisSources%Evolve_q%points, q_first, nmodes, .false., taustart)
     allocate(w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar))
     w = 0
     y = 0
@@ -1630,6 +1522,7 @@
     if (CP%WantTransfer) then
         if (CP%Transfer%high_precision) tol1 = tol1/HighPrecisionTolFactor(B%lane(1)%q)
         do while (itf <= State%num_transfer_redshifts .and. State%TimeSteps%points(2) > State%transfer_times(itf))
+            ! Just in case someone wants to get the transfer outputs well before recombination
             call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(itf), tol1, ind, rk_settings, w)
             if (global_error_flag /= 0) return
             call OutTransfBatch(B, y, tau, State%MT%TransferData, itf)
@@ -1683,7 +1576,7 @@
                                 State%TimeSteps%points(j + 1) > State%transfer_times(itf)) cycle
                         else
                             if (abs(tau - State%transfer_times(itf - 1)) > 5.e-5_dl .and. print_fortran_warnings) then
-                                write(*, *) 'WARNING: mismatch in integrated times (CAMB: CalcScalarSourcesBatch)'
+                                write(*, *) 'WARNING: mismatch in integrated times (CAMB: CalcScalarSources)'
                             end if
                         end if
                     end if
@@ -1693,36 +1586,7 @@
         end if
     end do ! time step loop
 
-    end subroutine CalcScalarSourcesBatch
-
-    subroutine TransfersBatched
-    ! Evolve the transfer-only wavenumbers, batching modes that can be evolved together
-    integer, allocatable :: batch_first(:), batch_n(:)
-    integer nbatch, ib
-    type(EvolutionVars) EV
-
-    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
-    do ib = 1, nbatch
-        if (global_error_flag /= 0) cycle
-        call EvolveTransferBatch(EV, n_source_points + batch_first(ib), batch_n(ib))
-    end do
-    !$OMP END PARALLEL DO
-
-    end subroutine TransfersBatched
-
-    subroutine EvolveTransferBatch(EV, q_first, nmodes)
-    ! Evolve transfer-only wavenumbers q_first:q_first+nmodes-1
-    type(EvolutionVars) EV
-    integer, intent(in) :: q_first, nmodes
-
-    if (nmodes == 1) then
-        call DoTransferk(EV, q_first)
-    else
-        call GetTransferBatch(q_first, nmodes)
-    end if
-
-    end subroutine EvolveTransferBatch
+    end subroutine CalcScalarSources
 
     pure real(dl) function HighPrecisionTolFactor(q) result(factor)
     ! Reduction of the integration tolerance for transfer functions with Transfer%high_precision. Large scales need
@@ -1734,8 +1598,8 @@
 
     end function HighPrecisionTolFactor
 
-    subroutine GetTransferBatch(q_first, nmodes)
-    ! As GetTransfer, for a batch of modes
+    subroutine GetTransfer(q_first, nmodes)
+    ! Evolve the transfer-only modes with wavenumbers q_first:q_first+nmodes-1 together
     integer, intent(in) :: q_first, nmodes
     type(TEvolutionBatch), allocatable :: B
     type(RungeKuttaDP45Settings) :: rk_settings
@@ -1759,31 +1623,6 @@
         call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(i), atol, ind, rk_settings, w)
         if (global_error_flag /= 0) return
         call OutTransfBatch(B, y, tau, State%MT%TransferData, i)
-    end do
-
-    end subroutine GetTransferBatch
-
-    subroutine GetTransfer(EV, tau)
-    type(EvolutionVars) EV
-    real(dl) tau
-    integer ind, i
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar)
-    real(dl) atol
-
-    atol = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-    if (CP%Transfer%high_precision) atol = atol/HighPrecisionTolFactor(EV%q)
-
-    ind = 1
-    ! No dense output; set explicitly since EV may be an OpenMP private copy left over from a source calculation
-    EV%tau_dense_limit = 0
-    call initial(EV, y, tau)
-    if (global_error_flag /= 0) return
-
-    do i = 1, State%num_transfer_redshifts
-        call GaugeInterface_EvolveScal(EV, tau, y, State%transfer_times(i), atol, ind, rk_settings, w)
-        if (global_error_flag /= 0) return
-        call outtransf(EV, y, tau, State%MT%TransferData(:, EV%q_ix, i))
     end do
 
     end subroutine GetTransfer

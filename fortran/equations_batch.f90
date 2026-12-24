@@ -41,7 +41,8 @@
     integer, parameter, public :: test_num_regimes = 10
 
     type, public :: TEvolutionBatch
-        ! Number of distinct modes; lanes nmodes+1:batch_width repeat the last mode (results discarded)
+        ! Number of distinct modes; lanes nmodes+1:batch_width repeat the last mode (results discarded).
+        ! If 1, lane(1) is evolved on its own by the single-mode routines, with y(1:nvar) its variables
         integer :: nmodes = 0
         ! Full state of each mode, as when evolved alone
         type(EvolutionVars) :: lane(batch_width)
@@ -110,7 +111,7 @@
     call initial(EV, y, tau)
     key = 0
     ! Layout. Closed-model hierarchies stopping at l=2 (the lowest few modes) are left to the single-mode code
-    supported = EV%lmaxg > 2 .and. EV%lmaxgpol > 2 .and. EV%lmaxnr > 2
+    supported = BatchedEvolutionSupported() .and. EV%lmaxg > 2 .and. EV%lmaxgpol > 2 .and. EV%lmaxnr > 2
     key(1) = merge(1, 0, supported)
     key(2) = EV%lmaxg
     key(3) = EV%lmaxgpol
@@ -184,6 +185,10 @@
     real(dl) ylane(B%lane(1)%nvar)
     integer m, lmax
 
+    if (B%nmodes == 1) then
+        call initial(B%lane(1), y, tau)
+        return
+    end if
     do m = 1, batch_width
         if (B%lane(m)%nvar /= B%lane(1)%nvar) call MpiStop('InitialBatch: modes must have the same nvar')
         call initial(B%lane(m), ylane, tau)
@@ -332,6 +337,10 @@
     real(dl), allocatable :: ylane(:)
     integer m, ind_lane
 
+    if (B%nmodes == 1) then
+        call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk_settings, w)
+        return
+    end if
     tau_lane = tau
     do
         next_switch = minval(B%sw(:)%next)
@@ -424,7 +433,9 @@
     type(EvolutionVars) EV
     integer m
 
-    if (B%uniform) then
+    if (B%nmodes == 1) then
+        call output(B%lane(1), y, j, tau, sources(1, :), num_custom_sources)
+    else if (B%uniform) then
         if (.not. allocated(B%yprime)) allocate(B%yprime(batch_width*B%lane(1)%nvar))
         B%lane(1)%OutputStep = j
         B%OutputSources => sources
@@ -455,6 +466,10 @@
     type(EvolutionVars) EV
     integer m
 
+    if (B%nmodes == 1) then
+        call outtransf(B%lane(1), y, tau, TransferData(:, B%lane(1)%q_ix, itf))
+        return
+    end if
     do m = 1, B%nmodes
         call LaneView(B, y, m, EV, ylane)
         call outtransf(EV, ylane, tau, TransferData(:, B%lane(m)%q_ix, itf))
