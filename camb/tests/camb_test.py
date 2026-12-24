@@ -2786,8 +2786,22 @@ class CambTest(unittest.TestCase):
         finally:
             camb.config.transfer_power_var = old_var
 
-        # Combined with HMcode, compared to EuclidEmulator1 (arXiv:1809.04695)
+        # Infrared resummed one-loop result without counterterm, compared to CLASS-PT (arXiv:2004.10607)
         ks = np.array([0.05, 0.1, 0.15, 0.2, 0.25])
+        cosmology = {"H0": 67.36, "ombh2": 0.02237, "omch2": 0.12, "ns": 0.9649, "As": 2.089e-9}
+        resummed = get_ratio(nonlinear.PTHalofit(BaseModel=None, PT_cs2_amp=0), ks, **cosmology)
+        np.testing.assert_allclose(resummed[0], [0.9862, 1.0345, 1.1337, 1.2910, 1.5566], rtol=1.5e-3)
+        np.testing.assert_allclose(resummed[2], [0.9976, 1.0063, 1.0232, 1.0487, 1.0966], rtol=5e-4)
+        # Counterterm, set by the linear density smoothed with a Gaussian of width 5 Mpc/h
+        counterterm = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks, **cosmology) / resummed
+        q = np.geomspace(1e-4, 5, 2000)
+        for z, ratio_z in zip(redshifts, counterterm):
+            integrand = q**3 * self.linear_power.P(z, q) * np.exp(-((5 * q) ** 2)) / (2 * np.pi**2)
+            variance = np.sum(integrand) * np.log(q[1] / q[0])
+            cs2 = 4 * variance**1.3 * np.exp(-((ks / 0.55) ** 4))
+            np.testing.assert_allclose(ratio_z, np.exp(-2 * cs2 * ks**2), rtol=1e-4)
+
+        # Combined with HMcode, compared to EuclidEmulator1 (arXiv:1809.04695)
         emulator = [
             [0.9816, 1.0072, 1.0510, 1.1569, 1.3321],
             [0.9934, 1.0042, 1.0254, 1.0702, 1.1488],

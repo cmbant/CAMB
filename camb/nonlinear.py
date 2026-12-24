@@ -423,7 +423,7 @@ class PTHalofit(NonLinearModel):
 
     The default parameters are an empirical fit to EuclidEmulator1 (`arXiv:1809.04695 <https://arxiv.org/abs/1809.04695>`_),
     EuclidEmulator2 (`arXiv:2010.11288 <https://arxiv.org/abs/2010.11288>`_) and
-    BACCO (`arXiv:2004.06245 <https://arxiv.org/abs/2004.06245>`_) (for :math:`z\le 2`, 10 and 1.5 respectively), and
+    BACCO (`arXiv:2004.06245 <https://arxiv.org/abs/2004.06245>`_) (for :math:`z\le 2`, 10 and 1.45 respectively), and
     also agree with the last two for massive neutrinos and :math:`w_0,w_a` dark energy.
     For CMB lensing the largest improvement is from :math:`z>2`, where HMcode is several percent too low on
     quasi-linear scales.

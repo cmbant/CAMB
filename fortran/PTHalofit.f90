@@ -16,7 +16,7 @@
     ! sigma_g(z), the rms linear density smoothed with a Gaussian of width 5 Mpc/h:
     !   c_s^2 = PT_cs2_amp sigma_g^PT_cs2_pow (Mpc/h)^2,    k_pt = PT_kpt_amp sigma_g^PT_kpt_pow h/Mpc
     ! The default parameters are an empirical fit to EuclidEmulator1, EuclidEmulator2 and BACCO (arXiv:1809.04695,
-    ! arXiv:2010.11288, arXiv:2004.06245) for z <= 2, 10 and 1.5 respectively, so c_s^2 also absorbs higher-order
+    ! arXiv:2010.11288, arXiv:2004.06245) for z <= 2, 10 and 1.45 respectively, so c_s^2 also absorbs higher-order
     ! effects.
     ! The combined result is
     !   P = P_base (P_PT/P_base,dm)^W,     W = exp(-(k/k_pt)^4)
