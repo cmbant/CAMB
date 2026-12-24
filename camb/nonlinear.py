@@ -402,7 +402,8 @@ class EFTNonLinear(NonLinearModel):
     The perturbation theory power spectrum :math:`P_{\rm PT}` uses the one-loop integrals with infrared resummation
     of the BAO wiggles (`arXiv:1605.02149 <https://arxiv.org/abs/1605.02149>`_,
     `arXiv:2004.10607 <https://arxiv.org/abs/2004.10607>`_) and an effective field theory counterterm
-    :math:`e^{-2 c_s^2 k^2}`. The combined result is
+    :math:`\exp[-2 c_s^2 k^2 e^{-(k/k_{\rm cut})^4}]`, where :math:`k_{\rm cut}` is ``EFT_cs2_kcut``.
+    The combined result is
 
     .. math::
 
@@ -420,8 +421,10 @@ class EFTNonLinear(NonLinearModel):
 
     The default parameters are an empirical fit to EuclidEmulator1 (`arXiv:1809.04695 <https://arxiv.org/abs/1809.04695>`_),
     EuclidEmulator2 (`arXiv:2010.11288 <https://arxiv.org/abs/2010.11288>`_) and
-    BACCO (`arXiv:2004.06245 <https://arxiv.org/abs/2004.06245>`_) at :math:`z\le 3`, and also agree with the
-    last two for massive neutrinos and :math:`w_0,w_a` dark energy.
+    BACCO (`arXiv:2004.06245 <https://arxiv.org/abs/2004.06245>`_) (for :math:`z\le 2`, 10 and 1.5 respectively), and
+    also agree with the last two for massive neutrinos and :math:`w_0,w_a` dark energy.
+    For CMB lensing the largest improvement is from :math:`z>2`, where HMcode is several percent too low on
+    quasi-linear scales.
     They have not been tested for models with a very different amplitude or shape of the power spectrum. At higher
     redshift the model tends to standard perturbation theory. Total matter power is used for the
     integrals, which is a good approximation for light neutrinos.
@@ -435,6 +438,7 @@ class EFTNonLinear(NonLinearModel):
         ("BaseModel", AllocatableObject(Halofit)),
         ("EFT_cs2_amp", c_double, "counterterm for sigma_g=1, in (Mpc/h)^2"),
         ("EFT_cs2_pow", c_double, "power of sigma_g for the counterterm"),
+        ("EFT_cs2_kcut", c_double, "wavenumber above which the counterterm is removed, in h/Mpc"),
         ("EFT_kpt_amp", c_double, "transition scale for sigma_g=1, in h/Mpc"),
         ("EFT_kpt_pow", c_double, "power of sigma_g for the transition scale"),
     )
@@ -454,10 +458,11 @@ class EFTNonLinear(NonLinearModel):
         HMCode_eta_baryon=0.603,
         HMCode_logT_AGN=7.8,
         HMCode_wiggle_max_fnu=0.01,
-        EFT_cs2_amp=0.8,
+        EFT_cs2_amp=0.82,
         EFT_cs2_pow=2.5,
-        EFT_kpt_amp=0.28,
-        EFT_kpt_pow=-1.0,
+        EFT_cs2_kcut=0.55,
+        EFT_kpt_amp=0.3,
+        EFT_kpt_pow=-1.5,
     ):
         """
         Set model parameters. The first parameters are for the base model (if it is not None).
@@ -470,11 +475,12 @@ class EFTNonLinear(NonLinearModel):
                                      Default 0.01.
         :param EFT_cs2_amp: counterterm for sigma_g=1, in (Mpc/h)^2
         :param EFT_cs2_pow: power of sigma_g for the counterterm
+        :param EFT_cs2_kcut: wavenumber above which the counterterm is removed, in h/Mpc
         :param EFT_kpt_amp: transition scale for sigma_g=1, in h/Mpc
         :param EFT_kpt_pow: power of sigma_g for the transition scale
         """
-        if EFT_kpt_amp <= 0:
-            raise CAMBValueError("EFT_kpt_amp must be positive")
+        if EFT_kpt_amp <= 0 or EFT_cs2_kcut <= 0:
+            raise CAMBValueError("EFT_kpt_amp and EFT_cs2_kcut must be positive")
         if self.BaseModel is not None:
             self.BaseModel.set_params(
                 halofit_version=halofit_version,
@@ -485,6 +491,7 @@ class EFTNonLinear(NonLinearModel):
             )
         self.EFT_cs2_amp = EFT_cs2_amp
         self.EFT_cs2_pow = EFT_cs2_pow
+        self.EFT_cs2_kcut = EFT_cs2_kcut
         self.EFT_kpt_amp = EFT_kpt_amp
         self.EFT_kpt_pow = EFT_kpt_pow
         return self
@@ -495,7 +502,7 @@ class EFTNonLinear(NonLinearModel):
             base_model.write_ini(state, write_model_name=False)
         state.set("nonlinear_model", "EFTNonLinear")
         state.set("EFT_use_base_model", base_model is not None)
-        state.write_fields(self, names=("EFT_cs2_amp", "EFT_cs2_pow", "EFT_kpt_amp", "EFT_kpt_pow"))
+        state.write_fields(self, names=("EFT_cs2_amp", "EFT_cs2_pow", "EFT_cs2_kcut", "EFT_kpt_amp", "EFT_kpt_pow"))
 
 
 @fortran_class

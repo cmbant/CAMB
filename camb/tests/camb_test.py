@@ -2691,7 +2691,7 @@ class CambTest(unittest.TestCase):
         nonlinear = camb.nonlinear
         redshifts = [0, 1, 2]
 
-        def get_ratio(non_linear_model, kh, kmax=10, **kwargs):
+        def get_ratio(non_linear_model, kh, kmax=10, redshifts=redshifts, **kwargs):
             # non-linear/linear power at redshifts
             args = {"H0": 67, "ombh2": 0.0219961, "omch2": 0.121203, "mnu": 0, "ns": 0.96, "As": 2.1109e-9} | kwargs
             pars = camb.set_params(**args)
@@ -2748,6 +2748,10 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(self.sigma8, 0.83, 3)
         for z_ix, rtol in enumerate([0.02, 0.01, 0.005]):
             np.testing.assert_allclose(ratio[z_ix], emulator[z_ix], rtol=rtol)
+        # High redshift, important for CMB lensing. Here HMcode is about 4% too low at the largest k.
+        ratio_highz = get_ratio(nonlinear.EFTNonLinear(), [0.1, 0.2, 0.3, 0.5, 0.7], redshifts=[0, 4])[1]
+        np.testing.assert_allclose(ratio_highz, [1.0010, 1.0145, 1.0440, 1.1233, 1.2176], rtol=0.015)
+
         # Only perturbation theory on large scales, only HMcode on small scales
         eft_ratio = get_ratio(nonlinear.EFTNonLinear(BaseModel=None), ks)
         np.testing.assert_allclose(eft_ratio[:, :2], ratio[:, :2], rtol=1e-3)
