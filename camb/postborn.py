@@ -97,7 +97,8 @@ def _lens_pair_integrals(results, PK, chi_source, lmax, acc=1, radial=False):
 
     with w = [W(chi, chi_source) W(chi', chi)]^2, and if radial also for w = W(chi, chi_source) W(chi', chi) / chi^2 and
     w = 1 / chi^4. Here W(chi, chi_s) = 1/chi - 1/chi_s and P is the power spectrum of the Weyl potential at
-    k = (l + 1/2)/chi. In non-flat models 1/chi^2 and k use the comoving angular diameter distance S(chi), and 1/chi in W is S'(chi)/S(chi).
+    k = (l + 1/2)/chi. In non-flat models 1/chi^2 and k use the comoving angular diameter distance S(chi), and
+    1/chi in W is S'(chi)/S(chi).
 
     :return: maximum l with any power (at most lmax), and list of splines of (l + 1/2)^4 (l' + 1/2)^4 Q as a function of
              log(l), log(l')

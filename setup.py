@@ -118,6 +118,12 @@ def remove_stale_dependency_files(build_dir, expected_forutils_path):
 
 
 def make_library(cluster=False):
+    # Wheel and conda builds must not depend on the CPU features of the build host. The explicit
+    # environment variable also works inside cibuildwheel's isolated Linux containers,
+    # where the host's GITHUB_ACTIONS environment is not a reliable signal.
+    # CAMB_AVX2=1 instead builds for any x86-64 CPU with AVX2 and FMA.
+    local_build = not any(os.getenv(name) for name in ("CIBUILDWHEEL", "GITHUB_ACTIONS", "CONDA_BUILD"))
+    cluster_safe = int(cluster or os.getenv("CAMB_CLUSTER_SAFE") or not local_build)
     os.chdir(os.path.join(file_dir, "fortran"))
     pycamb_path = ".."
     lib_file = os.path.join(pycamb_path, "camb", DLLNAME)
@@ -170,6 +176,15 @@ def make_library(cluster=False):
                 )
         else:
             FFLAGS = "-shared -static -cpp -fopenmp -O3 -fmax-errors=4"
+            use_avx2 = os.getenv("CAMB_AVX2") == "1"
+            if use_avx2 or not cluster_safe:
+                # gfortran on Windows saves AVX registers to the stack with instructions needing more alignment than the
+                # stack has (https://gcc.gnu.org/PR54412), so AVX needs the assembler to use unaligned moves instead
+                unaligned_flag = "-Wa,-muse-unaligned-vector-move"
+                if _compile.supports_assembler_flag(compiler, unaligned_flag):
+                    FFLAGS += f" {'-march=x86-64-v3 -DCAMB_AVX2' if use_avx2 else '-march=native'} {unaligned_flag}"
+                elif use_avx2:
+                    raise OSError("CAMB_AVX2=1 needs gfortran with binutils 2.38 or later on Windows")
             link_flags = ""
             module_dir_flag = "-J"
         # FFLAGS = "-shared -static -cpp -fopenmp -g -fbacktrace -ffpe-trap=invalid,overflow,zero " \
@@ -190,6 +205,7 @@ def make_library(cluster=False):
         ofiles = []
         new_compiler = True
         ver_file = os.path.join(tmpdir, "compiler.ver")
+        compiler_version = f"{compiler_version} {FFLAGS}"
         if os.path.exists(ver_file):
             with open(ver_file) as f:
                 new_compiler = compiler_version != f.readline().strip()
@@ -347,16 +363,6 @@ def make_library(cluster=False):
         if os.path.exists(lib_file) and not os.access(lib_file, os.W_OK):
             os.remove(lib_file)
         print("Compiling source...")
-        # Wheel builds must not depend on the CPU features of the build host. The explicit
-        # environment variable also works inside cibuildwheel's isolated Linux containers,
-        # where the host's GITHUB_ACTIONS environment is not a reliable signal.
-        cluster_safe = int(
-            cluster
-            or os.getenv(
-                "CAMB_CLUSTER_SAFE",
-                "1" if os.getenv("CIBUILDWHEEL") or os.getenv("GITHUB_ACTIONS") else "0",
-            )
-        )
         subprocess.call(
             f"make python PYCAMB_OUTPUT_DIR={pycamb_path}/camb/ CLUSTER_SAFE={cluster_safe}",
             shell=True,
