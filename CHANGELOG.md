@@ -26,6 +26,15 @@ is already false, now set the accuracy for an unlensed run by default (no lensin
 lensing `kmax` or non-linear lensing), so such runs are about 5x faster.
 See `docs/changelog/2026-12-18-flat-source-integration.md`.
 
+The flat line-of-sight integration is faster, from a Bessel table and loops that use the cache better.
+Default lensed runs take 20% (`lmax = 2500`) to 25% (`lmax = 4500`) less time. TT at `l < 30`
+changes by up to 6e-4 (also in non-flat models), and tensor E and B by 1e-3, from integrating over a longer time range.
+Runs with redshift windows or custom sources use the same method, taking about 15-30% less time.
+The lensing potential no longer has errors of several percent if `BessIntBoost` or `LimberBoost` is increased (or `TimeStepBoost` reduced) on its own,
+and is more accurate in non-flat models, especially very closed ones.
+Custom source spectra are corrected when used with redshift windows and `Want_CMB = False`.
+See `docs/changelog/2026-12-23-batched-flat-integration.md`.
+
 Non-flat CMB runs are about 1.7x faster in the line-of-sight integration (single
 thread, `lmax = 2500`: `omk = +0.05` 1.4s to 0.8s, `omk = -0.05` 9.1s to 5.5s), from a
 cheaper Numerov recurrence, cached terms in the uniform-approximation evaluations, and
@@ -42,10 +51,16 @@ See `docs/changelog/2026-12-22-tight-coupling.md`.
 The scalar approximations for photons and neutrinos are improved: the baryon-photon slip is taken from the tight coupling
 expansion for longer, radiation is no longer evolved once photon diffusion has erased the acoustic oscillations, and massive
 neutrinos become a fluid earlier at high `k`. Transfer functions are 2x faster for matter power to `kmax = 10`, 8x for `kmax = 100`, and
-15% for CMB runs. Hierarchies are longer where they limited the accuracy: linear matter power changes by up to 6e-4, CMB
+15% for CMB runs. Linear matter power changes by up to 6e-4, CMB
 spectra by up to 5e-4 at high `l`, EE by 1e-3 at `l < 30` (4e-3 for a large optical depth), and TT by 1.5e-3 at `l` of
 about 120 if all neutrinos are massless.
 See `docs/changelog/2026-12-22-radiation-switches.md`.
+
+The scalar photon, polarization and neutrino hierarchies are truncated in a new way: multipoles above `l = 3` are represented by a few
+damped modes fitted to exact free streaming, rather than evolving longer hierarchies that partly reflect the signal at
+the last multipole. Matter power with the default `high_precision` is 1.3-1.4x faster. The
+lensing potential error is reduced from 6e-4 to 1e-4, and the 21cm polarization with `line_reionization` is corrected by up to 50%
+at high `l`. See `docs/changelog/2026-12-23-hierarchy-closure.md`.
 
 `Evolve_baryon_cs` now has an effect on its own. Previously the gas temperature perturbations were only evolved with
 `Evolve_delta_xe`, `Evolve_delta_Ts` or `Do21cm`. It changes the baryon transfer function by 0.5% at `k/h = 100` and `z = 50`.
@@ -122,6 +137,41 @@ models (`omk = ±0.01`), with or without a 25-redshift matter power grid to
   in `docs/source/modifying_code.rst`. Set `camb.config.batched_k_evolution =
   False` to turn batching off. See
   `docs/changelog/2026-12-18-batched-k-evolution.md`.
+- Redshift-window spectra are more accurate at default settings (with
+  `AccuracyTarget > 0`): largest errors at `L >= 30` for test number count,
+  magnification and lensing windows (`sigma_z` 0.005-0.5, `z` 0.3-8) go from
+  0.8-1.2% to 0.1-0.4% of `sqrt(C_ii C_jj)`. Multipoles are sampled finely
+  enough to follow the projected BAO wiggles of number count and 21cm windows,
+  number counts no longer switch to first-order Limber at `6 chi/sigma_chi`
+  (see the next item), lensing windows are integrated to twice the `k` below
+  their Limber switch, and the magnification source of number counts to the
+  `k` its lensing kernel needs, while counts windows are no longer integrated
+  to the higher `k` of other windows. The extra multipoles are only used for
+  window and lensing-potential x window spectra: CMB spectra (and their crosses
+  with windows) and lensed CMB arrays use the same multipoles as without
+  windows, and the CMB is not integrated at the others.
+  `ClTransferData.cmb_ix` gives the CMB samples (`get_transfer` returns only
+  these for CMB and custom sources; the CMB transfer functions are zero at the
+  others). Window runs also integrate less: window sources only up to the
+  multipoles where some window is not yet Limber, recombination time steps as
+  for the CMB alone, and coarser high-`k` steps (up to twice the CMB step for
+  number count and 21cm windows, depending on their distance, and four times
+  more where only lensing windows and magnification remain). Window runs are
+  about as fast as before these changes, or up to 1.5 times faster with lensing
+  windows.
+  Number count and 21cm windows are integrated only to the `k` their own time
+  steps resolve (a broad window next to a much narrower one was up to 4% off),
+  magnification uses the same Limber approximation as CMB lensing, and windows
+  with separate peaks no longer lose the later ones in the Limber
+  approximation. See
+  `docs/changelog/2026-12-21-redshift-window-accuracy.md`.
+- Number count windows use the next-order (`O(1/nu^2)`, LoVerde & Afshordi 2008)
+  Limber approximation, applied to the density term, and switch to Limber at
+  `7 chi/sigma_chi` instead of `12 chi/sigma_chi` (windows with kinks keep first-order
+  Limber at `12 chi/sigma_chi`, and low-bias windows the higher switch). Window spectra are 2-4 times more accurate at the
+  switch (max error in the tests 1e-3 instead of 2.8-3.5e-3 of `sqrt(C_ii C_jj)`),
+  and runs with narrow number count windows are about 20-30% faster.
+  See `docs/changelog/2026-12-22-next-order-limber.md`.
 
 ## Non-Flat Models And Hyperspherical Bessel Functions
 

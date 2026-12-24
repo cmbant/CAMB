@@ -252,8 +252,11 @@
     type(TCLdata) :: CLout
     integer, intent(in) :: lmin
     integer :: max_lensed_ix
+    type(lSamples) :: lSamp
 
-    associate(lSamp => State%CLdata%CTransScal%ls, CP => State%CP)
+    ! (the samples of the CMB spectra, not those only added for redshift windows)
+    lSamp = State%CLdata%CTransScal%ls%CMBSamples()
+    associate(CP => State%CP)
         max_lensed_ix = lSamp%nl - 1
         do while (lSamp%l(max_lensed_ix) > CP%Max_l - (CP%lens_output_margin - lens_convolution_gap))
             max_lensed_ix = max_lensed_ix - 1
@@ -2076,10 +2079,12 @@
     real(dl), allocatable :: iContribs(:, :), intcontrib(:)
     real(dl), dimension(:, :), allocatable :: iCl_lensed
     integer max_j_contribs
+    type(lSamples) :: lSamp
 
     ! Otherwise use second order perturbative harmonic method
 
-    associate(lSamp => State%CLdata%CTransScal%ls, CP => State%CP, CL => State%CLdata, lmin => State%CP%Min_l)
+    lSamp = State%CLdata%CTransScal%ls%CMBSamples()
+    associate(CP => State%CP, CL => State%CLdata, lmin => State%CP%Min_l)
 
         DoPol = CP%Accuracy%AccuratePolarization
 

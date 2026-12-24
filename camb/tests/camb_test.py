@@ -1264,7 +1264,7 @@ class CambTest(unittest.TestCase):
         _kh3, _z3, pk3 = data.get_matter_power_spectrum(1e-4, 1, 20)
         self.assertAlmostEqual(pk[-1][-3], 51.924, 2)
         self.assertAlmostEqual(pk3[-1][-3], 57.734, 2)
-        self.assertAlmostEqual(pk2[-2][-4], 56.454, 2)
+        self.assertAlmostEqual(pk2[-2][-4], 56.451, 2)
         camb.set_feedback_level(0)
 
         PKnonlin = camb.get_matter_power_interpolator(pars, nonlinear=True)
@@ -2259,8 +2259,115 @@ class CambTest(unittest.TestCase):
         results = camb.get_results(pars)
         cls = results.get_source_cls_dict()
         self.assertAlmostEqual(np.sum(cls["PxW1"][10:3000:20]), 0.00020001, places=5)
-        self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26350, places=3)
-        self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001097, places=6)
+        self.assertAlmostEqual(np.sum(cls["W1xW1"][10:3000:20]), 2.26194, places=3)
+        # (AccuracyBoost=2 gives 1.0908e-4; before the window k range followed the doubled Limber switch, 1.0966e-4)
+        self.assertAlmostEqual(np.sum(cls["W1xW1"][10]), 0.0001092, places=6)
+
+    def testWindowCMBSamples(self):
+        # multipoles added to resolve the BAO in window spectra are not used for the CMB outputs
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1825)
+        results = camb.get_results(pars)
+        cls = results.get_lensed_scalar_cls()
+        L = results.get_cmb_transfer_data().L
+        pars.SourceWindows = [GaussianSourceWindow(redshift=3.0, source_type="counts", bias=2, sigma=0.05)]
+        results = camb.get_results(pars)
+        cls_win = results.get_lensed_scalar_cls()
+        self.assertEqual(cls.shape, cls_win.shape)
+        np.testing.assert_allclose(cls_win[2:, 0], cls[2:, 0], rtol=2e-3)
+        data = results.get_cmb_transfer_data()
+        self.assertGreater(len(data.L), len(L))
+        np.testing.assert_array_equal(data.L[data.cmb_ix], L)
+        self.assertEqual(data.num_window_sources, 1)
+        L_cmb, _, delta = data.get_transfer(0)
+        np.testing.assert_array_equal(L_cmb, L[: len(L_cmb)])
+        self.assertTrue(np.all(np.any(delta != 0, axis=1)))
+        window_only = np.setdiff1d(np.arange(data.delta_p_l_k.shape[1]), data.cmb_ix)
+        self.assertFalse(np.any(data.delta_p_l_k[0:2, window_only, :]))
+        self.assertEqual(len(data.get_transfer(3)[0]), len(data.L))
+        self.assertEqual(len(data.get_transfer(-1)[0]), len(data.L))
+
+        # T x window over all the k range of the CMB for a broad window
+        pars.set_for_lmax(600)
+        pars.SourceWindows = [GaussianSourceWindow(redshift=2.0, source_type="counts", bias=2, sigma=0.3)]
+        cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=600)
+        self.assertAlmostEqual(cls["TxW1"][405] / 1.4752e-9, 1, delta=0.01)
+
+    def testTwoPeakWindow(self):
+        # window with two separate peaks is the sum of the two
+        from camb.sources import SplinedSourceWindow
+
+        z = np.linspace(0.38, 0.69, 1500)
+        peaks = [np.exp(-(((z - peak) / 0.01) ** 2) / 2) for peak in (0.45, 0.62)]
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1200, DoLensing=False)
+        pars.Want_CMB = False
+        pars.SourceWindows = [
+            SplinedSourceWindow(z=z, W=W, source_type="counts", bias=1) for W in (peaks[0], peaks[1], sum(peaks))
+        ]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        expected = (cls["W1xW1"] + cls["W2xW2"] + 2 * cls["W1xW2"])[30:] / 4
+        np.testing.assert_allclose(cls["W3xW3"][30:], expected, rtol=1e-2)
+
+    def testBroadWindowWithNarrow(self):
+        from camb.sources import GaussianSourceWindow
+
+        # below its Limber switch, a broad window should not depend on also having a much narrower one
+        broad = GaussianSourceWindow(redshift=0.52, source_type="counts", bias=2, sigma=0.03)
+        narrow = GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1, sigma=0.005)
+        cls = []
+        for windows in ([broad], [broad, narrow]):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=1000, DoLensing=False)
+            pars.Want_CMB = False
+            pars.SourceWindows = windows
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=1000)["W1xW1"][30:220])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
+
+    def testWindowMagnificationKRange(self):
+        # magnification has the lensing kernel of the window, and needs its higher k range without Limber
+        from camb.sources import GaussianSourceWindow
+
+        def source_cls(KmaxBoost):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=400)
+            pars.SourceWindows = [
+                GaussianSourceWindow(redshift=2.0, source_type="counts", bias=2, sigma=0.3, dlog10Ndm=0.0)
+            ]
+            pars.SourceTerms.counts_lensing = True
+            pars.Accuracy.KmaxBoost = KmaxBoost
+            return camb.get_results(pars).get_source_cls_dict(lmax=400)
+
+        cls, ref = source_cls(1), source_cls(3)
+        ls = np.arange(10, 401)
+        for key in ["W1xW1", "PxW1"]:
+            a, b = key.split("x")
+            norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
+            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3)  # was 1.2e-2
+
+    def testNextOrderLimber(self):
+        # number counts use next-order Limber above 7 chi/sigma_chi (here L >= 800); compare with no Limber, for
+        # overlapping windows with different biases (so different redshift distortions) and one with kinks, which
+        # uses first-order Limber
+        from camb.sources import GaussianSourceWindow, SplinedSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, lmax=1200, DoLensing=False)
+        pars.Want_CMB = False
+        z = np.linspace(0.46, 0.58, 1201)
+        trapezium = np.clip(np.minimum(z - 0.48, 0.56 - z) / 0.015, 0, 1)
+        pars.SourceWindows = [
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=0.8, sigma=0.005),
+            GaussianSourceWindow(redshift=0.505, source_type="counts", bias=3, sigma=0.005),
+            SplinedSourceWindow(z=z, W=trapezium, source_type="counts", bias=1.5),
+            # redshift distortions are significant at low bias, and have no next-order correction
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=0.3, sigma=0.005),
+        ]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        pars.SourceTerms.limber_windows = False
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=1200)
+        ls = np.arange(800, 1201)
+        for key in ["W1xW1", "W1xW2", "W2xW2", "W1xW3", "W2xW3", "W2xW4", "W4xW4"]:
+            a, b = key.split("x")
+            norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
+            self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
 
     def testLowLIntegrationTolerance(self):
         # evolution steps through recombination are short enough for the large-scale temperature
@@ -2308,6 +2415,168 @@ class CambTest(unittest.TestCase):
                 pars.Accuracy.IntTolBoost = 3
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:200, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-4, err_msg=str(kwargs))
+
+    def testFlatIntegrationMethods(self):
+        from camb import symbolic
+
+        # Runs with custom sources should give the same standard spectra (with different time steps)
+        results = []
+        for custom in (False, True):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.12, lmax=2000)
+            if custom:
+                pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
+            data = camb.get_results(pars)
+            results.append((data.get_unlensed_scalar_cls(1900), data.get_lens_potential_cls(1900)))
+        (cls, lens), (cls2, lens2) = results
+        np.testing.assert_allclose(cls[2:, :2], cls2[2:, :2], rtol=1e-4)
+        np.testing.assert_allclose(lens[40:, 0], lens2[40:, 0], rtol=1e-4)
+        for ell_range in (slice(40, 300), slice(300, 900), slice(900, 1900)):
+            for x, y in ((cls[ell_range, 3], cls2[ell_range, 3]), (lens[ell_range, 1], lens2[ell_range, 1])):
+                self.assertLess(np.max(np.abs(x - y)), 1e-2 * np.std(y))
+
+        # The range of time integrated is long enough for the lowest multipoles
+        for omk in (0, 0.05, -0.05):
+            cls = []
+            for boost in (1, 2):
+                pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=100, DoLensing=False)
+                pars.Accuracy.BessIntBoost = boost
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(40)[2:, :2])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=5e-5, err_msg=f"omk = {omk}")
+
+    def testLensingIntegrationRange(self):
+        # A longer range of Bessel integration, longer time steps, or a higher Limber switch should not include
+        # lensing potential k that the time steps do not resolve
+        for omk in (0, 0.05, 0.002, -0.1):
+            cls = []
+            for accuracy in ({}, {"BessIntBoost": 2}, {"TimeStepBoost": 0.6}):
+                pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=600, NonLinear="NonLinear_none")
+                for name, value in accuracy.items():
+                    setattr(pars.Accuracy, name, value)
+                cls.append(camb.get_results(pars).get_lens_potential_cls(500)[20:, 0])
+            for cl in cls[1:]:
+                np.testing.assert_allclose(cl, cls[0], rtol=2e-3, err_msg=f"omk = {omk}")
+        # Also at l > 850 with LimberBoost increased on its own
+        cls = []
+        for limber_boost in (1, 10):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=1200, NonLinear="NonLinear_none")
+            pars.Accuracy.LimberBoost = limber_boost
+            cls.append(camb.get_results(pars).get_lens_potential_cls(1200)[20:, 0])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
+        # Also for lensing windows with long time steps
+        cls = []
+        for time_step_boost in (1, 0.25):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=300, NonLinear="NonLinear_none")
+            pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="lensing", sigma=0.05)]
+            pars.Accuracy.TimeStepBoost = time_step_boost
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=300)["W1xW1"][20:])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
+
+    def testNonFlatLensingLimber(self):
+        # The Limber approximation agrees with direct integration, including if last scattering is at chi > pi/2
+        # (omk = -0.3)
+        for omk, L_min, tol in ((-0.3, 402, 1.5e-3), (-0.1, 100, 1.5e-4), (0.05, 100, 1.5e-4)):
+            cls = []
+            for limber_boost in (0.05, 10):
+                pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, omk=omk, lmax=450, NonLinear="NonLinear_none")
+                pars.Accuracy.LimberBoost = limber_boost
+                cls.append(camb.get_results(pars).get_lens_potential_cls(450)[L_min:, 0])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=tol, err_msg=f"omk = {omk}")
+
+    def testWindowsWithoutCMB(self):
+        # Spectra with the CMB are still returned and accurate if only the windows and lensing potential are requested
+        cls = []
+        for want_cmb in (True, False):
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.0223, omch2=0.12, lmax=400, DoLensing=want_cmb, NonLinear="NonLinear_none"
+            )
+            pars.SourceWindows = [
+                sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)
+            ]
+            pars.Want_CMB = want_cmb
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400))
+        for name in ("TxT", "ExE", "PxP", "W1xW1", "TxP", "TxW1", "PxW1"):
+            a, b = name.split("x")
+            norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
+            np.testing.assert_array_less(np.abs(cls[1][name] - cls[0][name])[2:], 5e-3 * norm, err_msg=name)
+
+    def testCustomSourceWithWindow(self):
+        # Custom sources are integrated over all times, also if only wanting the redshift windows
+        from camb import symbolic
+        from camb.sources import GaussianSourceWindow
+
+        cls = []
+        for want_cmb in (True, False):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=300, DoLensing=False)
+            pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
+            pars.SourceWindows = [GaussianSourceWindow(redshift=0.3, source_type="counts", bias=1.5, sigma=0.03)]
+            pars.Want_CMB = want_cmb
+            pars.Want_CMB_lensing = want_cmb
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=200)["ISWxISW"])
+        np.testing.assert_allclose(cls[0][2:], cls[1][2:], rtol=2e-3)
+
+        # The total temperature source as a custom source is integrated separately, but should agree with TT (at the
+        # sampled multipoles, as the interpolation is different)
+        pars.Want_CMB = True
+        pars.set_custom_scalar_sources([sum(symbolic.get_scalar_temperature_sources())], source_names=["Temp"])
+        data = camb.get_results(pars)
+        transfer = data.get_cmb_transfer_data()
+        ls = transfer.L[transfer.cmb_ix]
+        ls = ls[ls <= 200]
+        cls = data.get_cmb_unlensed_scalar_array_dict(lmax=200)
+        np.testing.assert_allclose(cls["TempxTemp"][ls], cls["TxT"][ls], rtol=1e-8)
+
+    def testHierarchyClosure(self):
+        # Default truncation of the hierarchies against more modes representing the higher multipoles
+        for kwargs in [{"mnu": 0}, {"mnu": 0.3, "num_massive_neutrinos": 3}, {"mnu": 0.06, "omk": -0.05}]:
+            transfers = []
+            for boost in (1, 2.5):
+                pars = camb.set_params(**{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False} | kwargs)
+                pars.set_matter_power(redshifts=[20, 0], kmax=2, silent=True)
+                pars.Accuracy.lAccuracyBoost = boost
+                pars.Accuracy.IntTolBoost = 2
+                transfers.append(
+                    camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1]
+                )
+            np.testing.assert_allclose(transfers[0], transfers[1], rtol=3e-4, err_msg=str(kwargs))
+        # The modes neglect curvature, which matters most for low L polarization in nearly flat models
+        for omk in (0, 0.002):
+            cls = []
+            for boost in (1, 2.5):
+                pars = camb.set_params(
+                    H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, omk=omk, tau=0.08, lmax=200, DoLensing=False
+                )
+                pars.Accuracy.lAccuracyBoost = boost
+                pars.Accuracy.IntTolBoost = 2
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(200)[2:, 1])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=1.5e-4, err_msg=f"omk = {omk}")
+
+    def testNeutrinoHierarchyOutputs(self):
+        # Neutrino densities while free streaming, which the total matter and C_l are insensitive to. Expected values are
+        # from long hierarchies without modes for the higher multipoles.
+        q399 = 399 * 67.5 * np.sqrt(0.05) / 299792.458  # in units where the modes are used above 400
+        for omk, mnu, q, eta, boost, var, expected in [
+            (0.05, 0.06, 0.075, 788, 4, "delta_nu", 0.1055185),
+            (0.05, 0.3, q399, 1765, 1, "delta_neutrino", 0.3816741),
+            (0, 0.3, 0.056, 278, 1, "delta_neutrino", 0.0873853),
+            (0, 0.3, 0.056, 278, 1, "delta_nu", 0.1183990),
+        ]:
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=mnu, tau=0.06, omk=omk)
+            pars.set_matter_power(redshifts=[0], kmax=1, silent=True)
+            value = camb.get_background(pars).get_time_evolution(q, [eta], [var], lAccuracyBoost=boost)[0, 0]
+            np.testing.assert_allclose(value, expected, rtol=1e-3, err_msg=f"{var}, omk = {omk}, mnu = {mnu}")
+
+        # Massive neutrinos when changing to shorter hierarchies as they become non-relativistic, most sensitive for isocurvature
+        transfers = []
+        for boost in (1, 4):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, WantCls=False)
+            pars.scalar_initial_condition = "initial_iso_neutrino_vel"
+            pars.set_matter_power(redshifts=[1100, 500, 100], kmax=0.5, silent=True)
+            pars.Accuracy.lAccuracyBoost = boost
+            data = camb.get_results(pars).get_matter_transfer_data()
+            # The small scales at high redshift have momenta that are first evolved separately after changing
+            transfers.append([data.transfer_z("delta_nu", i)[data.q > q] for i, q in enumerate((0.18, 0.01, 0.01))])
+        for default, accurate, tol in zip(*transfers, (0.3, 0.03, 0.03)):
+            self.assertLess(np.std(default - accurate), tol * np.std(accurate))
 
     def testBaryonSoundSpeed(self):
         # Evolved gas temperature perturbations affect the baryons on small scales, mostly without needing those of x_e
@@ -2586,7 +2855,7 @@ class CambTest(unittest.TestCase):
             pars.SourceTerms.limber_windows = False
             results.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60))
         np.testing.assert_allclose(
-            results[0]["ExE"][[2, 10, 30, 60]], [2.846e-11, 3.389e-11, 7.430e-11, 5.890e-11], rtol=2e-3
+            results[0]["ExE"][[2, 10, 30, 60]], [2.846e-11, 3.386e-11, 7.402e-11, 5.863e-11], rtol=2e-3
         )
         for key in ["ExE", "W1xW1", "TxT"]:
             np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)
@@ -2596,7 +2865,8 @@ class CambTest(unittest.TestCase):
         pars.DoLateRadTruncation = True
         pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.03)]
         cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
-        np.testing.assert_allclose(cls["ExE"][[2, 10]], [2.0893e-12, 4.6653e-12], rtol=5e-3)
+        np.testing.assert_allclose(cls["ExE"][[2, 10, 30]], [2.0893e-12, 4.6590e-12, 1.2253e-12], rtol=2e-3)
+        np.testing.assert_allclose(cls["ExE"][60], 4.76e-14, rtol=0.02)
         pars.SourceTerms.line_reionization = False
         cls_noreion = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
         np.testing.assert_allclose(cls["TxT"][2:], cls_noreion["TxT"][2:], rtol=1e-3)

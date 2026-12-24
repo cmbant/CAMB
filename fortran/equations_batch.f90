@@ -114,7 +114,7 @@
     key(1) = merge(1, 0, supported)
     key(2) = EV%lmaxg
     key(3) = EV%lmaxgpol
-    key(4) = EV%lmaxnr
+    key(4) = merge(1, -1, EV%tail_nu > 0)*EV%lmaxnr
     key(5) = EV%lmaxnu
     key(6) = EV%nvar
     ! Step size limit in SetScalarRKSettings
@@ -129,15 +129,15 @@
             ! light eigenstates become a fluid only above some k
             key(ix + 2) = merge(1, 0, EV%NuFluidTime(nu_i) < State%tau0)
             ! massive neutrino hierarchy lmax in each regime
-            key(ix + 3) = EV%lmaxnu_tau(nu_i)
+            key(ix + 3) = merge(1, -1, EV%tail_nu_tau(nu_i) > 0)*EV%lmaxnu_tau(nu_i)
             EVs = EV
             EVs%nu_nonrelativistic(nu_i) = .true.
             call SetupScalarArrayIndices(EVs)
-            key(ix + 4) = EVs%lmaxnu_tau(nu_i)
+            key(ix + 4) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
             EVs = EV
             EVs%high_ktau_neutrino_approx = .true.
             call SetupScalarArrayIndices(EVs)
-            key(ix + 5) = EVs%lmaxnu_tau(nu_i)
+            key(ix + 5) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
             ix = ix + 5
         end do
     end if
@@ -429,7 +429,8 @@
         B%lane(1)%OutputStep = j
         B%OutputSources => sources
         if (num_custom_sources > 0) &
-            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1:)
+            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
+            State%CLdata%CTransScal%NumSources)
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
         nullify(B%OutputSources, B%CustomSources)
     else
