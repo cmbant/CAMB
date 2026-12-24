@@ -34,53 +34,55 @@ nearly independent of `k` for `0.05 < k < 0.3 h/Mpc`. Using `-2 c_s^2 k^2 P_LO` 
 At higher `k` the correction needed goes to zero for `k` around `1 h/Mpc`, with nearly the same shape at all redshifts from 0 to 6, due to higher-order terms.
 This is approximated by `T(k)`, with `k_cut = 0.55 h/Mpc`. It only matters for `z > 2`, where perturbation theory can be used to larger `k`.
 
-The model for the counterterm is `c_s^2 = 0.82 sigma_g^2.5 (Mpc/h)^2`, where `sigma_g` is the rms linear density smoothed by a Gaussian of width `2 Mpc/h`. This is an
+The model for the counterterm is `c_s^2 = 4 sigma_g^2.6 (Mpc/h)^2`, where `sigma_g` is the rms linear density smoothed by a Gaussian of width `5 Mpc/h` (0.67 at `z = 0`, so `c_s^2` is about 1.4). This is an
 empirical fit to EuclidEmulator1 ([1809.04695](https://arxiv.org/abs/1809.04695)), EuclidEmulator2 ([2010.11288](https://arxiv.org/abs/2010.11288))
-and BACCO ([2004.06245](https://arxiv.org/abs/2004.06245)), using redshifts up to 2, 10 and 1.45 respectively. The emulators are consistent with each other.
+and BACCO ([2004.06245](https://arxiv.org/abs/2004.06245)), using redshifts up to 2, 10 and 1.45 respectively. The emulators are consistent with each other. With separate fits for each model, `c_s^2` depends on both the amplitude and shape of the linear power spectrum,
+in a similar way for all emulators and `z <= 1`. This is close to a power of the rms density smoothed on 5-10 `Mpc/h`. Using a smaller width of `2 Mpc/h` gives larger errors for `k < 0.2 h/Mpc`, by up to 25% for BACCO at `z = 0`,
+but slightly smaller errors for `0.2 < k < 0.5`.
 
 The perturbation theory result is combined with HMcode (or another `halofit_version`) as
 
 \[
-P = P_{\rm base}\left(\frac{P_{\rm PT}}{P_{\rm base,dm}}\right)^{W},\qquad W = e^{-(k/k_{\rm pt})^4},\qquad k_{\rm pt} = 0.3\,\sigma_g^{-1.5}\,h/{\rm Mpc},
+P = P_{\rm base}\left(\frac{P_{\rm PT}}{P_{\rm base,dm}}\right)^{W},\qquad W = e^{-(k/k_{\rm pt})^4},\qquad k_{\rm pt} = 0.12\,\sigma_g^{-1.5}\,h/{\rm Mpc},
 \]
 
-where `P_base,dm` is without baryonic feedback, so that the suppression from feedback is the same as in the base model. `k_pt` is about 0.22 `h/Mpc` at `z = 0`, 0.5 at `z = 1`, and 1.3 at `z = 3`.
+where `P_base,dm` is without baryonic feedback, so that the suppression from feedback is the same as in the base model. `k_pt` is about 0.22 `h/Mpc` at `z = 0`, 0.5 at `z = 1`, and 1.2 at `z = 3`.
 
 Rms percent differences in the ratio of non-linear to linear power, for all redshifts up to 3 (1.45 for BACCO):
 
 | Emulator | number of models | HMcode, k < 0.2 | EFTNonLinear, k < 0.2 | HMcode, k < 0.5 | EFTNonLinear, k < 0.5 h/Mpc |
 |---|---|---|---|---|---|
-| EuclidEmulator1 (LCDM, constant w) | 17 | 0.63 | 0.25 | 0.83 | 0.48 |
-| EuclidEmulator2 (LCDM) | 16 | 0.74 | 0.43 | 1.06 | 0.63 |
-| EuclidEmulator2 (massive neutrinos) | 16 | 0.84 | 0.43 | 1.13 | 0.61 |
-| EuclidEmulator2 (w0, wa) | 16 | 0.79 | 0.45 | 1.12 | 0.67 |
-| BACCO (LCDM) | 16 | 0.64 | 0.28 | 0.86 | 0.51 |
-| BACCO (massive neutrinos) | 16 | 0.69 | 0.32 | 0.99 | 0.58 |
-| BACCO (w0, wa) | 16 | 0.74 | 0.38 | 1.04 | 0.58 |
+| EuclidEmulator1 (LCDM, constant w) | 17 | 0.63 | 0.25 | 0.83 | 0.49 |
+| EuclidEmulator2 (LCDM) | 16 | 0.74 | 0.42 | 1.06 | 0.66 |
+| EuclidEmulator2 (massive neutrinos) | 16 | 0.84 | 0.41 | 1.13 | 0.62 |
+| EuclidEmulator2 (w0, wa) | 16 | 0.79 | 0.44 | 1.12 | 0.70 |
+| BACCO (LCDM) | 16 | 0.64 | 0.26 | 0.86 | 0.54 |
+| BACCO (massive neutrinos) | 16 | 0.69 | 0.28 | 0.99 | 0.59 |
+| BACCO (w0, wa) | 16 | 0.74 | 0.35 | 1.04 | 0.60 |
 
 By redshift, for all of these models (where the emulators have that redshift):
 
 | z | model | k = 0.03-0.06 | 0.06-0.1 | 0.1-0.15 | 0.15-0.2 | 0.2-0.3 | 0.3-0.5 h/Mpc |
 |---|---|---|---|---|---|---|---|
 | 0 | HMcode | 0.65 | 1.26 | 0.84 | 1.26 | 1.13 | 1.47 |
-| 0 | EFTNonLinear | 0.34 | 0.79 | 0.96 | 0.96 | 0.97 | 1.50 |
+| 0 | EFTNonLinear | 0.34 | 0.79 | 0.92 | 0.80 | 1.03 | 1.49 |
 | 0.5 | HMcode | 0.33 | 0.39 | 1.22 | 1.94 | 1.84 | 1.33 |
-| 0.5 | EFTNonLinear | 0.17 | 0.39 | 0.54 | 0.66 | 0.84 | 1.28 |
+| 0.5 | EFTNonLinear | 0.17 | 0.37 | 0.50 | 0.60 | 0.93 | 1.32 |
 | 1 | HMcode | 0.40 | 0.51 | 1.20 | 1.90 | 1.95 | 1.70 |
-| 1 | EFTNonLinear | 0.12 | 0.24 | 0.35 | 0.40 | 0.51 | 1.30 |
+| 1 | EFTNonLinear | 0.12 | 0.23 | 0.33 | 0.39 | 0.62 | 1.45 |
 | 2 | HMcode | 0.25 | 0.35 | 0.63 | 1.07 | 1.37 | 1.72 |
-| 2 | EFTNonLinear | 0.08 | 0.13 | 0.23 | 0.27 | 0.42 | 0.79 |
+| 2 | EFTNonLinear | 0.08 | 0.13 | 0.22 | 0.27 | 0.41 | 0.86 |
 | 3 | HMcode | 0.15 | 0.22 | 0.39 | 0.71 | 1.18 | 2.05 |
-| 3 | EFTNonLinear | 0.08 | 0.09 | 0.15 | 0.17 | 0.28 | 0.46 |
+| 3 | EFTNonLinear | 0.08 | 0.09 | 0.14 | 0.16 | 0.26 | 0.46 |
 
 At higher redshift HMcode is several percent too low on quasi-linear scales. Mean percent differences from EuclidEmulator1 for nine models, which were not used in the fit at these redshifts (EuclidEmulator2 gives similar results up to `z = 10`):
 
 | z | model | k = 0.1-0.2 | 0.2-0.3 | 0.3-0.5 | 0.5-0.8 | 0.8-1.2 h/Mpc |
 |---|---|---|---|---|---|---|
 | 4 | HMcode | -0.3 | -1.0 | -1.8 | -3.3 | -3.8 |
-| 4 | EFTNonLinear | 0.0 | -0.0 | 0.1 | 1.0 | 1.1 |
+| 4 | EFTNonLinear | 0.0 | 0.0 | 0.2 | 1.0 | 1.1 |
 | 4.9 | HMcode | -0.3 | -1.2 | -2.2 | -3.7 | -4.6 |
-| 4.9 | EFTNonLinear | 0.0 | 0.0 | 0.2 | 1.2 | 2.1 |
+| 4.9 | EFTNonLinear | 0.0 | 0.1 | 0.3 | 1.2 | 2.1 |
 
 The models with massive neutrinos (total mass up to 0.14 eV for EuclidEmulator2, 0.36 eV for BACCO) and `w0, wa` were not used in the fit.
 
@@ -100,12 +102,12 @@ EuclidEmulator2 for `z < 10`, for 28 models (LCDM, massive neutrinos and `w0, wa
 |---|---|---|---|---|---|---|---|
 | HMcode-2020 | 0.37 | 0.53 | 0.59 | 0.52 | 1.30 | 1.92 | 2.32 |
 | Halofit (`takahashi`) | 0.28 | 0.69 | 0.96 | 1.34 | 1.69 | 1.76 | 1.60 |
-| EFTNonLinear | 0.12 | 0.04 | 0.07 | 0.27 | 0.46 | 0.63 | 1.21 |
+| EFTNonLinear | 0.12 | 0.05 | 0.09 | 0.26 | 0.44 | 0.62 | 1.21 |
 
 The remaining difference for `L > 1000` is mostly from HMcode at `k > 0.5 h/Mpc` and `z < 2`. The default parameters are chosen to work for both the matter power spectrum and lensing. The lensing results change by less than about 0.15% for `L < 3000`
 when changing `k_pt` by 20%, and 0.3% when changing `k_cut` by 10%. No changes are needed to the default `lens_potential_accuracy` or number of redshifts: these give errors below 0.03% for `L < 2000`, which is smaller than with HMcode only (0.1%), as there is less dependence on the maximum wavenumber.
 
-For lensing reconstruction noise and CMB noise similar to Simons Observatory (`6 muK arcmin`, 40% of the sky), the difference between `EFTNonLinear` and EuclidEmulator2 for the FLAMINGO LCDM model corresponds to `Delta chi^2` of 0.03 for the lensing power at `L < 1000` and 0.04 for lensed TT, TE and EE, compared to 0.18 and 0.17 for HMcode instead of `EFTNonLinear`.
+For lensing reconstruction noise and CMB noise similar to Simons Observatory (`6 muK arcmin`, 40% of the sky), the difference between `EFTNonLinear` and EuclidEmulator2 for the FLAMINGO LCDM model corresponds to `Delta chi^2` of 0.02 for the lensing power at `L < 1000` and 0.03 for lensed TT, TE and EE, compared to 0.18 and 0.17 for HMcode instead of `EFTNonLinear`.
 Baryonic feedback is more important: for `mead2020_feedback` the lensing power is 1% lower at `L = 1000` and 4% lower at `L = 3000`, with `Delta chi^2` of 0.3 and 0.8.
 
 [2611.03556](https://arxiv.org/abs/2611.03556) forecasts one- and two-loop effective field theory for Simons Observatory lensing, using HMcode as the true model, and a counterterm with free time dependence for `k < k_max,0/D(z)`. Above this it uses the HMcode ratio, scaled to be continuous. Results are consistent:
@@ -113,7 +115,7 @@ Baryonic feedback is more important: for `mead2020_feedback` the lensing power i
 - Sensitivity to `k > k_max,0/D(z)` is small for `k_max,0 = 0.3`: only including feedback on these scales gives `Delta chi^2 = 0.14` for lensing at `L < 1000` (0.21 for `k_max,0 = 0.2`), consistent with all lensing scales being kept there with their criterion of 0.2.
 - Changing the counterterm amplitude has almost the same effect as changing the HMcode feedback temperature: the cosine similarity is 0.94, 0.98, 0.99 for `k_max,0` of 0.1, 0.2, 0.3.
 - Using the prescription of that paper with `c_s^2(z)` fitted to HMcode gives a total `Delta chi^2` of 0.13-0.15 from HMcode for `k_max,0` of 0.2-0.5. This is similar to their one-loop results with one free parameter (0.1-0.25, read from their figure).
-- With `c_s^2(z)` instead fitted to EuclidEmulator2 it gives 0.07-0.1 for `k_max,0` of 0.2-0.3, compared to 0.07 for `EFTNonLinear` with no free parameters, and 0.34 for HMcode. So part of the difference between the one-loop model and HMcode is from HMcode, not the perturbation theory.
+- With `c_s^2(z)` instead fitted to EuclidEmulator2 it gives 0.07-0.1 for `k_max,0` of 0.2-0.3, compared to 0.05 for `EFTNonLinear` with no free parameters, and 0.34 for HMcode. So part of the difference between the one-loop model and HMcode is from HMcode, not the perturbation theory.
 
 `EFT_cs2_amp` cannot be used as a feedback parameter in this way, since here only `k < k_pt` depends on it. Use a base model with feedback.
 
@@ -135,11 +137,26 @@ Times are for a single thread on the same machine, with the linear power spectru
 | BACCO | 6 ms (23 ms for 100 redshifts) | |
 
 Errors are the maximum for `0.03 < k < 0.3 h/Mpc` at `z = 0`, relative to the linear power. HMcode-2020 in CLASS 3.4.5 adds about 430 ms (360 ms with 4 threads) to a run for 100 redshifts, compared to 30-40 ms (10 ms) here, although it calculates at its own choice of redshifts and wavenumbers.
-CLASS-PT quotes 175 ms for the real-space matter power with infrared resummation ([2004.10607](https://arxiv.org/abs/2004.10607), on a 2015 laptop), but also has galaxy bias and redshift distortions, which are not calculated here.
+CLASS-PT ([2004.10607](https://arxiv.org/abs/2004.10607), current version) with infrared resummation for the matter power only (no bias or redshift distortions) adds 1.2 s to a run for one redshift, and about 40 ms for each additional redshift.
+With 4 threads it adds 0.4 s and 43 ms, compared to 0.13 ms for each redshift here. Part of the fixed cost may be from calculating the linear power to larger wavenumbers. CLASS 3.4.5 itself does not have one-loop results.
+
+Maximum differences between CAMB and CLASS-PT (percent of linear power, no counterterm):
+
+| z | | k = 0.01-0.05 | 0.05-0.1 | 0.1-0.2 | 0.2-0.3 | 0.3-0.5 h/Mpc |
+|---|---|---|---|---|---|---|
+| 0 | standard one-loop | 0.001 | 0.02 | 0.06 | 0.07 | 0.5 |
+| 0 | with infrared resummation | 0.005 | 0.10 | 0.15 | 0.09 | 0.15 |
+| 0.61 | standard one-loop | 0.001 | 0.01 | 0.04 | 0.03 | 0.2 |
+| 0.61 | with infrared resummation | 0.002 | 0.03 | 0.07 | 0.04 | 0.09 |
+| 2 | standard one-loop | 0.001 | 0.003 | 0.03 | 0.02 | 0.05 |
+| 2 | with infrared resummation | 0.001 | 0.005 | 0.03 | 0.02 | 0.04 |
+
+Differences with infrared resummation are mostly from the choice of how to separate the BAO wiggles, which is a higher-order effect. The standard one-loop difference at `k > 0.3` is smaller with more accurate CLASS-PT settings (0.2% for 0.3-0.5), and CAMB agrees with FAST-PT to
+about 0.02% there.
 
 ## Limitations
 
 - The emulators have errors of around 1%, and were used for the fit, so these differences are not absolute accuracies.
-- At `z = 0` there is little improvement for `k > 0.2 h/Mpc`, where the base model dominates, and it is slightly worse for `0.1 < k < 0.15`. The improvement for `k > 0.3` is small for `z < 1`.
+- At `z = 0` there is little improvement for `k > 0.2 h/Mpc`, where the base model dominates, and it is slightly worse for `0.1 < k < 0.15`. The one-loop correction is no longer small there, and errors in `c_s^2` for each model matter more: with `c_s^2` fitted separately for each model the BACCO errors for `0.1 < k < 0.15` would halve, to 0.4-0.5%. The improvement for `k > 0.3` is small for `z < 1`.
 - The parameters are only tested for `z <= 10`, using only EuclidEmulator2 for `z > 5`, and for `sigma_8` between about 0.65 and 1. Differences from HMcode can be larger outside this range (e.g. 3-4% at `k = 0.05` and `z = 0` for `sigma_8 = 1.1`).
 - The integrals use the total matter power, and Einstein-de Sitter kernels with growth from the linear power spectrum.

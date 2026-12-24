@@ -2778,7 +2778,7 @@ class CambTest(unittest.TestCase):
             nonlinear.EFTNonLinear(BaseModel=spk)
 
         # Setting parameters and .ini files
-        pars = camb.set_params(H0=67, non_linear_model="EFTNonLinear", halofit_version="takahashi", EFT_cs2_amp=1.1)
+        pars = camb.set_params(H0=67, non_linear_model="EFTNonLinear", halofit_version="takahashi", EFT_cs2_amp=5)
         for base_model in (pars.NonLinearModel.BaseModel, None):
             pars.NonLinearModel.BaseModel = base_model
             with tempfile.TemporaryDirectory() as tmpdir:

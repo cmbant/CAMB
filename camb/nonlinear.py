@@ -412,7 +412,7 @@ class EFTNonLinear(NonLinearModel):
 
     where :math:`P_{\rm base,dm}` is the base model without baryonic feedback (so feedback is kept if the base model
     includes it). The counterterm and transition scale are set at each redshift by
-    :math:`\sigma_g(z)`, the rms linear density contrast smoothed with a Gaussian of width :math:`2\,{\rm Mpc}/h`:
+    :math:`\sigma_g(z)`, the rms linear density contrast smoothed with a Gaussian of width :math:`5\,{\rm Mpc}/h`:
 
     .. math::
 
@@ -458,10 +458,10 @@ class EFTNonLinear(NonLinearModel):
         HMCode_eta_baryon=0.603,
         HMCode_logT_AGN=7.8,
         HMCode_wiggle_max_fnu=0.01,
-        EFT_cs2_amp=0.82,
-        EFT_cs2_pow=2.5,
+        EFT_cs2_amp=4.0,
+        EFT_cs2_pow=2.6,
         EFT_cs2_kcut=0.55,
-        EFT_kpt_amp=0.3,
+        EFT_kpt_amp=0.12,
         EFT_kpt_pow=-1.5,
     ):
         """

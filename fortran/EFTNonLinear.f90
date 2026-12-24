@@ -13,7 +13,7 @@
     ! counterterm for k of around 1 h/Mpc at all redshifts. It is only important for z > 2, where k_pt is larger.
     !
     ! The counterterm c_s^2 and the scale k_pt up to which perturbation theory is used are functions of
-    ! sigma_g(z), the rms linear density smoothed with a Gaussian of width 2 Mpc/h:
+    ! sigma_g(z), the rms linear density smoothed with a Gaussian of width 5 Mpc/h:
     !   c_s^2 = EFT_cs2_amp sigma_g^EFT_cs2_pow (Mpc/h)^2,    k_pt = EFT_kpt_amp sigma_g^EFT_kpt_pow h/Mpc
     ! The default parameters are an empirical fit to EuclidEmulator1, EuclidEmulator2 and BACCO (arXiv:1809.04695,
     ! arXiv:2010.11288, arXiv:2004.06245) for z <= 2, 10 and 1.5 respectively, so c_s^2 also absorbs higher-order
@@ -32,14 +32,14 @@
     implicit none
     private
 
-    real(dl), parameter :: sigma_g_R = 2._dl ! smoothing scale for sigma_g, Mpc/h
+    real(dl), parameter :: sigma_g_R = 5._dl ! smoothing scale for sigma_g, Mpc/h
 
     type, extends(TNonLinearModel) :: TEFTNonLinear
         class(THalofit), allocatable :: BaseModel ! only use perturbation theory if not allocated
-        real(dl) :: EFT_cs2_amp = 0.82_dl
-        real(dl) :: EFT_cs2_pow = 2.5_dl
+        real(dl) :: EFT_cs2_amp = 4._dl
+        real(dl) :: EFT_cs2_pow = 2.6_dl
         real(dl) :: EFT_cs2_kcut = 0.55_dl ! h/Mpc
-        real(dl) :: EFT_kpt_amp = 0.3_dl
+        real(dl) :: EFT_kpt_amp = 0.12_dl
         real(dl) :: EFT_kpt_pow = -1.5_dl
     contains
     procedure :: Init => TEFTNonLinear_Init
