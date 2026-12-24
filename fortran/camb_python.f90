@@ -560,6 +560,15 @@
 
     end subroutine CAMBdata_GetLinearMatterPower
 
+    subroutine CAMBdata_ResetNonLinear(Data)
+    ! Initialize a changed non-linear model, and drop the ratios cached using the previous one
+    type(CAMBdata) :: Data
+
+    if (allocated(Data%CAMB_PK)) deallocate(Data%CAMB_PK)
+    if (allocated(Data%CP%NonLinearModel)) call Data%CP%NonLinearModel%Init(Data)
+
+    end subroutine CAMBdata_ResetNonLinear
+
     subroutine CAMBdata_GetNonLinearMatterPower(Data, PK, var1, var2, hubble_units)
     type(CAMBdata) :: Data
     real(dl) :: PK(Data%MT%num_q_trans, Data%CP%Transfer%PK_num_redshifts)

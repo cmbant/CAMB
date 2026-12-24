@@ -5,6 +5,12 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+The `ExpReionization` model is smoother at the start and end of reionization, and no longer has errors of several percent in TT at low `L` (4% at `L = 2`)
+with default accuracy. The default `reion_exp_smooth_width` is now 0.1 rather than 0.02, see `docs/changelog/2026-12-24-exp-reionization.md`.
+
+Non-linear matter power spectra are now recalculated if the parameters of `results.Params.NonLinearModel` are changed after a calculation, rather
+than returning the result of the previous model.
+
 Flat runs for the CMB and lensing are about 10% faster, from 1.5x longer time steps where the late-time sources are smooth.
 Results change by up to 1e-4 (2.5e-4 for the lensing potential). This is not used with redshift windows,
 custom sources, or dark energy models that could oscillate. See `docs/changelog/2026-12-24-late-time-sources.md`.
