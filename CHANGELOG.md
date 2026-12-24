@@ -9,6 +9,18 @@ Flat runs for the CMB and lensing are about 10% faster, from 1.5x longer time st
 Results change by up to 1e-4 (2.5e-4 for the lensing potential). This is not used with redshift windows,
 custom sources, or dark energy models that could oscillate. See `docs/changelog/2026-12-24-late-time-sources.md`.
 
+A non-linear model giving NaN (e.g. `SPkNonLinear` outside its calibrated range) where it is needed for CMB lensing or source
+windows now gives a clear error, rather than one about the lensing potential amplitude. Validating an ini file no longer
+passes if the process crashes without any output.
+
+Post-Born field rotation spectra (`camb.postborn`) and custom sources with time-dependent `Piecewise` conditions (as used by
+`camb.emission_angle`) are about 2-3x faster to calculate, with results unchanged to better than 1e-6.
+
+HMcode (the default non-linear model) is 2.4x faster, 3x with feedback, and 5-7x with dense `k` sampling. The sum over halo
+masses for the one-halo term is interpolated in `k`, rather than being done at every `k` needed to resolve the BAO, and look-up
+tables are filled more efficiently. Non-linear matter power changes by up to 6e-5 at `k < 30 h/Mpc` (2e-4 for extreme parameters),
+and up to 2e-3 at higher `k`, where the sum over 256 masses is only that accurate. CMB lensing spectra change by less than 1e-6.
+
 Flat runs with CMB lensing are about 2x faster again (default `lmax = 4000`: 1.4s to
 0.7s single thread, with 3x less memory and a faster first call): the Bessel integration
 loop is vectorized over multipoles, the recombination time step no longer follows the

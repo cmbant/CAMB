@@ -18,6 +18,8 @@ from camb.recombination import recfast_planck
 def _planck_recfast_params(**kwargs):
     pars = camb.CAMBparams(**kwargs)
     pars.Recomb.set_params(recfast_approx_model=recfast_planck)
+    # Mostly only test matter power: NaN from SP(k) outside its calibrated range is an error if used for CMB lensing
+    pars.WantCls = False
     return pars
 
 
@@ -261,6 +263,26 @@ class SPkTest(unittest.TestCase):
         interp2 = data2.get_matter_power_interpolator(nonlinear=True)
         pk2 = interp2.P(0.5, k_test)  # type: ignore[union-attr]
         self.assertTrue(np.all(np.isfinite(pk2)), "Expected finite P(k) for valid fb")
+
+    def test_spk_fb_outside_calibrated_limits_lensing_error(self):
+        """NaN needed for CMB lensing is a clear error, but NaN only in P(k) does not affect the CMB."""
+        pars = _planck_recfast_params()
+        pars.WantCls = True
+        pars.set_cosmology(H0=67.5, ombh2=0.02237, omch2=0.12, mnu=0.06)
+        pars.InitPower.set_params(As=2.1e-9, ns=0.965)
+        pars.set_matter_power(redshifts=[0.5], kmax=3.0)
+        pars.NonLinearModel = SPkNonLinear()
+        pars.NonLinearModel.set_params(
+            halofit_version="mead2020", SPk_feedback=True, SPk_fb_a=100.0, SPk_fb_pow=0.0, SPk_fb_pivot=1.0
+        )
+        for non_linear in (camb.model.NonLinear_lens, camb.model.NonLinear_both):
+            pars.NonLinear = non_linear
+            with self.assertRaisesRegex(camb.CAMBError, "Non-linear model gives NaN"):
+                camb.get_results(pars)
+        pars.NonLinear = camb.model.NonLinear_pk
+        data = camb.get_results(pars)
+        self.assertTrue(np.all(np.isfinite(data.get_total_cls())))
+        self.assertTrue(np.any(np.isnan(data.get_linear_matter_power_spectrum(nonlinear=True)[2])))
 
     def test_spk_class_selection_via_set_classes(self):
         pars = _planck_recfast_params()
