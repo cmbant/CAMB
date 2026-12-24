@@ -8,7 +8,7 @@ Non-linear models
    :show-inheritance:
    :members:
 
-.. autoclass:: camb.nonlinear.EFTNonLinear
+.. autoclass:: camb.nonlinear.PTHalofit
    :show-inheritance:
    :members:
 

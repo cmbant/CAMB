@@ -90,7 +90,7 @@ Some models and options change by more:
 
 ### New features and changed defaults
 
-- New `EFTNonLinear` non-linear model (set `non_linear_model="EFTNonLinear"`), which uses one-loop perturbation theory on quasi-linear scales
+- New `PTHalofit` non-linear model (set `non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear scales
   and HMcode (or another `halofit_version`) on smaller scales. Compared to EuclidEmulator1, EuclidEmulator2 and BACCO, rms differences at
   `k < 0.2 h/Mpc` are 0.25-0.45%, compared to 0.6-0.85% with HMcode only. For CMB lensing at `L < 3000` rms differences from using EuclidEmulator2
   are up to 0.7%, compared to 1.9%, mainly from `z > 2` where HMcode is too low. The default model has not changed

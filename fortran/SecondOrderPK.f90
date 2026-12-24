@@ -4,7 +4,7 @@
     ! See Appendix F of astro-ph/0702600 for equations and references (Einstein-de Sitter kernels)
     !
     ! TSecondOrderPK is standard perturbation theory, only intended for use at high redshift where corrections
-    ! are perturbative. See EFTNonLinear for a model based on the same integrals that can be used at low redshift.
+    ! are perturbative. See PTHalofit for a model based on the same integrals that can be used at low redshift.
     !
     ! The one-loop power spectrum is calculated on an equally spaced grid in log(k). As the perturbation theory
     ! kernels only depend on ratios of wavenumbers, the double integral over cubic interpolated spectra is then

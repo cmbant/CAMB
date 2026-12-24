@@ -1,20 +1,20 @@
 
-    module EFTNonLinear
+    module PTHalofit
     ! Non-linear matter power spectrum using one-loop perturbation theory on quasi-linear scales, and a base model
     ! (by default HMcode-2020) on smaller scales.
     !
-    ! The perturbation theory model has infrared resummation of the BAO wiggles and an effective field theory
-    ! counterterm, following arXiv:1605.02149 and arXiv:2004.10607:
+    ! The perturbation theory model has infrared resummation of the BAO wiggles and a counterterm as in effective
+    ! field theory (but calibrated rather than a free parameter), following arXiv:1605.02149 and arXiv:2004.10607:
     !   P_PT = {P_nw + e^{-k^2 Sigma^2}(1 + k^2 Sigma^2) P_w + P_loop[P_LO]} e^{-2 c_s^2 k^2 T(k)},
     !   P_LO = P_nw + e^{-k^2 Sigma^2} P_w
     ! where P_w and P_nw are the linear power spectrum with and without BAO wiggles. Using an exponential for the
     ! counterterm is the same as the usual -2 c_s^2 k^2 P_LO at one-loop order, but fits better at low redshift.
-    ! The taper T(k) = exp(-(k/EFT_cs2_kcut)^4) approximates the effect of higher-order terms, which cancel the
+    ! The taper T(k) = exp(-(k/PT_cs2_kcut)^4) approximates the effect of higher-order terms, which cancel the
     ! counterterm for k of around 1 h/Mpc at all redshifts. It is only important for z > 2, where k_pt is larger.
     !
     ! The counterterm c_s^2 and the scale k_pt up to which perturbation theory is used are functions of
     ! sigma_g(z), the rms linear density smoothed with a Gaussian of width 5 Mpc/h:
-    !   c_s^2 = EFT_cs2_amp sigma_g^EFT_cs2_pow (Mpc/h)^2,    k_pt = EFT_kpt_amp sigma_g^EFT_kpt_pow h/Mpc
+    !   c_s^2 = PT_cs2_amp sigma_g^PT_cs2_pow (Mpc/h)^2,    k_pt = PT_kpt_amp sigma_g^PT_kpt_pow h/Mpc
     ! The default parameters are an empirical fit to EuclidEmulator1, EuclidEmulator2 and BACCO (arXiv:1809.04695,
     ! arXiv:2010.11288, arXiv:2004.06245) for z <= 2, 10 and 1.5 respectively, so c_s^2 also absorbs higher-order
     ! effects.
@@ -34,66 +34,66 @@
 
     real(dl), parameter :: sigma_g_R = 5._dl ! smoothing scale for sigma_g, Mpc/h
 
-    type, extends(TNonLinearModel) :: TEFTNonLinear
+    type, extends(TNonLinearModel) :: TPTHalofit
         class(THalofit), allocatable :: BaseModel ! only use perturbation theory if not allocated
-        real(dl) :: EFT_cs2_amp = 4._dl
-        real(dl) :: EFT_cs2_pow = 2.6_dl
-        real(dl) :: EFT_cs2_kcut = 0.55_dl ! h/Mpc
-        real(dl) :: EFT_kpt_amp = 0.12_dl
-        real(dl) :: EFT_kpt_pow = -1.5_dl
+        real(dl) :: PT_cs2_amp = 4._dl
+        real(dl) :: PT_cs2_pow = 2.6_dl
+        real(dl) :: PT_cs2_kcut = 0.55_dl ! h/Mpc
+        real(dl) :: PT_kpt_amp = 0.12_dl
+        real(dl) :: PT_kpt_pow = -1.5_dl
     contains
-    procedure :: Init => TEFTNonLinear_Init
-    procedure :: ReadParams => TEFTNonLinear_ReadParams
-    procedure :: GetNonLinRatios => TEFTNonLinear_GetNonLinRatios
-    procedure, nopass :: SelfPointer => TEFTNonLinear_SelfPointer
-    end type TEFTNonLinear
+    procedure :: Init => TPTHalofit_Init
+    procedure :: ReadParams => TPTHalofit_ReadParams
+    procedure :: GetNonLinRatios => TPTHalofit_GetNonLinRatios
+    procedure, nopass :: SelfPointer => TPTHalofit_SelfPointer
+    end type TPTHalofit
 
-    public TEFTNonLinear
+    public TPTHalofit
 
     contains
 
-    subroutine TEFTNonLinear_SelfPointer(cptr, P)
+    subroutine TPTHalofit_SelfPointer(cptr, P)
     use iso_c_binding
     type(c_ptr) :: cptr
-    type(TEFTNonLinear), pointer :: PType
+    type(TPTHalofit), pointer :: PType
     class(TPythonInterfacedClass), pointer :: P
 
     call c_f_pointer(cptr, PType)
     P => PType
 
-    end subroutine TEFTNonLinear_SelfPointer
+    end subroutine TPTHalofit_SelfPointer
 
-    subroutine TEFTNonLinear_Init(this, State)
-    class(TEFTNonLinear) :: this
+    subroutine TPTHalofit_Init(this, State)
+    class(TPTHalofit) :: this
     class(TCAMBdata), target :: State
 
     this%Min_kh_nonlinear = 0.001_dl
     if (allocated(this%BaseModel)) call this%BaseModel%Init(State)
 
-    end subroutine TEFTNonLinear_Init
+    end subroutine TPTHalofit_Init
 
-    subroutine TEFTNonLinear_ReadParams(this, Ini)
+    subroutine TPTHalofit_ReadParams(this, Ini)
     use IniObjects
-    class(TEFTNonLinear) :: this
+    class(TPTHalofit) :: this
     class(TIniFile), intent(in) :: Ini
 
     if (allocated(this%BaseModel)) deallocate(this%BaseModel)
-    if (Ini%Read_Logical('EFT_use_base_model', .true.)) then
+    if (Ini%Read_Logical('PT_use_base_model', .true.)) then
         allocate(THalofit :: this%BaseModel)
         call this%BaseModel%ReadParams(Ini)
     end if
-    call Ini%Read('EFT_cs2_amp', this%EFT_cs2_amp)
-    call Ini%Read('EFT_cs2_pow', this%EFT_cs2_pow)
-    call Ini%Read('EFT_cs2_kcut', this%EFT_cs2_kcut)
-    call Ini%Read('EFT_kpt_amp', this%EFT_kpt_amp)
-    call Ini%Read('EFT_kpt_pow', this%EFT_kpt_pow)
+    call Ini%Read('PT_cs2_amp', this%PT_cs2_amp)
+    call Ini%Read('PT_cs2_pow', this%PT_cs2_pow)
+    call Ini%Read('PT_cs2_kcut', this%PT_cs2_kcut)
+    call Ini%Read('PT_kpt_amp', this%PT_kpt_amp)
+    call Ini%Read('PT_kpt_pow', this%PT_kpt_pow)
 
-    end subroutine TEFTNonLinear_ReadParams
+    end subroutine TPTHalofit_ReadParams
 
-    subroutine TEFTNonLinear_GetNonLinRatios(this, State, CAMB_Pk)
+    subroutine TPTHalofit_GetNonLinRatios(this, State, CAMB_Pk)
     ! Fill the CAMB_Pk%nonlin_ratio array with sqrt(non-linear power/linear power)
     !$ use omp_lib, only: omp_set_num_threads
-    class(TEFTNonLinear) :: this
+    class(TPTHalofit) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
     real(dl), parameter :: k_over_kpt_max = 1.75_dl ! largest k/k_pt where W is not negligible (> 1e-4)
@@ -104,8 +104,8 @@
     real(dl) Sigma2, sigma_g, cs2, k_pt, k, damp, wiggle, smooth, ratio2, W
     integer itf, ik, j, j_max
 
-    if (this%EFT_kpt_amp <= 0 .or. this%EFT_cs2_kcut <= 0) then
-        call GlobalError('EFTNonLinear: EFT_kpt_amp and EFT_cs2_kcut must be positive', error_nonlinear)
+    if (this%PT_kpt_amp <= 0 .or. this%PT_cs2_kcut <= 0) then
+        call GlobalError('PTHalofit: PT_kpt_amp and PT_cs2_kcut must be positive', error_nonlinear)
         return
     end if
 
@@ -134,10 +134,10 @@
                 allocate(P(grid%n), P_nw(grid%n), P_LO(grid%n), loop(grid%j1:grid%j2))
             call grid%GetPower(CAMB_Pk, itf, P)
             sigma_g = sqrt(loop_dlnk*sum(P*grid%k**3*exp(-(grid%k*sigma_g_R)**2))/(2*const_pi**2))
-            cs2 = this%EFT_cs2_amp*sigma_g**this%EFT_cs2_pow
+            cs2 = this%PT_cs2_amp*sigma_g**this%PT_cs2_pow
             j_max = grid%j2
             if (allocated(base_ratio)) then
-                k_pt = this%EFT_kpt_amp*sigma_g**this%EFT_kpt_pow
+                k_pt = this%PT_kpt_amp*sigma_g**this%PT_kpt_pow
                 j_max = min(j_max, grid%PointsUpTo(k_pt*k_over_kpt_max))
             end if
             call GetNoWiggle(grid%n, P, P_nw)
@@ -151,7 +151,7 @@
                 smooth = grid%Interpolate(ik, P_nw(grid%j1:grid%j2))
                 wiggle = exp(CAMB_Pk%matpower(ik, itf)) - smooth
                 damp = exp(-Sigma2*k**2)
-                ratio2 = max(min_ratio2, exp(-2*cs2*k**2*exp(-(k/this%EFT_cs2_kcut)**4))* &
+                ratio2 = max(min_ratio2, exp(-2*cs2*k**2*exp(-(k/this%PT_cs2_kcut)**4))* &
                     (smooth + damp*(1 + Sigma2*k**2)*wiggle + grid%Interpolate(ik, loop))/(smooth + wiggle))
                 if (allocated(base_ratio)) then
                     W = exp(-(k/k_pt)**4)
@@ -165,7 +165,7 @@
     !$OMP END PARALLEL DO
     if (allocated(base_ratio)) CAMB_Pk%nonlin_ratio = base_ratio
 
-    end subroutine TEFTNonLinear_GetNonLinRatios
+    end subroutine TPTHalofit_GetNonLinRatios
 
     subroutine GetNoWiggle(n, P, P_nw)
     ! Power spectrum without BAO wiggles, from smoothing log(P) over log(k). The kernel leaves cubics unchanged, so
@@ -222,4 +222,4 @@
 
     end function BAO_Sigma2
 
-    end module EFTNonLinear
+    end module PTHalofit

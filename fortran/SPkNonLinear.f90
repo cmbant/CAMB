@@ -3,7 +3,7 @@
     use precision
     use results
     use NonLinear, only: THalofit, halofit_mead2020_feedback
-    use EFTNonLinear, only: TEFTNonLinear
+    use PTHalofit, only: TPTHalofit
     use config
     use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
     implicit none
@@ -350,7 +350,7 @@
                     // 'HMCode_eta_baryon baryonic corrections in HMCode 2015/2016', error_nonlinear)
             end if
         end if
-    type is (TEFTNonLinear)
+    type is (TPTHalofit)
         if (allocated(model%BaseModel)) call SPk_CheckBaseModel(model%BaseModel)
     class default
         continue

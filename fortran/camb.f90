@@ -379,7 +379,7 @@
     logical function CAMB_ReadParams(P, Ini, ErrMsg)
     use NonLinear
     use SPkNonLinear, only: TSPkNonLinear
-    use EFTNonLinear, only: TEFTNonLinear
+    use PTHalofit, only: TPTHalofit
     use SecondOrderPK, only: TSecondOrderPK
     use DarkEnergyFluid
     use DarkEnergyPPF
@@ -707,8 +707,8 @@
     select case (S)
     case ('HALOFIT')
         allocate(THalofit :: P%NonLinearModel)
-    case ('EFTNONLINEAR')
-        allocate(TEFTNonLinear :: P%NonLinearModel)
+    case ('PTHALOFIT')
+        allocate(TPTHalofit :: P%NonLinearModel)
     case ('SPKNONLINEAR')
         allocate(TSPkNonLinear :: P%NonLinearModel)
     case ('SECONDORDERPK')
@@ -718,7 +718,7 @@
         return
     case default
         ErrMsg = 'Unknown nonlinear_model: ' // trim(S) // &
-            ' (can be Halofit, EFTNonLinear, SPkNonLinear or SecondOrderPK)'
+            ' (can be Halofit, PTHalofit, SPkNonLinear or SecondOrderPK)'
         return
     end select
     call P%NonLinearModel%ReadParams(Ini)

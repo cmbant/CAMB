@@ -2793,7 +2793,7 @@ class CambTest(unittest.TestCase):
             [0.9934, 1.0042, 1.0254, 1.0702, 1.1488],
             [0.9970, 1.0027, 1.0143, 1.0370, 1.0769],
         ]
-        ratio = get_ratio(nonlinear.EFTNonLinear(), ks)
+        ratio = get_ratio(nonlinear.PTHalofit(), ks)
         self.assertAlmostEqual(self.sigma8, 0.83, 3)
         # Other models use the density correction for velocities
         velocity_power = [
@@ -2804,40 +2804,40 @@ class CambTest(unittest.TestCase):
         for z_ix, rtol in enumerate([0.02, 0.01, 0.005]):
             np.testing.assert_allclose(ratio[z_ix], emulator[z_ix], rtol=rtol)
         # High redshift, important for CMB lensing. Here HMcode is about 4% too low at the largest k.
-        ratio_highz = get_ratio(nonlinear.EFTNonLinear(), [0.1, 0.2, 0.3, 0.5, 0.7], redshifts=[0, 4])[1]
+        ratio_highz = get_ratio(nonlinear.PTHalofit(), [0.1, 0.2, 0.3, 0.5, 0.7], redshifts=[0, 4])[1]
         np.testing.assert_allclose(ratio_highz, [1.0010, 1.0145, 1.0440, 1.1233, 1.2176], rtol=0.015)
 
         # Only perturbation theory on large scales, only HMcode on small scales
-        eft_ratio = get_ratio(nonlinear.EFTNonLinear(BaseModel=None), ks)
-        np.testing.assert_allclose(eft_ratio[:, :2], ratio[:, :2], rtol=1e-3)
+        pt_ratio = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks)
+        np.testing.assert_allclose(pt_ratio[:, :2], ratio[:, :2], rtol=1e-3)
         # Integrals should not be sensitive to maximum wavenumber calculated
-        np.testing.assert_allclose(get_ratio(nonlinear.EFTNonLinear(BaseModel=None), ks, kmax=1), eft_ratio, rtol=1e-4)
-        np.testing.assert_allclose(get_ratio(nonlinear.EFTNonLinear(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-5)
+        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(BaseModel=None), ks, kmax=1), pt_ratio, rtol=1e-4)
+        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-5)
         # Baryonic feedback should be the same as in the base model
         feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)
         spk = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
-        spk_eft = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
-        spk_eft.BaseModel = nonlinear.EFTNonLinear()
+        spk_pt = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
+        spk_pt.BaseModel = nonlinear.PTHalofit()
         no_feedback = get_ratio(nonlinear.Halofit(), ks)
-        for eft_model, base_model in [(nonlinear.EFTNonLinear(BaseModel=feedback), feedback), (spk_eft, spk)]:
+        for pt_model, base_model in [(nonlinear.PTHalofit(BaseModel=feedback), feedback), (spk_pt, spk)]:
             suppression = get_ratio(base_model, ks) / no_feedback
             self.assertLess(suppression[0, -1], 0.995)
-            np.testing.assert_allclose(get_ratio(eft_model, ks) / ratio, suppression, rtol=1e-6)
+            np.testing.assert_allclose(get_ratio(pt_model, ks) / ratio, suppression, rtol=1e-6)
             self.assertEqual(self.data.Params.NonLinearModel.Min_kh_nonlinear, 0.001)
 
         # Feedback cannot be included twice
-        spk_eft.BaseModel = nonlinear.EFTNonLinear(BaseModel=feedback)
-        for invalid_model in (spk_eft, nonlinear.EFTNonLinear(EFT_kpt_amp=0)):
+        spk_pt.BaseModel = nonlinear.PTHalofit(BaseModel=feedback)
+        for invalid_model in (spk_pt, nonlinear.PTHalofit(PT_kpt_amp=0)):
             with self.assertRaises(CAMBError):
                 get_ratio(invalid_model, ks)
         with self.assertRaises(TypeError):
-            nonlinear.EFTNonLinear(BaseModel=spk)
+            nonlinear.PTHalofit(BaseModel=spk)
 
         # Setting parameters and .ini files
-        pars = camb.set_params(H0=67, non_linear_model="EFTNonLinear", halofit_version="takahashi", EFT_cs2_amp=5)
+        pars = camb.set_params(H0=67, non_linear_model="PTHalofit", halofit_version="takahashi", PT_cs2_amp=5)
         models = [
             pars.NonLinearModel,
-            nonlinear.EFTNonLinear(BaseModel=None),
+            nonlinear.PTHalofit(BaseModel=None),
             nonlinear.Halofit(halofit_version="mead2016"),
             spk,
             nonlinear.SecondOrderPK(),

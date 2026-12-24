@@ -394,15 +394,17 @@ class SPkNonLinear(NonLinearModel):
 
 
 @fortran_class
-class EFTNonLinear(NonLinearModel):
+class PTHalofit(NonLinearModel):
     r"""
-    One-loop perturbation theory on quasi-linear scales, combined with a base model
+    One-loop perturbation theory on quasi-linear scales, combined with a :class:`Halofit` base model
     (by default HMcode-2020) for smaller scales.
 
     The perturbation theory power spectrum :math:`P_{\rm PT}` uses the one-loop integrals with infrared resummation
     of the BAO wiggles (`arXiv:1605.02149 <https://arxiv.org/abs/1605.02149>`_,
-    `arXiv:2004.10607 <https://arxiv.org/abs/2004.10607>`_) and an effective field theory counterterm
-    :math:`\exp[-2 c_s^2 k^2 e^{-(k/k_{\rm cut})^4}]`, where :math:`k_{\rm cut}` is ``EFT_cs2_kcut``.
+    `arXiv:2004.10607 <https://arxiv.org/abs/2004.10607>`_) and a counterterm
+    :math:`\exp[-2 c_s^2 k^2 e^{-(k/k_{\rm cut})^4}]`, where :math:`k_{\rm cut}` is ``PT_cs2_kcut``. The counterterm has the
+    form used in effective field theory (EFT), but its coefficient is a calibrated function of the linear power
+    spectrum, rather than a free parameter.
     The combined result is
 
     .. math::
@@ -416,8 +418,8 @@ class EFTNonLinear(NonLinearModel):
 
     .. math::
 
-       c_s^2 = {\tt EFT\_cs2\_amp}\, \sigma_g^{\tt EFT\_cs2\_pow}\, ({\rm Mpc}/h)^2, \qquad
-       k_{\rm pt} = {\tt EFT\_kpt\_amp}\, \sigma_g^{\tt EFT\_kpt\_pow}\, h/{\rm Mpc}.
+       c_s^2 = {\tt PT\_cs2\_amp}\, \sigma_g^{\tt PT\_cs2\_pow}\, ({\rm Mpc}/h)^2, \qquad
+       k_{\rm pt} = {\tt PT\_kpt\_amp}\, \sigma_g^{\tt PT\_kpt\_pow}\, h/{\rm Mpc}.
 
     The default parameters are an empirical fit to EuclidEmulator1 (`arXiv:1809.04695 <https://arxiv.org/abs/1809.04695>`_),
     EuclidEmulator2 (`arXiv:2010.11288 <https://arxiv.org/abs/2010.11288>`_) and
@@ -436,15 +438,15 @@ class EFTNonLinear(NonLinearModel):
 
     _fields_ = (
         ("BaseModel", AllocatableObject(Halofit)),
-        ("EFT_cs2_amp", c_double, "counterterm for sigma_g=1, in (Mpc/h)^2"),
-        ("EFT_cs2_pow", c_double, "power of sigma_g for the counterterm"),
-        ("EFT_cs2_kcut", c_double, "wavenumber above which the counterterm is removed, in h/Mpc"),
-        ("EFT_kpt_amp", c_double, "transition scale for sigma_g=1, in h/Mpc"),
-        ("EFT_kpt_pow", c_double, "power of sigma_g for the transition scale"),
+        ("PT_cs2_amp", c_double, "counterterm for sigma_g=1, in (Mpc/h)^2"),
+        ("PT_cs2_pow", c_double, "power of sigma_g for the counterterm"),
+        ("PT_cs2_kcut", c_double, "wavenumber above which the counterterm is removed, in h/Mpc"),
+        ("PT_kpt_amp", c_double, "transition scale for sigma_g=1, in h/Mpc"),
+        ("PT_kpt_pow", c_double, "power of sigma_g for the transition scale"),
     )
 
-    _fortran_class_module_ = "EFTNonLinear"
-    _fortran_class_name_ = "TEFTNonLinear"
+    _fortran_class_module_ = "PTHalofit"
+    _fortran_class_name_ = "TPTHalofit"
 
     def __init__(self, **kwargs):
         # use the default base model unless a model (or None) is given
@@ -458,11 +460,11 @@ class EFTNonLinear(NonLinearModel):
         HMCode_eta_baryon=0.603,
         HMCode_logT_AGN=7.8,
         HMCode_wiggle_max_fnu=0.01,
-        EFT_cs2_amp=4.0,
-        EFT_cs2_pow=2.6,
-        EFT_cs2_kcut=0.55,
-        EFT_kpt_amp=0.12,
-        EFT_kpt_pow=-1.5,
+        PT_cs2_amp=4.0,
+        PT_cs2_pow=2.6,
+        PT_cs2_kcut=0.55,
+        PT_kpt_amp=0.12,
+        PT_kpt_pow=-1.5,
     ):
         """
         Set model parameters. The first parameters are for the base model (if it is not None).
@@ -473,14 +475,14 @@ class EFTNonLinear(NonLinearModel):
         :param HMCode_logT_AGN: HMcode log10(T_AGN/K) parameter (mead2020_feedback only). Default 7.8.
         :param HMCode_wiggle_max_fnu: Largest neutrino mass fraction for reusing the HMcode-2020 BAO wiggle.
                                      Default 0.01.
-        :param EFT_cs2_amp: counterterm for sigma_g=1, in (Mpc/h)^2
-        :param EFT_cs2_pow: power of sigma_g for the counterterm
-        :param EFT_cs2_kcut: wavenumber above which the counterterm is removed, in h/Mpc
-        :param EFT_kpt_amp: transition scale for sigma_g=1, in h/Mpc
-        :param EFT_kpt_pow: power of sigma_g for the transition scale
+        :param PT_cs2_amp: counterterm for sigma_g=1, in (Mpc/h)^2
+        :param PT_cs2_pow: power of sigma_g for the counterterm
+        :param PT_cs2_kcut: wavenumber above which the counterterm is removed, in h/Mpc
+        :param PT_kpt_amp: transition scale for sigma_g=1, in h/Mpc
+        :param PT_kpt_pow: power of sigma_g for the transition scale
         """
-        if EFT_kpt_amp <= 0 or EFT_cs2_kcut <= 0:
-            raise CAMBValueError("EFT_kpt_amp and EFT_cs2_kcut must be positive")
+        if PT_kpt_amp <= 0 or PT_cs2_kcut <= 0:
+            raise CAMBValueError("PT_kpt_amp and PT_cs2_kcut must be positive")
         if self.BaseModel is not None:
             self.BaseModel.set_params(
                 halofit_version=halofit_version,
@@ -489,20 +491,20 @@ class EFTNonLinear(NonLinearModel):
                 HMCode_logT_AGN=HMCode_logT_AGN,
                 HMCode_wiggle_max_fnu=HMCode_wiggle_max_fnu,
             )
-        self.EFT_cs2_amp = EFT_cs2_amp
-        self.EFT_cs2_pow = EFT_cs2_pow
-        self.EFT_cs2_kcut = EFT_cs2_kcut
-        self.EFT_kpt_amp = EFT_kpt_amp
-        self.EFT_kpt_pow = EFT_kpt_pow
+        self.PT_cs2_amp = PT_cs2_amp
+        self.PT_cs2_pow = PT_cs2_pow
+        self.PT_cs2_kcut = PT_cs2_kcut
+        self.PT_kpt_amp = PT_kpt_amp
+        self.PT_kpt_pow = PT_kpt_pow
         return self
 
     def write_ini(self, state) -> None:
         base_model = self.BaseModel
         if base_model is not None:
             base_model.write_ini(state, write_model_name=False)
-        state.set("nonlinear_model", "EFTNonLinear")
-        state.set("EFT_use_base_model", base_model is not None)
-        state.write_fields(self, names=("EFT_cs2_amp", "EFT_cs2_pow", "EFT_cs2_kcut", "EFT_kpt_amp", "EFT_kpt_pow"))
+        state.set("nonlinear_model", "PTHalofit")
+        state.set("PT_use_base_model", base_model is not None)
+        state.write_fields(self, names=("PT_cs2_amp", "PT_cs2_pow", "PT_cs2_kcut", "PT_kpt_amp", "PT_kpt_pow"))
 
 
 @fortran_class
@@ -510,7 +512,7 @@ class SecondOrderPK(NonLinearModel):
     """
     Third-order (one-loop) standard Newtonian perturbation theory results for the non-linear correction.
     Only intended for use at high redshift where corrections are perturbative, it will not give
-    sensible results at low redshift. See :class:`EFTNonLinear` for a perturbation theory model for use at low redshift.
+    sensible results at low redshift. See :class:`PTHalofit` for a perturbation theory model for use at low redshift.
 
     See Appendix F of `astro-ph/0702600 <https://arxiv.org/abs/astro-ph/0702600>`_ for equations and references.
 
