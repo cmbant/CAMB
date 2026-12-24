@@ -118,6 +118,10 @@
     real(dl), allocatable :: window_q_resolved(:)
     ! whether each multipole sample is used for the CMB spectra (false for those only added for redshift windows)
     logical, allocatable :: l_sample_cmb(:)
+    ! Weight of the CMB sources at each time step in the Bessel integrals at high L, see SetLateLimberWeight
+    real(dl), allocatable :: late_bessel_weight(:)
+    ! First index of the zero weights after recombination, and range of times with non-zero weight for reionization
+    integer :: late_n_zero, late_n_reion(2)
 
     ! Evaluate u_olver directly at each source time step, instead of Numerov stepping in chi,
     ! once a single time step would need at least this many Numerov substeps (one u_olver
@@ -371,6 +375,7 @@
         ! Preferably stick to Max_l being a multiple of 50
 
         call SetkValuesForInt(ThisCT)
+        if (State%flat) call SetLateLimberWeight
 
         if (DebugMsgs .and. FeedbackLevel > 0) call WriteFormat('Set %d integration k values', ThisCT%q%npoints)
 
@@ -2480,6 +2485,45 @@
 
     end function IntegrateBlock
 
+    subroutine SetLateLimberWeight
+    ! At high L the late CMB sources can use the Limber approximation where they are smooth, i.e. not around
+    ! reionization. Set the smooth weight for the part of the sources that is still integrated with Bessel functions:
+    ! 1 falling to 0 after the early ISW, and 1 around reionization.
+    ! Distances before the start and after the end of reionization over which the weight changes
+    real(dl), parameter :: reion_rise(2) = [800._dl, 50._dl], reion_fall(2) = [400._dl, 1200._dl]
+    real(dl) :: tau_fall(2), rise(2), fall(2)
+
+    if (allocated(late_bessel_weight)) deallocate(late_bessel_weight)
+    if (.not. SmoothLateSources(State) .or. ThisSources%SourceNum /= 3 .or. full_bessel_integration) return
+    ! the early ISW lasts longer for low matter densities
+    tau_fall = [max(1200._dl, 2*State%taurend), max(2000._dl, 3.3_dl*State%taurend)]
+    rise = State%tau0
+    fall = State%tau0
+    if (CP%Reion%Reionization) then
+        rise = State%reion_tau_start - reion_rise
+        fall = State%reion_tau_complete + reion_fall
+    end if
+    if (rise(1) < tau_fall(2)) return
+
+    associate(tau => State%TimeSteps%points)
+        allocate(late_bessel_weight(State%TimeSteps%npoints))
+        late_bessel_weight = 1 - SmoothStep(tau, tau_fall(1), tau_fall(2))
+        if (CP%Reion%Reionization) late_bessel_weight = late_bessel_weight + &
+            SmoothStep(tau, rise(1), rise(2))*(1 - SmoothStep(tau, fall(1), fall(2)))
+        late_n_zero = count(tau < tau_fall(2)) + 1
+        late_n_reion = [count(tau <= rise(1)) + 1, count(tau < fall(2))]
+    end associate
+
+    end subroutine SetLateLimberWeight
+
+    elemental real(dl) function SmoothStep(tau, tau_start, tau_end)
+    ! Smooth step from 0 before tau_start to 1 after tau_end
+    real(dl), intent(in) :: tau, tau_start, tau_end
+
+    SmoothStep = sin(min(1._dl, max(0._dl, (tau - tau_start)/(tau_end - tau_start)))*const_pi/2)**2
+
+    end function SmoothStep
+
     subroutine FlatSourceTransfers(ThisCT, q_first, nq)
     ! Flat line of sight integration for nq consecutive wavenumbers, for all types of source.
     ! Sources 1 and 2 are the scalar temperature and E polarization, or tensor/vector sources, and source 3 if present
@@ -2499,6 +2543,8 @@
     logical, dimension(max_bessels_l_index, nq) :: do_cmb, do_win
     ! Whether the lensing potential (and lens_win sources) use the Limber approximation
     logical :: limber_phi(max_bessels_l_index, nq)
+    ! Whether each block of multipoles uses Limber for the smooth part of the late-time CMB sources
+    logical :: limber_late((max_bessels_l_index - 1)/bessel_block + 1, nq)
     ! Whether each source has a lensing kernel, using the same approximation as the lensing potential
     logical :: lens_win(ThisSources%SourceNum, nq)
     ! Range of time steps where each source is non-zero, and as used for one block
@@ -2507,10 +2553,10 @@
     ! (allocated, as can be too large for the stack of each thread)
     integer, allocatable :: bes_index(:, :)
     ! src3 has the first three sources, and src the others
-    real(dl), allocatable :: left_weight(:, :), src3(:, :, :), src(:, :, :)
+    real(dl), allocatable :: left_weight(:, :), src3(:, :, :), src(:, :, :), src_late(:, :, :)
     real(bessel_kind), allocatable :: J_all(:, :)
     real(dl), dimension(max_bessels_l_index) :: x_start, x_end, qmax_int, qmax_lens
-    real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
+    real(dl) :: sums(bessel_block, ThisSources%SourceNum), sums_reion(bessel_block, 2), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, BessIntBoostL, tail_lmax, tau, fac
     logical :: scalar_lens, narrow_window, used, any_cmb
 
@@ -2567,6 +2613,7 @@
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
     allocate(src(State%TimeSteps%npoints, 4:nsource, nq), J_all(bessel_block, State%TimeSteps%npoints))
+    if (allocated(late_bessel_weight)) allocate(src_late(3, State%TimeSteps%npoints, nq))
 
     do i = 1, nq
         call SetSources(i)
@@ -2578,6 +2625,11 @@
         do s_ix = 4, nsource
             src(:, s_ix, i) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
         end do
+        if (any(limber_late(:, i))) then
+            do n = 1, State%TimeSteps%npoints
+                src_late(1:2, n, i) = src3(1:2, n, i)*late_bessel_weight(n)
+            end do
+        end if
     end do
     deallocate(IV%Source_q)
 
@@ -2593,6 +2645,17 @@
                 if (nsource > 3 .or. nsource == 3 .and. .not. all(limber_phi(j1:j2, i))) then
                     call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src3(1, n1, i), sums(1, 1), sums(1, 2), sums(1, 3), J_all(1, n1))
+                else if (limber_late(jb, i)) then
+                    n = max(0, min(n_end(jb, i), late_n_zero - 1) - n1 + 1)
+                    call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+                        src_late(1, n1, i), sums(1, 1), sums(1, 2))
+                    n1 = max(n1, late_n_reion(1))
+                    n = min(n_end(jb, i), late_n_reion(2)) - n1 + 1
+                    if (n > 0) then
+                        call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+                            src_late(1, n1, i), sums_reion(1, 1), sums_reion(1, 2))
+                        sums(:, 1:2) = sums(:, 1:2) + sums_reion
+                    end if
                 else
                     call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src3(1, n1, i), sums(1, 1), sums(1, 2))
@@ -2699,9 +2762,12 @@
 
     n1 = State%TimeSteps%npoints
     n2 = 0
+    limber_late(:, i) = .false.
     do jb = 1, (nl(i) - 1)/bessel_block + 1
         j1 = (jb - 1)*bessel_block + 1
         j2 = min(jb*bessel_block, nl(i))
+        limber_late(jb, i) = allocated(late_bessel_weight) .and. all(limber_phi(j1:j2, i)) .and. &
+            ls(j1) > 400*(CP%Accuracy%AccuracyBoost*CP%Accuracy%LimberBoost)**0.5
         if (.not. any(do_cmb(j1:j2, i) .or. do_win(j1:j2, i))) cycle
         n_start(jb, i) = 2
         tmin = State%tau0 - maxval(x_end(j1:j2))/IV%q
@@ -2724,6 +2790,7 @@
     ! Limber approximation for small scale lensing (better than poor version of the integral)
     integer, intent(in) :: i
     integer :: j, n, s_ix
+    real(dl) :: wt
 
     n = State%TimeSteps%npoints - 1
     do j = 1, nl(i)
@@ -2741,6 +2808,12 @@
             ThisCT%Delta_p_l_k(s_ix, j, IV%q_ix) = ThisCT%Delta_p_l_k(s_ix, j, IV%q_ix) + &
                 ((1 - fac)*IV%Source_q(n, s_ix) + fac*IV%Source_q(n + 1, s_ix))*sqrt(const_pi/2/(ls(j) + 0.5_dl))/IV%q
         end do
+        if (limber_late((j - 1)/bessel_block + 1, i) .and. do_cmb(j, i)) then
+            ! CMB sources where they are smooth
+            wt = 1 - ((1 - fac)*late_bessel_weight(n) + fac*late_bessel_weight(n + 1))
+            ThisCT%Delta_p_l_k(1:2, j, IV%q_ix) = ThisCT%Delta_p_l_k(1:2, j, IV%q_ix) + &
+                wt*((1 - fac)*IV%Source_q(n, 1:2) + fac*IV%Source_q(n + 1, 1:2))*sqrt(const_pi/2/(ls(j) + 0.5_dl))/IV%q
+        end if
     end do
 
     end subroutine LimberSources
@@ -4749,6 +4822,7 @@
     if (allocated(window_qmax_l)) deallocate(window_qmax_l)
     if (allocated(window_q_resolved)) deallocate(window_q_resolved)
     if (allocated(l_sample_cmb)) deallocate(l_sample_cmb)
+    if (allocated(late_bessel_weight)) deallocate(late_bessel_weight)
     if (allocated(near_flat_chi)) deallocate(near_flat_chi, near_flat_time_weight)
 
     end subroutine CAMBMain_Free

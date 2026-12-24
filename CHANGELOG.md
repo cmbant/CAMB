@@ -5,6 +5,10 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+Flat runs for the CMB and lensing are about 10% faster, from 1.5x longer time steps where the late-time sources are smooth, and using the Limber
+approximation for them at `L > 400`. Results change by up to 1e-4 (2.5e-4 for the lensing potential). This is not used with redshift windows,
+custom sources, or dark energy models that could oscillate. See `docs/changelog/2026-12-24-late-time-sources.md`.
+
 Flat runs with CMB lensing are about 2x faster again (default `lmax = 4000`: 1.4s to
 0.7s single thread, with 3x less memory and a faster first call): the Bessel integration
 loop is vectorized over multipoles, the recombination time step no longer follows the
