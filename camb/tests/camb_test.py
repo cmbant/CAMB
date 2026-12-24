@@ -1092,17 +1092,17 @@ class CambTest(unittest.TestCase):
             (
                 0.3,
                 [
-                    [7.937712e01, 2.975492e01, 9.216964e00, 2.261271e00, 5.358664e-01, 2.462982e-02],
-                    [1.574521e-03, 8.083652e-04, 2.601866e-04, 1.697393e-05, 7.916786e-06, 5.566236e-06],
-                    [1.925648e-03, 1.173780e-03, 4.569474e-04, 3.883210e-05, 7.780919e-06, 4.682342e-06],
+                    [7.928716e01, 2.971956e01, 9.206596e00, 2.270965e00, 5.350559e-01, 2.462982e-02],
+                    [1.573168e-03, 8.075276e-04, 2.604581e-04, 1.702539e-05, 7.916668e-06, 5.566238e-06],
+                    [1.923626e-03, 1.172990e-03, 4.564933e-04, 3.888597e-05, 7.779992e-06, 4.682343e-06],
                 ],
             ),
             (
                 0.01,
                 [
-                    [5.292753e01, 2.109186e01, 7.597368e00, 2.043844e00, 5.454982e-01, 1.627433e-02],
-                    [1.323404e-03, 8.044415e-04, 2.897950e-04, 1.967290e-05, 1.444311e-05, 7.852589e-06],
-                    [2.150993e-03, 1.206798e-03, 3.953177e-04, 2.623571e-05, 1.400882e-05, 5.832003e-06],
+                    [5.288968e01, 2.106766e01, 7.588639e00, 2.041843e00, 5.455193e-01, 1.627432e-02],
+                    [1.322068e-03, 8.035648e-04, 2.895520e-04, 1.968579e-05, 1.444326e-05, 7.852589e-06],
+                    [2.148552e-03, 1.205503e-03, 3.948975e-04, 2.623124e-05, 1.400925e-05, 5.832004e-06],
                 ],
             ),
             (
@@ -1637,6 +1637,29 @@ class CambTest(unittest.TestCase):
             self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls[:, :3] > 0))
             # TT, EE, TE, BB, PP
             self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [3e-4, 1.5e-3, 1e-3, 5e-4, 1.5e-3]))
+
+    def testIntegrationkSampling(self):
+        # spectra are stable to the wavenumbers used for the line of sight integration. In flat models changes of step
+        # size give no error (previously 6e-4 at l of about 400, and 2e-3 at l < 30). Closed models do not use every nu
+        # up to the lensing kmax.
+        for omk, lmin, rtol in [(0, 2, 5e-4), (0, 40, 5e-5), (-0.05, 2, 1e-3)]:
+            pars = camb.set_params(H0=67.5, omk=omk, lmax=1200)
+            all_cls = []
+            for boost in [1, 5]:
+                pars.Accuracy.IntkAccuracyBoost = boost
+                results = camb.get_results(pars)
+                all_cls.append(results.get_unlensed_scalar_cls(800, raw_cl=True)[lmin:, :2])
+                if boost == 1:
+                    self.assertLess(len(results.get_cmb_transfer_data().q), 5000)
+            np.testing.assert_allclose(*all_cls, rtol=rtol)
+
+        for omk in (0, -0.05):
+            pars = camb.set_params(H0=67.5, omk=omk, lmax=300, r=0.1, WantTensors=True, WantScalars=False)
+            all_cls = []
+            for boost in [1, 5]:
+                pars.Accuracy.IntkAccuracyBoost = boost
+                all_cls.append(camb.get_results(pars).get_tensor_cls(200, raw_cl=True)[2:, :3])
+            np.testing.assert_allclose(*all_cls, rtol=2e-3)
 
     def testNonFlatLowBoost(self):
         # recombination was dropped at high k with accuracy boosts below 1
@@ -2965,7 +2988,7 @@ class CambTest(unittest.TestCase):
             pars.SourceTerms.limber_windows = False
             results.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60))
         np.testing.assert_allclose(
-            results[0]["ExE"][[2, 10, 30, 60]], [2.846e-11, 3.386e-11, 7.402e-11, 5.863e-11], rtol=2e-3
+            results[0]["ExE"][[2, 10, 30, 60]], [2.841e-11, 3.401e-11, 7.402e-11, 5.863e-11], rtol=2e-3
         )
         for key in ["ExE", "W1xW1", "TxT"]:
             np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)

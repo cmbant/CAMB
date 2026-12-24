@@ -127,7 +127,7 @@
     integer nu_i
     real(dl) grhormass_t, rhonu, pnu, rhonudot
     real(dl) grhonu_t, gpnu_t, grhonu
-    real(dl), dimension(W) :: pinudot, clxnu, qnu, pinu, dpnu, dgrhonu
+    real(dl), dimension(W) :: pinudot, clxnu, qnu, pinu, dgrhonu
 
     grhonu = 0
     dgrhonu = 0
@@ -145,7 +145,7 @@
             ! Integrate over q
             call Nu_pinudot(EV, y, yprime, a, adotoa, nu_i, pinu, pinudot)
             if (present(clxnu_all)) then
-                call Nu_Integrate_L012(EV, y, a, nu_i, clxnu, qnu, dpnu, pinu)
+                call Nu_Integrate_L01(EV, y, a, nu_i, clxnu, qnu)
                 ! clxnu_here = rhonu*clxnu
                 clxnu = clxnu/rhonu
             end if

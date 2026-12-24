@@ -72,8 +72,6 @@
 
     logical :: WantLateTime = .false. ! if lensing or redshift windows
 
-    logical ExactClosedSum ! do all nu values in sum for Cls for Omega_k>0.1
-
     ! Variables for integrating the sources with the bessel functions for each wavenumber
     type IntegrationVars
         integer q_ix
@@ -210,8 +208,8 @@
         ThisCT%NumSources = ThisSources%SourceNum
         call ThisCT%ls%Init(State, CP%Min_l, maximum_l)
 
-        if (CP%WantScalars .and. BatchedEvolutionSupported()) then
-            call SourcesBatched
+        if (CP%WantScalars) then
+            call ScalarSources
             TransfersWithSources = CP%WantTransfer
         else
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
@@ -326,8 +324,6 @@
     if (global_error_flag == 0) then
         call InitSourceInterpolation
 
-        ExactClosedSum = State%curv > 5e-9_dl .or. State%curv_flat_DM_ratio < 0.93_dl
-
         max_bessels_l_index = ThisCT%ls%nl
         max_bessels_etak = maximum_qeta
 
@@ -344,7 +340,7 @@
         if (allocated(ThisCT%ls%cmb_ix)) l_sample_cmb(ThisCT%ls%cmb_ix) = .true.
 
         ! Non-flat models only use the table for near-flat scalar integration (not for tensors)
-        if (State%flat .or. (CP%WantScalars .and. State%scale >= 1._dl - near_flat_scale_tol)) then
+        if (State%flat .or. CP%WantScalars) then
             spline_bessels_etak = max_bessels_etak
             if (State%flat .and. CP%WantScalars .and. .not. do_bispectrum) then
                 if (ThisSources%SourceNum == 3) then
@@ -1063,6 +1059,7 @@
     end function GetTauStart
 
     subroutine DoSourcek(EV, q_ix)
+    ! Vector or tensor sources of one mode (for scalars see ScalarSources)
     integer q_ix
     real(dl) taustart
     type(EvolutionVars) EV
@@ -1073,7 +1070,6 @@
 
     call GetNumEqns(EV)
 
-    if (CP%WantScalars .and. global_error_flag == 0) call CalcScalarSources(EV, taustart)
     if (CP%WantVectors .and. global_error_flag == 0) call CalcVectorSources(EV, taustart)
     if (CP%WantTensors .and. global_error_flag == 0) call CalcTensorSources(EV, taustart)
 
@@ -1334,85 +1330,6 @@
 
     end subroutine SetClosedkValuesFromArr
 
-    subroutine CalcScalarSources(EV, taustart)
-    use FileUtils
-    use MpiUtils
-    implicit none
-    type(EvolutionVars) EV
-    real(dl) tau, tol1, tauend, taustart
-    integer j, ind, itf
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), sources(size(ThisSources%LinearSrc, 2))
-
-    w = 0
-    y = 0
-    call initial(EV, y, taustart)
-    if (global_error_flag /= 0) return
-
-    tau = taustart
-    ind = 1
-    EV%tau_dense_limit = State%TimeSteps%points(State%TimeSteps%npoints)
-
-    ! Begin timestep loop.
-    itf = 1
-    tol1 = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-
-    if (CP%WantTransfer) then
-        if (CP%Transfer%high_precision) tol1 = tol1/HighPrecisionTolFactor(EV%q)
-        do while (itf <= State%num_transfer_redshifts .and. State%TimeSteps%points(2) > State%transfer_times(itf))
-            ! Just in case someone wants to get the transfer outputs well before recombination
-            call GaugeInterface_EvolveScal(EV, tau, y, State%transfer_times(itf), tol1, ind, rk_settings, w)
-            if (global_error_flag /= 0) return
-            call outtransf(EV, y, tau, State%MT%TransferData(:, EV%q_ix, itf))
-            itf = itf + 1
-        end do
-    end if
-
-    do j = 2, State%TimeSteps%npoints
-        tauend = State%TimeSteps%points(j)
-
-        if (.not. DebugEvolution .and. (EV%q*tauend > max_etak_scalar .and. tauend > State%taurend) &
-            .and. .not. WantLateTime .and. (.not. CP%WantTransfer &
-            .or. tau > State%transfer_times(State%num_transfer_redshifts))) then
-            ThisSources%LinearSrc(EV%q_ix, :, j) = 0
-        else
-            ! Integrate over time, calculate end point derivs and calc output
-            call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
-            if (global_error_flag /= 0) return
-
-            call output(EV, y, j, tau, sources, CP%CustomSources%num_custom_sources)
-            ThisSources%LinearSrc(EV%q_ix, :, j) = sources
-
-            ! Calculation of transfer functions.
-101         if (CP%WantTransfer .and. itf <= State%num_transfer_redshifts) then
-                if (j < State%TimeSteps%npoints) then
-                    if (tauend < State%transfer_times(itf) .and. State%TimeSteps%points(j + 1) &
-                        > State%transfer_times(itf)) then
-                        call GaugeInterface_EvolveScal(EV, tau, y, State%transfer_times(itf), tol1, ind, &
-                            rk_settings, w)
-                        if (global_error_flag /= 0) return
-                    end if
-                end if
-                ! output transfer functions for this k-value.
-
-                if (abs(tau - State%transfer_times(itf)) < 1.e-5_dl .or. j == State%TimeSteps%npoints) then
-                    call outtransf(EV, y, tau, State%MT%TransferData(:, EV%q_ix, itf))
-                    itf = itf + 1
-                    if (j < State%TimeSteps%npoints) then
-                        if (itf <= State%num_transfer_redshifts .and. &
-                            State%TimeSteps%points(j + 1) > State%transfer_times(itf)) goto 101
-                    else
-                        if (abs(tau - State%transfer_times(itf - 1)) > 5.e-5_dl .and. print_fortran_warnings) then
-                            write(*, *) 'WARNING: mismatch in integrated times (CAMB: CalcScalarSources)'
-                        end if
-                    end if
-                end if
-            end if
-        end if
-    end do ! time step loop
-
-    end subroutine CalcScalarSources
-
     subroutine CalcTensorSources(EV, taustart)
     implicit none
     type(EvolutionVars) EV
@@ -1476,38 +1393,20 @@
 
     subroutine TransferOut
     ! Output transfer functions for k larger than used for C_l computation
-    implicit none
-    integer q_ix
-    type(EvolutionVars) EV
+    integer, allocatable :: batch_first(:), batch_n(:)
+    integer nbatch, ib
 
     if (DebugMsgs .and. FeedbackLevel > 0) &
         call WriteFormat('Transfer k values: %d', State%MT%num_q_trans - n_source_points)
 
-    ! loop over wavenumbers.
-    if (BatchedEvolutionSupported()) then
-        call TransfersBatched
-    else
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
-        do q_ix = State%MT%num_q_trans, n_source_points + 1, -1
-            call DoTransferk(EV, q_ix)
-        end do
-        !$OMP END PARALLEL DO
-    end if
+    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
+    do ib = 1, nbatch
+        if (global_error_flag == 0) call GetTransfer(n_source_points + batch_first(ib), batch_n(ib))
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine TransferOut
-
-    subroutine DoTransferk(EV, q_ix)
-    type(EvolutionVars) EV
-    integer, intent(in) :: q_ix
-    real(dl) tau
-
-    ! TransferOnly in case we want to do something to speed it up
-    call SetModeEV(EV, State%MT%q_trans(q_ix), q_ix, .true.)
-    tau = GetTauStart(EV%q)
-    call GetNumEqns(EV)
-    call GetTransfer(EV, tau)
-
-    end subroutine DoTransferk
 
     subroutine SetModeEV(EV, q, q_ix, TransferOnly)
     type(EvolutionVars) EV
@@ -1568,56 +1467,45 @@
 
     end subroutine SetupBatch
 
-    subroutine SourcesBatched
-    ! Evolve the source wavenumbers, batching modes that can be evolved together (see equations_batch.f90).
+    subroutine ScalarSources
+    ! Evolve the scalar source wavenumbers, batching modes that can be evolved together (see equations_batch.f90).
     ! Any transfer-only wavenumbers (above the source k range) are evolved first in the same loop, so that
     ! they overlap with the sources rather than running on their own afterwards.
     integer, allocatable :: batch_first(:), batch_n(:), tbatch_first(:), tbatch_n(:)
     integer nbatch, ntbatch, ib
-    type(EvolutionVars) EV
 
     call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., &
         batch_first, batch_n, nbatch)
     ntbatch = 0
     if (CP%WantTransfer) call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., &
         tbatch_first, tbatch_n, ntbatch)
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
     do ib = 1, ntbatch + nbatch
         if (global_error_flag /= 0) cycle
         if (ib <= ntbatch) then
-            call EvolveTransferBatch(EV, n_source_points + tbatch_first(ib), tbatch_n(ib))
-        else if (batch_n(ib - ntbatch) == 1) then
-            call DoSourcek(EV, batch_first(ib - ntbatch))
+            call GetTransfer(n_source_points + tbatch_first(ib), tbatch_n(ib))
         else
-            call DoSourceBatch(batch_first(ib - ntbatch), batch_n(ib - ntbatch))
+            call CalcScalarSources(batch_first(ib - ntbatch), batch_n(ib - ntbatch))
         end if
     end do
     !$OMP END PARALLEL DO
 
-    end subroutine SourcesBatched
+    end subroutine ScalarSources
 
-    subroutine DoSourceBatch(q_first, nmodes)
+    subroutine CalcScalarSources(q_first, nmodes)
+    ! Evolve the scalar modes with source wavenumbers q_first:q_first+nmodes-1 together, storing their sources and
+    ! any transfer functions
     integer, intent(in) :: q_first, nmodes
     type(TEvolutionBatch), allocatable :: B
-    real(dl) taustart
-
-    allocate(B)
-    call SetupBatch(B, ThisSources%Evolve_q%points, q_first, nmodes, .false., taustart)
-    call CalcScalarSourcesBatch(B, taustart)
-
-    end subroutine DoSourceBatch
-
-    subroutine CalcScalarSourcesBatch(B, taustart)
-    ! As CalcScalarSources, for a batch of modes
-    type(TEvolutionBatch) B
-    real(dl), intent(in) :: taustart
-    real(dl) tau, tol1, tauend
+    real(dl) tau, tol1, tauend, taustart
     integer j, ind, itf, m
     type(RungeKuttaDP45Settings) :: rk_settings
     real(dl), allocatable :: w(:, :), y(:)
     real(dl) sources(batch_width, size(ThisSources%LinearSrc, 2))
     logical skip(batch_width)
 
+    allocate(B)
+    call SetupBatch(B, ThisSources%Evolve_q%points, q_first, nmodes, .false., taustart)
     allocate(w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar))
     w = 0
     y = 0
@@ -1634,6 +1522,7 @@
     if (CP%WantTransfer) then
         if (CP%Transfer%high_precision) tol1 = tol1/HighPrecisionTolFactor(B%lane(1)%q)
         do while (itf <= State%num_transfer_redshifts .and. State%TimeSteps%points(2) > State%transfer_times(itf))
+            ! Just in case someone wants to get the transfer outputs well before recombination
             call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(itf), tol1, ind, rk_settings, w)
             if (global_error_flag /= 0) return
             call OutTransfBatch(B, y, tau, State%MT%TransferData, itf)
@@ -1687,7 +1576,7 @@
                                 State%TimeSteps%points(j + 1) > State%transfer_times(itf)) cycle
                         else
                             if (abs(tau - State%transfer_times(itf - 1)) > 5.e-5_dl .and. print_fortran_warnings) then
-                                write(*, *) 'WARNING: mismatch in integrated times (CAMB: CalcScalarSourcesBatch)'
+                                write(*, *) 'WARNING: mismatch in integrated times (CAMB: CalcScalarSources)'
                             end if
                         end if
                     end if
@@ -1697,36 +1586,7 @@
         end if
     end do ! time step loop
 
-    end subroutine CalcScalarSourcesBatch
-
-    subroutine TransfersBatched
-    ! Evolve the transfer-only wavenumbers, batching modes that can be evolved together
-    integer, allocatable :: batch_first(:), batch_n(:)
-    integer nbatch, ib
-    type(EvolutionVars) EV
-
-    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, ib)
-    do ib = 1, nbatch
-        if (global_error_flag /= 0) cycle
-        call EvolveTransferBatch(EV, n_source_points + batch_first(ib), batch_n(ib))
-    end do
-    !$OMP END PARALLEL DO
-
-    end subroutine TransfersBatched
-
-    subroutine EvolveTransferBatch(EV, q_first, nmodes)
-    ! Evolve transfer-only wavenumbers q_first:q_first+nmodes-1
-    type(EvolutionVars) EV
-    integer, intent(in) :: q_first, nmodes
-
-    if (nmodes == 1) then
-        call DoTransferk(EV, q_first)
-    else
-        call GetTransferBatch(q_first, nmodes)
-    end if
-
-    end subroutine EvolveTransferBatch
+    end subroutine CalcScalarSources
 
     pure real(dl) function HighPrecisionTolFactor(q) result(factor)
     ! Reduction of the integration tolerance for transfer functions with Transfer%high_precision. Large scales need
@@ -1738,8 +1598,8 @@
 
     end function HighPrecisionTolFactor
 
-    subroutine GetTransferBatch(q_first, nmodes)
-    ! As GetTransfer, for a batch of modes
+    subroutine GetTransfer(q_first, nmodes)
+    ! Evolve the transfer-only modes with wavenumbers q_first:q_first+nmodes-1 together
     integer, intent(in) :: q_first, nmodes
     type(TEvolutionBatch), allocatable :: B
     type(RungeKuttaDP45Settings) :: rk_settings
@@ -1763,31 +1623,6 @@
         call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(i), atol, ind, rk_settings, w)
         if (global_error_flag /= 0) return
         call OutTransfBatch(B, y, tau, State%MT%TransferData, i)
-    end do
-
-    end subroutine GetTransferBatch
-
-    subroutine GetTransfer(EV, tau)
-    type(EvolutionVars) EV
-    real(dl) tau
-    integer ind, i
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar)
-    real(dl) atol
-
-    atol = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
-    if (CP%Transfer%high_precision) atol = atol/HighPrecisionTolFactor(EV%q)
-
-    ind = 1
-    ! No dense output; set explicitly since EV may be an OpenMP private copy left over from a source calculation
-    EV%tau_dense_limit = 0
-    call initial(EV, y, tau)
-    if (global_error_flag /= 0) return
-
-    do i = 1, State%num_transfer_redshifts
-        call GaugeInterface_EvolveScal(EV, tau, y, State%transfer_times(i), atol, ind, rk_settings, w)
-        if (global_error_flag /= 0) return
-        call outtransf(EV, y, tau, State%MT%TransferData(:, EV%q_ix, i))
     end do
 
     end subroutine GetTransfer
@@ -1908,10 +1743,10 @@
     subroutine SetkValuesForInt(ThisCT)
     type(ClTransferData) :: ThisCT
     integer no
-    real(dl) dk, dk0, dlnk1, dk2, max_k_dk, k_max_log, k_max_0
+    real(dl) dk, dk0, dlnk1, dk2, max_k_dk, k_max_log, k_max_0, k_ramp
     integer lognum
     real(dl) qmax_int, IntSampleBoost, LowQIntBoost, LowQCurvBoost, q_lens_only
-    real(dl) chi_max, dk_lens, q_win
+    real(dl) chi_max, dk_lens, q_win, min_dist
     integer w_ix
 
     qmax_int = min(qmax, max_bessels_etak/State%tau0)
@@ -1926,112 +1761,143 @@
 
     call ThisCT%q%Init()
 
-    if (State%closed .and. ExactClosedSum) then
-        call ThisCT%q%Add(3/State%curvature_radius, nint(qmax_int*State%curvature_radius)/State%curvature_radius, &
-            nint(qmax_int*State%curvature_radius) - 3)
-        call Init_ClTransfer(ThisCT)
-        call ThisCT%q%Getdpoints(half_ends=.false.)
-    else
-        ! Accurate-reionization polarization needs denser CMB integration sampling at low q (reionization bump
-        ! is at low l). Only the log block (lognum) and the first linear block step (dk0) are scaled here.
-        LowQIntBoost = IntSampleBoost
-        if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%WantScalars .and. CP%Accuracy%AccuratePolarization &
-            .and. CP%Accuracy%AccurateReionization) then
-            LowQIntBoost = LowQIntBoost*1.8_dl
-            if (State%closed) then
-                LowQCurvBoost = min(1._dl, abs(State%curv_flat_DM_ratio - 1._dl)/0.01_dl)
-                LowQIntBoost = LowQIntBoost*(1._dl + 0.4_dl*LowQCurvBoost)
-            end if
+    ! Accurate-reionization polarization needs denser CMB integration sampling at low q (reionization bump
+    ! is at low l), as do tensors at low l. Only the log block (lognum) and the first linear block step (dk0)
+    ! are scaled here.
+    LowQIntBoost = IntSampleBoost
+    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. &
+        CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization) then
+        LowQIntBoost = LowQIntBoost*1.8_dl
+        if (State%closed) then
+            LowQCurvBoost = min(1._dl, abs(State%curv_flat_DM_ratio - 1._dl)/0.01_dl)
+            LowQIntBoost = LowQIntBoost*(1._dl + 0.4_dl*LowQCurvBoost)
         end if
-        ! Split up into logarithmically spaced intervals from qmin up to k=lognum*dk0
-        ! then no-lognum*dk0 linearly spaced at dk0 up to no*dk0
-        ! then at dk up to max_k_dk, then log spaced up to qmax_int (or dk2 and dk_lens with redshift windows)
-        lognum = nint(10*LowQIntBoost)
-        dlnk1 = 1._dl/lognum
-        no = nint(600*IntSampleBoost)
-        dk0 = 1.8_dl/State%DMt0/LowQIntBoost
-        dk = 3._dl/State%DMt0/IntSampleBoost/1.6
+    end if
+    ! Split up into logarithmically spaced intervals from qmin up to k=lognum*dk0
+    ! then no-lognum*dk0 linearly spaced at dk0 up to no*dk0
+    ! then log spaced until the step is dk, then at dk up to max_k_dk
+    ! then log spaced up to qmax_int (or dk2 and dk_lens with redshift windows)
+    lognum = nint(10*LowQIntBoost)
+    dlnk1 = 1._dl/lognum
+    no = nint(400*IntSampleBoost)
+    ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed). In closed models nu = q*R are
+    ! integers, for curvature radius R: SetClosedkValuesFromArr rounds steps down, so uses every nu if dk*R < 2.
+    dk0 = 1.8_dl/max(State%tau0, State%DMt0)/LowQIntBoost
+    if (State%closed .or. State%num_redshiftwindows > 0) then
+        dk = 1.875_dl/max(State%tau0, State%DMt0)/IntSampleBoost
+    else
+        ! The C_l integrand has period at least pi/tau0. The integral is accurate for any smaller step (aliasing starts
+        ! at the period), so use 0.84 of it. Changes of integer step in closed models need shorter steps.
+        ! (primordial power oscillating in k faster than cos(6000*k), for k in 1/Mpc, needs IntkAccuracyBoost > 1)
+        dk = 2.625_dl/State%tau0/IntSampleBoost
+    end if
 
-        k_max_log = lognum*dk0
-        k_max_0 = no*dk0
+    k_max_log = lognum*dk0
+    k_max_0 = no*dk0
 
-        if (do_bispectrum) k_max_0 = max(10.d0, k_max_0)
+    if (do_bispectrum) k_max_0 = max(10.d0, k_max_0)
 
-        q_win = huge(1._dl)
-        if (State%num_redshiftwindows > 0) then
-            ! Windows need a much finer step than 0.04 at high k. The C_l integrand of a narrow window at
-            ! distance chi0 oscillates in k with period pi/chi0 (j_l(k chi0)^2), and is aliased to a constant
-            ! when the step is a multiple of the period. dk is at most 0.6 of the period for any chi0 < tau0.
-            ! Number count and 21cm windows (integrated up to q_win) allow a step of up to twice dk at the
-            ! same fraction of their period (twice dk changes window C_l in tests at z <= 1.5 by < 3e-4 of
-            ! sqrt(C_ii C_jj), and CMB C_l by < 1e-5). Above q_win, lensing windows and magnification are
-            ! smooth in k, as are the CMB sources there, and use twice dk.
-            dk2 = dk
-            dk_lens = dk
-            if (AccuracyTarget > 0) then
-                dk_lens = 2*dk
-                chi_max = 0
-                if (CP%CustomSources%num_custom_sources > 0) chi_max = State%tau0
+    q_win = huge(1._dl)
+    if (State%num_redshiftwindows > 0) then
+        ! Windows need a much finer step than 0.04 at high k. The C_l integrand of a narrow window at
+        ! distance chi0 oscillates in k with period pi/chi0 (j_l(k chi0)^2), and is aliased to a constant
+        ! when the step is a multiple of the period. dk is at most 0.6 of the period for any chi0 < tau0.
+        ! Number count and 21cm windows (integrated up to q_win) allow a step of up to twice dk at the
+        ! same fraction of their period (twice dk changes window C_l in tests at z <= 1.5 by < 3e-4 of
+        ! sqrt(C_ii C_jj), and CMB C_l by < 1e-5). Above q_win, lensing windows and magnification are
+        ! smooth in k, as are the CMB sources there, and use twice dk.
+        dk2 = dk
+        dk_lens = dk
+        if (AccuracyTarget > 0) then
+            dk_lens = 2*dk
+            chi_max = 0
+            if (CP%CustomSources%num_custom_sources > 0) chi_max = State%tau0
+            do w_ix = 1, State%num_redshiftwindows
+                if (State%Redshift_W(w_ix)%kind /= window_lensing) &
+                    chi_max = max(chi_max, State%Redshift_W(w_ix)%chi0)
+            end do
+            dk2 = min(dk_lens, max(dk, 0.6_dl*const_pi/max(chi_max, 1._dl)/IntSampleBoost))
+            if (allocated(window_qmax) .and. CP%CustomSources%num_custom_sources == 0) then
+                q_win = 0
                 do w_ix = 1, State%num_redshiftwindows
                     if (State%Redshift_W(w_ix)%kind /= window_lensing) &
-                        chi_max = max(chi_max, State%Redshift_W(w_ix)%chi0)
+                        q_win = max(q_win, window_qmax(3 + w_ix))
                 end do
-                dk2 = min(dk_lens, max(dk, 0.6_dl*const_pi/max(chi_max, 1._dl)/IntSampleBoost))
-                if (allocated(window_qmax) .and. CP%CustomSources%num_custom_sources == 0) then
-                    q_win = 0
-                    do w_ix = 1, State%num_redshiftwindows
-                        if (State%Redshift_W(w_ix)%kind /= window_lensing) &
-                            q_win = max(q_win, window_qmax(3 + w_ix))
-                    end do
-                end if
             end if
         end if
+    end if
 
-        call ThisCT%q%Add_delta(qmin, k_max_log, dlnk1, IsLog=.true.)
-        call ThisCT%q%Add_delta(k_max_log, min(qmax_int, k_max_0), dk0)
+    call ThisCT%q%Add_delta(qmin, k_max_log, dlnk1, IsLog=.true.)
+    call ThisCT%q%Add_delta(k_max_log, min(qmax_int, k_max_0), dk0)
+    if (qmax_int > k_max_0) then
+        ! Increase the step smoothly from dk0 to dk: a sudden change gives errors of ~6e-4 in C_l at l ~ k_max_0*tau0
+        k_ramp = k_max_0*max(1._dl, dk/dk0)
+        if (k_ramp > k_max_0) call ThisCT%q%Add_delta(k_max_0, min(qmax_int, k_ramp), dk0/k_max_0, IsLog=.true.)
+        k_max_0 = k_ramp
+    end if
 
-        if (qmax_int > k_max_0) then
-            max_k_dk = max(3000, 2*maximum_l)/State%tau0
-            ! At high l the CMB sources are damped well before k = 2*l/tau0
-            if (State%num_redshiftwindows == 0 .and. CP%CustomSources%num_custom_sources == 0) &
-                max_k_dk = min(max_k_dk, max(3000._dl, maximum_l + unlensed_etak_margin)/min(State%tau0, State%DMt0))
-            if (CP%WantScalars .and. .not. CP%DoLensing) &
-                max_k_dk = max(max_k_dk, (maximum_l + unlensed_etak_margin)/State%tau0)
+    if (qmax_int > k_max_0) then
+        min_dist = min(State%tau0, State%DMt0) ! multipole l is from q > l/min_dist
+        max_k_dk = max(3000, 2*maximum_l)/min_dist
+        ! At high l the CMB sources are damped well before k = 2*l/tau0
+        if (State%num_redshiftwindows == 0 .and. CP%CustomSources%num_custom_sources == 0) &
+            max_k_dk = min(max_k_dk, max(3000._dl, maximum_l + unlensed_etak_margin)/min_dist)
+        if (CP%WantScalars .and. .not. CP%DoLensing) &
+            max_k_dk = max(max_k_dk, (maximum_l + unlensed_etak_margin)/min_dist)
 
-            call ThisCT%q%Add_delta(k_max_0, min(qmax_int, max_k_dk), dk)
-            if (qmax_int > max_k_dk .and. State%num_redshiftwindows == 0) then
-                ! High k are needed for the lensing potential (and accurate lensed BB), which is smooth in log(k)
-                call ThisCT%q%Add_delta(max_k_dk, qmax_int, 0.015_dl/IntSampleBoost, IsLog=.true.)
-            else if (qmax_int > max_k_dk) then
-                ! Above q_lens_only (the k of the CMB and of number count windows) only lensing windows and
-                ! magnification are integrated (to WindowKmaxNonLimber, for L below their Limber switch). Their
-                ! broad kernels give transfer functions smooth in k: 4 times larger steps change C_l in tests by
-                ! < 1e-6 of sqrt(C_ii C_jj) (40 times larger by 1e-4)
-                q_lens_only = min(qmax_int, LensingOnlyWindowsMinq(max_k_dk))
-                if (dk2 == dk_lens) q_win = q_lens_only
-                q_win = max(max_k_dk, min(q_win, q_lens_only))
-                if (q_win > max_k_dk) call ThisCT%q%Add_delta(max_k_dk, q_win, dk2)
-                if (q_lens_only > q_win) call ThisCT%q%Add_delta(q_win, q_lens_only, dk_lens)
-                if (qmax_int > q_lens_only) call ThisCT%q%Add_delta(q_lens_only, qmax_int, 4*dk_lens)
-            end if
+        call ThisCT%q%Add_delta(k_max_0, min(qmax_int, max_k_dk), dk)
+        if (qmax_int > max_k_dk .and. State%num_redshiftwindows == 0) then
+            ! High k are needed for the lensing potential (and accurate lensed BB), which is smooth in log(k)
+            call ThisCT%q%Add_delta(max_k_dk, qmax_int, 0.015_dl/IntSampleBoost, IsLog=.true.)
+        else if (qmax_int > max_k_dk) then
+            ! Above q_lens_only (the k of the CMB and of number count windows) only lensing windows and
+            ! magnification are integrated (to WindowKmaxNonLimber, for L below their Limber switch). Their
+            ! broad kernels give transfer functions smooth in k: 4 times larger steps change C_l in tests by
+            ! < 1e-6 of sqrt(C_ii C_jj) (40 times larger by 1e-4)
+            q_lens_only = min(qmax_int, LensingOnlyWindowsMinq(max_k_dk))
+            if (dk2 == dk_lens) q_win = q_lens_only
+            q_win = max(max_k_dk, min(q_win, q_lens_only))
+            if (q_win > max_k_dk) call ThisCT%q%Add_delta(max_k_dk, q_win, dk2)
+            if (q_lens_only > q_win) call ThisCT%q%Add_delta(q_win, q_lens_only, dk_lens)
+            if (qmax_int > q_lens_only) call ThisCT%q%Add_delta(q_lens_only, qmax_int, 4*dk_lens)
         end if
+    end if
 
-        call Init_ClTransfer(ThisCT)
+    call Init_ClTransfer(ThisCT)
 
-        if (State%closed) then
-            call SetClosedkValuesFromArr(ThisCT%q, .true.)
-            ! half end at top for consistency with flat if tail not converged
-            call ThisCT%q%Getdpoints(half_ends=.true.)
-            ThisCT%q%dpoints(1) = 1/State%curvature_radius
-            deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
-            allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
-                min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
-            ThisCT%Delta_p_l_k = 0
-        end if
-
-    end if ! ExactClosedSum
+    if (State%closed) then
+        call SetClosedkValuesFromArr(ThisCT%q, .true.)
+        ! half end at top for consistency with flat if tail not converged
+        call ThisCT%q%Getdpoints(half_ends=.true.)
+        ThisCT%q%dpoints(1) = 1/State%curvature_radius
+        deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
+        allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
+            min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
+        ThisCT%Delta_p_l_k = 0
+    end if
+    call CorrectIntegrationWeights(ThisCT%q)
 
     end subroutine SetkValuesForInt
+
+    subroutine CorrectIntegrationWeights(R)
+    ! Correct the trapezoidal weights R%dpoints for changes of step. The leading error of the trapezoidal rule is
+    ! sum_i f'(x_i)*(h_i**2 - h_{i-1}**2)/12 for steps h_i = x_{i+1} - x_i, where f' is taken from the points either
+    ! side. This is zero for constant steps, 1/(6*n**2) of the integral for n log steps per e-fold, and largest where
+    ! the step changes suddenly. Steps changing by more than a factor of 2 are too different to estimate f'.
+    type(TRanges), intent(inout) :: R
+    real(dl) h0, h1, dw
+    integer i
+
+    do i = 2, R%npoints - 1
+        h0 = R%points(i) - R%points(i - 1)
+        h1 = R%points(i + 1) - R%points(i)
+        if (max(h0, h1) > 2.05_dl*min(h0, h1)) cycle
+        dw = (h1 - h0)/12
+        R%dpoints(i - 1) = R%dpoints(i - 1) - dw
+        R%dpoints(i + 1) = R%dpoints(i + 1) + dw
+    end do
+
+    end subroutine CorrectIntegrationWeights
 
     real(dl) function LensingOnlyWindowsMinq(qmin_cmb) result(q_lens_only)
     ! Wavenumber above which only lensing window and magnification sources are integrated: above the CMB sources'
@@ -2308,11 +2174,6 @@
     real(dl), intent(in) :: boost_scale
 
     real(dl) :: alpha_gate, smallchi_metric
-
-    if (State%scale < 1._dl - near_flat_scale_tol) then
-        use_smallchi = .false.
-        return
-    end if
 
     alpha_gate = nu/real(l, dl)
     smallchi_metric = real(l, dl)**2*chi_max**7/nu
@@ -3503,10 +3364,9 @@
 
     ! Take the larger of the model-independent conservative bound and the
     ! actual comoving chi range for this specific run.
-    chi_max = max(sqrt(max(0._dl, 6._dl*near_flat_scale_tol/(1._dl - near_flat_scale_tol))), &
-        State%tau0/State%curvature_radius)
+    chi_max = max(0.5_dl, State%tau0/State%curvature_radius)
 
-    scale_x = base_etak/(1._dl - near_flat_scale_tol)
+    scale_x = 1.03_dl*base_etak
     curve_x = chi_max*sqrt(ell*(ell + 1._dl)/3._dl)
 
     bessel_etak = hypot(scale_x, curve_x) + safety_margin
@@ -4498,85 +4358,6 @@
     end subroutine GetSourceDelta
 
     end subroutine CalcScalCls
-
-    subroutine CalcScalCls2(CTrans)
-    ! Calculate C_ll' for non-isotropic models
-    ! Run with l_sample_boost=50 to get every l
-    ! not used in normal CAMB
-    use FileUtils
-    implicit none
-    type(ClTransferData) :: CTrans
-    integer j, j2
-    real(dl) apowers, pows(CTrans%q%npoints)
-    integer q_ix
-    real(dl) ks(CTrans%q%npoints), dlnks(CTrans%q%npoints), dlnk
-    real(dl) ctnorm, dbletmp
-    real(dl), allocatable :: iCl_Scalar2(:, :, :)
-    type(TTextFile) :: F
-
-    allocate(iCl_Scalar2(CTrans%ls%nl, CTrans%ls%nl, C_Temp:State%Scalar_C_last))
-    iCl_Scalar2 = 0
-
-    do q_ix = 1, CTrans%q%npoints
-        if (State%flat) then
-            ks(q_ix) = CTrans%q%points(q_ix)
-            dlnks(q_ix) = CTrans%q%dpoints(q_ix)/CTrans%q%points(q_ix)
-        else
-            ks(q_ix) = sqrt(CTrans%q%points(q_ix)**2 - State%curv)
-            dlnks(q_ix) = CTrans%q%dpoints(q_ix)*CTrans%q%points(q_ix)/ks(q_ix)**2
-        end if
-
-        pows(q_ix) = CP%InitPower%ScalarPower(ks(q_ix))
-        if (global_error_flag /= 0) return
-    end do
-
-    do j = 1, CTrans%ls%nl
-        do j2 = 1, CTrans%ls%nl
-            ! Integrate dk/k Delta_l_q**2 * Power(k)
-            do q_ix = 1, CTrans%q%npoints
-                if (.not. (State%closed .and. &
-                    nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j))) then
-                    ! cut off at nu = l + 1
-                    dlnk = dlnks(q_ix)
-                    apowers = pows(q_ix)
-
-                    iCl_Scalar2(j, j2, C_Temp:C_E) = iCl_Scalar2(j, j2, C_Temp:C_E) + &
-                        apowers*CTrans%Delta_p_l_k(1:2, j, q_ix)*CTrans%Delta_p_l_k(1:2, j2, q_ix)*dlnk
-                    iCl_Scalar2(j, j2, C_Cross) = iCl_Scalar2(j, j2, C_Cross) + &
-                        apowers*CTrans%Delta_p_l_k(1, j, q_ix)*CTrans%Delta_p_l_k(2, j2, q_ix)*dlnk
-                end if
-            end do
-
-            ! Output l(l+1)C_l/OutputDenominator
-
-            ! ctnorm = (CTrans%ls%l + 2)!/(CTrans%ls%l-2)! - beware of int overflow
-            ctnorm = (CTrans%ls%l(j)*CTrans%ls%l(j) - 1)*real((CTrans%ls%l(j) + 2)*CTrans%ls%l(j), dl)
-            ctnorm = sqrt(ctnorm*(CTrans%ls%l(j2)*CTrans%ls%l(j2) - 1)*real((CTrans%ls%l(j2) + 2)*CTrans%ls%l(j2), dl))
-
-            dbletmp = (CTrans%ls%l(j)*(CTrans%ls%l(j) + 1))/OutputDenominator*const_fourpi
-            dbletmp = sqrt(dbletmp*(CTrans%ls%l(j2)*(CTrans%ls%l(j2) + 1))/OutputDenominator*const_fourpi)
-
-            iCl_Scalar2(j, j2, C_Temp) = iCl_Scalar2(j, j2, C_Temp)*dbletmp
-            iCl_Scalar2(j, j2, C_E) = iCl_Scalar2(j, j2, C_E)*dbletmp*ctnorm
-            iCl_Scalar2(j, j2, C_Cross) = iCl_Scalar2(j, j2, C_Cross)*dbletmp*sqrt(ctnorm)
-        end do
-    end do
-
-    call F%CreateFile('cl2.dat')
-    do j = 1, CTrans%ls%nl
-        do j2 = 1, CTrans%ls%nl
-            call F%Write(CTrans%ls%l(j), CTrans%ls%l(j2), iCl_Scalar2(j, j2, 1)*7.4311e12)
-        end do
-    end do
-    call F%Close()
-    call F%CreateFile('cl1l2.dat')
-    do j = 1, 999
-        call F%Write(iCl_Scalar2(j, 1:999, 1)*7.4311e12)
-    end do
-    call F%Close()
-    stop
-
-    end subroutine CalcScalCls2
 
     subroutine CalcTensCls(CTrans, GetInitPowers)
     implicit none
