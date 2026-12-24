@@ -109,6 +109,10 @@ Some models and options change by more:
 - `Evolve_baryon_cs` has an effect without the other perturbed recombination options.
 - RECFAST is slightly faster and more accurate, and supports `YHe = 0`. The Rosenbrock integrator and its settings are removed (`use_rosenbrock`,
   `rosenbrock_handoff_xH` and `rosenbrock_tol` are ignored, with a warning).
+- The PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an error on
+  import without them. In that case install from conda-forge, or compile from source. Default flat runs with these wheels take
+  about 30% less time than without AVX2 (the times above are for builds from source). Building with gfortran on Windows
+  now optimizes for the machine used, as on Linux.
 
 ### Changes for modified versions of CAMB
 
@@ -317,6 +321,3 @@ Also:
   high-l lensing.
 - 32 bit builds no longer supported
 - Added experimental support for LLVM flang compiler (all platforms)
-- From 2.0.6 the PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an
-  error on import without them. Default flat runs with these wheels take about 30% less time. Otherwise install from conda-forge
-  or compile from source. Local Windows builds with a recent gfortran are now optimized for the machine they are built on.
