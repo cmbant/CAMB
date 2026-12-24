@@ -18,6 +18,8 @@ from camb.recombination import recfast_planck
 def _planck_recfast_params(**kwargs):
     pars = camb.CAMBparams(**kwargs)
     pars.Recomb.set_params(recfast_approx_model=recfast_planck)
+    # Only matter power is tested. NaN from SP(k) outside its calibrated range is an error if used for CMB lensing.
+    pars.WantCls = False
     return pars
 
 
