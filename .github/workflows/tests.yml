@@ -1,6 +1,9 @@
 name: Python tests
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   python_tests:
@@ -16,11 +19,8 @@ jobs:
           - name: "Windows Python 3.15"
             os: windows-latest
             python-version: "3.15"
-          - name: "macOS Python 3.14"
-            os: macos-latest
-            python-version: "3.14"
 
-    steps:
+    steps: &test_steps
       - uses: actions/checkout@v5
         with:
           submodules: recursive
@@ -84,3 +84,15 @@ jobs:
         run: |
           git clone https://github.com/alexander-mead/HMcode_test_outputs.git
           python -m unittest camb.tests.hmcode_test
+
+  macos_tests:
+    # Only run when requested: started manually from the Actions tab, or with [macos] in the commit message
+    runs-on: ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[macos]')
+    strategy:
+      matrix:
+        include:
+          - name: "macOS Python 3.14"
+            os: macos-latest
+            python-version: "3.14"
+    steps: *test_steps
