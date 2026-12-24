@@ -2576,6 +2576,77 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_lens_potential_cls(lmax=1500)[2:, 0])
         np.testing.assert_allclose(cls[0], cls[1], rtol=2e-4)
 
+    def testExpReionization(self):
+        # The start and end of reionization are smooth enough for the default time steps
+        for power, tau, width, rtol in [(1, 0.06, 0.1, 1.5e-3), (0.7, 0.07, 0.1, 3e-3), (2, 0.045, 1, 1.5e-3)]:
+            cls = []
+            for boost in (1, 5):
+                pars = camb.set_params(
+                    H0=67.5, ombh2=0.0223, omch2=0.12, tau=tau, lmax=400, reionization_model="ExpReionization"
+                )
+                pars.Reion.set_extra_params(reion_exp_power=power, reion_exp_smooth_width=width)
+                pars.Accuracy.TimeStepBoost = boost
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(lmax=400)[2:, :2])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=rtol)
+
+        def get_zre(**kwargs):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, reionization_model="ExpReionization", **kwargs)
+            return camb.get_background(pars).Params.Reion.redshift
+
+        self.assertAlmostEqual(get_zre(tau=0.06, reion_redshift_complete=0), 4.818, 2)
+        for invalid in [
+            {"tau": 0.06, "max_zrei": 6.1},
+            {"zrei": 5.5, "reion_exp_power": 0.5},
+            {"zrei": 6.1},
+            {"tau": 0.06, "reion_exp_power": 0},
+        ]:
+            with self.assertRaises(CAMBError, msg=str(invalid)):
+                get_zre(**invalid)
+
+    def testChangedNonLinearModel(self):
+        # Changing the model after a calculation should not give the cached result of the previous one
+        def get_pars(version):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False, halofit_version=version)
+            pars.set_matter_power(redshifts=[0.5, 0], kmax=2, silent=True)
+            pars.NonLinear = model.NonLinear_both
+            return pars
+
+        def get_powers(data):
+            return (
+                data.get_nonlinear_matter_power_spectrum()[2],
+                data.get_matter_power_spectrum(maxkh=1, npoints=20, have_power_spectra=True)[2],
+            )
+
+        results = camb.get_results(get_pars("mead2020"))
+        original = get_powers(results)
+        results.Params.NonLinearModel.set_params(halofit_version="takahashi")
+        for power, expected in zip(get_powers(results), get_powers(camb.get_results(get_pars("takahashi")))):
+            np.testing.assert_allclose(power, expected, rtol=1e-6)
+        results.Params.NonLinearModel = camb.nonlinear.Halofit(halofit_version="mead2020")
+        for power, expected in zip(get_powers(results), original):
+            np.testing.assert_allclose(power, expected, rtol=1e-6)
+        linear = results.get_linear_matter_power_spectrum()[2]
+        results.Params.NonLinearModel = camb.nonlinear.ExternalNonLinearRatio()
+        for ratio in (1.2, 2):
+            results.Params.NonLinearModel.set_ratio([1e-5, 1, 10], [0, 1], np.full((2, 3), ratio))
+            np.testing.assert_allclose(get_powers(results)[0], linear * ratio**2, rtol=1e-6)
+        # models that change their settings when initialized, which is not done for linear results
+        pars = get_pars("mead2020")
+        pars.NonLinearModel = camb.nonlinear.SPkNonLinear()
+        pars.NonLinearModel.BaseModel.Min_kh_nonlinear = 0.1
+        pars.NonLinear = model.NonLinear_none
+        results = camb.get_results(pars)
+        results.get_nonlinear_matter_power_spectrum()
+        self.assertAlmostEqual(results.Params.NonLinearModel.Min_kh_nonlinear, 0.1)
+        with mock.patch("camb.results.CAMBdata_ResetNonLinear") as reset:
+            results.get_nonlinear_matter_power_spectrum()
+            reset.assert_not_called()
+        results = camb.get_results(get_pars("mead2020"))
+        results.Params.NonLinear = model.NonLinear_none
+        results.Params.NonLinearModel = None
+        power = results.get_matter_power_spectrum(maxkh=1, npoints=20, have_power_spectra=True)[2]
+        self.assertTrue(np.all(power > 0))
+
     def testLateTimeSources(self):
         # Longer steps at late times, where the sources are smooth, against short steps. Most sensitive for early or
         # sharp reionization, and low matter density, where the early ISW lasts longer (other errors are also larger).
