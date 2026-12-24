@@ -465,8 +465,13 @@
         write(*, *) 'You need Max_eta_k larger than Max_l to get good results'
     end if
 
-    call this%Reion%Validate(OK)
-    call this%Recomb%Validate(OK)
+    if (allocated(this%Reion) .and. allocated(this%Recomb)) then
+        call this%Reion%Validate(OK)
+        call this%Recomb%Validate(OK)
+    else
+        OK = .false.
+        write(*, *) 'Reion and Recomb must be set'
+    end if
 
     if (this%WantTransfer) then
         if (this%Transfer%PK_num_redshifts > max_transfer_redshifts .or. this%Transfer%PK_num_redshifts < 1) then
