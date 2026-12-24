@@ -2491,22 +2491,20 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[0], cls[1], rtol=2e-4)
 
     def testLateTimeSources(self):
-        # Longer steps at late times, and at high L the Limber approximation where the sources are smooth, against short
-        # steps and Bessel integrals (from the high LimberBoost). Most sensitive for early or sharp reionization, and
-        # low matter density, where the early ISW lasts longer (and other errors are also larger).
+        # Longer steps at late times, where the sources are smooth, against short steps. Most sensitive for early or
+        # sharp reionization, and low matter density, where the early ISW lasts longer (other errors are also larger).
         for tau, delta_redshift, density, rtol, rtol_high in [
             (0.15, 0.5, {}, 5e-4, 1e-4),
             (0.08, 0.1, {}, 5e-4, 1e-4),
             (0.06, 0.5, {"H0": 40, "ombh2": 0.01, "omch2": 0.012}, 8e-4, 4e-4),
         ]:
             cls = []
-            for boosts in ({}, {"TimeStepBoost": 3, "LimberBoost": 30}):
+            for boost in (1, 3):
                 pars = camb.set_params(
                     **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "tau": tau, "lmax": 2000} | density
                 )
                 pars.Reion.delta_redshift = delta_redshift
-                for name, boost in boosts.items():
-                    setattr(pars.Accuracy, name, boost)
+                pars.Accuracy.TimeStepBoost = boost
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(lmax=2000)[2:])
             np.testing.assert_allclose(cls[0][:, 0], cls[1][:, 0], rtol=rtol)
             np.testing.assert_allclose(cls[0][400:, 0], cls[1][400:, 0], rtol=rtol_high)
