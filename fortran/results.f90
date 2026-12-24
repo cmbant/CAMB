@@ -1231,7 +1231,9 @@
             else
 
                 NL_Boost = Params%Accuracy%AccuracyBoost*Params%Accuracy%NonlinSourceBoost
-                P%kmax = max(P%kmax, 5._dl*NL_Boost)
+                ! (the power beyond this is extrapolated for the halo mass integrals, giving C_phiphi up to 0.3% low at
+                ! L = 2000 when using 5)
+                P%kmax = max(P%kmax, 10._dl*NL_Boost)
                 maxRedshift = 10._dl
 
                 ! Number of z^{3/2}-spaced nodes for non-linear lensing interpolation
@@ -1758,7 +1760,8 @@
             call AddRange(11, 14, 1)
             if (Accuracy%lSampleBoost > 1) then
                 call AddRange(15, 37, 1)
-            else if (AccuracyTarget > 0 .and. State%CP%WantScalars) then
+            else if (AccuracyTarget > 0 .and. (State%CP%WantScalars .or. State%flat .and. State%CP%WantTensors)) then
+                ! (flat tensors use the same values as scalars so that they can share a Bessel function table)
                 call AddRange(15, 18, 1)
                 call AddRange(19, 37, 2)
             else
@@ -3355,7 +3358,7 @@
     subroutine Init_ClTransfer(CTrans)
     ! Need to set the Ranges array q before calling this
     type(ClTransferData) :: CTrans
-    integer st
+    integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     call CTrans%q%GetArray(.true.)
@@ -3363,7 +3366,12 @@
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
         min(CTrans%max_index_nonlimber, CTrans%ls%nl), CTrans%q%npoints), stat=st)
     if (st /= 0) call MpiStop('Init_ClTransfer: Error allocating memory for transfer functions')
-    CTrans%Delta_p_l_k = 0
+    ! (a large array: much of the time is for the first access to each page of memory)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    do q_ix = 1, CTrans%q%npoints
+        CTrans%Delta_p_l_k(:, :, q_ix) = 0
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine Init_ClTransfer
 

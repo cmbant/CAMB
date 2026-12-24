@@ -885,6 +885,7 @@
     this%CP%WantVectors = .false.
     ! Neutrino switch times etc. are module variables, so may be from a different calculation done since
     call GaugeInterface_Init
+    max_sound_k_aH = unlimited_sound_k_aH ! as can output the dark energy perturbations
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(EV, q_ix)
     do q_ix = 1, nq
         if (global_error_flag == 0) then

@@ -328,6 +328,7 @@
     integer, intent(inout) :: ind
     type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
     real(dl), intent(in), optional :: tau_limit
+    logical :: smooth_dark_energy
 
     if (ind == 1) then
         ! ind = 1 makes RungeKuttaDP45 reset every setting to its default (max_step_size=20), discarding the
@@ -335,11 +336,18 @@
         rk_settings = RungeKuttaDP45Settings()
         ind = 2
     end if
+    ! Long steps could miss oscillations of a dark energy field, or features in a tabulated w(a)
+    smooth_dark_energy = EV%is_cosmological_constant
+    if (.not. smooth_dark_energy) then
+        select type (DE => CP%DarkEnergy)
+        class is (TDarkEnergyEqnOfState)
+            smooth_dark_energy = .not. DE%use_tabulated_w
+        end select
+    end if
     if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) then
         rk_settings%max_step_size = min(2._dl, 20._dl/CP%Accuracy%IntTolBoost)
-    else if (EV%is_cosmological_constant .and. &
+    else if (smooth_dark_energy .and. &
         (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles))) then
-        ! (long steps could miss oscillations of a dark energy field)
         rk_settings%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
     else
         rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
@@ -755,6 +763,8 @@
     epsw = 100/State%tau0
     slip_ep_boosted = slip_ep/max(CP%Accuracy%AccuracyBoost, 1._dl)
     baryon_drag_max_rate_boosted = baryon_drag_max_rate*max(CP%Accuracy%AccuracyBoost, 1._dl)
+    max_sound_k_aH = default_max_sound_k_aH*max(CP%Accuracy%AccuracyBoost, 1._dl)
+    if (CP%CustomSources%num_custom_sources > 0) max_sound_k_aH = unlimited_sound_k_aH
 
     if (CP%WantScalars) then
         do j = 2, max_l_evolve

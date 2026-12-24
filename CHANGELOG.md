@@ -35,6 +35,12 @@ and is more accurate in non-flat models, especially very closed ones.
 Custom source spectra are corrected when used with redshift windows and `Want_CMB = False`.
 See `docs/changelog/2026-12-23-batched-flat-integration.md`.
 
+Models with `w /= -1` are faster: about 30% less time with PPF dark energy, and 4x faster with the default fluid model at `lmax = 4000`,
+which no longer follows dark energy sound waves deep inside the sound horizon. Default runs with `lmax = 4000` and runs with redshift windows
+take about 10% less time, with matter power spectra 15% less, and with tensors 30% less. The lensing potential is more accurate (errors
+up to 3e-3 for low `lmax` are now below 1e-4), and cross-spectra of custom sources with redshift windows now include the lensing factors.
+See `docs/changelog/2026-12-24-profile-speedups.md`.
+
 Non-flat CMB runs are about 1.7x faster in the line-of-sight integration (single
 thread, `lmax = 2500`: `omk = +0.05` 1.4s to 0.8s, `omk = -0.05` 9.1s to 5.5s), from a
 cheaper Numerov recurrence, cached terms in the uniform-approximation evaluations, and

@@ -1388,4 +1388,34 @@
 
     end subroutine integrate_3j
 
+    subroutine cubic_spline_second_derivs_rows(x, n, ld, nrow, y, y2)
+    ! Natural cubic spline second derivatives y2(i, :) of y(i, :), sampled at x(1:n), for rows i = 1 to nrow of
+    ! arrays with first dimension ld. Same as cubic_spline_second_derivs for each row, but vectorized over rows.
+    integer, intent(in) :: n, ld, nrow
+    real(dl), intent(in) :: x(n), y(ld, *)
+    real(dl), intent(inout) :: y2(ld, *)
+    real(dl) :: c(n), sig, p, fac_left, fac_right
+    integer :: i, k
+
+    y2(1:nrow, 1) = 0
+    y2(1:nrow, n) = 0
+    c(1) = 0
+    do k = 2, n - 1
+        sig = (x(k) - x(k - 1))/(x(k + 1) - x(k - 1))
+        p = 1/(sig*c(k - 1) + 2)
+        c(k) = (sig - 1)*p
+        fac_left = 6*p/((x(k + 1) - x(k - 1))*(x(k) - x(k - 1)))
+        fac_right = 6*p/((x(k + 1) - x(k - 1))*(x(k + 1) - x(k)))
+        do i = 1, nrow
+            y2(i, k) = fac_right*(y(i, k + 1) - y(i, k)) - fac_left*(y(i, k) - y(i, k - 1)) - sig*p*y2(i, k - 1)
+        end do
+    end do
+    do k = n - 1, 2, -1
+        do i = 1, nrow
+            y2(i, k) = y2(i, k) + c(k)*y2(i, k + 1)
+        end do
+    end do
+
+    end subroutine cubic_spline_second_derivs_rows
+
     end module MathUtils

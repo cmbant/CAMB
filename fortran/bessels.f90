@@ -176,6 +176,7 @@
     real(dl), intent(in) :: requested_xmax
 
     integer j
+    real(dl) dx_final
     integer, parameter :: cut_max_l = 25
     ! Minimum starting x for the table at low l (indexed by l, l=1..cut_max_l),
     ! used as a floor on xlim below since the bjl_pre_peak_start_factor formula
@@ -206,12 +207,15 @@
     file_acc = file_bessel_boost*CP%Accuracy%AccuracyBoost
 
     call BessRanges%Add_delta(25._dl, 150._dl, 0.5_dl/file_acc)
-    call BessRanges%Add_delta(150._dl, requested_xmax, 0.7_dl/file_acc) ! 2e-4 accuracy
+    ! End at a multiple of the final spacing, so that results do not depend on the maximum x (see ExtendBessels)
+    dx_final = 0.7_dl/file_acc ! 2e-4 accuracy
+    call BessRanges%Add_delta(150._dl, 150 + max(1, ceiling((requested_xmax - 150)/dx_final))*dx_final, dx_final)
 
     call BessRanges%GetArray(.false.)
     num_xx = BessRanges%npoints
 
-    bessel_xmaxfile = BessRanges%points(num_xx)
+    ! (the end point can be less than requested by rounding: do not then extend the table in the next call)
+    bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
     kmaxfile = ceiling(bessel_xmaxfile)
 
     if (allocated(bessel_horner)) then
@@ -324,7 +328,7 @@
     call BessRanges%GetArray(.false.)
     num_xx = BessRanges%npoints
 
-    bessel_xmaxfile = BessRanges%points(num_xx)
+    bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
     kmaxfile = ceiling(bessel_xmaxfile)
 
     ext_start_ix = max(1, old_num_xx - JUNCTION_N)
