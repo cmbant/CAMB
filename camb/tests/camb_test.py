@@ -2713,7 +2713,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(eft_ratio[:, :2], ratio[:, :2], rtol=1e-3)
         # Integrals should not be sensitive to maximum wavenumber calculated
         np.testing.assert_allclose(get_ratio(nonlinear.EFTNonLinear(BaseModel=None), ks, kmax=1), eft_ratio, rtol=1e-4)
-        np.testing.assert_allclose(get_ratio(nonlinear.EFTNonLinear(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-4)
+        np.testing.assert_allclose(get_ratio(nonlinear.EFTNonLinear(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-5)
         # Baryonic feedback should be the same as in the base model
         feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)
         spk = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)

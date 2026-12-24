@@ -83,6 +83,6 @@ Alternatives tested, which were not better:
 ## Limitations
 
 - The emulators have errors of around 1%, and were used for the fit, so these differences are not absolute accuracies.
-- There is no significant improvement above about `k = 0.3 h/Mpc`, where the base model dominates, or for `0.1 < k < 0.15` at `z = 0`.
-- The parameters are only tested for `z <= 3`, and `sigma_8` between about 0.65 and 1. Differences from HMcode can be larger outside this range (e.g. 4% at `k = 0.05` and `z = 0` for `sigma_8 = 1.1`).
+- At `z = 0` there is little improvement for `k > 0.2 h/Mpc`, where the base model dominates, and it is slightly worse for `0.1 < k < 0.15`. The improvement for `k > 0.3` is small for `z < 3`.
+- The parameters are only tested for `z <= 3` (at higher redshift differences from HMcode are up to about 5%, for `k` around 1 `h/Mpc` at `z = 10`), and `sigma_8` between about 0.65 and 1. Differences from HMcode can be larger outside this range (e.g. 3-4% at `k = 0.05` and `z = 0` for `sigma_8 = 1.1`).
 - The integrals use the total matter power, and Einstein-de Sitter kernels with growth from the linear power spectrum.
