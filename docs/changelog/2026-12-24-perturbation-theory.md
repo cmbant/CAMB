@@ -21,7 +21,7 @@ only calculated to `k = 0.8/Mpc`. Before, power at larger `k` was not included.
 
 ## Velocities
 
-The velocity and density-velocity ratios are now used for non-linear power spectra of `v_newtonian_cdm` and `v_newtonian_baryon` (before, only for
+The velocity and density-velocity ratios of `SecondOrderPK` are now used for non-linear power spectra of `v_newtonian_cdm` and `v_newtonian_baryon` (before, only for
 sharp-shell 21cm files, and other velocity spectra used the density ratio). Ratio of non-linear to linear power at `k = 0.1` and `0.2 h/Mpc`,
 where the simulation results are from the fits of [1809.09338](https://arxiv.org/abs/1809.09338) (using the `EFTNonLinear` density power for the cross spectrum):
 
@@ -32,7 +32,7 @@ where the simulation results are from the fits of [1809.09338](https://arxiv.org
 | Density-velocity, `z = 0` | 1.01, 1.16 | 0.91, 0.92 | 0.91, 0.88 |
 | Density-velocity, `z = 1` | 1.02, 1.09 | 0.97, 0.97 | 0.97, 0.96 |
 
-Other models do not include velocities, and raise an error if they are requested. `EFTNonLinear` would need separate counterterms for each spectrum.
+Other models still use the density ratio for velocities, which is not realistic. They give an error for sharp-shell 21cm files. `EFTNonLinear` would need separate counterterms for each spectrum.
 
 ## Perturbation theory and HMcode
 

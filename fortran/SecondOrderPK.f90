@@ -38,6 +38,7 @@
     procedure :: Init => TSecondOrderPK_Init
     procedure :: GetNonLinRatios => TSecondOrderPK_GetNonLinRatios
     procedure :: GetNonLinRatios_All => TSecondOrderPK_GetNonLinRatios_All
+    procedure :: HasVelocities => TSecondOrderPK_HasVelocities
     procedure, private :: GetRatios
     procedure, nopass :: SelfPointer => TSecondOrderPK_SelfPointer
     end type TSecondOrderPK
@@ -377,6 +378,13 @@
     call this%GetRatios(CAMB_Pk, term_dv, CAMB_Pk%nonlin_ratio_vd)
 
     end subroutine TSecondOrderPK_GetNonLinRatios_All
+
+    logical function TSecondOrderPK_HasVelocities(this)
+    class(TSecondOrderPK), intent(in) :: this
+
+    TSecondOrderPK_HasVelocities = .true.
+
+    end function TSecondOrderPK_HasVelocities
 
     subroutine GetRatios(this, CAMB_Pk, term, ratio)
     !$ use omp_lib, only: omp_set_num_threads

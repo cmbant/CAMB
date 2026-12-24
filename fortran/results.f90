@@ -3897,39 +3897,29 @@
 
     function Transfer_GetNonLinRatios(State, s1, s2) result(ratio)
     ! Cached sqrt(non-linear/linear power) to use for transfer function variables s1 and s2, for each wavenumber and
-    ! transfer redshift. The matter density result is used for everything other than velocities.
+    ! transfer redshift. The matter density result is used for everything other than Newtonian velocities, and also for
+    ! those if the non-linear model does not include velocities.
     class(CAMBdata), target :: State
     integer, intent(in) :: s1, s2
     real(dl), pointer :: ratio(:, :)
-    logical :: v1, v2
+    integer :: num_v
 
     nullify(ratio)
-    if (s1 == Transfer_vel_baryon_cdm .or. s2 == Transfer_vel_baryon_cdm) then
-        call GlobalError('No non-linear model for the relative baryon-CDM velocity: use the linear power spectrum', &
-            error_nonlinear)
-        return
-    end if
-    v1 = is_velocity(s1)
-    v2 = is_velocity(s2)
-    call Transfer_CacheNonLinRatios(State, velocities=v1 .or. v2)
+    call Transfer_CacheNonLinRatios(State)
     if (global_error_flag /= 0) return
-    if (v1 .and. v2) then
-        ratio => State%CAMB_PK%nonlin_ratio_vv
-    else if (v1 .or. v2) then
-        ratio => State%CAMB_PK%nonlin_ratio_vd
+    num_v = count([s1, s2] == Transfer_Newt_vel_cdm .or. [s1, s2] == Transfer_Newt_vel_baryon .or. &
+        (State%CP%Do21cm .and. [s1, s2] == Transfer_vnewt))
+    if (num_v > 0 .and. State%CP%NonLinearModel%HasVelocities()) then
+        call Transfer_CacheNonLinRatios(State, velocities=.true.)
+        if (global_error_flag /= 0) return
+        if (num_v == 2) then
+            ratio => State%CAMB_PK%nonlin_ratio_vv
+        else
+            ratio => State%CAMB_PK%nonlin_ratio_vd
+        end if
     else
         ratio => State%CAMB_PK%nonlin_ratio
     end if
-
-    contains
-
-    logical function is_velocity(s)
-    integer, intent(in) :: s
-
-    is_velocity = s == Transfer_Newt_vel_cdm .or. s == Transfer_Newt_vel_baryon .or. &
-        (State%CP%Do21cm .and. s == Transfer_vnewt)
-
-    end function is_velocity
 
     end function Transfer_GetNonLinRatios
 

@@ -2763,8 +2763,6 @@ class CambTest(unittest.TestCase):
             kh, _, interpolated = self.data.get_matter_power_spectrum(0.05, 0.2, 5, var1, var2, have_power_spectra=True)
             PK = self.data.get_matter_power_interpolator(var1=var1, var2=var2)
             np.testing.assert_allclose(interpolated, PK.P(redshifts, kh), rtol=1e-3)
-        with self.assertRaisesRegex(CAMBError, "relative baryon-CDM velocity"):
-            self.data.get_matter_power_interpolator(var1="v_baryon_cdm")
         # Correction should still use the density if a velocity is the default variable, also in files
         velocity_power = self.data.get_nonlinear_matter_power_spectrum("v_newtonian_cdm", "v_newtonian_cdm")[2]
         old_var = camb.config.transfer_power_var
@@ -2797,16 +2795,12 @@ class CambTest(unittest.TestCase):
         ]
         ratio = get_ratio(nonlinear.EFTNonLinear(), ks)
         self.assertAlmostEqual(self.sigma8, 0.83, 3)
-        # Other models do not support velocities, but can still be used for the density
-        for var2 in ("v_newtonian_cdm", "delta_tot"):
-            with self.assertRaisesRegex(CAMBError, "does not include non-linear velocities"):
-                self.data.get_matter_power_interpolator(var1="v_newtonian_cdm", var2=var2)
-            with self.assertRaisesRegex(CAMBError, "does not include non-linear velocities"):
-                self.data.get_matter_power_spectrum(var1="v_newtonian_cdm", var2=var2, have_power_spectra=True)
-            self.data.get_matter_power_interpolator(var1="v_newtonian_cdm", var2=var2, nonlinear=False)
-        np.testing.assert_array_equal(
-            self.data.get_matter_power_interpolator().P(redshifts, ks) / self.linear_power.P(redshifts, ks), ratio
-        )
+        # Other models use the density correction for velocities
+        velocity_power = [
+            self.data.get_matter_power_interpolator(nonlinear, "v_newtonian_cdm", "v_newtonian_cdm").P(redshifts, ks)
+            for nonlinear in (False, True)
+        ]
+        np.testing.assert_allclose(velocity_power[1] / velocity_power[0], ratio, rtol=1e-4)
         for z_ix, rtol in enumerate([0.02, 0.01, 0.005]):
             np.testing.assert_allclose(ratio[z_ix], emulator[z_ix], rtol=rtol)
         # High redshift, important for CMB lensing. Here HMcode is about 4% too low at the largest k.

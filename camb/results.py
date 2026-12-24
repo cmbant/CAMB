@@ -967,8 +967,9 @@ class CAMBdata(F2003Class):
            The nonlinear correction is the same default matter-spectrum
            correction for every requested ``var1``/``var2`` pair that does not
            include a velocity; arbitrary cross-spectra are not separately
-           calibrated nonlinear models. Velocities are only supported by
-           :class:`~.nonlinear.SecondOrderPK`, otherwise a CAMBError is raised.
+           calibrated nonlinear models. Velocities are only realistic using
+           :class:`~.nonlinear.SecondOrderPK` (at high redshift), other models
+           also use the matter-spectrum correction for velocities.
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
@@ -1194,8 +1195,8 @@ class CAMBdata(F2003Class):
         Use :meth:`~camb.model.CAMBparams.set_matter_power` to set the requested redshift and k ranges before
         calculating results.
 
-        :param nonlinear: include non-linear correction from params.NonLinearModel. Must be False for velocity variables,
-                          unless using a model that supports them (:class:`~.nonlinear.SecondOrderPK`)
+        :param nonlinear: include non-linear correction from params.NonLinearModel. This is not realistic for velocities
+                          (use False), except with :class:`~.nonlinear.SecondOrderPK` at high redshift
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
         :param hubble_units: if true, output power spectrum in :math:`({\rm Mpc}/h)^{3}` units,

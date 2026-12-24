@@ -514,7 +514,7 @@ class SecondOrderPK(NonLinearModel):
 
     See Appendix F of `astro-ph/0702600 <https://arxiv.org/abs/astro-ph/0702600>`_ for equations and references.
 
-    This is the only model that includes non-linear velocities, giving the velocity and density-velocity power spectra
+    This is the only model that includes realistic non-linear velocities, giving the velocity and density-velocity power spectra
     for ``v_newtonian_cdm`` and ``v_newtonian_baryon`` (see :ref:`transfer-variables`), and for 21cm power spectra.
     """
 

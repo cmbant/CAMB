@@ -83,6 +83,7 @@
     procedure :: Init => TNonLinearModel_Init
     procedure :: GetNonLinRatios => TNonLinearModel_GetNonLinRatios
     procedure :: GetNonLinRatios_All => TNonLinearModel_GetNonLinRatios_All
+    procedure :: HasVelocities => TNonLinearModel_HasVelocities
     end type TNonLinearModel
 
     type, extends(TCambComponent) :: TInitialPower
@@ -173,7 +174,7 @@
     end subroutine TNonLinearModel_GetNonLinRatios
 
     subroutine TNonLinearModel_GetNonLinRatios_All(this, State, CAMB_Pk)
-    ! Models with non-linear velocities also fill CAMB_Pk%nonlin_ratio_vv and CAMB_Pk%nonlin_ratio_vd
+    ! Models with HasVelocities also fill CAMB_Pk%nonlin_ratio_vv and CAMB_Pk%nonlin_ratio_vd
     class(TNonLinearModel) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
@@ -182,6 +183,14 @@
         'use linear velocity power spectra, or SecondOrderPK at high redshift', error_nonlinear)
 
     end subroutine TNonLinearModel_GetNonLinRatios_All
+
+    logical function TNonLinearModel_HasVelocities(this)
+    ! Whether GetNonLinRatios_All is supported
+    class(TNonLinearModel), intent(in) :: this
+
+    TNonLinearModel_HasVelocities = .false.
+
+    end function TNonLinearModel_HasVelocities
 
     function TInitialPower_ScalarPower(this, k)
     class(TInitialPower) :: this

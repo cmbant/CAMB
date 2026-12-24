@@ -49,10 +49,14 @@ All density variables :math:`\Delta_i` here are synchronous gauge.
 When a nonlinear spectrum is requested, the linear spectrum is formed from the requested transfer variables,
 but the same default matter-spectrum nonlinear correction is applied to every ``var1``/``var2`` pair that does not include
 a velocity. Thus, for example, nonlinear ``delta_cdm`` :math:`\times` ``delta_cdm`` is not a separately calibrated
-nonlinear CDM model. Velocities have very different nonlinear corrections (usually reducing the power on quasi-linear
-scales). ``v_newtonian_cdm`` and ``v_newtonian_baryon`` are only supported by the
-:class:`~camb.nonlinear.SecondOrderPK` model, which is for high redshift; other models raise a ``CAMBError``, so use
-``nonlinear=False`` to get the linear spectrum. No model supports nonlinear ``v_baryon_cdm``.
+nonlinear CDM model.
+
+Nonlinear spectra of velocities are only realistic for ``v_newtonian_cdm`` and ``v_newtonian_baryon`` using the
+:class:`~camb.nonlinear.SecondOrderPK` model, which is for high redshift. All other models (including the default and
+:class:`~camb.nonlinear.EFTNonLinear`) use the matter density correction for velocities. This is usually wrong, as nonlinear
+evolution reduces the velocity power on quasi-linear scales: for example at :math:`k=0.2\,h/{\rm Mpc}` and redshift zero
+the velocity power is about 50% too large. Use ``nonlinear=False`` to get the linear spectrum. No model has a realistic
+nonlinear correction for ``v_baryon_cdm``.
 
 For transfer function variables (rather than matter power spectra), the variables are normalized corresponding to
 unit primordial curvature perturbation on super-horizon scales. The
