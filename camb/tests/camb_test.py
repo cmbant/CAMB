@@ -2548,6 +2548,23 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_lens_potential_cls(lmax=1500)[2:, 0])
         np.testing.assert_allclose(cls[0], cls[1], rtol=2e-4)
 
+    def testRepeatedCalls(self):
+        # results do not depend on the Bessel function table of earlier calls (the range in x needed here is a multiple
+        # of the table spacing, so the table was extended in the second call because of rounding)
+        from camb import symbolic
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=500)
+        pars.SourceWindows = [
+            GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03),
+            GaussianSourceWindow(redshift=1, source_type="lensing", sigma=0.05),
+            GaussianSourceWindow(redshift=3, source_type="counts", bias=1.5, sigma=0.2),
+        ]
+        pars.set_custom_scalar_sources([symbolic.Delta_c * symbolic.visibility], source_names=["c"])
+        cls = [camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(raw_cl=True) for _ in range(2)]
+        for name in cls[0]:
+            np.testing.assert_allclose(cls[0][name], cls[1][name], rtol=1e-12, err_msg=name)
+
     def testFluidSoundWaves(self):
         # Dark energy sound waves are not followed well inside the sound horizon, where c_s should not matter
         power = []
