@@ -1576,9 +1576,10 @@ class CambTest(unittest.TestCase):
             self.assertTrue(np.all(self._nonflat_cl_diffs(cls, ref) < [3e-4, 1.5e-3, 1e-3, 5e-4, 1.5e-3]))
 
     def testIntegrationkSampling(self):
-        # spectra are stable to the wavenumbers used for the line of sight integration. Flat models have no error from
-        # the change of step size (previously 6e-4 at l of about 400). Closed models do not use every nu up to the lensing kmax.
-        for omk, lmin, rtol in [(0, 100, 5e-5), (-0.05, 2, 1e-3)]:
+        # spectra are stable to the wavenumbers used for the line of sight integration. In flat models changes of step
+        # size give no error (previously 6e-4 at l of about 400, and 2e-3 at l < 30). Closed models do not use every nu
+        # up to the lensing kmax.
+        for omk, lmin, rtol in [(0, 2, 5e-4), (0, 40, 5e-5), (-0.05, 2, 1e-3)]:
             pars = camb.set_params(H0=67.5, omk=omk, lmax=1200)
             all_cls = []
             for boost in [1, 5]:
@@ -2850,7 +2851,7 @@ class CambTest(unittest.TestCase):
             pars.SourceTerms.limber_windows = False
             results.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60))
         np.testing.assert_allclose(
-            results[0]["ExE"][[2, 10, 30, 60]], [2.846e-11, 3.386e-11, 7.402e-11, 5.863e-11], rtol=2e-3
+            results[0]["ExE"][[2, 10, 30, 60]], [2.841e-11, 3.401e-11, 7.402e-11, 5.863e-11], rtol=2e-3
         )
         for key in ["ExE", "W1xW1", "TxT"]:
             np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)

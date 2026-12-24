@@ -1765,7 +1765,13 @@
     ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed). In closed models nu = q*R are
     ! integers, for curvature radius R: SetClosedkValuesFromArr rounds steps down, so uses every nu if dk*R < 2.
     dk0 = 1.8_dl/max(State%tau0, State%DMt0)/LowQIntBoost
-    dk = 3._dl/max(State%tau0, State%DMt0)/IntSampleBoost/1.6
+    if (State%closed .or. State%num_redshiftwindows > 0) then
+        dk = 1.875_dl/max(State%tau0, State%DMt0)/IntSampleBoost
+    else
+        ! The C_l integrand has period at least pi/tau0. The integral is accurate for any smaller step (aliasing starts
+        ! at the period), so use 0.84 of it. Changes of integer step in closed models need shorter steps.
+        dk = 2.625_dl/State%tau0/IntSampleBoost
+    end if
 
     k_max_log = lognum*dk0
     k_max_0 = no*dk0
@@ -1850,8 +1856,29 @@
             min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
         ThisCT%Delta_p_l_k = 0
     end if
+    call CorrectIntegrationWeights(ThisCT%q)
 
     end subroutine SetkValuesForInt
+
+    subroutine CorrectIntegrationWeights(R)
+    ! Correct the trapezoidal weights R%dpoints for changes of step. The leading error of the trapezoidal rule is
+    ! sum_i f'(x_i)*(h_i**2 - h_{i-1}**2)/12 for steps h_i = x_{i+1} - x_i, where f' is taken from the points either
+    ! side. This is zero for constant steps, 1/(6*n**2) of the integral for n log steps per e-fold, and largest where
+    ! the step changes suddenly. Steps changing by more than a factor of 2 are too different to estimate f'.
+    type(TRanges), intent(inout) :: R
+    real(dl) h0, h1, dw
+    integer i
+
+    do i = 2, R%npoints - 1
+        h0 = R%points(i) - R%points(i - 1)
+        h1 = R%points(i + 1) - R%points(i)
+        if (max(h0, h1) > 2.05_dl*min(h0, h1)) cycle
+        dw = (h1 - h0)/12
+        R%dpoints(i - 1) = R%dpoints(i - 1) - dw
+        R%dpoints(i + 1) = R%dpoints(i + 1) + dw
+    end do
+
+    end subroutine CorrectIntegrationWeights
 
     real(dl) function LensingOnlyWindowsMinq(qmin_cmb) result(q_lens_only)
     ! Wavenumber above which only lensing window and magnification sources are integrated: above the CMB sources'
