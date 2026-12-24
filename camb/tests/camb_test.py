@@ -1078,6 +1078,25 @@ class CambTest(unittest.TestCase):
             cls = camb.get_results(pars).get_tensor_cls(100, CMB_unit="muK", raw_cl=True)
             np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=1e-3, err_msg=f"omk={omk}")
 
+    def testHMcodeOneHaloInterpolation(self):
+        # The one-halo sum is only done for some k if they are closely spaced, but with k_per_logint = 13
+        # it is done for all k > 0.01, so use this to check the interpolation including at the high-k end
+        ratios = {}
+        kh = np.exp(np.linspace(0, np.log(28.5), 80))
+        for k_per_logint in (13, 14, 60):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, WantCls=False, halofit_version="mead2020_feedback")
+            pars.set_matter_power(redshifts=[0, 1, 3, 1100], kmax=20, k_per_logint=k_per_logint, silent=True)
+            pars.NonLinear = model.NonLinear_both
+            results = camb.get_results(pars)
+            linear = results.get_matter_power_interpolator(nonlinear=False)
+            nonlinear = results.get_matter_power_interpolator(nonlinear=True)
+            ratios[k_per_logint] = [nonlinear.P(z, kh) / linear.P(z, kh) for z in (0, 1, 3, 1100)]
+        self.assertGreater(ratios[13][0][-1], 5)
+        np.testing.assert_allclose(ratios[14], ratios[13], rtol=3e-4)
+        np.testing.assert_allclose(ratios[60], ratios[13], rtol=3e-4)
+        # one-halo sum underflows at very high redshift
+        np.testing.assert_allclose(ratios[60][3], 1, rtol=1e-6)
+
     def testMatterPowerNonlinearError(self):
         # errors from the non-linear model are raised (previously the uninitialized output array was returned)
         pars = camb.set_params(H0=67.5, mnu=0, WantCls=False, redshifts=[0], kmax=2, halofit_version="mead2020")
