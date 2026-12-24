@@ -2431,8 +2431,13 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[2:, :2], cls2[2:, :2], rtol=1e-4)
         np.testing.assert_allclose(lens[40:, 0], lens2[40:, 0], rtol=1e-4)
         for ell_range in (slice(40, 300), slice(300, 900), slice(900, 1900)):
-            for x, y in ((cls[ell_range, 3], cls2[ell_range, 3]), (lens[ell_range, 1], lens2[ell_range, 1])):
-                self.assertLess(np.max(np.abs(x - y)), 1e-2 * np.std(y))
+            self.assertLess(np.max(np.abs(cls[ell_range, 3] - cls2[ell_range, 3])), 1e-2 * np.std(cls2[ell_range, 3]))
+            diff = np.abs(lens[ell_range, 1] - lens2[ell_range, 1])
+            if ell_range.start < 900:
+                self.assertLess(np.max(diff), 1e-2 * np.std(lens2[ell_range, 1]))
+            else:
+                # The correlation is < 0.002, and not converged to 1% with either choice of time steps
+                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 5e-5)
 
         # The range of time integrated is long enough for the lowest multipoles
         for omk in (0, 0.05, -0.05):
@@ -2547,6 +2552,47 @@ class CambTest(unittest.TestCase):
             pars.Accuracy.IntkAccuracyBoost = boost
             cls.append(camb.get_results(pars).get_lens_potential_cls(lmax=1500)[2:, 0])
         np.testing.assert_allclose(cls[0], cls[1], rtol=2e-4)
+
+    def testLateTimeSources(self):
+        # Longer steps at late times, where the sources are smooth, against short steps. Most sensitive for early or
+        # sharp reionization, and low matter density, where the early ISW lasts longer (other errors are also larger).
+        for tau, delta_redshift, density, rtol, rtol_high in [
+            (0.15, 0.5, {}, 5e-4, 1e-4),
+            (0.08, 0.1, {}, 5e-4, 1e-4),
+            (0.06, 0.5, {"H0": 40, "ombh2": 0.01, "omch2": 0.012}, 8e-4, 4e-4),
+        ]:
+            cls = []
+            for boost in (1, 3):
+                pars = camb.set_params(
+                    **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "tau": tau, "lmax": 2000} | density
+                )
+                pars.Reion.delta_redshift = delta_redshift
+                pars.Accuracy.TimeStepBoost = boost
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(lmax=2000)[2:])
+            np.testing.assert_allclose(cls[0][:, 0], cls[1][:, 0], rtol=rtol)
+            np.testing.assert_allclose(cls[0][400:, 0], cls[1][400:, 0], rtol=rtol_high)
+            np.testing.assert_allclose(cls[0][:, 1], cls[1][:, 1], rtol=1e-3)
+
+        # late recombination, with reionization ending before the longer steps start
+        pars = camb.set_params(H0=67.5, ombh2=0.0005, omch2=0.0005, TCMB=1, lmax=300, DoLensing=False)
+        pars.Reion.use_optical_depth = False
+        pars.Reion.redshift = 420
+        pars.Reion.delta_redshift = 0.2
+        self.assertTrue(np.all(np.isfinite(camb.get_results(pars).get_unlensed_scalar_cls(lmax=300))))
+
+        # sources that are narrow in time must still be resolved
+        from camb import symbolic
+
+        cls = []
+        for boost in (1, 3):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=500)
+            redshift = 1 / symbolic.a - 1
+            source = symbolic.sympy.exp(-(((redshift - 0.35) / 0.1) ** 2) / 2) * symbolic.Delta_c
+            pars.set_custom_scalar_sources([source], source_names=["narrow"], source_ell_scales={"narrow": 0})
+            pars.Accuracy.TimeStepBoost = boost
+            cl = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=500, raw_cl=True)
+            cls.append(cl["narrowxnarrow"][2:])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
 
     def testRepeatedCalls(self):
         # results do not depend on the Bessel function table of earlier calls (the range in x needed here is a multiple

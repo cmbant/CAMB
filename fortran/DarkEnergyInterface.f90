@@ -22,6 +22,8 @@
     procedure :: PerturbationEvolveModes
     ! Whether the perturbations of several k modes can be evolved together (see SupportsBatchedEvolution)
     procedure :: SupportsBatchedEvolution
+    ! Whether the density is known to vary smoothly at late times, so that long time steps can be used
+    procedure :: SmoothEvolution => TDarkEnergyModel_SmoothEvolution
     procedure :: PrintFeedback
     ! do not have to implement w_de or grho_de if BackgroundDensityAndPressure is inherited directly
     procedure :: w_de => TDarkEnergyModel_w_de
@@ -47,6 +49,7 @@
     procedure :: w_de => TDarkEnergyEqnOfState_w_de
     procedure :: grho_de => TDarkEnergyEqnOfState_grho_de
     procedure :: Effective_w_wa => TDarkEnergyEqnOfState_Effective_w_wa
+    procedure :: SmoothEvolution => TDarkEnergyEqnOfState_SmoothEvolution
     procedure :: assume_scale_indep_lowz_growth => TDarkEnergyEqnOfState_assume_scale_indep_lowz_growth
 #if defined(__GFORTRAN__) && (( __GNUC__ < 15 ) || ( __GNUC__ == 15 && __GNUC_MINOR__ < 2 ))
     final :: TDarkEnergyEqnOfState_Free ! safer for gcc mem-leak bug
@@ -81,6 +84,22 @@
     TDarkEnergyModel_grho_de = 0._dl
 
     end function TDarkEnergyModel_grho_de
+
+    logical function TDarkEnergyModel_SmoothEvolution(this)
+    ! By default false unless a cosmological constant, e.g. as a scalar field could oscillate
+    class(TDarkEnergyModel), intent(in) :: this
+
+    TDarkEnergyModel_SmoothEvolution = this%is_cosmological_constant
+
+    end function TDarkEnergyModel_SmoothEvolution
+
+    logical function TDarkEnergyEqnOfState_SmoothEvolution(this)
+    class(TDarkEnergyEqnOfState), intent(in) :: this
+
+    ! A tabulated w(a) could have sharp features
+    TDarkEnergyEqnOfState_SmoothEvolution = .not. this%use_tabulated_w
+
+    end function TDarkEnergyEqnOfState_SmoothEvolution
 
     subroutine PrintFeedback(this, FeedbackLevel)
     class(TDarkEnergyModel) :: this

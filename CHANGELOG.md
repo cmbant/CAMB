@@ -5,6 +5,10 @@ in CAMB v2. It is not a complete commit log; see the GitHub history and the
 detailed notes under `docs/changelog/` for
 tuning, validation, and implementation details.
 
+Flat runs for the CMB and lensing are about 10% faster, from 1.5x longer time steps where the late-time sources are smooth.
+Results change by up to 1e-4 (2.5e-4 for the lensing potential). This is not used with redshift windows,
+custom sources, or dark energy models that could oscillate. See `docs/changelog/2026-12-24-late-time-sources.md`.
+
 A non-linear model giving NaN (e.g. `SPkNonLinear` outside its calibrated range) where it is needed for CMB lensing or source
 windows now gives a clear error, rather than one about the lensing potential amplitude. Validating an ini file no longer
 passes if the process crashes without any output.
