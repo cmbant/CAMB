@@ -66,46 +66,62 @@ def _lens_pair_integral(results, PK, chi_source, lmax, acc=1):
 
         Q(l, l') = int dchi W(chi, chi_source)^2 / chi^2 P(l, chi) int_0^chi dchi' W(chi', chi)^2 / chi'^2 P(l', chi'),
 
-    with W(chi, chi_s) = 1/chi - 1/chi_s and P the power spectrum of the Weyl potential at k = (l + 1/2)/chi.
+    with W(chi, chi_s) = 1/chi - 1/chi_s and P the power spectrum of the Weyl potential at k = (l + 1/2)/chi. In non-flat
+    models 1/chi^2 and k use the comoving angular diameter distance S(chi), and 1/chi in W is S'(chi)/S(chi).
 
-    :return: spline of (l + 1/2)^4 (l' + 1/2)^4 Q as a function of log(l), log(l')
+    :return: maximum l with any power (at most lmax), and spline of (l + 1/2)^4 (l' + 1/2)^4 Q as a function of log(l), log(l')
     """
     nchi = int(100 * acc)
     dchi = chi_source / nchi
     chis = (np.arange(nchi) + 0.5) * dchi
     zs = results.redshift_at_comoving_radial_distance(chis)
+    curvature = -results.Params.omk * (results.Params.H0 / 299792.458) ** 2
+    root = np.sqrt(abs(curvature))
+    if root * chi_source < 1e-4:
+        distance, inv_source = chis, 1 / chi_source
+        inv_chi = 1 / chis
+    else:
+        sin, tan = (np.sin, np.tan) if curvature > 0 else (np.sinh, np.tanh)
+        distance, inv_source = sin(root * chis) / root, root / tan(root * chi_source)
+        inv_chi = root / tan(root * chis)
+    # no larger l than has power, as splines are not accurate across the cut
+    lmax = min(lmax, int(PK.kmax * np.max(distance)))
+    if lmax < 30:
+        raise ValueError("matter power kmax or source distance too small to calculate field rotation")
     ls = np.geomspace(1, lmax, int(160 * acc))
-    k = (ls[:, np.newaxis] + 0.5) / chis
+    k = (ls[:, np.newaxis] + 0.5) / distance
     in_range = (k >= 1e-4) & (k < PK.kmax)
     P = np.zeros(k.shape)
     P[in_range] = PK.P(np.broadcast_to(zs, k.shape)[in_range], k[in_range], grid=False)
-    P *= dchi * chis**2  # P / (k^4 chi^2), times (l + 1/2)^4
-    far = P * (1 / chis - 1 / chi_source) ** 2
-    near = np.dot(P, np.maximum(1 / chis[:, np.newaxis] - 1 / chis, 0) ** 2)
+    P *= dchi * distance**2  # P / (k^4 chi^2), times (l + 1/2)^4
+    far = P * (inv_chi - inv_source) ** 2
+    near = np.dot(P, np.maximum(inv_chi[:, np.newaxis] - inv_chi, 0) ** 2)
     log_ls = np.log(ls)
-    return RectBivariateSpline(log_ls, log_ls, np.dot(far, near.T))
+    return lmax, RectBivariateSpline(log_ls, log_ls, np.dot(far, near.T))
 
 
 def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, lsamp=None, flat=False):
     results = camb.get_background(params)
     if lmax < 3000:
-        raise ValueError("field rotation assumed lmax > 3000")
-    Q_spline = _lens_pair_integral(results, PK, chi_source, lmax, acc)
+        raise ValueError("field rotation assumed lmax >= 3000")
 
     # L sampling for output
     if lsamp is None:
         lsamp = np.hstack(
             (
                 np.arange(2, 20, 2),
-                np.arange(25, 200, 10 // acc),
-                np.arange(220, 1200, 30 // acc),
-                np.arange(1300, min(lmax // 2, 2600), 150 // acc),
-                np.arange(3000, lmax // 2 + 1, 1000 // acc),
+                np.arange(25, 200, max(1, int(10 // acc))),
+                np.arange(220, 1200, max(1, int(30 // acc))),
+                np.arange(1300, min(lmax // 2, 2600), max(1, int(150 // acc))),
+                np.arange(3000, lmax // 2 + 1, max(1, int(1000 // acc))),
             )
         )
     lsamp = np.asarray(lsamp)
+    if np.any(lsamp < 0):
+        raise ValueError("lsamp must not be negative")
     Ls = np.unique(np.hstack((np.floor(lsamp), np.ceil(lsamp))).astype(int))
 
+    lmax, Q_spline = _lens_pair_integral(results, PK, chi_source, lmax, acc)
     lmin = 2 if flat else 1
     ls = np.arange(lmax + 1, dtype=np.float64)
     log_ls = np.log(np.maximum(ls, 1))
@@ -114,7 +130,7 @@ def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, 
     @cache
     def Q_far(lp):
         # spline of (l + 1/2)^4 Q in log(l) of the more distant lens, for multipole lp of the nearer one
-        return CubicSpline(log_grid, Q_spline(log_grid, log_ls[lp])[:, 0] / (lp + 0.5) ** 4)
+        return CubicSpline(log_grid, np.maximum(Q_spline(log_grid, log_ls[lp])[:, 0], 0) / (lp + 0.5) ** 4)
 
     def full_sky_sum(L, lp):
         # sum over l of the more distant lens, with l + lp + L odd
@@ -142,11 +158,12 @@ def get_field_rotation_power_from_PK(params, PK, chi_source, lmax=20000, acc=1, 
         # (l'(l'+1))^2 rather than l'^4 for the nearer lens, as in the usual Limber approximation for C_l^kappa
         return 2 / np.pi / nphi * lp * (1 + 1 / lp) ** 2 * np.dot((cross * dot) ** 2, Q)
 
-    # Interpolate these to all lp: they are smooth, on scales of more than about 30 at lp ~ L
+    # Interpolate these to all lp: they are smooth on scales of more than about 30 at lp ~ L, except that for nearby
+    # sources there is a narrow dip at lp = L
     far_sum = flat_sky_integral if flat else full_sky_sum
     l_all = np.arange(lmin, lmax + 1)
     base = np.hstack((np.arange(lmin, 30), np.geomspace(30, lmax, int(100 * acc)).astype(int)))
-    offsets = np.arange(0, 300, max(1, int(10 / acc)))
+    offsets = np.hstack((np.arange(10), np.arange(10, 300, max(1, int(10 / acc)))))
     clcurl = np.zeros(len(Ls))
     for i, L in enumerate(Ls.tolist()):
         lcalc = np.unique(np.hstack((base, L - offsets, L + offsets)))

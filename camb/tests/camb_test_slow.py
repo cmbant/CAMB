@@ -263,7 +263,16 @@ class CambSlowTest(unittest.TestCase):
         low_k = postborn.get_field_rotation_power(pars, lsamp=Ls, kmax=1)[1]
         np.testing.assert_allclose(low_k[:3], full[:3], rtol=0.02)
         near = postborn.get_field_rotation_power(pars, lsamp=Ls[2:], lmax=5000, z_source=0.01)[1]
-        np.testing.assert_allclose(near, [3.21e-23, 3.95e-25], rtol=0.02)
+        np.testing.assert_allclose(near, [3.213e-23, 3.953e-25], rtol=3e-3)
+        # no power (rather than negative) if there is none at l > L / 2
+        near = postborn.get_field_rotation_power(pars, lsamp=Ls[2:], z_source=0.001)[1]
+        self.assertTrue(near[0] > 0 and near[1] == 0)
+        with self.assertRaises(ValueError):
+            postborn.get_field_rotation_power(pars, lsamp=[-1])
         # any order and non-integer L
         mixed = postborn.get_field_rotation_power(pars, lsamp=np.array([100.5, 101, 100]))[1]
         np.testing.assert_allclose(mixed[0], (mixed[1] + mixed[2]) / 2)
+        # non-flat models, from direct integrals over the comoving angular diameter distance
+        for omk, expected in [(-0.05, 1.0979e-11), (0.05, 6.085e-12)]:
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2.1e-9, ns=0.965, tau=0.055, mnu=0.06, omk=omk)
+            np.testing.assert_allclose(postborn.get_field_rotation_power(pars, lsamp=[100])[1], expected, rtol=3e-3)
