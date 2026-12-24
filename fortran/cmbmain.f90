@@ -336,6 +336,8 @@
         if (allocated(window_qmax_l)) deallocate(window_qmax_l)
         if (allocated(window_q_resolved)) deallocate(window_q_resolved)
         if (CP%WantScalars) call GetLimberTransfers(ThisCT)
+        ! Not beyond the largest k sampled: the limits for very narrow windows can be much larger, giving a huge table
+        max_bessels_etak = min(max_bessels_etak, max(maximum_qeta, qmax*State%tau0))
         ThisCT%max_index_nonlimber = max_bessels_l_index
         if (allocated(l_sample_cmb)) deallocate(l_sample_cmb)
         allocate(l_sample_cmb(ThisCT%ls%nl), source=.not. allocated(ThisCT%ls%cmb_ix))
