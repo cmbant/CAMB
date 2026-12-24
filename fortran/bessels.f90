@@ -214,7 +214,8 @@
     call BessRanges%GetArray(.false.)
     num_xx = BessRanges%npoints
 
-    bessel_xmaxfile = BessRanges%points(num_xx)
+    ! (the end point can be less than requested by rounding: do not then extend the table in the next call)
+    bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
     kmaxfile = ceiling(bessel_xmaxfile)
 
     if (allocated(bessel_horner)) then
@@ -327,7 +328,7 @@
     call BessRanges%GetArray(.false.)
     num_xx = BessRanges%npoints
 
-    bessel_xmaxfile = BessRanges%points(num_xx)
+    bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
     kmaxfile = ceiling(bessel_xmaxfile)
 
     ext_start_ix = max(1, old_num_xx - JUNCTION_N)

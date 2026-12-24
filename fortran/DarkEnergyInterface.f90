@@ -56,7 +56,14 @@
 #endif
     end type TDarkEnergyEqnOfState
 
-    public TDarkEnergyModel, TDarkEnergyEqnOfState
+    ! Well inside the sound horizon fluid perturbations are negligible, but following the sound waves would need many
+    ! short time steps. The sound speed c_s is limited so that c_s*k/(aH) is no larger than this, and they oscillate more
+    ! slowly there (still quickly compared to the expansion rate). Set in GaugeInterface_Init; not limited if the dark
+    ! energy perturbations themselves could be output, as they are then much too large (though still negligible in total)
+    real(dl), parameter :: default_max_sound_k_aH = 200._dl, unlimited_sound_k_aH = 1e30_dl
+    real(dl) :: max_sound_k_aH = default_max_sound_k_aH
+
+    public TDarkEnergyModel, TDarkEnergyEqnOfState, max_sound_k_aH, default_max_sound_k_aH, unlimited_sound_k_aH
 
     contains
 

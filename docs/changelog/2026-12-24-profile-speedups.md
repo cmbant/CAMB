@@ -20,7 +20,8 @@ the magnification of number counts (`counts_lensing`).
 - Dark energy with smooth `w(a)` can use the same long time steps as a cosmological constant (100 rather than 20 Mpc). Results change by < 1e-6.
 - PPF and fluid dark energy perturbations are calculated for a batch of modes together.
 - Fluid dark energy (`dark_energy_model = "fluid"`, the default for `w /= -1`) followed its sound waves at all wavenumbers, which took most of the
-  time. The dark energy perturbations are negligible well inside the sound horizon, so the sound speed is now limited to `c_s k = 200 a H`.
+  time. The dark energy perturbations are negligible well inside the sound horizon, so the sound speed is now limited to `c_s k = 200 a H`
+  (times `AccuracyBoost`). It is not limited for custom sources or time evolution outputs, which can use the dark energy perturbations directly.
   The total matter transfer function changes by about 2e-6 for `w = -0.8, wa = 0.1`, and by 2e-5 for the extreme `w = -0.7, wa = 0.65`.
 - `Transfer.high_precision` reduces the integration tolerance by 100 only for `k < 0.02/Mpc`, where the baryon-CDM relative velocity needs it, and by
   10 for larger `k`. The matter transfer functions change by about 1e-6.

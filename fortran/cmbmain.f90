@@ -2604,6 +2604,7 @@
             j1 = (jb - 1)*bessel_block + 1
             j2 = min(jb*bessel_block, nl(i))
             if (j1 > j2) cycle
+            if (.not. any(do_cmb(j1:j2, i) .or. do_win(j1:j2, i))) cycle ! (ranges not set)
             any_cmb = any(do_cmb(j1:j2, i))
             n1 = n_start(jb, i)
             n = n_end(jb, i) - n1 + 1
