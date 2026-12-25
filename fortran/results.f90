@@ -151,6 +151,8 @@
 
         type(TRanges) :: q
         real(dl), dimension(:, :, :), allocatable :: Delta_p_l_k
+        ! Lensing potential to use for correlations with T, E and custom sources, if not the same as Delta_p_l_k(3, :, :)
+        real(dl), dimension(:, :), allocatable :: Delta_lens_cmb
 
         ! The L index of the lowest L to use for Limber
         integer, dimension(:), allocatable :: Limber_l_min
@@ -243,6 +245,9 @@
 
         logical :: call_again = .false.
         ! if being called again with same parameters to get different thing
+
+        logical :: resolve_all_transfer_k = .false.
+        ! CMB transfer functions finely sampled at all k where they are calculated, not just those needed for the C_l
 
         real(dl) :: reion_tau_start, reion_tau_complete
         integer :: reion_n_steps
@@ -2660,7 +2665,6 @@
         State%dtaurec = min(State%dtaurec, State%taurst/160)/CP%Accuracy%AccuracyBoost
     else
         State%dtaurec = min(State%dtaurec, State%taurst/40)/CP%Accuracy%AccuracyBoost
-        if (do_bispectrum .and. hard_bispectrum) State%dtaurec = State%dtaurec/4
     end if
 
     if (CP%Reion%Reionization) State%taurend = min(State%taurend, State%reion_tau_start)
@@ -2905,7 +2909,7 @@
     class(CAMBdata), intent(in) :: State
 
     SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
-        .not. do_bispectrum .and. State%num_redshiftwindows == 0 .and. &
+        State%num_redshiftwindows == 0 .and. &
         State%CP%CustomSources%num_custom_sources == 0 .and. State%CP%DarkEnergy%SmoothEvolution()
 
     end function SmoothLateSources
@@ -2947,7 +2951,6 @@
         dtau0 = max(State%taurst/40, State%tau0/2000._dl/TimeSampleBoost)
     else
         dtau0 = State%tau0/500._dl/TimeSampleBoost
-        if (do_bispectrum) dtau0 = dtau0/3
         ! Don't need this since adding in Limber on small scales
         !  if (CP%DoLensing) dtau0=dtau0/2
         !  if (CP%AccurateBB) dtau0=dtau0/3 !Need to get C_Phi accurate on small scales
@@ -3405,6 +3408,7 @@
     integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     call CTrans%q%GetArray(.true.)
 
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
@@ -3436,6 +3440,7 @@
     type(ClTransferData) :: CTrans
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     if (allocated(CTrans%ls%l)) deallocate(CTrans%ls%l)
     if (allocated(CTrans%ls%cmb_ix)) deallocate(CTrans%ls%cmb_ix)
     call CTrans%q%Free()

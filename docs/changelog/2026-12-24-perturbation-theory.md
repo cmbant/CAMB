@@ -14,8 +14,8 @@ calculated once (a few ms). Using the symmetry between `q` and `|k-q|`, only `q 
 for a spacing of 0.025. One redshift takes about 0.3 ms with one thread. The infrared contributions to the two terms cancel for each `q`.
 
 The density spectrum agrees with FAST-PT ([1603.04826](https://arxiv.org/abs/1603.04826)) to better than 5e-6 of the linear power for `k < 0.2 h/Mpc`, and 2e-4 for `k < 1`,
-at redshift zero. Tests against direct integration for the density, velocity and cross spectra agree to 1e-6 of the linear power at `k < 0.03 h/Mpc`, 2e-5 at
-`k < 0.2`, and a few 1e-4 at `0.4 < k < 0.6` at redshift zero (where the correction is larger than the linear power). The previous code had an error of 3e-4 at `k = 0.03`.
+at redshift zero. Tests against direct integration for the density, velocity and cross spectra agree to 1e-6 of the linear power at `k < 0.03 h/Mpc`, 4e-5 at
+`k <= 0.2`, and a few 1e-4 at `0.4 < k < 0.6` at redshift zero (where the correction is larger than the linear power). The previous code had an error of 3e-4 at `k = 0.03`.
 Linear power above the largest `k` calculated is extended as `log^2(k/k_0)/k^3`, matched to the slope. Results then change by less than 1e-4 if
 only calculated to `k = 0.8/Mpc`. Before, power at larger `k` was not included.
 
@@ -130,7 +130,7 @@ where `W_1 = exp[-(4k/k_pt)^4]`, `W_2 = exp[-(2k/k_pt)^4]`, and `P_dd` is the `P
 The fits alone are accurate for the cosmology they are calibrated on, but are about 0.5-0.8% too low at `0.02 < k < 0.08/Mpc`, only depend on the shape of the linear power spectrum through its BAO and amplitude, and do not become linear at high redshift.
 For `omch2` of 0.105 or 0.14 rather than 0.12, one-loop results at the same `sigma_12 = 0.45` differ by up to 1% at `k = 0.1/Mpc` relative to the fit. The polynomials are only used for `0.2 < sigma_12 < 1` (`sigma_12` is the linear rms in spheres of radius `12 Mpc`):
 below this the correction to the velocity power is scaled by `sigma_12^2` (`c_1` and `c_2` below already have this limit), and above it is kept constant. The damping is extended as a power law in `k` above `0.56/Mpc`, or as a constant where it would increase
-(mostly for `sigma_12 < 0.35`). This is not calibrated, and is only intended to be well behaved. At high redshift the velocity power then goes back to nearly linear for `k > k_pt/4`: at `z = 10` and `k = 2 h/Mpc` the ratio is 1.005, compared to 1.063 at one-loop.
+(for `0.2 < sigma_12 < 0.42`). This is not calibrated, and is only intended to be well behaved. At high redshift the velocity power then goes back to nearly linear for `k > k_pt/4`: at `z = 10` and `k = 2 h/Mpc` the ratio is 1.005, compared to 1.063 at one-loop.
 At `sigma_12 = 0.2` and `k = 0.55/Mpc` the simulations are between the two, so for small scales at high redshift the difference from `SecondOrderPK` is an indication of the uncertainty.
 
 Two equations in version 1 of the paper do not agree with the results in its figures (the only arXiv version; the published version has not been checked). The coefficients `c_1` and `c_2` (its equation 11) should have powers 2, 4 and 6 of `sigma_12` rather than 1, 2 and 3.

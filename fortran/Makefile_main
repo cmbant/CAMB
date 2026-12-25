@@ -71,10 +71,6 @@ python: FORUTILS_DIR=$(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/forutils/$(notdir 
 
 LIBLINK = -L"$(FORUTILS_DIR)" -lforutils
 
-ifneq ($(FISHER),)
-LIBLINK += $(FISHER_LINK)
-endif
-
 
 ## CosmoRec
 ifneq (,$(findstring cosmorec,$(RECOMBINATION_FILES)))

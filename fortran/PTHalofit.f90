@@ -44,7 +44,7 @@
     private
 
     real(dl), parameter :: sigma_g_R = 5._dl ! smoothing scale for sigma_g, Mpc/h
-    real(dl), parameter :: k_over_kpt_max = 1.75_dl ! largest k/k_pt where W is not negligible (> 1e-4)
+    real(dl), parameter :: k_over_kpt_max = 2._dl ! largest k/k_pt where W is not negligible (> 1e-7)
     real(dl), parameter :: min_ratio2 = 1e-4_dl ! smallest P_PT/P_linear, if perturbation theory breaks down
     ! scales up to which perturbation theory is used for velocities, relative to k_pt for the density
     real(dl), parameter :: kpt_factor_vv = 0.25_dl, kpt_factor_corr = 0.5_dl
@@ -272,7 +272,8 @@
                     x(term) = lin%OneLoopRatio(grid, CAMB_Pk, ik, itf, loop(:, term)) - 1
                 end do
                 W = exp(-(k/k_corr)**4)
-                log_corr = W*(x(term_dv) - (x(term_dd) + x(term_vv))/2) + (1 - W)*log_corr
+                ! (never positive, apart from interpolation errors)
+                log_corr = W*min(0._dl, x(term_dv) - (x(term_dd) + x(term_vv))/2) + (1 - W)*log_corr
                 if (grid%LastPoint(ik) <= j_vv) then
                     W = exp(-(k/k_vv)**4)
                     log_vv = -W*log(max(0.1_dl, 1 - x(term_vv))) + (1 - W)*log_vv
@@ -434,19 +435,21 @@
     type(TOneLoopGrid), intent(in) :: grid
     real(dl), intent(in) :: P_nw(:)
     real(dl), parameter :: l_BAO = 110._dl, k_s = 0.2_dl ! in Mpc/h, h/Mpc
-    real(dl) x, j0, j2
+    real(dl) x, j0, j2, weight
     integer j
 
     BAO_Sigma2 = 0
     do j = 1, grid%n
-        if (grid%k(j) > k_s) exit
+        ! Fraction of the step around this point that is below k_s, so that the result varies continuously with the grid
+        weight = min(1._dl, log(k_s/grid%k(j))/loop_dlnk + 0.5_dl)
+        if (weight <= 0) exit
         x = grid%k(j)*l_BAO
         if (x < 0.01_dl) then
-            BAO_Sigma2 = BAO_Sigma2 + grid%k(j)*P_nw(j)*0.3_dl*x**2
+            BAO_Sigma2 = BAO_Sigma2 + weight*grid%k(j)*P_nw(j)*0.3_dl*x**2
         else
             j0 = sin(x)/x
             j2 = 3*(j0 - cos(x))/x**2 - j0
-            BAO_Sigma2 = BAO_Sigma2 + grid%k(j)*P_nw(j)*(1 - j0 + 2*j2)
+            BAO_Sigma2 = BAO_Sigma2 + weight*grid%k(j)*P_nw(j)*(1 - j0 + 2*j2)
         end if
     end do
     BAO_Sigma2 = BAO_Sigma2*loop_dlnk/(6*const_pi**2)

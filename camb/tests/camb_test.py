@@ -2567,6 +2567,35 @@ class CambTest(unittest.TestCase):
             norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
             np.testing.assert_array_less(np.abs(cls[1][name] - cls[0][name])[2:], 5e-3 * norm, err_msg=name)
 
+    def testWindowLensingCorrelation(self):
+        # Correlations of the lensing potential with T, E and custom sources do not depend on whether there are source windows
+        from camb import symbolic
+
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=400, NonLinear="NonLinear_none")
+        pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
+        results = camb.get_results(pars)
+        cls = results.get_lens_potential_cls(300)[2:]
+        isw_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)["ISWxP"][2:]
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)]
+        results = camb.get_results(pars)
+        window_cls = results.get_lens_potential_cls(300)[2:]
+        np.testing.assert_allclose(window_cls[:, :2], cls[:, :2], rtol=1e-2)
+        np.testing.assert_allclose(window_cls[50:, 2], cls[50:, 2], atol=5e-3 * np.max(np.abs(cls[50:, 2])), rtol=0)
+        array_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["TxP"][2:], window_cls[:, 1], rtol=2e-3)
+        np.testing.assert_allclose(array_cls["ISWxP"][2:], isw_cls, rtol=1e-2)
+        # Limber is never used below limber_phi_lmin, also if that is larger than the L where it is used for the CMB
+        pars.Accuracy.LimberBoost = 0.1
+        pars.SourceTerms.limber_phi_lmin = 250
+        limber_cls = camb.get_results(pars).get_lens_potential_cls(300)[2:]
+        np.testing.assert_allclose(limber_cls[:180, 1], cls[:180, 1], rtol=1e-2)
+        pars.Accuracy.LimberBoost = 1
+        pars.SourceTerms.limber_phi_lmin = 100
+        # The correlation with a narrow window does use Limber; reference values are using TimeStepBoost=10
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", bias=1.5, sigma=0.001)]
+        array_cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["PxW1"][[120, 200, 300]], [8.2995e-6, 8.1630e-6, 6.9872e-6], rtol=1e-2)
+
     def testCustomSourceWithWindow(self):
         # Custom sources are integrated over all times, also if only wanting the redshift windows
         from camb import symbolic
@@ -2948,6 +2977,25 @@ class CambTest(unittest.TestCase):
                 pars.NonLinearModel = non_linear_model
                 camb.write_ini(pars, filename)
                 self.assertEqual(repr(camb.read_ini(filename).NonLinearModel), repr(non_linear_model))
+
+        # CMB lensing, for a model with massive neutrinos, curvature and dark energy: ratio to HMcode reference values
+        pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0.3, omk=0.01, As=2.1e-9, ns=0.965, lmax=2000)
+        pars.set_dark_energy(w=-0.9, wa=-0.2, dark_energy_model="ppf")
+        lensing = []
+        for non_linear_model in (nonlinear.PTHalofit(), nonlinear.Halofit(), nonlinear.PTHalofit(PT_cs2_amp=8)):
+            pars.NonLinearModel = non_linear_model
+            lensing.append(camb.get_results(pars).get_lens_potential_cls(2000)[:, 0])
+        np.testing.assert_allclose(
+            lensing[0][[50, 300, 1000, 2000]] / lensing[1][[50, 300, 1000, 2000]],
+            [0.9986, 0.9971, 1.0003, 1.0094],
+            atol=2e-4,
+        )
+        # changing parameters of the existing model
+        pars.NonLinearModel.PT_cs2_amp = 4
+        np.testing.assert_allclose(
+            camb.get_results(pars).get_lens_potential_cls(2000)[2:, 0], lensing[0][2:], rtol=1e-8
+        )
+        self.assertGreater(np.max(np.abs(lensing[2][2:] / lensing[0][2:] - 1)), 1e-3)
 
     def testNonLinear21cmPower(self):
         # Density and velocity power at k = l/chi output with 21cm C_l from .ini file
@@ -3445,6 +3493,113 @@ class CambTest(unittest.TestCase):
             results.get_sigma8()
         with self.assertRaises(CAMBError):
             results.get_unlensed_scalar_cls(lmax=300)
+
+    def testLensingBispectrum(self):
+        from camb import bispectrum
+        from camb.mathutils import threej_pt
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=300)
+        results = camb.get_results(pars)
+        cls = results.get_lensed_scalar_cls(CMB_unit="muK", raw_cl=True)
+        CMB = np.array([[cls[:, 0], cls[:, 3]], [cls[:, 3], cls[:, 1]]])
+        cross = results.get_lens_potential_cls(CMB_unit="muK", raw_cl=True)[:, 1:3].T
+
+        def reduced_bispectrum(ls, fields):
+            # arXiv:1101.2234; the correlation of E with the lensing potential is neglected at l > 40
+            total = 0
+            for i, j, k in itertools.permutations(range(3)):
+                if fields[j] == 1 and ls[j] > 40:
+                    continue
+                spin = [0, 0, 0]
+                if fields[i] == 1:
+                    spin[i], spin[k] = 2, -2
+                total += (
+                    (ls[j] * (ls[j] + 1) + ls[k] * (ls[k] + 1) - ls[i] * (ls[i] + 1))
+                    * threej_pt(*ls, *spin)
+                    / threej_pt(*ls, 0, 0, 0)
+                    / 2
+                    * cross[fields[j], ls[j]]
+                    * CMB[fields[i], fields[k], ls[k]]
+                )
+            return total
+
+        # Terms with one B are for odd l1 + l2 + l3
+        options = {"Slice_Base_L": 12, "deltas": [1, 2], "do_parity_odd": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "test_")
+            bpars = bispectrum.BispectrumParams(**options)
+            result = bispectrum.get_bispectrum(pars, bpars, output_root=root)
+            files = bpars.expected_output_files(root)
+            self.assertEqual(sorted(str(f) for f in files), sorted(os.path.join(tmp, f) for f in os.listdir(tmp)))
+            from_file = np.loadtxt(files[1])
+        odd, even = result.slices["lensing"]
+        self.assertEqual(even.shape, (result.lmax + 1, 3, 3, 3))
+        self.assertTrue(np.all(odd[..., :2, :2, :2] == 0) and np.all(even[..., 2, :, :] == 0))
+        even = even[..., :2, :2, :2]
+        L2 = from_file[:, 0].astype(int)
+        self.assertEqual((L2[0], L2[-1]), (12, result.lmax - 2))
+        np.testing.assert_allclose(from_file[:, 1:], even[L2].reshape(-1, 8), rtol=6e-5)
+        for l2 in (12, 30, 41, 200):
+            for fields in itertools.product(range(2), repeat=3):
+                expected = reduced_bispectrum((12, l2, l2 + 2), fields)
+                scale = np.max(np.abs(even[(slice(max(l2 - 5, 12), l2 + 6), *fields)]))
+                self.assertAlmostEqual(even[l2][fields] / scale, expected / scale, delta=1e-5)
+        # Reference values from an independent calculation
+        for fields, ref in {
+            (0, 0, 2): -2.27294e-6,
+            (0, 1, 2): 7.66129e-8,
+            (0, 2, 0): -1.78192e-5,
+            (0, 2, 1): 5.95623e-7,
+            (2, 0, 0): 4.31846e-7,
+            (2, 1, 0): -1.68555e-9,
+        }.items():
+            self.assertAlmostEqual(odd[100][fields] / ref, 1, delta=1e-3)
+
+        for invalid in ({"deltas": [1]}, {"deltas": [-2]}, {"deltas": [0], "output_root": "/no_such_folder/x"}):
+            root = invalid.pop("output_root", None)
+            with self.assertRaises(CAMBValueError):
+                bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, **invalid}, output_root=root)
+
+    def testPrimordialBispectrum(self):
+        from camb import bispectrum
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=600)
+        bpars = bispectrum.BispectrumParams(
+            Slice_Base_L=10, deltas=[2], do_primordial_bispectrum=True, DoFisher=True, FisherNoise=0
+        )
+        result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
+        # Reference values are from summing over every l1, rather than interpolating
+        self.assertEqual(result.lmax, 650)
+        np.testing.assert_allclose(result.fisher, [[2.04354e-2, -6.8619e-3], [-6.8619e-3, 19.4894]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1731e-3, 15.3926], rtol=2e-3)
+        np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
+        np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
+        self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)
+        b = result.slices["fnl"][0]
+        reference = {
+            20: [-2.2890e-3, -4.1532e-6, -3.5575e-6, -1.2122e-8, -3.0828e-6, -5.8155e-9, -4.6746e-9, -2.3114e-11],
+            200: [-1.2325e-4, 2.5268e-7, 3.2445e-7, -1.5103e-8, -2.3097e-7, 4.9638e-10, 6.3193e-10, -2.7344e-11],
+            500: [-9.1486e-6, 1.9732e-7, 2.1660e-7, -2.8305e-8, -1.6390e-8, 3.6661e-10, 4.0190e-10, -5.2122e-11],
+        }
+        for L, ref in reference.items():
+            np.testing.assert_allclose(b[L].ravel(), ref, rtol=5e-3)
+
+        # Equilateral and orthogonal shapes; reference values are from a separate direct integration in Python
+        pars.set_for_lmax(150)
+        bpars = bispectrum.BispectrumParams(
+            Slice_Base_L=60,
+            deltas=[40],
+            do_lensing_bispectrum=False,
+            do_equilateral_bispectrum=True,
+            do_orthogonal_bispectrum=True,
+        )
+        slices = bispectrum.get_bispectrum(pars, bpars, output_root=None).slices
+        self.assertEqual(list(slices), ["fnl_equil", "fnl_ortho"])
+        for name, ref in {
+            "fnl_equil": [1.1847e-6, -1.1098e-7, -4.5271e-8, 2.7147e-10, -4.5271e-8, 2.7147e-10],
+            "fnl_ortho": [5.1022e-6, -1.0181e-7, 3.4037e-8, 1.4180e-10, 3.4037e-8, 1.4180e-10],
+        }.items():
+            np.testing.assert_allclose(slices[name][0, 60].ravel()[:6], ref, rtol=5e-3)
 
     def test_memory(self):
         if platform.system() != "Windows":

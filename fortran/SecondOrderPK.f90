@@ -361,7 +361,8 @@
     class(TOneLoopGrid), intent(in) :: this
     real(dl), intent(in) :: k
 
-    TOneLoopGrid_PointsUpTo = floor((log(k) - this%log_k1)/loop_dlnk) + 1 + stencil_hi
+    ! (the limit is to avoid integer overflow)
+    TOneLoopGrid_PointsUpTo = floor((log(min(k, this%k(this%n))) - this%log_k1)/loop_dlnk) + 1 + stencil_hi
 
     end function TOneLoopGrid_PointsUpTo
 

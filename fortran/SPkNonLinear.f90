@@ -379,6 +379,7 @@
     call this%ValidateConfig()
     if (global_error_flag /= 0) return
     call this%BaseModel%GetNonLinRatios(State, CAMB_Pk)
+    if (global_error_flag /= 0) return
 
     if (.not. this%SPk_feedback) return
 

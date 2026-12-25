@@ -151,6 +151,10 @@ class ClTransferData:
     for these crosses. :attr:`cmb_ix` gives the indices into :attr:`L` of the samples used for the CMB (all of them
     when no samples were added), and :meth:`get_transfer` returns only these for CMB and custom sources.
 
+    With redshift windows and limber_windows=True, the lensing potential transfer function uses the Limber approximation
+    from L = limber_phi_lmin. This is not accurate for the correlations with the CMB at L < 400, which are
+    calculated separately, so cannot be reproduced from these transfer functions.
+
     :ivar NumSources:  number of sources calculated (size of p index)
     :ivar q: array of q values calculated (=k in flat universe)
     :ivar L: int array of :math:`\ell` values calculated

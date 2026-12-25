@@ -1,39 +1,57 @@
 Bispectrum
 ==================================
 
-The bispectrum wrapper runs the existing Fortran calculation from Python, using normal
-:class:`~camb.model.CAMBparams` objects rather than writing temporary ``.ini`` files. It can calculate CMB lensing
-and local primordial bispectra, write large slice or full bispectrum tables directly to files, and return the small
-in-memory Fisher summary when requested.
-
-The module is not imported by default with ``import camb``. Import it explicitly when needed::
+This module calculates reduced bispectra from CMB lensing and primordial non-Gaussianity, and Fisher matrices for
+their amplitudes. It is not imported by default with ``import camb``, so import it explicitly when needed::
 
    import camb
    from camb import bispectrum
 
-   pars = camb.set_params(lmax=600, lens_potential_accuracy=1)
-   bpars = bispectrum.BispectrumParams(Slice_Base_L=10, deltas=[0, 2])
-   result = bispectrum.get_bispectrum(pars, bpars, output_root="run1_")
+   pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, lmax=2000)
+   bpars = bispectrum.BispectrumParams(
+       do_lensing_bispectrum=True,
+       do_primordial_bispectrum=True,
+       Slice_Base_L=10,
+       deltas=[0, 2],
+       DoFisher=True,
+   )
+   result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
 
-   print(bpars.expected_output_files("run1_"))
-   print(result.has_fisher)
+   b_TTT = result.slices["lensing"][0, :, 0, 0, 0]  # b_{10 L L}, in muK^3
+   b_TEE = result.slices["fnl"][1, :, 0, 1, 1]  # b_{10 L L+2}, for f_NL = 1
+   sigma_fnl = result.optimal_sigma[0]  # in the order of result.names
 
 The default :class:`~camb.bispectrum.BispectrumParams` calculates the CMB lensing bispectrum, so the CAMB parameters
-must have lensing enabled. To calculate the local primordial bispectrum normalized to ``f_NL=1`` instead, use
-``BispectrumParams(do_lensing_bispectrum=False, do_primordial_bispectrum=True)``.
+must have lensing enabled. Primordial bispectra are for ``f_NL=1``, neglect lensing, and are only available for flat models.
+With :math:`P(k)` the power spectrum of the curvature perturbation, the primordial bispectra are
 
-Fisher Matrices
----------------
+.. math::
 
-Fisher matrix output is disabled in normal builds to avoid requiring LAPACK. To use
-``BispectrumParams(DoFisher=True)``, build the Fortran library from source with ``FISHER=Y`` and LAPACK/BLAS linked.
-For the default gfortran makefile this is, for example::
+   B(k_1,k_2,k_3) = \frac{6}{5} f_{\rm NL} \left[ a (P_1 P_2 + 2\,{\rm perms}) + b (P_1 P_2^{1/3} P_3^{2/3} + 5\,{\rm perms})
+   + c (P_1 P_2 P_3)^{2/3} \right],
 
-   cd fortran
-   make python FISHER=Y
+where :math:`(a,b,c)` is
 
-The gfortran makefile uses ``-lblas -llapack`` by default for Fisher builds. Intel ``ifort`` builds use MKL when
-``FISHER=Y`` is set.
+* (1, 0, 0) for the local shape, ``do_primordial_bispectrum`` ("fnl" in the results)
+* (-3, 3, -6) for the equilateral shape, ``do_equilateral_bispectrum`` ("fnl_equil")
+* (-9, 9, -24) for the orthogonal shape, ``do_orthogonal_bispectrum`` ("fnl_ortho"). This is the simple template of
+  `arXiv:0905.3746 <https://arxiv.org/abs/0905.3746>`_ used for WMAP and Planck results, which is not accurate in the
+  squeezed limit
+
+These are the same for :math:`k_1=k_2=k_3`. Other combinations follow from these, for example the folded (or enfolded) template
+:math:`(3,-3,9)` is half of the equilateral minus the orthogonal bispectrum. Its Fisher matrix element is then
+:math:`(F_{\rm ee} + F_{\rm oo} - 2F_{\rm eo})/4`.
+
+The shapes are correlated, so with several of them ``result.optimal_sigma_marginalized`` (marginalized over the other
+amplitudes) can be significantly larger than ``result.optimal_sigma`` (with the other amplitudes fixed). See
+``result.optimal_correlation`` for how similar they are.
+
+With an ``output_root`` string (which can be empty) the slices are also written to files, with names given by
+:meth:`~camb.bispectrum.BispectrumParams.expected_output_files`. Use ``full_output_file`` to write the full bispectra.
+
+Lensing bispectra use the lensed CMB power spectra, which is accurate to about 1%, and only the linear-theory
+correlation of the CMB with the lensing potential. See `arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_, which also
+describes the Fisher matrices.
 
 .. automodule:: camb.bispectrum
    :members:
