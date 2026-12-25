@@ -3230,6 +3230,23 @@ class CambTest(unittest.TestCase):
         for L, ref in reference.items():
             np.testing.assert_allclose(b[L].ravel(), ref, rtol=5e-3)
 
+        # Equilateral and orthogonal shapes; reference values are from a separate direct integration in Python
+        pars.set_for_lmax(150)
+        bpars = bispectrum.BispectrumParams(
+            Slice_Base_L=60,
+            deltas=[40],
+            do_lensing_bispectrum=False,
+            do_equilateral_bispectrum=True,
+            do_orthogonal_bispectrum=True,
+        )
+        slices = bispectrum.get_bispectrum(pars, bpars, output_root=None).slices
+        self.assertEqual(list(slices), ["fnl_equil", "fnl_ortho"])
+        for name, ref in {
+            "fnl_equil": [1.1847e-6, -1.1098e-7, -4.5271e-8, 2.7147e-10, -4.5271e-8, 2.7147e-10],
+            "fnl_ortho": [5.1022e-6, -1.0181e-7, 3.4037e-8, 1.4180e-10, 3.4037e-8, 1.4180e-10],
+        }.items():
+            np.testing.assert_allclose(slices[name][0, 60].ravel()[:6], ref, rtol=5e-3)
+
     def test_memory(self):
         if platform.system() != "Windows":
             import gc

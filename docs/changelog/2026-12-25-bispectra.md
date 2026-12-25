@@ -13,8 +13,9 @@ The bispectrum is an integral over comoving distance `r` of products of
 
 The very fine sampling did not help `alpha`. It has no power spectrum to make it converge, and the CMB transfer functions are
 only calculated for `k*tau0 < 3.6*max(850, l)`. This sharp cut-off made `alpha` oscillate at all `r`, at about 1% of its peak.
-Now the integrand goes smoothly to zero over the last 20% of the range. `alpha` is then small except near recombination and at
-late times (for the ISW effect and reionization), and it is zero for `r > tau0`, as required by causality.
+Now the integrand goes smoothly to zero over the last 20% of the range for `l >= 850`, and the last half at low `l`. `alpha` is
+then small except near recombination and at late times (for the ISW effect and reionization), and it is zero for `r > tau0`, as
+required by causality.
 
 The integral for `alpha` needs the transfer functions at larger `k` than the power spectrum does at low `l`. For lensed models
 these are normally only sampled logarithmically at high `k`, which gave errors up to 1% for `l1 = 2`, and much more if the range
@@ -25,8 +26,8 @@ for `lmax = 2000` and 700 for `lmax = 4000`, are:
 
 | | l <= 10 | 30 <= l <= 1450 | l > 1450 |
 |---|---|---|---|
-| lmax = 2000 | 1.3e-3 | 6e-4 | 3e-4 |
-| lmax = 4000 | 2.0e-3 | 6e-4 | 5e-4 |
+| lmax = 2000 | 4e-4 | 7e-4 | 3e-4 |
+| lmax = 4000 | 3e-4 | 7e-4 | 4e-4 |
 
 With a sharp cut-off the steps in `r` also have to resolve the oscillations: using the time steps of the power spectrum
 calculation, errors were 2% at low `l`.
@@ -36,6 +37,37 @@ The `r` steps are 8 Mpc from one recombination time before the big bang to just 
 included where negligible.
 
 For fixed `l1` and `l2`, the sum over `r` is done for all `l3` at once in blocks of `r`, so that it vectorizes.
+
+### Equilateral and orthogonal shapes
+
+These need two more functions, `gamma_l(r)` and `delta_l(r)`, defined as above but with `P^(1/3)` and `P^(2/3)`. Each bispectrum is a
+sum of `alpha beta beta`, `beta gamma delta` and `delta delta delta` terms, normalized to be the same as the local bispectrum for equal
+wavenumbers. The same smooth cut-off in `k` is used for all the functions, so it does not affect cancellation between the terms.
+
+`gamma` and `delta` are not zero for `r > tau0`, unlike the product `alpha beta beta`. This range is needed at low `l`: without
+it the equilateral bispectrum is wrong by a factor of a few for `l < 10`, by about 10% for `l = 40`, and by about 1e-4 for `l =
+100`. The integral goes to `8 tau0`, using logarithmic steps.
+
+There is large cancellation between terms at low `l`. Where the orthogonal bispectrum is close to zero, or the equilateral one is
+much smaller than the local one (`l1 << l2, l3`), fractional errors are much larger than those of the separate terms (0.3% for
+`l = 2`, and usually below 0.1% for `l > 40`).
+
+An independent Python integral of the transfer functions agrees with the slices for all T and E combinations mostly to 1e-3 for
+`l` of 40 to 100 (up to 2e-2 where the orthogonal bispectrum nearly cancels). With `AccuracyBoost = 2` the errors on each `f_NL`
+change by less than 1e-3 for `lmax` of 600 and 1000.
+
+Forecast errors for a noise-free full sky with `lmax = 3000` agree with table 17 of [1612.08270](https://arxiv.org/abs/1612.08270),
+using unlensed power spectra for the variance (lensed spectra, as used if the model has lensing, give errors 2-4% larger):
+
+| | local | equilateral | orthogonal |
+|---|---|---|---|
+| T, published | 2.7 | 46 | 20 |
+| T, here | 2.71 | 46.9 | 20.0 |
+| T+E, published | 1.4 | 15 | 6.7 |
+| T+E, here | 1.36 | 15.3 | 6.75 |
+
+On 4 cores, all three shapes and lensing with T and E Fisher matrices take 1.4 s for `lmax = 600`, 4.6 s for `lmax = 2000` and
+63 s for `lmax = 4000`. Local and lensing only take 0.4 s, 1.3 s and 14 s.
 
 ## Lensing bispectra
 

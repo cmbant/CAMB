@@ -1,6 +1,6 @@
     ! First version AL October 2010
 
-    ! Calculates primordial local non-Gaussianity and CMB lensing bispectra
+    ! Calculates primordial (local, equilateral and orthogonal) and CMB lensing bispectra
     ! CMB lensing bispectra are calculated in the approximation in which the first-order
     ! result is used replacing the unlensed with the lensing power spectra
     ! This is non-perturbatively correct to about 1%
@@ -27,11 +27,13 @@
     use MpiUtils
     implicit none
 
-    integer, parameter :: max_bispectrum_deltas = 5, max_bispectrum_fields = 3, max_bispectra = 2
+    integer, parameter :: max_bispectrum_deltas = 5, max_bispectrum_fields = 3, max_bispectra = 4
 
     type TBispectrumParams
         logical :: do_lensing_bispectrum = .true.
-        logical :: do_primordial_bispectrum = .false.
+        logical :: do_primordial_bispectrum = .false. ! local shape
+        logical :: do_equilateral_bispectrum = .false.
+        logical :: do_orthogonal_bispectrum = .false.
         integer :: nfields = 2
         integer :: Slice_Base_L = 0
         integer :: ndelta = 0
@@ -58,14 +60,25 @@
     end type
 
     ! Functions of l and comoving distance r that primordial bispectra are made from, for each field:
-    ! (2/pi) int k^2 dk j_l(kr) Delta_l(k) [1, P], where P is the (dimensionful) power spectrum
-    integer, parameter :: radial_alpha = 1, radial_beta = 2
-    integer, parameter :: num_radial = 2
+    ! (2/pi) int k^2 dk j_l(kr) Delta_l(k) [1, P, P^(1/3), P^(2/3)], where P is the (dimensionful) power spectrum.
+    ! Only the first two are needed for the local shape.
+    integer, parameter :: radial_alpha = 1, radial_beta = 2, radial_gamma = 3, radial_delta = 4
+    integer, parameter :: num_radial_local = 2, max_radial = 4
+    character(len=5), parameter :: radial_names(max_radial) = [character(len=5) :: 'alpha', 'beta', 'gamma', 'delta']
+
+    ! Primordial bispectra are (6/5) f_NL times a sum of these coefficients multiplying
+    !   P1 P2 + 2 perms,   P1 P2^(1/3) P3^(2/3) + 5 perms,   (P1 P2 P3)^(2/3)
+    ! where P is for the curvature perturbation, all normalized to be the same for k1=k2=k3 (as astro-ph/0509029,
+    ! arXiv:0905.3746)
+    integer, parameter :: num_shape_terms = 3
+    real(dl), parameter :: shape_local(num_shape_terms) = [1._dl, 0._dl, 0._dl]
+    real(dl), parameter :: shape_equilateral(num_shape_terms) = [-3._dl, 3._dl, -6._dl]
+    real(dl), parameter :: shape_orthogonal(num_shape_terms) = [-9._dl, 9._dl, -24._dl]
 
     integer, parameter :: num_unrolled = 8 ! number of rows added at once in AddRows
 
     type TRadialFunctions
-        integer :: nr = 0
+        integer :: nr = 0, num_func = num_radial_local
         real(dl), allocatable :: r(:), weight(:) ! integral over r^2 dr is sum over weight
         integer, allocatable :: lmax_r(:) ! functions are negligible for products with l2, l3 above this
         ! f(i, function, r index, field, parity) for l = 2*i + parity, so that l3 values are contiguous
@@ -75,7 +88,9 @@
     type TBispectrumCalc
         integer :: nfields, lmin, lmax
         integer :: nbispectra
-        integer :: fnl_ix, lens_ix ! index of each type of bispectrum, or zero if not calculated
+        ! Index of each type of bispectrum, or zero if not calculated (all but lensing are primordial)
+        integer :: local_ix = 0, equil_ix = 0, ortho_ix = 0, lens_ix = 0
+        real(dl) :: shape(num_shape_terms, max_bispectra) = 0 ! for each primordial bispectrum
         character(len=26) :: names(max_bispectra)
         ! C^{phi phi}, C^{T phi}, C^{E phi} and CMB spectra
         real(dl), allocatable :: CPhi(:, :), CForLensing(:, :, :)
@@ -118,6 +133,15 @@
     Result%LensingFisherWithVariance = 0
 
     end subroutine Bispectrum_InitResult
+
+    pure logical function HasPrimordial(Params)
+    ! Whether any primordial bispectrum is to be calculated
+    type(TBispectrumParams), intent(in) :: Params
+
+    HasPrimordial = Params%do_primordial_bispectrum .or. Params%do_equilateral_bispectrum .or. &
+        Params%do_orthogonal_bispectrum
+
+    end function HasPrimordial
 
     pure integer function FirstL3(l1, l2, odd)
     ! Smallest l3 >= l2 with l1 + l2 + l3 even (or odd)
@@ -325,18 +349,30 @@
     ! off it oscillates in r over the whole range at the per cent level. It is smoothly tapered to zero instead: alpha
     ! is then very small except near recombination and the late-time sources, and zero before the big bang as required
     ! by causality. Only alpha at wavenumbers that contribute to the C_l is needed: a good test of all of the sampling is
-    ! that sum_r weight*alpha*beta = C_l.
+    ! that sum_r weight*alpha*beta = C_l. The taper is the same for all functions, so that the cancellation between terms
+    ! for squeezed equilateral and orthogonal shapes is not affected.
+    ! For those shapes the product of functions is not zero before the big bang (r > tau0), and at low l only falls off
+    ! as a power of r.
     class(TBispectrumCalc) :: this
     class(CAMBdata) :: State
     type(ClTransferData) :: CTrans
-    ! Taper is over this fraction of the wavenumber range and above
-    real(dl), parameter :: taper_start = 0.8_dl
+    ! Taper is over this fraction of the wavenumber range and above, for low l and for l >= 850 (linear between). The range is
+    ! relatively larger for low l, where a wide taper is needed for alpha to be small away from the sources.
+    real(dl), parameter :: taper_low_l = 0.5_dl, taper_high_l = 0.8_dl
     ! For each l, neglect contributions of times that are less than this fraction of the total
     real(dl), parameter :: negligible_fraction = 1e-7_dl
+    ! For r > tau0, maximum r/tau0, value to use linear steps up to, and logarithmic step above that
+    real(dl), parameter :: r_far = 8, r_far_linear = 1.25_dl, dlnr_far = 0.0125_dl
+    ! Pairs of functions for l2 and l3
+    integer, parameter :: pairs(2, 7) = reshape([radial_alpha, radial_beta, radial_beta, radial_beta, &
+        radial_beta, radial_gamma, radial_beta, radial_delta, radial_gamma, radial_delta, &
+        radial_delta, radial_delta, radial_gamma, radial_gamma], [2, 7])
+    integer, parameter :: num_pairs_local = 2
     type(TRanges) :: TimeSteps
-    integer i, j, m, q_ix, jb, func, field, nblock, nr, ir, nq, l, bes_ix
-    real(dl) k, x, a2, dlnk, P, x_start, l_low, step, tau_early, J_l(bessel_block)
-    real(dl) sums(bessel_block, num_radial, this%nfields)
+    integer i, j, m, q_ix, jb, func, field, nblock, nr, nr_near, ir, nq, l, bes_ix, num_func, npairs
+    real(dl) k, x, a2, dlnk, P, x_start, l_low, step, tau_early, taper_start, J_l(bessel_block)
+    real(dl), allocatable :: far_r(:), k_max_r(:)
+    real(dl) sums(bessel_block, this%Radial%num_func, this%nfields)
     real(dl), allocatable :: weights(:, :, :, :), sampled(:, :, :, :), k_weights(:, :), k_max(:), all_l(:), contrib(:)
     type(lSamples) :: lCMB
     integer, allocatable :: cmb_ix(:)
@@ -350,35 +386,68 @@
         call TimeSteps%Add_delta(-State%taurst, tau_early, step)
         call TimeSteps%Add_delta(tau_early, State%tau0, State%tau0/500/CP%Accuracy%AccuracyBoost)
         call TimeSteps%GetArray(.true.)
-        nr = TimeSteps%npoints - 2
+        num_func = Radial%num_func
+        nr_near = TimeSteps%npoints - 2
+        far_r = [State%tau0 - TimeSteps%points(2)]
+        if (num_func > num_radial_local) then
+            do while (far_r(size(far_r)) < r_far*State%tau0)
+                x = far_r(size(far_r))
+                step = merge(State%tau0/500, x*dlnr_far, x < r_far_linear*State%tau0)/CP%Accuracy%AccuracyBoost
+                far_r = [far_r, x + step]
+            end do
+        end if
+        nr = nr_near + size(far_r) - 1
         Radial%nr = nr
         allocate(Radial%r(nr), Radial%weight(nr))
-        do ir = 1, nr
+        do ir = 1, nr_near
             i = TimeSteps%npoints - ir
             Radial%r(ir) = State%tau0 - TimeSteps%points(i)
             Radial%weight(ir) = Radial%r(ir)**2*TimeSteps%dpoints(i)
         end do
+        if (nr > nr_near) then
+            Radial%r(nr_near:nr) = far_r
+            Radial%weight(nr_near) = far_r(1)**2*(TimeSteps%dpoints(2) + far_r(2) - far_r(1))/2
+            do ir = nr_near + 1, nr
+                Radial%weight(ir) = Radial%r(ir)**2*(Radial%r(min(nr, ir + 1)) - Radial%r(ir - 1))/2
+            end do
+        end if
 
         nq = CTrans%q%npoints
         ! The transfer functions are only calculated up to these wavenumbers when there is lensing (qmax_int in cmbmain)
         allocate(k_max(ls%nl))
         k_max = min(CTrans%q%points(nq), max(850, ls%l(1:ls%nl))*3*1.2_dl*CP%Accuracy%AccuracyBoost* &
             CP%Accuracy%BessIntBoost/State%tau0)
-        allocate(k_weights(num_radial, nq))
+        ! The product of functions of k that oscillate at r and up to tau0 must be resolved. At large r only low l and k are
+        ! needed, where the sampling is finer.
+        allocate(k_max_r(nr), source=huge(1._dl))
+        do ir = nr_near + 1, nr
+            do q_ix = 1, nq - 1
+                if ((CTrans%q%points(q_ix + 1) - CTrans%q%points(q_ix))*(Radial%r(ir) + State%tau0) > 5.9_dl) then
+                    k_max_r(ir) = CTrans%q%points(q_ix)
+                    exit
+                end if
+            end do
+        end do
+        allocate(k_weights(num_func, nq))
         do q_ix = 1, nq
             k = CTrans%q%points(q_ix)
             dlnk = CTrans%q%dpoints(q_ix)/k
             P = CP%InitPower%ScalarPower(k)*InternalScale
             k_weights(radial_alpha, q_ix) = k**3*dlnk*2/const_pi
             k_weights(radial_beta, q_ix) = P*dlnk*const_fourpi
+            if (num_func > num_radial_local) then
+                P = 2*const_pi**2*P/k**3
+                k_weights(radial_gamma, q_ix) = k_weights(radial_alpha, q_ix)*P**(1._dl/3)
+                k_weights(radial_delta, q_ix) = k_weights(radial_alpha, q_ix)*P**(2._dl/3)
+            end if
         end do
 
         ! Does nothing if the table already goes far enough
-        call InitSpherBessels(ls, CP, ls%nl, k_max(ls%nl)*Radial%r(nr) + 1)
+        call InitSpherBessels(ls, CP, ls%nl, maxval(min(k_max(ls%nl), k_max_r)*Radial%r) + 1)
 
         nblock = (ls%nl - 1)/bessel_block + 1
-        allocate(weights(bessel_block, num_radial, nfields, nq))
-        allocate(sampled(ls%nl, num_radial, nfields, nr))
+        allocate(weights(bessel_block, num_func, nfields, nq))
+        allocate(sampled(ls%nl, num_func, nfields, nr))
         do jb = 1, nblock
             weights = 0
             do q_ix = 1, nq
@@ -390,9 +459,10 @@
                     weights(m, :, 1, q_ix) = k_weights(:, q_ix)*CTrans%Delta_p_l_k(1, j, q_ix)
                     if (nfields > 1) weights(m, :, 2, q_ix) = k_weights(:, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)* &
                         sqrt((l + 2._dl)*(l + 1)*l*(l - 1))
+                    taper_start = taper_low_l + (taper_high_l - taper_low_l)*min(1._dl, l/850._dl)
                     x = (k/k_max(j) - taper_start)/(1 - taper_start)
-                    if (x > 0) weights(m, radial_alpha, :, q_ix) = &
-                        weights(m, radial_alpha, :, q_ix)*cos(const_pi/2*x)**2
+                    if (x > 0) weights(m, :, :, q_ix) = weights(m, :, :, q_ix)* &
+                        cos(const_pi/2*sin(const_pi/2*x)**2)**2
                 end do
             end do
             ! The Bessel functions are very small well before the first peak
@@ -405,7 +475,7 @@
                 sums = 0
                 do q_ix = 1, nq
                     k = CTrans%q%points(q_ix)
-                    if (k > k_max(min(jb*bessel_block, ls%nl))) exit
+                    if (k > k_max(min(jb*bessel_block, ls%nl)) .or. k > k_max_r(ir)) exit
                     x = k*Radial%r(ir)
                     if (x < x_start) cycle
                     bes_ix = BessRanges%IndexOf(x)
@@ -413,8 +483,9 @@
                         (BessRanges%points(bes_ix + 1) - BessRanges%points(bes_ix))
                     J_l = bessel_horner(:, 1, bes_ix, jb) + a2*(bessel_horner(:, 2, bes_ix, jb) + &
                         a2*(bessel_horner(:, 3, bes_ix, jb) + a2*bessel_horner(:, 4, bes_ix, jb)))
+                    if (k > k_max_r(ir)/2) J_l = J_l*cos(const_pi*(k/k_max_r(ir) - 0.5_dl))**2
                     do field = 1, nfields
-                        do func = 1, num_radial
+                        do func = 1, num_func
                             do m = 1, bessel_block
                                 sums(m, func, field) = sums(m, func, field) + J_l(m)*weights(m, func, field, q_ix)
                             end do
@@ -428,18 +499,20 @@
             !$OMP END PARALLEL DO
         end do
 
-        allocate(Radial%f(0:this%lmax/2, num_radial, nr, nfields, 0:1), source=0._dl)
+        allocate(Radial%f(0:this%lmax/2, nr, num_func, nfields, 0:1), source=0._dl)
         ! The CMB transfer functions are zero for any l only added for source windows
         lCMB = ls%CMBSamples()
         allocate(cmb_ix, source=[(j, j=1, ls%nl)])
         if (allocated(ls%cmb_ix)) cmb_ix = ls%cmb_ix
         allocate(all_l(ls%lmin:ls%l(ls%nl)))
+        ! Remove small errors in alpha well before the big bang from the finite range of k
+        sampled(:, radial_alpha, :, nr_near:) = 0
         do ir = 1, nr
             do field = 1, nfields
-                do func = 1, num_radial
+                do func = 1, num_func
                     call lCMB%InterpolateClArr(sampled(cmb_ix, func, field, ir), all_l)
                     do l = this%lmin, this%lmax
-                        Radial%f(l/2, func, ir, field, mod(l, 2)) = all_l(l)
+                        Radial%f(l/2, ir, func, field, mod(l, 2)) = all_l(l)
                     end do
                 end do
             end do
@@ -448,15 +521,14 @@
         ! Late times only contribute at low l
         allocate(Radial%lmax_r(nr), source=0)
         allocate(contrib(nr))
+        npairs = merge(size(pairs, 2), num_pairs_local, num_func > num_radial_local)
         do l = this%lmin, this%lmax
             do field = 1, nfields
-                associate(alpha => Radial%f(l/2, radial_alpha, :, field, mod(l, 2)), &
-                    beta => Radial%f(l/2, radial_beta, :, field, mod(l, 2)))
-                    contrib = Radial%weight*abs(alpha*beta)
+                do i = 1, npairs
+                    contrib = Radial%weight*abs(Radial%f(l/2, :, pairs(1, i), field, mod(l, 2))* &
+                        Radial%f(l/2, :, pairs(2, i), field, mod(l, 2)))
                     where (contrib > negligible_fraction*sum(contrib)) Radial%lmax_r = l
-                    contrib = Radial%weight*beta**2
-                    where (contrib > negligible_fraction*sum(contrib)) Radial%lmax_r = l
-                end associate
+                end do
             end do
         end do
     end associate
@@ -486,39 +558,63 @@
 
     end subroutine AddRows
 
-    subroutine GetPrimordialShell(this, l1, b)
-    ! Primordial reduced bispectra b(:, field3, field2, field1) for given l1
+    subroutine GetPrimordialShell(this, l1, shape, b)
+    ! Primordial reduced bispectra b(:, field3, field2, field1) for given l1 and f_NL = 1
     class(TBispectrumCalc), intent(in) :: this
     integer, intent(in) :: l1
+    real(dl), intent(in) :: shape(num_shape_terms)
     real(dl), intent(out), contiguous :: b(:, :, :, :)
-    integer, parameter :: block_r = num_unrolled/num_radial
-    real(dl) coeffs(num_radial, block_r), x1(num_radial), x2(num_radial)
-    integer ir, ir1, ir2, l2, l3, n, ix, parity, field1, field2, field3
+    real(dl), dimension(num_unrolled, max_radial) :: coeffs, x1, x2
+    real(dl) weight(num_unrolled)
+    logical used(max_radial)
+    integer func, ir1, ir2, l2, l3, n, nr, ix, field1, field2, field3
 
     b = 0
+    used(radial_alpha) = shape(1) /= 0
+    used(radial_beta) = any(shape(1:2) /= 0)
+    used(radial_gamma) = shape(2) /= 0
+    used(radial_delta) = any(shape(2:3) /= 0)
     associate(Radial => this%Radial, f => this%Radial%f)
-        do ir1 = 1, Radial%nr, block_r
-            ir2 = min(Radial%nr, ir1 + block_r - 1)
+        do ir1 = 1, Radial%nr, num_unrolled
+            ir2 = min(Radial%nr, ir1 + num_unrolled - 1)
+            nr = ir2 - ir1 + 1
+            ! f_NL is defined for the potential, which is 3/5 of the curvature perturbation
+            weight(:nr) = 2*(3._dl/5)*Radial%weight(ir1:ir2)
             ix = 0
             do l2 = max(this%lmin, l1), min(this%lmax, maxval(Radial%lmax_r(ir1:ir2)))
                 n = CountL3(l1, l2, this%lmax, .false.)
                 if (n == 0) cycle
                 l3 = FirstL3(l1, l2, .false.)
-                parity = mod(l3, 2)
                 do field1 = 1, this%nfields
+                    do func = 1, Radial%num_func
+                        x1(:nr, func) = f(l1/2, ir1:ir2, func, field1, mod(l1, 2))*weight(:nr)
+                    end do
                     do field2 = 1, this%nfields
-                        do ir = ir1, ir2
-                            x1 = f(l1/2, :, ir, field1, mod(l1, 2))
-                            x2 = f(l2/2, :, ir, field2, mod(l2, 2))
-                            ! Local f_NL = 1, for primordial curvature perturbations
-                            coeffs(radial_alpha, ir - ir1 + 1) = 2*(3._dl/5)*Radial%weight(ir)* &
-                                x1(radial_beta)*x2(radial_beta)
-                            coeffs(radial_beta, ir - ir1 + 1) = 2*(3._dl/5)*Radial%weight(ir)* &
-                                (x1(radial_alpha)*x2(radial_beta) + x1(radial_beta)*x2(radial_alpha))
+                        do func = 1, Radial%num_func
+                            x2(:nr, func) = f(l2/2, ir1:ir2, func, field2, mod(l2, 2))
                         end do
+                        coeffs(:nr, :) = 0
+                        if (shape(1) /= 0) then
+                            coeffs(:nr, radial_alpha) = shape(1)*x1(:nr, radial_beta)*x2(:nr, radial_beta)
+                            coeffs(:nr, radial_beta) = shape(1)*(x1(:nr, radial_alpha)*x2(:nr, radial_beta) + &
+                                x1(:nr, radial_beta)*x2(:nr, radial_alpha))
+                        end if
+                        if (shape(2) /= 0) then
+                            coeffs(:nr, radial_beta) = coeffs(:nr, radial_beta) + shape(2)* &
+                                (x1(:nr, radial_gamma)*x2(:nr, radial_delta) + &
+                                x1(:nr, radial_delta)*x2(:nr, radial_gamma))
+                            coeffs(:nr, radial_gamma) = shape(2)*(x1(:nr, radial_beta)*x2(:nr, radial_delta) + &
+                                x1(:nr, radial_delta)*x2(:nr, radial_beta))
+                            coeffs(:nr, radial_delta) = shape(2)*(x1(:nr, radial_beta)*x2(:nr, radial_gamma) + &
+                                x1(:nr, radial_gamma)*x2(:nr, radial_beta))
+                        end if
+                        if (shape(3) /= 0) coeffs(:nr, radial_delta) = coeffs(:nr, radial_delta) + &
+                            shape(3)*x1(:nr, radial_delta)*x2(:nr, radial_delta)
                         do field3 = 1, this%nfields
-                            call AddRows(n, num_radial*(ir2 - ir1 + 1), size(f, 1), coeffs, &
-                                f(l3/2, 1, ir1, field3, parity), b(ix + 1:ix + n, field3, field2, field1))
+                            do func = 1, Radial%num_func
+                                if (used(func)) call AddRows(n, nr, size(f, 1), coeffs(1, func), &
+                                    f(l3/2, ir1, func, field3, mod(l3, 2)), b(ix + 1:ix + n, field3, field2, field1))
+                            end do
                         end do
                     end do
                 end do
@@ -530,25 +626,27 @@
     end subroutine GetPrimordialShell
 
     subroutine WriteAlphaBeta(this, root)
+    ! Write the functions of r and l (for temperature), and values of r. Gamma and delta are only calculated if needed for
+    ! equilateral or orthogonal shapes.
     ! Note that all the points outside recombination are not really needed.
     ! These are for the curvature perturbation, so do not include a 3/5 factor
     use FileUtils
     class(TBispectrumCalc), intent(in) :: this
     character(len=*), intent(in) :: root
-    type(TTextFile) :: file_alpha, file_beta, file_r
-    integer ir, l
+    type(TTextFile) :: func_file, file_r
+    integer func, ir, l
 
-    call file_alpha%CreateFile(root // '_alpha.txt')
-    call file_beta%CreateFile(root // '_beta.txt')
+    do func = 1, this%Radial%num_func
+        call func_file%CreateFile(root // '_' // trim(radial_names(func)) // '.txt')
+        do ir = 1, this%Radial%nr
+            write(func_file%unit, '(*(E15.5))') (this%Radial%f(l/2, ir, func, 1, mod(l, 2)), l=this%lmin, this%lmax)
+        end do
+        call func_file%Close()
+    end do
     call file_r%CreateFile(root // '_alpha_beta_r.txt')
     do ir = 1, this%Radial%nr
-        write(file_alpha%unit, '(*(E15.5))') (this%Radial%f(l/2, radial_alpha, ir, 1, mod(l, 2)), l=this%lmin, &
-            this%lmax)
-        write(file_beta%unit, '(*(E15.5))') (this%Radial%f(l/2, radial_beta, ir, 1, mod(l, 2)), l=this%lmin, this%lmax)
         write(file_r%unit, '(1E20.12)') this%Radial%r(ir)
     end do
-    call file_alpha%Close()
-    call file_beta%Close()
     call file_r%Close()
 
     end subroutine WriteAlphaBeta
@@ -920,9 +1018,12 @@
     associate(CP => State%CP, nfields => ThisParams%nfields)
         Calc%nfields = nfields
         Calc%nbispectra = 0
-        Calc%fnl_ix = 0
         Calc%lens_ix = 0
-        if (ThisParams%do_primordial_bispectrum) call AddType('fnl', Calc%fnl_ix)
+        if (ThisParams%do_primordial_bispectrum) call AddPrimordial('fnl', shape_local, Calc%local_ix)
+        if (ThisParams%do_equilateral_bispectrum) &
+            call AddPrimordial('fnl_equil', shape_equilateral, Calc%equil_ix)
+        if (ThisParams%do_orthogonal_bispectrum) &
+            call AddPrimordial('fnl_ortho', shape_orthogonal, Calc%ortho_ix)
         if (ThisParams%do_lensing_bispectrum) call AddType('lensing', Calc%lens_ix)
         if (nfields == 1 .or. Calc%lens_ix == 0) ThisParams%do_parity_odd = .false.
         ThisResult%nbispectra = Calc%nbispectra
@@ -936,7 +1037,7 @@
         if (Calc%lens_ix > 0 .and. State%num_redshiftwindows > 0 .and. CP%SourceTerms%limber_windows .and. &
             CP%SourceTerms%limber_phi_lmin > 0 .and. CP%SourceTerms%limber_phi_lmin < lmax_lensing_corrT .and. &
             print_fortran_warnings) write(*, *) 'WARNING: lensing bispectra are zero for l1 >= limber_phi_lmin'
-        if (Calc%fnl_ix > 0 .and. .not. State%flat) then
+        if (HasPrimordial(ThisParams) .and. .not. State%flat) then
             call GlobalError('Primordial bispectra are only implemented for flat models', error_unsupported_params)
             return
         end if
@@ -960,7 +1061,7 @@
         if (ThisParams%DoFisher) call GetSampleL(CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
 
         if (Calc%lens_ix > 0) call InitLensingSpectra(Calc, State)
-        if (Calc%fnl_ix > 0) then
+        if (HasPrimordial(ThisParams)) then
             if (DebugMsgs) call Timer%Start()
             call GetRadialFunctions(Calc, State, CTrans)
             if (DebugMsgs) call Timer%WriteTime('Time for primordial radial functions:')
@@ -1001,7 +1102,7 @@
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), ORDERED, PRIVATE(l1, b, kernel, has_lensing)
             do l1 = Calc%lmin, Calc%lmax
                 has_lensing = Calc%lens_ix > 0 .and. l1 <= lmax_lensing_corrT
-                if (.not. IsOutputL(l1) .or. .not. has_lensing .and. Calc%fnl_ix == 0) cycle
+                if (.not. IsOutputL(l1) .or. .not. has_lensing .and. .not. HasPrimordial(ThisParams)) cycle
                 call GetShell(l1, has_lensing, b, kernel)
                 !$OMP ORDERED
                 call WriteFullShell(l1, b)
@@ -1037,17 +1138,37 @@
 
     end subroutine AddType
 
+    subroutine AddPrimordial(name, shape, ix)
+    character(len=*), intent(in) :: name
+    real(dl), intent(in) :: shape(num_shape_terms)
+    integer, intent(out) :: ix
+
+    call AddType(name, ix)
+    Calc%shape(:, ix) = shape
+    if (any(shape(2:) /= 0)) Calc%Radial%num_func = max_radial
+
+    end subroutine AddPrimordial
+
     subroutine GetShell(l1, has_lensing, b, kernel)
     ! All reduced bispectra b(:, field3, field2, field1, type) for given l1, and lensing kernel if has_lensing
     integer, intent(in) :: l1
     logical, intent(in) :: has_lensing
     real(dl), allocatable, intent(out) :: b(:, :, :, :, :), kernel(:, :, :)
-    integer n
+    integer i, n
 
     n = ShellSize(Calc, l1, .false.)
     allocate(b(n, Calc%nfields, Calc%nfields, Calc%nfields, Calc%nbispectra))
     allocate(kernel(n, Calc%nfields, Calc%nfields), source=0._dl)
-    if (Calc%fnl_ix > 0) call GetPrimordialShell(Calc, l1, b(:, :, :, :, Calc%fnl_ix))
+    do i = 1, Calc%nbispectra
+        if (i == Calc%lens_ix) cycle
+        if (i == Calc%ortho_ix .and. Calc%equil_ix > 0) then
+            ! Only the last term is not proportional to the equilateral one
+            call GetPrimordialShell(Calc, l1, shape_orthogonal - 3*shape_equilateral, b(:, :, :, :, i))
+            b(:, :, :, :, i) = b(:, :, :, :, i) + 3*b(:, :, :, :, Calc%equil_ix)
+        else
+            call GetPrimordialShell(Calc, l1, Calc%shape(:, i), b(:, :, :, :, i))
+        end if
+    end do
     if (Calc%lens_ix > 0) then
         b(:, :, :, :, Calc%lens_ix) = 0
         if (has_lensing) call GetLensingShell(Calc, l1, b(:, :, :, :, Calc%lens_ix), kernel)
@@ -1181,6 +1302,8 @@
     B%write_slices = .true.
     B%do_lensing_bispectrum = .true.
     B%do_primordial_bispectrum = .true.
+    B%do_equilateral_bispectrum = .false.
+    B%do_orthogonal_bispectrum = .false.
     B%do_parity_odd = .false.
     B%export_alpha_beta = .false.
 
@@ -1196,8 +1319,10 @@
 
     B%do_lensing_bispectrum = Ini%Read_Logical('do_lensing_bispectrum', .false.)
     B%do_primordial_bispectrum = Ini%Read_Logical('do_primordial_bispectrum', .false.)
+    B%do_equilateral_bispectrum = Ini%Read_Logical('do_equilateral_bispectrum', .false.)
+    B%do_orthogonal_bispectrum = Ini%Read_Logical('do_orthogonal_bispectrum', .false.)
 
-    if (B%do_lensing_bispectrum .or. B%do_primordial_bispectrum) then
+    if (B%do_lensing_bispectrum .or. HasPrimordial(B)) then
 
         call Ini%Read('bispectrum_nfields', B%nfields)
         if (B%nfields /= 2 .and. B%nfields /= 1) call MpiStop('Bispectrum: nfields=1 for T only or 2 for polarization')
@@ -1230,7 +1355,7 @@
             call Ini%Read('bispectrum_full_output_sparse', B%SparseFullOutput)
         end if
 
-        if (B%do_primordial_bispectrum) then
+        if (HasPrimordial(B)) then
             call Ini%Read('bispectrum_export_alpha_beta', B%export_alpha_beta)
         end if
 

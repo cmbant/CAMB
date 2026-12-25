@@ -345,6 +345,20 @@ class CambSlowTest(unittest.TestCase):
         b, b_wide = (get(p, Slice_Base_L=2, deltas=[0], **options).slices["fnl"][0, 2:20] for p in (pars, wide_pars))
         np.testing.assert_allclose(b_wide[:, 0, 0, 0], b[:, 0, 0, 0], rtol=1e-2)
 
+        # Calculating primordial shapes together makes no difference; correlations are from AccuracyBoost=2
+        shapes = {"fnl": "do_primordial_bispectrum", "fnl_equil": "do_equilateral_bispectrum"}
+        shapes["fnl_ortho"] = "do_orthogonal_bispectrum"
+        shape_options = {"do_lensing_bispectrum": False, "Slice_Base_L": 20, "deltas": [0, 100], "DoFisher": True}
+        together = get(**shape_options, **dict.fromkeys(shapes.values(), True))
+        self.assertEqual(list(together.slices), list(shapes))
+        for i, (name, option) in enumerate(shapes.items()):
+            alone = get(**shape_options, **{option: True})
+            scale = np.max(np.abs(alone.slices[name]), axis=(0, 1))
+            self.assertLess(np.max(np.abs(together.slices[name] - alone.slices[name]) / scale), 1e-6)
+            np.testing.assert_allclose(alone.fisher[0, 0], together.fisher[i, i], rtol=1e-4)
+        correlation = together.fisher * np.outer(together.sigma, together.sigma)
+        np.testing.assert_allclose(correlation[[0, 0, 1], [1, 2, 2]], [0.4513, -0.6282, -0.0327], atol=1e-3)
+
         # Noise only affects the Fisher matrix, and source windows (which add samples in l) are not used
         options.update(Slice_Base_L=10, deltas=[2], DoFisher=True)
         result = get(**options)

@@ -133,7 +133,7 @@
         if (.not. P%DoLensing) P%Max_eta_k = max(P%Max_l + unlensed_etak_margin, P%Max_eta_k)
         P%WantTensors = .false.
         P%WantVectors = .false.
-        if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = BispectrumConfig%do_primordial_bispectrum
+        if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = HasPrimordial(BispectrumConfig)
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &
             P%WantLateTimeSources()) P%WantTransfer = .true.
         call OutData%SetParams(P)
@@ -955,7 +955,7 @@
     end if
 
     if (global_error_flag == 0) then
-        if (BispectrumConfig%do_lensing_bispectrum .or. BispectrumConfig%do_primordial_bispectrum) then
+        if (BispectrumConfig%do_lensing_bispectrum .or. HasPrimordial(BispectrumConfig)) then
             call CAMB_GetResults(State, P, BispectrumConfig=BispectrumConfig, bispectrum_output_root=outroot)
         else
             call CAMB_GetResults(State, P)
