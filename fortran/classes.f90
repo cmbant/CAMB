@@ -21,6 +21,7 @@
     type MatterPowerData
         ! everything is a function of k/h
         integer :: num_k, num_z
+        integer :: var = 0 ! transfer function variable used for matpower, if set
         real(dl), dimension(:), allocatable :: log_kh, redshifts
         ! matpower is log(P_k)
         real(dl), dimension(:, :), allocatable :: matpower, ddmat
@@ -174,13 +175,14 @@
     end subroutine TNonLinearModel_GetNonLinRatios
 
     subroutine TNonLinearModel_GetNonLinRatios_All(this, State, CAMB_Pk)
-    ! Models with HasVelocities also fill CAMB_Pk%nonlin_ratio_vv and CAMB_Pk%nonlin_ratio_vd
+    ! For models with HasVelocities, allocate and fill CAMB_Pk%nonlin_ratio_vv and CAMB_Pk%nonlin_ratio_vd.
+    ! This is called after GetNonLinRatios, so CAMB_Pk%nonlin_ratio is already set.
     class(TNonLinearModel) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
 
     call GlobalError('NonLinearModel does not include non-linear velocities: ' // &
-        'use linear velocity power spectra, or SecondOrderPK at high redshift', error_nonlinear)
+        'use linear velocity power spectra, or PTHalofit', error_nonlinear)
 
     end subroutine TNonLinearModel_GetNonLinRatios_All
 

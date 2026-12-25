@@ -69,6 +69,8 @@
     procedure :: Init => TSPkNonLinear_Init
     procedure :: ReadParams => TSPkNonLinear_ReadParams
     procedure :: GetNonLinRatios => TSPkNonLinear_GetNonLinRatios
+    procedure :: GetNonLinRatios_All => TSPkNonLinear_GetNonLinRatios_All
+    procedure :: HasVelocities => TSPkNonLinear_HasVelocities
     procedure, nopass :: PythonClass => TSPkNonLinear_PythonClass
     procedure, nopass :: SelfPointer => TSPkNonLinear_SelfPointer
     procedure, private :: ValidateConfig => TSPkNonLinear_ValidateConfig
@@ -451,5 +453,24 @@
     end do
 
     end subroutine TSPkNonLinear_GetNonLinRatios
+
+    logical function TSPkNonLinear_HasVelocities(this)
+    class(TSPkNonLinear), intent(in) :: this
+
+    TSPkNonLinear_HasVelocities = .false.
+    if (allocated(this%BaseModel)) TSPkNonLinear_HasVelocities = this%BaseModel%HasVelocities()
+
+    end function TSPkNonLinear_HasVelocities
+
+    subroutine TSPkNonLinear_GetNonLinRatios_All(this, State, CAMB_Pk)
+    ! Velocities are from the base model (with no effect of feedback on the velocity). It may use the density result,
+    ! including the suppression, for the cross-spectrum.
+    class(TSPkNonLinear) :: this
+    class(TCAMBdata) :: State
+    type(MatterPowerData), target :: CAMB_Pk
+
+    call this%BaseModel%GetNonLinRatios_All(State, CAMB_Pk)
+
+    end subroutine TSPkNonLinear_GetNonLinRatios_All
 
     end module SPkNonLinear

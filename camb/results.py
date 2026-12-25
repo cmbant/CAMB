@@ -968,8 +968,9 @@ class CAMBdata(F2003Class):
            correction for every requested ``var1``/``var2`` pair that does not
            include a velocity; arbitrary cross-spectra are not separately
            calibrated nonlinear models. Velocities are only realistic using
-           :class:`~.nonlinear.SecondOrderPK` (at high redshift), other models
-           also use the matter-spectrum correction for velocities.
+           :class:`~.nonlinear.PTHalofit`, or :class:`~.nonlinear.SecondOrderPK`
+           at high redshift. Other models (including the default) also use the
+           matter-spectrum correction for velocities.
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
@@ -1196,7 +1197,8 @@ class CAMBdata(F2003Class):
         calculating results.
 
         :param nonlinear: include non-linear correction from params.NonLinearModel. This is not realistic for velocities
-                          (use False), except with :class:`~.nonlinear.SecondOrderPK` at high redshift
+                          (use False), except with :class:`~.nonlinear.PTHalofit`, or
+                          :class:`~.nonlinear.SecondOrderPK` at high redshift
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
         :param hubble_units: if true, output power spectrum in :math:`({\rm Mpc}/h)^{3}` units,

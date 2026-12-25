@@ -2783,6 +2783,14 @@ class CambTest(unittest.TestCase):
                 for i in (1, 2, 3):
                     power = np.loadtxt(os.path.join(tmpdir, f"velocity_matterpower{i}.dat"))[:, 1]
                     np.testing.assert_allclose(power, velocity_power[-i], rtol=1e-4)
+            # Spectra should not be for the previous variable if changed after a calculation
+            data.get_nonlinear_matter_power_spectrum()
+            camb.config.transfer_power_var = model.Transfer_b
+            for get_spectrum in (data.get_linear_matter_power_spectrum, data.get_nonlinear_matter_power_spectrum):
+                np.testing.assert_allclose(
+                    get_spectrum()[2], get_spectrum("delta_baryon", "delta_baryon")[2], rtol=1e-6
+                )
+            self.assertGreater(np.max(np.abs(get_spectrum()[2] / get_spectrum("delta_tot", "delta_tot")[2] - 1)), 1e-3)
         finally:
             camb.config.transfer_power_var = old_var
 
@@ -2803,18 +2811,56 @@ class CambTest(unittest.TestCase):
         # Combined with HMcode, against reference values
         ratio = get_ratio(nonlinear.PTHalofit(), ks)
         self.assertAlmostEqual(self.sigma8, 0.83, 3)
-        # Other models use the density correction for velocities
-        velocity_power = [
-            self.data.get_matter_power_interpolator(nonlinear, "v_newtonian_cdm", "v_newtonian_cdm").P(redshifts, ks)
-            for nonlinear in (False, True)
-        ]
-        np.testing.assert_allclose(velocity_power[1] / velocity_power[0], ratio, rtol=1e-4)
         reference = [
             [0.9784, 1.0046, 1.0614, 1.1605, 1.3352],
             [0.9928, 1.0048, 1.0301, 1.0726, 1.1541],
             [0.9968, 1.0031, 1.0160, 1.0372, 1.0791],
         ]
         np.testing.assert_allclose(ratio, reference, rtol=1e-3)
+
+        def get_velocity_ratios(non_linear_model=None, redshifts=redshifts, kh=ks):
+            # for the velocity and density-velocity power, by default for the last calculation
+            if non_linear_model is not None:
+                get_ratio(non_linear_model, kh, redshifts=redshifts)
+            ratios = []
+            for var in ("v_newtonian_cdm", "delta_tot"):
+                power = [
+                    self.data.get_matter_power_interpolator(nonlinear, var, "v_newtonian_cdm").P(redshifts, kh)
+                    for nonlinear in (False, True)
+                ]
+                ratios.append(power[1] / power[0])
+            return ratios
+
+        # Velocities, combined with fits to simulations on smaller scales, against reference values
+        velocity_ratios = get_velocity_ratios()
+        reference = [
+            [
+                [0.9158, 0.8382, 0.7740, 0.7266, 0.7170],
+                [0.9677, 0.9262, 0.8930, 0.8704, 0.8716],
+                [0.9846, 0.9651, 0.9473, 0.9343, 0.9358],
+            ],
+            [
+                [0.9440, 0.9044, 0.8797, 0.8781, 0.9201],
+                [0.9792, 0.9606, 0.9502, 0.9500, 0.9768],
+                [0.9902, 0.9821, 0.9773, 0.9782, 0.9953],
+            ],
+        ]
+        np.testing.assert_allclose(velocity_ratios, reference, rtol=1e-3)
+        # Tends to one-loop result at high redshift, and is well behaved outside the range of the fits
+        k_highz = np.array([0.05, 0.1, 0.2, 0.4])
+        np.testing.assert_allclose(
+            get_velocity_ratios(nonlinear.PTHalofit(), [0, 15], k_highz)[0][1],
+            get_velocity_ratios(nonlinear.SecondOrderPK(), [0, 15], k_highz)[0][1],
+            atol=2e-5,
+        )
+        k_all = np.geomspace(0.001, 9, 200)
+        for velocity_ratio in get_velocity_ratios(nonlinear.PTHalofit(), [0, 1, 4, 15], k_all):
+            self.assertTrue(np.all((velocity_ratio > 0.01) & (velocity_ratio < 10)))
+            self.assertLess(np.max(np.abs(np.diff(np.log(velocity_ratio), axis=1))), 0.05)
+        # Other models use the density correction for velocities
+        ratio_halofit = get_ratio(nonlinear.Halofit(), ks)
+        np.testing.assert_allclose(get_velocity_ratios(), [ratio_halofit] * 2, rtol=1e-4)
+
         # High redshift, important for CMB lensing
         ratio_highz = get_ratio(nonlinear.PTHalofit(), [0.1, 0.2, 0.3, 0.5, 0.7], redshifts=[0, 4])[1]
         np.testing.assert_allclose(ratio_highz, [1.0014, 1.0148, 1.0494, 1.1284, 1.2304], rtol=1e-3)
@@ -2836,6 +2882,9 @@ class CambTest(unittest.TestCase):
             self.assertLess(suppression[0, -1], 0.995)
             np.testing.assert_allclose(get_ratio(pt_model, ks) / ratio, suppression, rtol=1e-6)
             self.assertEqual(self.data.Params.NonLinearModel.Min_kh_nonlinear, 0.001)
+            # only affects the density for the cross-spectrum
+            expected = [velocity_ratios[0], velocity_ratios[1] * np.sqrt(suppression)]
+            np.testing.assert_allclose(get_velocity_ratios(), expected, rtol=1e-6)
 
         # Feedback cannot be included twice
         spk_pt.BaseModel = nonlinear.PTHalofit(BaseModel=feedback)
@@ -2866,7 +2915,7 @@ class CambTest(unittest.TestCase):
         redshifts = [12, 8]
         pars = camb.set_params(H0=67.5, mnu=0, As=2e-9, ns=0.965, WantCls=False, Do21cm=True, transfer_21cm_cl=True)
         pars.set_matter_power(redshifts=redshifts, kmax=2, silent=True)
-        pars.NonLinearModel = camb.nonlinear.SecondOrderPK()
+        pars.NonLinearModel = camb.nonlinear.PTHalofit()
         data = camb.get_results(pars)
         with tempfile.TemporaryDirectory() as tmpdir:
 

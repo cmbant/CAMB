@@ -3824,7 +3824,7 @@
     if (nk /= size(PK, 1) .or. nz /= size(PK, 2)) call MpiStop('Trasfer_GetUnsplinedPower wrong size')
     h = State%CP%H0/100
 
-    if (s1 == s2 .and. s1 == Transfer_nonlinear_var() .and. allocated(State%CAMB_PK)) then
+    if (Transfer_HasCachedPower(State, s1, s2)) then
         ! Already computed
         do zix = 1, nz
             PK(:, zix) = exp(State%CAMB_PK%matpower(:, State%PK_redshifts_index(nz - zix + 1)))
@@ -3857,6 +3857,16 @@
 
     end function Transfer_nonlinear_var
 
+    pure logical function Transfer_HasCachedPower(State, s1, s2)
+    ! Whether the linear power spectrum of transfer function variables s1 and s2 is in State%CAMB_PK
+    class(CAMBdata), intent(in) :: State
+    integer, intent(in) :: s1, s2
+
+    Transfer_HasCachedPower = .false.
+    if (allocated(State%CAMB_PK)) Transfer_HasCachedPower = s1 == s2 .and. s1 == State%CAMB_PK%var
+
+    end function Transfer_HasCachedPower
+
     subroutine Transfer_CacheNonLinRatios(State, velocities)
     ! Calculate the non-linear ratios for all of the transfer redshifts at once, and cache them in
     ! State%CAMB_PK (indexed by transfer redshift, so use State%PK_redshifts_index to get the power
@@ -3875,10 +3885,15 @@
         call GlobalError('NonLinearModel not set', error_nonlinear)
         return
     end if
+    if (allocated(State%CAMB_PK)) then
+        ! transfer_power_var can be changed after a calculation
+        if (State%CAMB_PK%var /= Transfer_nonlinear_var()) deallocate(State%CAMB_PK)
+    end if
     if (.not. allocated(State%CAMB_PK)) then
         allocate(State%CAMB_PK)
+        State%CAMB_PK%var = Transfer_nonlinear_var()
         call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK, &
-            var1=Transfer_nonlinear_var(), var2=Transfer_nonlinear_var())
+            var1=State%CAMB_PK%var, var2=State%CAMB_PK%var)
         if (global_error_flag /= 0) then
             deallocate(State%CAMB_PK)
             return
@@ -4450,7 +4465,7 @@
     s1 = PresentDefault(transfer_power_var, var1)
     s2 = PresentDefault(transfer_power_var, var2)
 
-    if (allocated(State%CAMB_PK) .and. s1 == s2 .and. s1 == Transfer_nonlinear_var()) then
+    if (Transfer_HasCachedPower(State, s1, s2)) then
         PK => State%CAMB_PK
         PK_ix = red_ix
     else

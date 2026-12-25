@@ -52,12 +52,12 @@ a velocity. Thus, for example, nonlinear ``delta_cdm`` :math:`\times` ``delta_cd
 nonlinear CDM model.
 
 Nonlinear spectra of velocities are only realistic for ``v_newtonian_cdm`` and ``v_newtonian_baryon`` using the
-:class:`~camb.nonlinear.SecondOrderPK` model, which is for high redshift. All other models (including the default and
-:class:`~camb.nonlinear.PTHalofit`) use the matter density correction for velocities. This is usually wrong, as nonlinear
+:class:`~camb.nonlinear.PTHalofit` model, or :class:`~camb.nonlinear.SecondOrderPK` at high redshift. All other models
+(including the default) use the matter density correction for velocities. This is usually wrong, as nonlinear
 evolution reduces the velocity power on quasi-linear scales: for example at :math:`k=0.2\,h/{\rm Mpc}` and redshift zero
-the velocity power is about 50% too large compared to the fit to simulations of
-`arXiv:1809.09338 <https://arxiv.org/abs/1809.09338>`_. Use ``nonlinear=False`` to get the linear spectrum. No model has a realistic
-nonlinear correction for ``v_baryon_cdm``.
+the velocity power is then about 60% too large compared to the simulations of
+`arXiv:2605.13948 <https://arxiv.org/abs/2605.13948>`_. Use ``PTHalofit``, or ``nonlinear=False`` to get the linear spectrum.
+No model has a realistic nonlinear correction for ``v_baryon_cdm``.
 
 For transfer function variables (rather than matter power spectra), the variables are normalized corresponding to
 unit primordial curvature perturbation on super-horizon scales. The

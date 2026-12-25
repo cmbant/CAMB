@@ -432,6 +432,13 @@ class PTHalofit(NonLinearModel):
     redshift the model tends to standard perturbation theory. Total matter power is used for the
     integrals, which is a good approximation for light neutrinos.
 
+    Velocity and density-velocity power spectra (for ``v_newtonian_cdm`` and ``v_newtonian_baryon``, see
+    :ref:`transfer-variables`) are combined in the same way, but with one-loop results used for
+    :math:`k \lesssim k_{\rm pt}/4` and the fits to simulations of `arXiv:2605.13948 <https://arxiv.org/abs/2605.13948>`_
+    on smaller scales. They agree with the simulations of that paper to around 1% for :math:`k < 0.5/{\rm Mpc}`,
+    :math:`z<4` and :math:`\sigma_{12}<0.85`. For :math:`k > 0.56/{\rm Mpc}` they are only an extrapolation. Results are for
+    the volume-weighted velocity divergence, gravity only (baryonic feedback only affects the density).
+
     ``BaseModel`` is a :class:`Halofit` model. Use ``BaseModel=None`` to only use perturbation theory, which is not useful
     on small scales at low redshift. To include SP(k) baryonic feedback, use this model as the ``BaseModel`` of
     :class:`SPkNonLinear` (from Python only, not supported in .ini files).
@@ -517,8 +524,8 @@ class SecondOrderPK(NonLinearModel):
 
     See Appendix F of `astro-ph/0702600 <https://arxiv.org/abs/astro-ph/0702600>`_ for equations and references.
 
-    This is the only model that includes realistic non-linear velocities, giving the velocity and density-velocity power spectra
-    for ``v_newtonian_cdm`` and ``v_newtonian_baryon`` (see :ref:`transfer-variables`), and for 21cm power spectra.
+    This includes the velocity and density-velocity power spectra for ``v_newtonian_cdm`` and ``v_newtonian_baryon``
+    (see :ref:`transfer-variables`), and for 21cm power spectra.
     """
 
     _fortran_class_module_ = "SecondOrderPK"

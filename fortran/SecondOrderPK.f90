@@ -60,7 +60,7 @@
     procedure :: PointsUpTo => TOneLoopGrid_PointsUpTo
     end type TOneLoopGrid
 
-    public TSecondOrderPK, TOneLoopGrid, term_dd, term_vv, term_dv
+    public TSecondOrderPK, TOneLoopGrid, term_dd, term_vv, term_dv, num_terms
 
     contains
 
@@ -367,12 +367,11 @@
     end subroutine TSecondOrderPK_GetNonLinRatios
 
     subroutine TSecondOrderPK_GetNonLinRatios_All(this, State, CAMB_Pk)
-    ! Also get ratios for the velocity power spectra
+    ! Get ratios for the velocity power spectra
     class(TSecondOrderPK) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
 
-    call this%GetRatios(CAMB_Pk, term_dd, CAMB_Pk%nonlin_ratio)
     allocate(CAMB_Pk%nonlin_ratio_vv(CAMB_Pk%num_k, CAMB_Pk%num_z))
     call this%GetRatios(CAMB_Pk, term_vv, CAMB_Pk%nonlin_ratio_vv)
     allocate(CAMB_Pk%nonlin_ratio_vd(CAMB_Pk%num_k, CAMB_Pk%num_z))
