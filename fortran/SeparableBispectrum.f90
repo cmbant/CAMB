@@ -1,32 +1,39 @@
     ! First version AL October 2010
 
-    ! Calculates local fnl and CMB lensing bispectra
+    ! Calculates primordial (local, equilateral and orthogonal) and CMB lensing bispectra
     ! CMB lensing bispectra are calculated in the approximation in which the first-order
     ! result is used replacing the unlensed with the lensing power spectra
     ! This is non-perturbatively correct to about 1%
     ! Note the lensing bispectrum only includes the linear potentials, no Rees-Sciama or SZ
     ! See Lewis, Challinor & Hanson 2010 for details
 
-    ! Note that the primordial local bispectra are unlensed (see arXiv: 0905.4732)
-
-    ! Compile with LAPACK and -DFISHER if you want to get the fisher matrix outputs
-    ! This is disabled by default in order not to require LAPACK
+    ! Note that the primordial bispectra are unlensed (see arXiv: 0905.4732)
 
     ! Fisher results are with and without the cosmic variance from low L_1
+
+    ! The calculation is done for one l1 at a time (a "shell" of all l1 <= l2 <= l3), so only the results that are
+    ! asked for need to be stored. For given l1 and l2, l3 has step 2 (fixed parity of l1 + l2 + l3), starting from l2
+    ! or l2 + 1.
 
     module Bispectrum
     use results
     use InitialPower
     use SpherBessels
     use constants
+    use MathUtils, only: GetThreeJs
+    use RangeUtils
+    use MiscUtils
+    use StringUtils
     use MpiUtils
     implicit none
 
-    integer, parameter :: max_bispectrum_deltas = 5, max_bispectrum_fields = 3, max_bispectra = 2
+    integer, parameter :: max_bispectrum_deltas = 5, max_bispectrum_fields = 3, max_bispectra = 4
 
     type TBispectrumParams
         logical :: do_lensing_bispectrum = .true.
-        logical :: do_primordial_bispectrum = .false.
+        logical :: do_primordial_bispectrum = .false. ! local shape
+        logical :: do_equilateral_bispectrum = .false.
+        logical :: do_orthogonal_bispectrum = .false.
         integer :: nfields = 2
         integer :: Slice_Base_L = 0
         integer :: ndelta = 0
@@ -39,10 +46,11 @@
         real(dl) :: FisherNoiseFwhmArcmin = 7
         character(len=Ini_max_string_len) :: FullOutputFile = ''
         logical :: SparseFullOutput = .false.
+        logical :: write_slices = .true.
     end type
 
     type TBispectrumResult
-        integer nbispectra, nfields
+        integer nbispectra, nfields, lmax
         logical has_fisher, has_optimal_fisher, has_lensing_variance
         real(dl) Fisher(max_bispectra, max_bispectra)
         real(dl) OptimalFisher(max_bispectra, max_bispectra)
@@ -51,220 +59,70 @@
         real(dl) LensingFisherWithVariance
     end type
 
-    ! global parameter for now, only intend for this module to be used interactively for the moment
-    type(TBispectrumParams) :: BispectrumParams
+    ! Functions of l and comoving distance r that primordial bispectra are made from, for each field:
+    ! (2/pi) int k^2 dk j_l(kr) Delta_l(k) [1, P, P^(1/3), P^(2/3)], where P is the (dimensionful) power spectrum.
+    ! Only the first two are needed for the local shape.
+    integer, parameter :: radial_alpha = 1, radial_beta = 2, radial_gamma = 3, radial_delta = 4
+    integer, parameter :: num_radial_local = 2, max_radial = 4
+    character(len=5), parameter :: radial_names(max_radial) = [character(len=5) :: 'alpha', 'beta', 'gamma', 'delta']
 
-    type TBispectrum
-        real(dl), pointer :: b(:, :)
-    end type
-    type TCov
-        real(dl), pointer :: C(:, :)
-    end type TCov
+    ! Primordial bispectra are (6/5) f_NL times a sum of these coefficients multiplying
+    !   P1 P2 + 2 perms,   P1 P2^(1/3) P3^(2/3) + 5 perms,   (P1 P2 P3)^(2/3)
+    ! where P is for the curvature perturbation, all normalized to be the same for k1=k2=k3 (as astro-ph/0509029,
+    ! arXiv:0905.3746)
+    integer, parameter :: num_shape_terms = 3
+    real(dl), parameter :: shape_local(num_shape_terms) = [1._dl, 0._dl, 0._dl]
+    real(dl), parameter :: shape_equilateral(num_shape_terms) = [-3._dl, 3._dl, -6._dl]
+    real(dl), parameter :: shape_orthogonal(num_shape_terms) = [-9._dl, 9._dl, -24._dl]
 
-    type TCov2
-        real(dl) :: C(2, 2)
-    end type TCov2
+    integer, parameter :: num_unrolled = 8 ! number of rows added at once in AddRows
 
-    type TCov3
-        real(dl) :: C(3, 3)
-    end type TCov3
+    type TRadialFunctions
+        integer :: nr = 0, num_func = num_radial_local
+        real(dl), allocatable :: r(:), weight(:) ! integral over r^2 dr is sum over weight
+        integer, allocatable :: lmax_r(:) ! functions are negligible for products with l2, l3 above this
+        ! f(i, function, r index, field, parity) for l = 2*i + parity, so that l3 values are contiguous
+        real(dl), allocatable :: f(:, :, :, :, :)
+    end type TRadialFunctions
 
-    real(dl), allocatable :: dJl(:, :), dddJl(:, :)
+    type TBispectrumCalc
+        integer :: nfields, lmin, lmax
+        integer :: nbispectra
+        ! Index of each type of bispectrum, or zero if not calculated (all but lensing are primordial)
+        integer :: local_ix = 0, equil_ix = 0, ortho_ix = 0, lens_ix = 0
+        real(dl) :: shape(num_shape_terms, max_bispectra) = 0 ! for each primordial bispectrum
+        character(len=26) :: names(max_bispectra)
+        ! C^{phi phi}, C^{T phi}, C^{E phi} and CMB spectra
+        real(dl), allocatable :: CPhi(:, :), CForLensing(:, :, :)
+        real(dl), allocatable :: ll(:), sqrt_ll(:), sqrt_ll2(:) ! l(l+1), its square root, and sqrt((l+2)(l-1))
+        type(TRadialFunctions) :: Radial
+    end type TBispectrumCalc
+
+    type TBispectrumFisher
+        real(dl), allocatable :: InvC(:, :, :)
+        real(dl), allocatable :: threej_A(:) ! for squares of 3j symbols with zero m
+        ! Without factor of InvC(field1, f1, l1): l1 sample, type, type2, field1, f1 (field1 for type2)
+        real(dl), allocatable :: contribs(:, :, :, :, :)
+    end type TBispectrumFisher
+
     real(dl), parameter :: InternalScale = 1d10
-    character(len=1024) :: output_root = ''
-    integer, parameter :: shape_local = 1, shape_warm = 2, shape_warm2 = 3
-    integer, parameter :: shape = shape_local
 
-    real(dl), allocatable :: TransferPolFac(:) ! sqrt((l+2)!/(l-2)!)
+    ! assume C^{T\psi} zero above this for CMB lensing; also neglect lensing contributions to variance
+    integer, parameter :: lmax_lensing_corrT = 300
+    integer, parameter :: lmax_lensing_corrE = 40 ! assume C^{E\psi} zero above this for CMB lensing
+    ! Full bispectrum output has every l up to this
+    integer, parameter :: lmax_dense_output = 60
+
+    integer, parameter :: parities(3) = [1, 1, -1] ! T, E, B
 
     contains
-
-    subroutine InitBesselDerivs(CTrans)
-    ! j_l' array for interpolation if needed; not needed for local fnl
-    use Interpolation, only: cubic_spline_second_derivs
-    type(ClTransferData) :: CTrans
-    integer i, l1, j
-    real(dl) Jm, Jp
-
-    if (allocated(dJl)) then
-        deallocate(dJl, dddJl)
-    end if
-    allocate(dJl(BessRanges%npoints, CTrans%ls%nl), dddJl(BessRanges%npoints, CTrans%ls%nl))
-
-    do i = 1, CTrans%ls%nl
-        ! Spline agrees well
-        !  call cubic_spline_derivatives_from_second_derivs(BessRanges%points,ajl(1,i),ajlpr(1,i),dJl(1,i), &
-        !      BessRanges%npoints)
-        !  call cubic_spline_second_derivs(BessRanges%points,dJl(1,i),BessRanges%npoints,dddJl(1,i))
-
-        l1 = CTrans%ls%l(i)
-        do j = 1, BessRanges%npoints
-            call BJL(l1 - 1, BessRanges%points(j), Jm)
-            call BJL(l1 + 1, BessRanges%points(j), Jp)
-            dJl(j, i) = (l1*Jm - (l1 + 1)*Jp)/(2*l1 + 1)
-        end do
-        call cubic_spline_second_derivs(BessRanges%points, dJl(:, i), BessRanges%npoints, dddJl(:, i))
-
-    end do
-
-    end subroutine InitBesselDerivs
-
-    subroutine NonGauss_l_r_localOpt(CP, CTrans, ind, indP, res, resP, nfields, r)
-    ! functions of the form int dk k^2 k^i j_l(kr) Delta_l(k) [P]
-    ! ind and indP are arrays of required k^i powers
-    ! res and resP are the results without and with the power spectrum P in the integrand
-    class(CAMBParams) :: CP
-    type(ClTransferData) :: CTrans
-    integer, intent(in) :: ind(:), indP(:)
-    integer :: nfields
-    real(dl) res(CTrans%ls%nl, size(ind), nfields), resP(CTrans%ls%nl, size(indP), nfields)
-    real(dl), intent(in) :: r
-    integer q_ix, j, bes_ix
-    integer n, nP, ellmax
-    real(dl) xf, J_l, a2, base, coeff1, coeff2, coeff3, dx, k, dlnk, term, P, kpow, kpowP, x_hi, xsafe
-
-    n = size(ind)
-    nP = size(indP)
-    res = 0
-    resP = 0
-    do q_ix = 1, CTrans%q%npoints
-        k = CTrans%q%points(q_ix)
-        xf = k*r
-        bes_ix = BessRanges%IndexOf(xf)
-        x_hi = BessRanges%points(bes_ix + 1)
-        dx = x_hi - BessRanges%points(bes_ix)
-        a2 = (x_hi - xf)/dx
-        dlnk = CTrans%q%dpoints(q_ix)/k
-        P = CP%InitPower%ScalarPower(k)*InternalScale  !!only first index for now
-
-        ! ellmax = max(xf/(1-xlimfrac), xf + xlimmin) * CP%Accuracy%AccuracyBoost
-        xsafe = max(xf, 1._dl)
-        ellmax = ceiling((xf + BJL_pre_peak_start_factor*xsafe**(1._dl/3._dl) + &
-            BJL_pre_peak_start_factor**2/(3._dl*xsafe**(1._dl/3._dl)) + 2._dl)*CP%Accuracy%AccuracyBoost)
-        kpow = k**(ind(1) + 3)
-        kpowP = k**indP(1)*P
-        do j = 1, CTrans%ls%nl
-            if (CTrans%ls%l(j) <= ellmax) then
-                J_l = BesselTableValue(j, bes_ix, a2)
-                term = CTrans%Delta_p_l_k(1, j, q_ix)*J_l*dlnk
-                res(j, 1, 1) = res(j, 1, 1) + term*kpow
-                resP(j, 1, 1) = resP(j, 1, 1) + term*kpowP
-                if (nfields > 1) then
-                    ! E pol
-                    term = CTrans%Delta_p_l_k(2, j, q_ix)*J_l*dlnk*TransferPolFac(CTrans%ls%l(j))
-                    res(j, 1, 2) = res(j, 1, 2) + term*kpow
-                    resP(j, 1, 2) = resP(j, 1, 2) + term*kpowP
-                    if (nfields > 2) then
-                        ! lensing potential
-                        term = CTrans%Delta_p_l_k(3, j, q_ix)*J_l*dlnk
-                        res(j, 1, 3) = res(j, 1, 3) + term*kpow
-                        resP(j, 1, 3) = resP(j, 1, 3) + term*kpowP
-                    end if
-                end if
-
-            end if
-        end do
-    end do
-    resP = resP*const_fourpi
-    res = res*2/const_pi
-
-    end subroutine NonGauss_l_r_localOpt
-
-    subroutine NonGauss_l_r(CP, CTrans, ind, indP, res, resP, nfields, r)
-    ! functions of the form int dk k^2 k^i j_l(kr) Delta_l(k) [P]
-    ! ind and indP are arrays of required k^i powers
-    ! res and resP are the results without and with the power spectrum P in the integrand
-    ! Output of P scaled by 1d10 (so bispectrum by 1d20)
-    class(CAMBParams) :: CP
-    type(ClTransferData) :: CTrans
-    integer :: nfields
-    integer, intent(in) :: ind(:), indP(:)
-    real(dl) res(CTrans%ls%nl, size(ind), nfields), resP(CTrans%ls%nl, size(indP), nfields)
-    real(dl), intent(in) :: r
-    integer q_ix, j, bes_ix, i
-    integer n, nP, ellmax
-    real(dl) xf, J_l, a2, base, coeff1, coeff2, coeff3, dx, k, dlnk, term, P, kpow(size(ind)), &
-        kpow2(size(indP)), x_hi, xsafe
-
-    if (shape == shape_local) then
-        call NonGauss_l_r_localOpt(CP, CTrans, ind, indP, res, resP, nfields, r)
-        return
-    end if
-
-    n = size(ind)
-    nP = size(indP)
-    res = 0
-    resP = 0
-    do q_ix = 1, CTrans%q%npoints
-        k = CTrans%q%points(q_ix)
-        xf = k*r
-        bes_ix = BessRanges%IndexOf(xf)
-        x_hi = BessRanges%points(bes_ix + 1)
-        dx = x_hi - BessRanges%points(bes_ix)
-        a2 = (x_hi - xf)/dx
-        dlnk = CTrans%q%dpoints(q_ix)/k
-        P = CP%InitPower%ScalarPower(k)*InternalScale  !!only first index for now
-
-        ! ellmax = max(xf/(1-xlimfrac), xf + xlimmin) * CP%Accuracy%AccuracyBoost
-        xsafe = max(xf, 1._dl)
-        ellmax = ceiling((xf + BJL_pre_peak_start_factor*xsafe**(1._dl/3._dl) + &
-            BJL_pre_peak_start_factor**2/(3._dl*xsafe**(1._dl/3._dl)) + 2._dl)*CP%Accuracy%AccuracyBoost)
-        do i = 1, n
-            kpow(i) = k**(ind(i) + 3)
-        end do
-        do i = 1, nP
-            kpow2(i) = k**indP(i)*P
-        end do
-
-        do j = 1, CTrans%ls%nl
-            if (CTrans%ls%l(j) <= ellmax) then
-
-                J_l = BesselTableValue(j, bes_ix, a2)
-                ! call BJL(CTrans%ls%l(j), xf, J_l)
-                term = CTrans%Delta_p_l_k(1, j, q_ix)*J_l*dlnk
-                do i = 1, n
-                    res(j, i, 1) = res(j, i, 1) + term*kpow(i)
-                end do
-                do i = 1, nP
-                    resP(j, i, 1) = resP(j, i, 1) + term*kpow2(i)
-                end do
-                !     if (CTrans%ls%l(j)==8) write (1,'(9D20.7)') &
-                !      k, xf, real(term * k**3/dlnk), real(term * k**indP(1) * P), &
-                !      real(res(j,1)),real(resP(j,1)), J_l, real(term), real(CTrans%Delta_p_l_k(1,j,q_ix))
-                if (nfields > 1) then
-                    ! E pol
-                    term = CTrans%Delta_p_l_k(2, j, q_ix)*J_l*dlnk*TransferPolFac(CTrans%ls%l(j))
-                    do i = 1, n
-                        res(j, i, 2) = res(j, i, 2) + term*kpow(i)
-                    end do
-                    do i = 1, nP
-                        resP(j, i, 2) = resP(j, i, 2) + term*kpow2(i)
-                    end do
-                    if (nfields > 2) then
-                        ! lensing potential
-                        term = CTrans%Delta_p_l_k(3, j, q_ix)*J_l*dlnk
-                        do i = 1, n
-                            res(j, i, 3) = res(j, i, 3) + term*kpow(i)
-                        end do
-                        do i = 1, nP
-                            resP(j, i, 3) = resP(j, i, 3) + term*kpow2(i)
-                        end do
-                    end if
-                end if
-
-            end if
-        end do
-    end do
-    resP = resP*const_fourpi
-    res = res*2/const_pi
-
-    end subroutine NonGauss_l_r
 
     subroutine Bispectrum_InitResult(Result)
     type(TBispectrumResult) :: Result
 
     Result%nbispectra = 0
     Result%nfields = 0
+    Result%lmax = 0
     Result%has_fisher = .false.
     Result%has_optimal_fisher = .false.
     Result%has_lensing_variance = .false.
@@ -276,1159 +134,1168 @@
 
     end subroutine Bispectrum_InitResult
 
-    subroutine GetBispectrum(State, CTrans, Params, Result, outroot)
-    ! Note: may need high maxetak to make sure oscillatory k integrals cancel correctly
-    ! for accurate alpha(r), beta(r), e.g. 8000; not so important for bispectrum
-    ! increase accuracy_boost
-    use lensing
-    use constants
-    use RangeUtils
-    use FileUtils
-    use ArrayUtils
-    use MathUtils
-#ifdef FISHER
-    use MatrixUtils
-#endif
-    class(CAMBdata), target :: State
-    ! fnl, lensing
+    pure logical function HasPrimordial(Params)
+    ! Whether any primordial bispectrum is to be calculated
+    type(TBispectrumParams), intent(in) :: Params
+
+    HasPrimordial = Params%do_primordial_bispectrum .or. Params%do_equilateral_bispectrum .or. &
+        Params%do_orthogonal_bispectrum
+
+    end function HasPrimordial
+
+    pure integer function FirstL3(l1, l2, odd)
+    ! Smallest l3 >= l2 with l1 + l2 + l3 even (or odd)
+    integer, intent(in) :: l1, l2
+    logical, intent(in) :: odd
+
+    FirstL3 = l2 + mod(l1 + merge(1, 0, odd), 2)
+
+    end function FirstL3
+
+    pure integer function CountL3(l1, l2, lmax, odd)
+    ! Number of l3 values, FirstL3, FirstL3 + 2, ... <= min(lmax, l1 + l2)
+    integer, intent(in) :: l1, l2, lmax
+    logical, intent(in) :: odd
+
+    CountL3 = max(0, (min(lmax, l1 + l2) - FirstL3(l1, l2, odd))/2 + 1)
+    if (FirstL3(l1, l2, odd) > min(lmax, l1 + l2)) CountL3 = 0
+
+    end function CountL3
+
+    pure integer function ShellSize(this, l1, odd)
+    ! Number of l2, l3 for given l1, in order of l2 and then l3
+    class(TBispectrumCalc), intent(in) :: this
+    integer, intent(in) :: l1
+    logical, intent(in) :: odd
+    integer l2
+
+    ShellSize = 0
+    do l2 = max(this%lmin, l1), this%lmax
+        ShellSize = ShellSize + CountL3(l1, l2, this%lmax, odd)
+    end do
+
+    end function ShellSize
+
+    subroutine InitLensingSpectra(this, State)
+    class(TBispectrumCalc) :: this
+    class(CAMBdata) :: State
+    integer l
+    real(dl) fac
+
+    associate(lmin => this%lmin, lmax => this%lmax)
+        allocate(this%CPhi(3, lmin:lmax), source=0._dl)
+        allocate(this%CForLensing(lmin:lmax, 2, 2))
+        allocate(this%ll(lmin:lmax), this%sqrt_ll(lmin:lmax), this%sqrt_ll2(lmin:lmax))
+        do l = lmin, lmax
+            this%CPhi(1, l) = State%CLdata%Cl_scalar(l, C_Phi)/real(l, dl)**4*InternalScale
+            ! set correlations to zero where very small to avoid numerical issues
+            if (l <= lmax_lensing_corrT) &
+                this%CPhi(2, l) = State%CLdata%Cl_scalar(l, C_PhiTemp)/real(l, dl)**3*InternalScale
+            if (l <= lmax_lensing_corrE) &
+                this%CPhi(3, l) = State%CLdata%Cl_scalar(l, C_PhiE)/real(l, dl)**3*InternalScale
+            fac = InternalScale*const_twopi/(l*(l + 1._dl))
+            this%CForLensing(l, 1, 1) = State%CLdata%Cl_lensed(l, CT_Temp)*fac
+            this%CForLensing(l, 1, 2) = State%CLdata%Cl_lensed(l, CT_Cross)*fac
+            this%CForLensing(l, 2, 1) = this%CForLensing(l, 1, 2)
+            this%CForLensing(l, 2, 2) = State%CLdata%Cl_lensed(l, CT_E)*fac
+            this%ll(l) = l*(l + 1._dl)
+            this%sqrt_ll(l) = sqrt(this%ll(l))
+            this%sqrt_ll2(l) = sqrt((l + 2._dl)*(l - 1._dl))
+        end do
+    end associate
+
+    end subroutine InitLensingSpectra
+
+    subroutine GetLensingShell(this, l1, b, kernel)
+    ! Lensing reduced bispectra b(:, field3, field2, field1) for given l1.
+    ! kernel is what multiplies CPhi(1 + field1, l1), giving the bispectrum if l1 is much smaller than l2 and l3
+    class(TBispectrumCalc), intent(in) :: this
+    integer, intent(in) :: l1
+    real(dl), intent(out) :: b(:, :, :, :)
+    real(dl), intent(out), optional :: kernel(:, :, :)
+    ! Half the ratio of 3j symbols with spin -2 and 2 for pairs of l (1 = l1, etc), and zero for the other l, to the
+    ! symbol with zero m, for each field
+    real(dl), dimension(this%lmax/2 + 1, 2) :: g12, g13, g23
+    real(dl), dimension(this%lmax/2 + 1) :: w1, w2, w3
+    integer l2, l3, i, n, ix, first, field1, field2, field3
+
+    g12(:, 1) = 0.5_dl
+    g13(:, 1) = 0.5_dl
+    g23(:, 1) = 0.5_dl
+    ix = 0
+    associate(ll => this%ll, CPhi => this%CPhi, C => this%CForLensing)
+        do l2 = max(this%lmin, l1), this%lmax
+            n = CountL3(l1, l2, this%lmax, .false.)
+            first = FirstL3(l1, l2, .false.) - 2
+            do i = 1, n
+                l3 = first + 2*i
+                w1(i) = -ll(l1) + ll(l2) + ll(l3)
+                w2(i) = -ll(l2) + ll(l3) + ll(l1)
+                w3(i) = -ll(l3) + ll(l1) + ll(l2)
+            end do
+            if (this%nfields > 1) then
+                do i = 1, n
+                    l3 = first + 2*i
+                    g12(i, 2) = HalfSpinRatio(-w3(i), l1, l2)
+                    g13(i, 2) = HalfSpinRatio(-w2(i), l1, l3)
+                    g23(i, 2) = HalfSpinRatio(-w1(i), l2, l3)
+                end do
+            end if
+            do field1 = 1, this%nfields
+                do field2 = 1, this%nfields
+                    do field3 = 1, this%nfields
+                        do i = 1, n
+                            l3 = first + 2*i
+                            b(ix + i, field3, field2, field1) = &
+                                w1(i)*(g13(i, field1)*CPhi(1 + field2, l2)*C(l3, field1, field3) + &
+                                g12(i, field1)*CPhi(1 + field3, l3)*C(l2, field1, field2)) + &
+                                w2(i)*(g12(i, field2)*CPhi(1 + field3, l3)*C(l1, field2, field1) + &
+                                g23(i, field2)*CPhi(1 + field1, l1)*C(l3, field2, field3)) + &
+                                w3(i)*(g23(i, field3)*CPhi(1 + field1, l1)*C(l2, field3, field2) + &
+                                g13(i, field3)*CPhi(1 + field2, l2)*C(l1, field3, field1))
+                        end do
+                    end do
+                end do
+            end do
+            if (present(kernel)) then
+                do field2 = 1, this%nfields
+                    do field3 = 1, this%nfields
+                        do i = 1, n
+                            l3 = first + 2*i
+                            kernel(ix + i, field3, field2) = w2(i)*g23(i, field2)*C(l3, field2, field3) + &
+                                w3(i)*g23(i, field3)*C(l2, field3, field2)
+                        end do
+                    end do
+                end do
+            end if
+            ix = ix + n
+        end do
+    end associate
+
+    contains
+
+    pure real(dl) function HalfSpinRatio(diff, la, lb)
+    ! Half of (la lb lc; 2 -2 0)/(la lb lc; 0 0 0) for even la + lb + lc, with diff = lc(lc+1) - la(la+1) - lb(lb+1).
+    ! From acting twice on zero-m symbols with J_a.J_b, which raises and lowers m_a and m_b
+    real(dl), intent(in) :: diff
+    integer, intent(in) :: la, lb
+    real(dl) root
+
+    root = this%sqrt_ll(la)*this%sqrt_ll(lb)
+    HalfSpinRatio = ((diff + 2)*diff/(2*root) - root)/(2*this%sqrt_ll2(la)*this%sqrt_ll2(lb))
+
+    end function HalfSpinRatio
+
+    end subroutine GetLensingShell
+
+    subroutine GetOddLensingShell(this, l1, b)
+    ! Lensing bispectra b(:, field3, field2, field1) of T, E and B with one B and l1 + l2 + l3 odd, for given l1.
+    ! These are not the reduced bispectra, and are without the factor of i. Since the 3j symbol for l1, l2, l3 is
+    ! antisymmetric, they change sign if any two (l, field) are exchanged.
+    class(TBispectrumCalc), intent(in) :: this
+    integer, intent(in) :: l1
+    real(dl), intent(out) :: b(:, :, :, :)
+    real(dl) g(0:2*this%lmax + 1, 3) ! 3j symbols with spins at l1 and l3, at l2 and l3, and at l1 and l2
+    real(dl) w1, w2, w3
+    integer l2, l3, i, n, ix, field1, field2, field3
+
+    b = 0
+    ix = 0
+    associate(ll => this%ll, CPhi => this%CPhi, C => this%CForLensing)
+        do l2 = max(this%lmin, l1), this%lmax
+            n = CountL3(l1, l2, this%lmax, .true.)
+            call GetThreeJs(g(max(2, l2 - l1), 1), l1, l2, 2, 0)
+            call GetThreeJs(g(max(2, l2 - l1), 2), l1, l2, 0, 2)
+            call GetThreeJs(g(l2 - l1, 3), l1, l2, 2, -2)
+            do i = 1, n
+                l3 = FirstL3(l1, l2, .true.) + 2*(i - 1)
+                g(l3, :) = g(l3, :)*0.5_dl*sqrt((2*l1 + 1._dl)*(2*l2 + 1)*(2*l3 + 1)/const_fourpi)
+            end do
+            do i = 1, n
+                l3 = FirstL3(l1, l2, .true.) + 2*(i - 1)
+                w1 = -ll(l1) + ll(l2) + ll(l3)
+                w2 = -ll(l2) + ll(l3) + ll(l1)
+                w3 = -ll(l3) + ll(l1) + ll(l2)
+                do field2 = 1, 2
+                    do field3 = 1, 2
+                        b(ix + i, field3, field2, 3) = w1*( &
+                            g(l3, 1)*CPhi(1 + field2, l2)*C(l3, 2, field3) + &
+                            g(l3, 3)*CPhi(1 + field3, l3)*C(l2, 2, field2))
+                    end do
+                end do
+                do field1 = 1, 2
+                    do field3 = 1, 2
+                        b(ix + i, field3, 3, field1) = w2*( &
+                            -g(l3, 3)*CPhi(1 + field3, l3)*C(l1, 2, field1) + &
+                            g(l3, 2)*CPhi(1 + field1, l1)*C(l3, 2, field3))
+                    end do
+                    do field2 = 1, 2
+                        b(ix + i, 3, field2, field1) = w3*( &
+                            -g(l3, 2)*CPhi(1 + field1, l1)*C(l2, 2, field2) - &
+                            g(l3, 1)*CPhi(1 + field2, l2)*C(l1, 2, field1))
+                    end do
+                end do
+            end do
+            ix = ix + n
+        end do
+    end associate
+
+    end subroutine GetOddLensingShell
+
+    subroutine GetRadialFunctions(this, State, CTrans)
+    ! Get functions of the form int dk k^2 j_l(kr) Delta_l(k) [P].
+    ! The integral for alpha(r) has no factor of the power spectrum to make it converge at high k, so if it is just cut
+    ! off it oscillates in r over the whole range at the per cent level. It is smoothly tapered to zero instead: alpha
+    ! is then very small except near recombination and the late-time sources, and zero before the big bang as required
+    ! by causality. Only alpha at wavenumbers that contribute to the C_l is needed: a good test of all of the sampling is
+    ! that sum_r weight*alpha*beta = C_l. The taper is the same for all functions, so that the cancellation between terms
+    ! for squeezed equilateral and orthogonal shapes is not affected.
+    ! For those shapes the product of functions is not zero before the big bang (r > tau0), and at low l only falls off
+    ! as a power of r.
+    class(TBispectrumCalc) :: this
+    class(CAMBdata) :: State
     type(ClTransferData) :: CTrans
-    type(TBispectrumParams), intent(in), optional :: Params
-    type(TBispectrumResult), optional :: Result
-    character(len=*), intent(in), optional :: outroot
-    type(TBispectrumParams) :: ThisParams
-    character(len=1024) :: ThisOutputRoot
-    type(TRanges) :: TimeStepsNongauss
-    integer, allocatable :: ind(:), indP(:), indPd(:)
-    real(dl), allocatable :: res(:, :, :), resP(:, :, :), resPd(:, :)
-    real(dl), allocatable :: res_l(:, :, :, :), resP_l(:, :, :, :), resPd_l(:, :)
-    real(dl) r, term
-    type(TBispectrum), target, allocatable :: Bispectra(:, :, :, :), OddBispectra (:)
-    ! TTT, TTE, etc; last index is bispectrum kind, default 1=fnl, 2=lensing
-    ! OddBispectra are parity odd terms like TEB (if do_parity_odd requested for lensing)
-    type(TBispectrum), pointer :: Bispectrum
-    ! For use in Fisher approximations
-    real(dl) test(CTrans%ls%lmin:CTrans%ls%l(CTrans%ls%nl))
-    integer i, j, l1, l2, l3, il1, n, np, npd
-    integer min_l, max_l, lmin, lmax
-    real(dl) tmp, tmp1, tmp2, tmp3
-    real(dl) a3j(0:CTrans%ls%l(CTrans%ls%nl)*2 + 1)
-    real(dl) a3j2(0:CTrans%ls%l(CTrans%ls%nl)*2 + 1, 4, 2)
-    real(dl) CLForLensingIn(4, CTrans%ls%lmin:CTrans%ls%l(CTrans%ls%nl))
-    real(dl) CPhi(3, CTrans%ls%lmin:CTrans%ls%l(CTrans%ls%nl))
-    type(lSamples) :: SampleL
-    integer, allocatable :: ls(:)
-    real(dl) Bscale
-    integer field, field1, field2, field3, bi_ix, bix
-    type(TCov2), allocatable :: CForLensing(:)
-    integer nfields, nbispectra, bispectrum_type
-    integer :: fnl_bispectrum_ix = 1
-    integer :: lens_bispectrum_ix = 2
-    character(len=256) :: file_tag = ''
-    integer idelta, fileid
-    character(len=26) :: BispectrumNames(max_bispectra)
-    integer :: parities(3), oddix
-    integer, parameter :: lmax_lensing_corrT = 300
-    ! assume C^{T\psi} zero above this for CMB lensing; also neglect lensing contributions to variance
-    integer, parameter :: lmax_lensing_corrE = 40 ! assume C^{E\psi} zero above this for CMB lensing
+    ! Taper is over this fraction of the wavenumber range and above, for low l and for l >= 850 (linear between). The range is
+    ! relatively larger for low l, where a wide taper is needed for alpha to be small away from the sources.
+    real(dl), parameter :: taper_low_l = 0.5_dl, taper_high_l = 0.8_dl
+    ! For each l, neglect contributions of times that are less than this fraction of the total
+    real(dl), parameter :: negligible_fraction = 1e-7_dl
+    ! For r > tau0, maximum r/tau0, value to use linear steps up to, and logarithmic step above that
+    real(dl), parameter :: r_far = 8, r_far_linear = 1.25_dl, dlnr_far = 0.0125_dl
+    ! Pairs of functions for l2 and l3
+    integer, parameter :: pairs(2, 7) = reshape([radial_alpha, radial_beta, radial_beta, radial_beta, &
+        radial_beta, radial_gamma, radial_beta, radial_delta, radial_gamma, radial_delta, &
+        radial_delta, radial_delta, radial_gamma, radial_gamma], [2, 7])
+    integer, parameter :: num_pairs_local = 2
+    type(TRanges) :: TimeSteps
+    integer i, j, m, q_ix, jb, func, field, nblock, nr, nr_near, ir, nq, l, bes_ix, num_func, npairs
+    real(dl) k, x, a2, dlnk, P, x_start, l_low, step, tau_early, taper_start, J_l(bessel_block)
+    real(dl), allocatable :: far_r(:), k_max_r(:)
+    real(dl) sums(bessel_block, this%Radial%num_func, this%nfields)
+    real(dl), allocatable :: weights(:, :, :, :), sampled(:, :, :, :), k_weights(:, :), k_max(:), all_l(:), contrib(:)
+    type(lSamples) :: lCMB
+    integer, allocatable :: cmb_ix(:)
 
-    integer, parameter :: first_order_unlensed = 1, first_order_lensed = 2
-    integer, parameter :: lens_bispectrum_approx = first_order_lensed
-#ifdef FISHER
-    type(TBispectrum), pointer :: Bispectrum2
-    real(dl), allocatable :: Cl(:, :)
-    real(dl) a3j_00(0:CTrans%ls%l(CTrans%ls%nl)*2 + 1)
-    integer lstart
-    real(dl) Noise, NoiseP, bias
-    real(dl), allocatable :: fish_contribs(:, :, :)
-    real(dl), allocatable :: fish_contribs_sig(:)
-    real(dl), allocatable :: ifish_contribs(:, :, :, :, :), Fisher(:, :), tmpFisher(:, :), OptimalFisher(:, :)
-    real(dl), allocatable :: tmpBigFisher(:, :), Fisher_L1(:, :, :), tmpProjFisher(:, :)
-    real(dl), allocatable :: fish_l1(:, :, :, :), fish_L_ij(:, :), fish_L_noise(:, :)
-    type(TBispectrum), target, allocatable :: SqueezedLensingKernel(:, :)
-    real(dl) sigma2, xlc, tmpf(3)
-    integer f1, f2, f3, minl2, bigi, bigj, bispectrum_type2, lmaxcuti
-    integer sz, corrsize
-    type(TCov), allocatable :: InvC(:)
-    integer ix1, ix2
-#endif
-    type(TTextFile) :: file_alpha, file_beta, file_alpha_beta_r
-    type(TTextFile), allocatable, dimension(:) :: slice_bispectrum_files, full_bispectrum_files
-    type(CAMBParams), pointer :: CP
-    type(TTimer) :: Timer
+    associate(CP => State%CP, Radial => this%Radial, ls => CTrans%ls, nfields => this%nfields)
+        ! Integrate over the conformal times at which sources at r would be observed, with small steps from before the
+        ! big bang (beta is not zero there) until after recombination. At high l the functions vary on scale r/l.
+        step = State%taurst/25/max(1._dl, this%lmax/2100._dl)/CP%Accuracy%AccuracyBoost
+        tau_early = State%taurend + State%taurst
+        call TimeSteps%Init()
+        call TimeSteps%Add_delta(-State%taurst, tau_early, step)
+        call TimeSteps%Add_delta(tau_early, State%tau0, State%tau0/500/CP%Accuracy%AccuracyBoost)
+        call TimeSteps%GetArray(.true.)
+        num_func = Radial%num_func
+        nr_near = TimeSteps%npoints - 2
+        far_r = [State%tau0 - TimeSteps%points(2)]
+        if (num_func > num_radial_local) then
+            do while (far_r(size(far_r)) < r_far*State%tau0)
+                x = far_r(size(far_r))
+                step = merge(State%tau0/500, x*dlnr_far, x < r_far_linear*State%tau0)/CP%Accuracy%AccuracyBoost
+                far_r = [far_r, x + step]
+            end do
+        end if
+        nr = nr_near + size(far_r) - 1
+        Radial%nr = nr
+        allocate(Radial%r(nr), Radial%weight(nr))
+        do ir = 1, nr_near
+            i = TimeSteps%npoints - ir
+            Radial%r(ir) = State%tau0 - TimeSteps%points(i)
+            Radial%weight(ir) = Radial%r(ir)**2*TimeSteps%dpoints(i)
+        end do
+        if (nr > nr_near) then
+            Radial%r(nr_near:nr) = far_r
+            Radial%weight(nr_near) = far_r(1)**2*(TimeSteps%dpoints(2) + far_r(2) - far_r(1))/2
+            do ir = nr_near + 1, nr
+                Radial%weight(ir) = Radial%r(ir)**2*(Radial%r(min(nr, ir + 1)) - Radial%r(ir - 1))/2
+            end do
+        end if
 
-    CP => State%CP
-    if (present(Params)) then
-        ThisParams = Params
+        nq = CTrans%q%npoints
+        ! The transfer functions are only calculated up to these wavenumbers when there is lensing (qmax_int in cmbmain)
+        allocate(k_max(ls%nl))
+        k_max = min(CTrans%q%points(nq), max(850, ls%l(1:ls%nl))*3*1.2_dl*CP%Accuracy%AccuracyBoost* &
+            CP%Accuracy%BessIntBoost/State%tau0)
+        ! The product of functions of k that oscillate at r and up to tau0 must be resolved. At large r only low l and k are
+        ! needed, where the sampling is finer.
+        allocate(k_max_r(nr), source=huge(1._dl))
+        do ir = nr_near + 1, nr
+            do q_ix = 1, nq - 1
+                if ((CTrans%q%points(q_ix + 1) - CTrans%q%points(q_ix))*(Radial%r(ir) + State%tau0) > 5.9_dl) then
+                    k_max_r(ir) = CTrans%q%points(q_ix)
+                    exit
+                end if
+            end do
+        end do
+        allocate(k_weights(num_func, nq))
+        do q_ix = 1, nq
+            k = CTrans%q%points(q_ix)
+            dlnk = CTrans%q%dpoints(q_ix)/k
+            P = CP%InitPower%ScalarPower(k)*InternalScale
+            k_weights(radial_alpha, q_ix) = k**3*dlnk*2/const_pi
+            k_weights(radial_beta, q_ix) = P*dlnk*const_fourpi
+            if (num_func > num_radial_local) then
+                ! (splines of tabulated power spectra can be slightly negative)
+                P = max(0._dl, 2*const_pi**2*P/k**3)
+                k_weights(radial_gamma, q_ix) = k_weights(radial_alpha, q_ix)*P**(1._dl/3)
+                k_weights(radial_delta, q_ix) = k_weights(radial_alpha, q_ix)*P**(2._dl/3)
+            end if
+        end do
+
+        ! Does nothing if the table already goes far enough
+        call InitSpherBessels(ls, CP, ls%nl, maxval(min(k_max(ls%nl), k_max_r)*Radial%r) + 1)
+
+        nblock = (ls%nl - 1)/bessel_block + 1
+        allocate(weights(bessel_block, num_func, nfields, nq))
+        allocate(sampled(ls%nl, num_func, nfields, nr))
+        do jb = 1, nblock
+            weights = 0
+            do q_ix = 1, nq
+                k = CTrans%q%points(q_ix)
+                do m = 1, min(bessel_block, ls%nl - (jb - 1)*bessel_block)
+                    j = (jb - 1)*bessel_block + m
+                    if (k > k_max(j)) cycle
+                    l = ls%l(j)
+                    weights(m, :, 1, q_ix) = k_weights(:, q_ix)*CTrans%Delta_p_l_k(1, j, q_ix)
+                    if (nfields > 1) weights(m, :, 2, q_ix) = k_weights(:, q_ix)*CTrans%Delta_p_l_k(2, j, q_ix)* &
+                        sqrt((l + 2._dl)*(l + 1)*l*(l - 1))
+                    taper_start = taper_low_l + (taper_high_l - taper_low_l)*min(1._dl, l/850._dl)
+                    x = (k/k_max(j) - taper_start)/(1 - taper_start)
+                    if (x > 0) weights(m, :, :, q_ix) = weights(m, :, :, q_ix)* &
+                        cos(const_pi/2*sin(const_pi/2*x)**2)**2
+                end do
+            end do
+            ! The Bessel functions are very small well before the first peak
+            l_low = ls%l((jb - 1)*bessel_block + 1)
+            x_start = l_low - 1.5_dl*BJL_pre_peak_start_factor*l_low**(1._dl/3)
+
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), &
+            !$OMP PRIVATE(ir, q_ix, sums, k, x, bes_ix, a2, J_l, field, func, m)
+            do ir = 1, nr
+                sums = 0
+                do q_ix = 1, nq
+                    k = CTrans%q%points(q_ix)
+                    if (k > k_max(min(jb*bessel_block, ls%nl)) .or. k > k_max_r(ir)) exit
+                    x = k*Radial%r(ir)
+                    if (x < x_start) cycle
+                    bes_ix = BessRanges%IndexOf(x)
+                    a2 = (BessRanges%points(bes_ix + 1) - x)/ &
+                        (BessRanges%points(bes_ix + 1) - BessRanges%points(bes_ix))
+                    J_l = bessel_horner(:, 1, bes_ix, jb) + a2*(bessel_horner(:, 2, bes_ix, jb) + &
+                        a2*(bessel_horner(:, 3, bes_ix, jb) + a2*bessel_horner(:, 4, bes_ix, jb)))
+                    if (k > k_max_r(ir)/2) J_l = J_l*cos(const_pi*(k/k_max_r(ir) - 0.5_dl))**2
+                    do field = 1, nfields
+                        do func = 1, num_func
+                            do m = 1, bessel_block
+                                sums(m, func, field) = sums(m, func, field) + J_l(m)*weights(m, func, field, q_ix)
+                            end do
+                        end do
+                    end do
+                end do
+                do m = 1, min(bessel_block, ls%nl - (jb - 1)*bessel_block)
+                    sampled((jb - 1)*bessel_block + m, :, :, ir) = sums(m, :, :)
+                end do
+            end do
+            !$OMP END PARALLEL DO
+        end do
+
+        allocate(Radial%f(0:this%lmax/2, nr, num_func, nfields, 0:1), source=0._dl)
+        ! The CMB transfer functions are zero for any l only added for source windows
+        lCMB = ls%CMBSamples()
+        allocate(cmb_ix, source=[(j, j=1, ls%nl)])
+        if (allocated(ls%cmb_ix)) cmb_ix = ls%cmb_ix
+        allocate(all_l(ls%lmin:ls%l(ls%nl)))
+        ! Remove small errors in alpha well before the big bang from the finite range of k
+        sampled(:, radial_alpha, :, nr_near:) = 0
+        do ir = 1, nr
+            do field = 1, nfields
+                do func = 1, num_func
+                    call lCMB%InterpolateClArr(sampled(cmb_ix, func, field, ir), all_l)
+                    do l = this%lmin, this%lmax
+                        Radial%f(l/2, ir, func, field, mod(l, 2)) = all_l(l)
+                    end do
+                end do
+            end do
+        end do
+
+        ! Late times only contribute at low l
+        allocate(Radial%lmax_r(nr), source=0)
+        allocate(contrib(nr))
+        npairs = merge(size(pairs, 2), num_pairs_local, num_func > num_radial_local)
+        do l = this%lmin, this%lmax
+            do field = 1, nfields
+                do i = 1, npairs
+                    contrib = Radial%weight*abs(Radial%f(l/2, :, pairs(1, i), field, mod(l, 2))* &
+                        Radial%f(l/2, :, pairs(2, i), field, mod(l, 2)))
+                    where (contrib > negligible_fraction*sum(contrib)) Radial%lmax_r = l
+                end do
+            end do
+        end do
+    end associate
+
+    end subroutine GetRadialFunctions
+
+    subroutine AddRows(n, nrows, stride, coeffs, rows, b)
+    ! Add sum_j coeffs(j)*rows(:, j) to b
+    integer, intent(in) :: n, nrows, stride
+    real(dl), intent(in) :: coeffs(num_unrolled), rows(stride, *)
+    real(dl), intent(inout) :: b(n)
+    integer i, j
+
+    if (nrows == num_unrolled) then
+        do i = 1, n
+            b(i) = b(i) + coeffs(1)*rows(i, 1) + coeffs(2)*rows(i, 2) + coeffs(3)*rows(i, 3) + &
+                coeffs(4)*rows(i, 4) + coeffs(5)*rows(i, 5) + coeffs(6)*rows(i, 6) + &
+                coeffs(7)*rows(i, 7) + coeffs(8)*rows(i, 8)
+        end do
     else
-        ThisParams = BispectrumParams
-    end if
-    ThisOutputRoot = output_root
-    if (present(outroot)) ThisOutputRoot = outroot
-    if (present(Result)) call Bispectrum_InitResult(Result)
-
-    parities(1) = 1 ! T
-    parities(2) = 1 ! E
-    parities(3) = -1 ! B
-
-    if (ThisParams%do_primordial_bispectrum) then
-        fnl_bispectrum_ix = 1
-        nbispectra = 1
-        BispectrumNames(fnl_bispectrum_ix) = 'fnl'
-    else
-        fnl_bispectrum_ix = 0
-        nbispectra = 0
-    end if
-    if (ThisParams%do_lensing_bispectrum) then
-        lens_bispectrum_ix = fnl_bispectrum_ix + 1
-        nbispectra = nbispectra + 1
-        BispectrumNames(lens_bispectrum_ix) = 'lensing'
-    end if
-    if (nbispectra > max_bispectra) call MpiStop('check max_bispectra')
-
-    nfields = ThisParams%nfields
-    if (present(Result)) then
-        Result%nbispectra = nbispectra
-        Result%nfields = nfields
+        do j = 1, nrows
+            do i = 1, n
+                b(i) = b(i) + coeffs(j)*rows(i, j)
+            end do
+        end do
     end if
 
-    if (CP%Accuracy%lSampleBoost < 50) call MpiStop('Bispectrum assumes lSampleBoost=50 (all L sampled)')
+    end subroutine AddRows
 
-    if (lens_bispectrum_approx == first_order_unlensed) file_tag = '_unlens'
+    subroutine GetPrimordialShell(this, l1, shape, b)
+    ! Primordial reduced bispectra b(:, field3, field2, field1) for given l1 and f_NL = 1
+    class(TBispectrumCalc), intent(in) :: this
+    integer, intent(in) :: l1
+    real(dl), intent(in) :: shape(num_shape_terms)
+    real(dl), intent(out), contiguous :: b(:, :, :, :)
+    real(dl), dimension(num_unrolled, max_radial) :: coeffs, x1, x2
+    real(dl) weight(num_unrolled)
+    logical used(max_radial)
+    integer func, ir1, ir2, l2, l3, n, nr, ix, field1, field2, field3
 
-    lmax = CTrans%ls%l(CTrans%ls%nl)
-    lmin = CTrans%ls%lmin
-    if (CP%DoLensing) lmax = State%CLdata%lmax_lensed
+    b = 0
+    used(radial_alpha) = shape(1) /= 0
+    used(radial_beta) = any(shape(1:2) /= 0)
+    used(radial_gamma) = shape(2) /= 0
+    used(radial_delta) = any(shape(2:3) /= 0)
+    associate(Radial => this%Radial, f => this%Radial%f)
+        do ir1 = 1, Radial%nr, num_unrolled
+            ir2 = min(Radial%nr, ir1 + num_unrolled - 1)
+            nr = ir2 - ir1 + 1
+            ! f_NL is defined for the potential, which is 3/5 of the curvature perturbation
+            weight(:nr) = 2*(3._dl/5)*Radial%weight(ir1:ir2)
+            ix = 0
+            do l2 = max(this%lmin, l1), min(this%lmax, maxval(Radial%lmax_r(ir1:ir2)))
+                n = CountL3(l1, l2, this%lmax, .false.)
+                if (n == 0) cycle
+                l3 = FirstL3(l1, l2, .false.)
+                do field1 = 1, this%nfields
+                    do func = 1, Radial%num_func
+                        x1(:nr, func) = f(l1/2, ir1:ir2, func, field1, mod(l1, 2))*weight(:nr)
+                    end do
+                    do field2 = 1, this%nfields
+                        do func = 1, Radial%num_func
+                            x2(:nr, func) = f(l2/2, ir1:ir2, func, field2, mod(l2, 2))
+                        end do
+                        coeffs(:nr, :) = 0
+                        if (shape(1) /= 0) then
+                            coeffs(:nr, radial_alpha) = shape(1)*x1(:nr, radial_beta)*x2(:nr, radial_beta)
+                            coeffs(:nr, radial_beta) = shape(1)*(x1(:nr, radial_alpha)*x2(:nr, radial_beta) + &
+                                x1(:nr, radial_beta)*x2(:nr, radial_alpha))
+                        end if
+                        if (shape(2) /= 0) then
+                            coeffs(:nr, radial_beta) = coeffs(:nr, radial_beta) + shape(2)* &
+                                (x1(:nr, radial_gamma)*x2(:nr, radial_delta) + &
+                                x1(:nr, radial_delta)*x2(:nr, radial_gamma))
+                            coeffs(:nr, radial_gamma) = shape(2)*(x1(:nr, radial_beta)*x2(:nr, radial_delta) + &
+                                x1(:nr, radial_delta)*x2(:nr, radial_beta))
+                            coeffs(:nr, radial_delta) = shape(2)*(x1(:nr, radial_beta)*x2(:nr, radial_gamma) + &
+                                x1(:nr, radial_gamma)*x2(:nr, radial_beta))
+                        end if
+                        if (shape(3) /= 0) coeffs(:nr, radial_delta) = coeffs(:nr, radial_delta) + &
+                            shape(3)*x1(:nr, radial_delta)*x2(:nr, radial_delta)
+                        do field3 = 1, this%nfields
+                            do func = 1, Radial%num_func
+                                if (used(func)) call AddRows(n, nr, size(f, 1), coeffs(1, func), &
+                                    f(l3/2, ir1, func, field3, mod(l3, 2)), b(ix + 1:ix + n, field3, field2, field1))
+                            end do
+                        end do
+                    end do
+                end do
+                ix = ix + n
+            end do
+        end do
+    end associate
+
+    end subroutine GetPrimordialShell
+
+    subroutine WriteAlphaBeta(this, root)
+    ! Write the functions of r and l (for temperature), and values of r. Gamma and delta are only calculated if needed for
+    ! equilateral or orthogonal shapes.
+    ! Note that all the points outside recombination are not really needed.
+    ! These are for the curvature perturbation, so do not include a 3/5 factor
+    use FileUtils
+    class(TBispectrumCalc), intent(in) :: this
+    character(len=*), intent(in) :: root
+    type(TTextFile) :: func_file, file_r
+    integer func, ir, l
+
+    do func = 1, this%Radial%num_func
+        call func_file%CreateFile(root // '_' // trim(radial_names(func)) // '.txt')
+        do ir = 1, this%Radial%nr
+            write(func_file%unit, '(*(E15.5))') (this%Radial%f(l/2, ir, func, 1, mod(l, 2)), l=this%lmin, this%lmax)
+        end do
+        call func_file%Close()
+    end do
+    call file_r%CreateFile(root // '_alpha_beta_r.txt')
+    do ir = 1, this%Radial%nr
+        write(file_r%unit, '(1E20.12)') this%Radial%r(ir)
+    end do
+    call file_r%Close()
+
+    end subroutine WriteAlphaBeta
+
+    subroutine InitFisher(this, Calc, State, Params, nl1)
+    class(TBispectrumFisher) :: this
+    class(TBispectrumCalc), intent(in) :: Calc
+    class(CAMBdata) :: State
+    type(TBispectrumParams), intent(in) :: Params
+    integer, intent(in) :: nl1
+    integer l, i
+    real(dl) Noise, NoiseP, sigma2, beam, fac, Cl(4)
+
+    Noise = Params%FisherNoise/(State%CP%TCMB*1d6)**2 ! dimensionless units
+    NoiseP = Params%FisherNoisePol/(State%CP%TCMB*1d6)**2
+    sigma2 = (Params%FisherNoiseFwhmArcmin/60*const_pi/180)**2/(8*log(2._dl))
+    allocate(this%InvC(Calc%nfields, Calc%nfields, Calc%lmin:Calc%lmax))
+    do l = Calc%lmin, Calc%lmax
+        if (State%CP%DoLensing) then
+            Cl = State%CLdata%Cl_lensed(l, CT_Temp:CT_Cross)
+        else
+            Cl = 0
+            Cl(CT_Temp) = State%CLdata%Cl_scalar(l, C_Temp)
+            Cl(CT_E) = State%CLdata%Cl_scalar(l, C_E)
+            Cl(CT_Cross) = State%CLdata%Cl_scalar(l, C_Cross)
+        end if
+        if (State%CP%WantTensors .and. l <= State%CP%Max_l_tensor) &
+            Cl = Cl + State%CLdata%Cl_tensor(l, CT_Temp:CT_Cross)
+        Cl = Cl*const_twopi/(l*(l + 1._dl))
+        beam = exp(min(l*(l + 1)*sigma2, 200._dl)) ! (avoid overflow)
+        Cl(CT_Temp) = Cl(CT_Temp) + Noise*beam
+        Cl(CT_E) = Cl(CT_E) + NoiseP*beam
+        fac = (2*l + 1)/InternalScale
+        if (Calc%nfields == 1) then
+            this%InvC(1, 1, l) = fac/Cl(CT_Temp)
+        else
+            fac = fac/(Cl(CT_Temp)*Cl(CT_E) - Cl(CT_Cross)**2)
+            this%InvC(1, 1, l) = fac*Cl(CT_E)
+            this%InvC(1, 2, l) = -fac*Cl(CT_Cross)
+            this%InvC(2, 1, l) = -fac*Cl(CT_Cross)
+            this%InvC(2, 2, l) = fac*Cl(CT_Temp)
+        end if
+    end do
+
+    ! 3j(l1, l2, l3; 0 0 0)^2 is A(s-l1) A(s-l2) A(s-l3)/(A(s) (2s+1)) for s = (l1+l2+l3)/2, A(n) = (2n)!/(2^n n!)^2
+    allocate(this%threej_A(0:3*Calc%lmax/2 + 1))
+    this%threej_A(0) = 1
+    do i = 1, ubound(this%threej_A, 1)
+        this%threej_A(i) = this%threej_A(i - 1)*(2*i - 1)/(2*i)
+    end do
+    allocate(this%contribs(nl1, Calc%nbispectra, Calc%nbispectra, Calc%nfields, Calc%nfields), source=0._dl)
+
+    end subroutine InitFisher
+
+    subroutine AddFisherShell(this, Calc, il1, l1, b, has_lensing)
+    ! Set the contributions to the Fisher matrix from l1 (with l2, l3 >= l1), using bispectra
+    ! b(:, field3, field2, field1, type). The one for lensing is zero if not has_lensing
+    class(TBispectrumFisher) :: this
+    class(TBispectrumCalc), intent(in) :: Calc
+    integer, intent(in) :: il1, l1
+    real(dl), intent(in) :: b(:, :, :, :, :)
+    logical, intent(in) :: has_lensing
+    real(dl) filtered(Calc%lmax/2 + 1, Calc%nfields), weight(Calc%lmax/2 + 1), C2, tmp
+    integer l2, l3, first, i, n, ix, s, type1, type2, field1, field2, field3, f1, f2, f3
+
+    ix = 0
+    associate(InvC => this%InvC, A => this%threej_A, nfields => Calc%nfields)
+        do l2 = max(Calc%lmin, l1), Calc%lmax
+            n = CountL3(l1, l2, Calc%lmax, .false.)
+            if (n == 0) cycle
+            first = FirstL3(l1, l2, .false.) - 2
+            do i = 1, n
+                l3 = first + 2*i
+                s = (l1 + l2 + l3)/2
+                weight(i) = A(s - l1)*A(s - l2)*A(s - l3)/(A(s)*(2*s + 1)*const_fourpi*InternalScale)
+            end do
+            ! Symmetry factors
+            if (first + 2 == l2) then
+                weight(1) = weight(1)/merge(6, 2, l1 == l2)
+                if (l1 == l2) weight(2:n) = weight(2:n)/2
+            else if (l1 == l2) then
+                weight(1:n) = weight(1:n)/2
+            end if
+            do type1 = 1, Calc%nbispectra
+                if (type1 == Calc%lens_ix .and. .not. has_lensing) cycle
+                do field1 = 1, nfields
+                    do f2 = 1, nfields
+                        ! Inverse-variance weight type1 at l2 and l3
+                        filtered(1:n, :) = 0
+                        do field2 = 1, nfields
+                            C2 = InvC(field2, f2, l2)
+                            do field3 = 1, nfields
+                                do f3 = 1, nfields
+                                    do i = 1, n
+                                        filtered(i, f3) = filtered(i, f3) + C2*InvC(field3, f3, first + 2*i)* &
+                                            b(ix + i, field3, field2, field1, type1)
+                                    end do
+                                end do
+                            end do
+                        end do
+                        do type2 = type1, Calc%nbispectra
+                            if (type2 == Calc%lens_ix .and. .not. has_lensing) cycle
+                            do f1 = 1, nfields
+                                tmp = 0
+                                do f3 = 1, nfields
+                                    do i = 1, n
+                                        tmp = tmp + weight(i)*filtered(i, f3)*b(ix + i, f3, f2, f1, type2)
+                                    end do
+                                end do
+                                this%contribs(il1, type1, type2, field1, f1) = &
+                                    this%contribs(il1, type1, type2, field1, f1) + tmp
+                            end do
+                        end do
+                    end do
+                end do
+            end do
+            ix = ix + n
+        end do
+    end associate
+
+    end subroutine AddFisherShell
+
+    function InverseMatrix(M) result(inv)
+    ! Inverse of a small general matrix, by Gauss-Jordan elimination with partial pivoting
+    real(dl), intent(in) :: M(:, :)
+    real(dl) :: inv(size(M, 1), size(M, 1)), work(size(M, 1), 2*size(M, 1)), row(2*size(M, 1))
+    integer i, j, n, pivot
+
+    n = size(M, 1)
+    work = 0
+    work(:, 1:n) = M
+    do i = 1, n
+        work(i, n + i) = 1
+    end do
+    do i = 1, n
+        pivot = i - 1 + maxloc(abs(work(i:n, i)), dim=1)
+        row = work(pivot, :)
+        work(pivot, :) = work(i, :)
+        work(i, :) = row/row(i)
+        do j = 1, n
+            if (j /= i) work(j, :) = work(j, :) - work(j, i)*work(i, :)
+        end do
+    end do
+    inv = work(:, n + 1:)
+
+    end function InverseMatrix
+
+    subroutine GetFisherResults(this, Calc, SampleL, Result)
+    ! Sum over l1, interpolating from the sampled values, for zero-signal and optimal Fisher matrices
+    class(TBispectrumFisher), intent(in) :: this
+    class(TBispectrumCalc), intent(in) :: Calc
+    type(lSamples), intent(in) :: SampleL
+    type(TBispectrumResult), intent(inout) :: Result
+    real(dl), allocatable :: contribs(:, :, :) ! l, field and type, field and type
+    real(dl) signal(Calc%nfields, Calc%nfields), amp(Calc%nfields*Calc%nbispectra)
+    integer type1, type2, field1, f1, i1, i2, l, n, nf
+
+    nf = Calc%nfields
+    n = nf*Calc%nbispectra
+    allocate(contribs(Calc%lmin:Calc%lmax, n, n))
+    do type1 = 1, Calc%nbispectra
+        do type2 = type1, Calc%nbispectra
+            do field1 = 1, nf
+                do f1 = 1, nf
+                    i1 = (type1 - 1)*nf + field1
+                    i2 = (type2 - 1)*nf + f1
+                    ! Interpolate the smoother function: lensing terms do not have the acoustic
+                    ! oscillations of C_l1, but primordial ones do, cancelling those in InvC
+                    if (any([type1, type2] == Calc%lens_ix)) then
+                        call SampleL%InterpolateClArr(this%contribs(:, type1, type2, field1, f1), &
+                            contribs(:, i1, i2))
+                        contribs(:, i1, i2) = contribs(:, i1, i2)*this%InvC(field1, f1, :)
+                    else
+                        call SampleL%InterpolateClArr(this%contribs(:, type1, type2, field1, f1)* &
+                            this%InvC(field1, f1, SampleL%l), contribs(:, i1, i2))
+                    end if
+                    if (type1 /= type2) contribs(:, i2, i1) = contribs(:, i1, i2)
+                end do
+            end do
+        end do
+    end do
+
+    do l = Calc%lmin, Calc%lmax
+        ! The lensing contributions are for unit C^{T\psi}, C^{E\psi} at l1 (which vary too fast to interpolate)
+        amp = 1
+        i1 = (Calc%lens_ix - 1)*nf
+        if (Calc%lens_ix > 0) amp(i1 + 1:i1 + nf) = Calc%CPhi(2:1 + nf, l)
+        call AddTypes(contribs(l, :, :), Result%Fisher)
+        if (Calc%lens_ix > 0 .and. l <= lmax_lensing_corrT) then
+            ! Cosmic variance of the lensing modes at l1, from the covariance of the estimated C^{T\psi} and C^{E\psi}
+            ! (including any noise in the l1 modes)
+            signal = Calc%CPhi(1, l)*InverseMatrix(this%InvC(:, :, l))
+            do field1 = 1, nf
+                do f1 = 1, nf
+                    signal(f1, field1) = signal(f1, field1) + &
+                        Calc%CPhi(1 + field1, l)*Calc%CPhi(1 + f1, l)/(2*l + 1)
+                end do
+            end do
+            associate(F => contribs(l, i1 + 1:i1 + nf, i1 + 1:i1 + nf))
+                Result%LensingFisherWithVariance = Result%LensingFisherWithVariance + dot_product( &
+                    amp(i1 + 1:i1 + nf), matmul(matmul(F, InverseMatrix(PlusIdentity(matmul(signal, F)))), &
+                    amp(i1 + 1:i1 + nf)))
+            end associate
+            call AddTypes(matmul(contribs(l, :, :), InverseMatrix(PlusIdentity(SignalResponse()))), &
+                Result%OptimalFisher)
+        else
+            call AddTypes(contribs(l, :, :), Result%OptimalFisher)
+        end if
+    end do
+
+    Result%has_fisher = .true.
+    Result%has_optimal_fisher = .true.
+    Result%has_lensing_variance = Calc%lens_ix > 0
+    do type1 = 1, Calc%nbispectra
+        Result%Sigma(type1) = 1/sqrt(Result%Fisher(type1, type1))
+        Result%OptimalSigma(type1) = 1/sqrt(Result%OptimalFisher(type1, type1))
+    end do
+
+    contains
+
+    subroutine AddTypes(M, F)
+    ! Sum over fields to add to the matrix for the different types of bispectra
+    real(dl), intent(in) :: M(:, :)
+    real(dl), intent(inout) :: F(:, :)
+    integer i, j
+
+    do i = 1, n
+        do j = 1, n
+            F((i - 1)/nf + 1, (j - 1)/nf + 1) = F((i - 1)/nf + 1, (j - 1)/nf + 1) + amp(i)*M(i, j)*amp(j)
+        end do
+    end do
+
+    end subroutine AddTypes
+
+    function SignalResponse() result(M)
+    ! Product of the lensing signal covariance and Fisher matrix
+    real(dl) M(n, n)
+
+    M = 0
+    M(i1 + 1:i1 + nf, :) = matmul(signal, contribs(l, i1 + 1:i1 + nf, :))
+
+    end function SignalResponse
+
+    function PlusIdentity(M) result(M1)
+    real(dl), intent(in) :: M(:, :)
+    real(dl) M1(size(M, 1), size(M, 2))
+    integer i
+
+    M1 = M
+    do i = 1, size(M, 1)
+        M1(i, i) = M1(i, i) + 1
+    end do
+
+    end function PlusIdentity
+
+    end subroutine GetFisherResults
+
+    subroutine PrintFisherResults(Calc, Result)
+    class(TBispectrumCalc), intent(in) :: Calc
+    type(TBispectrumResult), intent(in) :: Result
+    real(dl) :: cov(Calc%nbispectra, Calc%nbispectra)
+    integer i, j, n
+
+    n = Calc%nbispectra
+    write(*, *) 'Fisher results for lmax = ', Calc%lmax
+    do i = 1, n
+        do j = i, n
+            write(*, *) 'Zero-signal Fisher ', trim(Calc%names(i)) // '-' // trim(Calc%names(j)), ':', &
+                Result%Fisher(i, j)
+        end do
+    end do
+    if (Result%has_lensing_variance) &
+        write(*, *) 'Lensing Fisher including lensing variance ', Result%LensingFisherWithVariance
+
+    write(*, *) 'Results assuming zero fiducial bispectra'
+    do i = 1, n
+        write(*, *) trim(IntToStr(i)) // '-' // trim(Calc%names(i)), ': 1/sqrt(F_ii) = ', Result%Sigma(i)
+    end do
+    do i = 1, n
+        do j = i + 1, n
+            write(*, *) 'Bias of ', trim(Calc%names(j)), ' on ', trim(Calc%names(i)), ':', &
+                Result%Fisher(i, j)/Result%Fisher(i, i)
+        end do
+    end do
+    if (n > 1) then
+        call PrintCorrelation('Zero-signal Bispectrum correlation matrix:', Result%Fisher)
+        do i = 1, n
+            write(*, *) 'Optimal Inc. lensing:', trim(IntToStr(i)) // '-' // trim(Calc%names(i)), &
+                ': 1/sqrt(F_ii) = ', Result%OptimalSigma(i)
+        end do
+        cov = InverseMatrix(Result%OptimalFisher(1:n, 1:n))
+        do i = 1, n
+            write(*, *) 'Optimal Inc. lensing:', trim(IntToStr(i)) // '-' // trim(Calc%names(i)), &
+                ': Cov_ii = ', sqrt(cov(i, i))
+        end do
+        call PrintCorrelation('Optimal Bispectrum correlation matrix with lensing variance:', Result%OptimalFisher)
+    end if
+
+    contains
+
+    subroutine PrintCorrelation(label, F)
+    character(len=*), intent(in) :: label
+    real(dl), intent(in) :: F(:, :)
+
+    write(*, *) label
+    do i = 1, n
+        write(*, *) (F(j, i)/sqrt(F(i, i)*F(j, j)), j=1, n)
+    end do
+
+    end subroutine PrintCorrelation
+
+    end subroutine PrintFisherResults
+
+    subroutine GetSampleL(AccuracyBoost, lmax, SampleL)
+    ! Values of l1 to calculate for the Fisher matrix, for interpolating the sum over l2 and l3
+    real(dl), intent(in) :: AccuracyBoost
+    integer, intent(in) :: lmax
+    type(lSamples), intent(out) :: SampleL
+    integer ls(lmax), l1
+
     SampleL%lmin = 2
-    allocate(ls(lmax))
     SampleL%nl = 0
     l1 = 1
-    do
+    do while (l1 < lmax)
         if (l1 <= lmax_lensing_corrE) then
             l1 = l1 + 1
         else if (l1 < 120) then
-            l1 = l1 + nint(7/CP%Accuracy%AccuracyBoost)
+            l1 = l1 + max(1, nint(7/AccuracyBoost))
         else
-            l1 = l1 + nint(50/CP%Accuracy%AccuracyBoost)
+            l1 = l1 + max(1, nint(50/AccuracyBoost))
         end if
-        if (l1 > lmax) then
-            l1 = lmax
-        end if
-        if (ThisParams%Slice_Base_L > 0 .and. SampleL%nl > 0) then
-            ! Make sure requested slice base is actually calculated
-            if (ThisParams%Slice_Base_L < l1 .and. ThisParams%Slice_Base_L > ls(SampleL%nl)) then
-                SampleL%nl = SampleL%nl + 1
-                ls(SampleL%nl) = ThisParams%Slice_Base_L
-            end if
-        end if
+        l1 = min(l1, lmax)
         SampleL%nl = SampleL%nl + 1
         ls(SampleL%nl) = l1
-        if (l1 == lmax) exit
     end do
     allocate(SampleL%l, source=ls(1:SampleL%nl))
 
-    allocate(Bispectra(nfields, nfields, nfields, nbispectra))
-    do field1 = 1, nfields
-        do field2 = 1, nfields
-            do field3 = 1, nfields
-                ! Only store l2,l3 that are non-zero, array size is approx
-                do bispectrum_type = 1, nbispectra
-                    allocate(Bispectra(field1, field2, field3, bispectrum_type)%b((lmax*(lmax + 1))/4, SampleL%nl))
-                    Bispectra(field1, field2, field3, bispectrum_type)%b = 0
-                end do
+    end subroutine GetSampleL
+
+    subroutine GetBispectrum(State, CTrans, Params, Result, outroot, slices)
+    use FileUtils
+    use StringUtils
+    class(CAMBdata), target :: State
+    type(ClTransferData) :: CTrans
+    type(TBispectrumParams), intent(in) :: Params
+    type(TBispectrumResult), optional :: Result
+    character(len=*), intent(in), optional :: outroot
+    ! Slices in muK^3 indexed by field3, field2, field1, l2, delta, type
+    real(dl), intent(inout), optional :: slices(:, :, :, 0:, :, :)
+    type(TBispectrumParams) :: ThisParams
+    type(TBispectrumResult) :: ThisResult
+    type(TBispectrumCalc) :: Calc
+    type(TBispectrumFisher) :: Fisher
+    type(lSamples) :: SampleL
+    character(len=:), allocatable :: root
+    type(TTextFile), allocatable :: full_files(:)
+    logical has_lensing
+    real(dl), allocatable :: b(:, :, :, :, :), kernel(:, :, :)
+    real(dl) Bscale
+    integer il1, l1, i, field1
+    logical full_output
+    type(TTimer) :: Timer
+
+    ThisParams = Params
+    root = ''
+    if (present(outroot)) root = trim(outroot)
+    call Bispectrum_InitResult(ThisResult)
+
+    associate(CP => State%CP, nfields => ThisParams%nfields)
+        Calc%nfields = nfields
+        Calc%nbispectra = 0
+        Calc%lens_ix = 0
+        if (ThisParams%do_primordial_bispectrum) call AddPrimordial('fnl', shape_local, Calc%local_ix)
+        if (ThisParams%do_equilateral_bispectrum) &
+            call AddPrimordial('fnl_equil', shape_equilateral, Calc%equil_ix)
+        if (ThisParams%do_orthogonal_bispectrum) &
+            call AddPrimordial('fnl_ortho', shape_orthogonal, Calc%ortho_ix)
+        if (ThisParams%do_lensing_bispectrum) call AddType('lensing', Calc%lens_ix)
+        if (nfields == 1 .or. Calc%lens_ix == 0) ThisParams%do_parity_odd = .false.
+        ThisResult%nbispectra = Calc%nbispectra
+        ThisResult%nfields = nfields
+        if (present(Result)) Result = ThisResult
+
+        if (.not. CP%Want_CMB) then
+            call GlobalError('Must have want_CMB = T to get CMB bispectra', error_unsupported_params)
+            return
+        end if
+        if (Calc%lens_ix > 0 .and. .not. CP%DoLensing) then
+            call GlobalError('Must turn on lensing to get lensing bispectra', error_unsupported_params)
+            return
+        end if
+        if (Calc%lens_ix > 0 .and. State%num_redshiftwindows > 0 .and. CP%SourceTerms%limber_windows .and. &
+            CP%SourceTerms%limber_phi_lmin > 0 .and. CP%SourceTerms%limber_phi_lmin < lmax_lensing_corrT .and. &
+            print_fortran_warnings) write(*, *) 'WARNING: lensing bispectra are zero for l1 >= limber_phi_lmin'
+        if (HasPrimordial(ThisParams) .and. .not. State%flat) then
+            call GlobalError('Primordial bispectra are only implemented for flat models', error_unsupported_params)
+            return
+        end if
+
+        Calc%lmin = max(2, CTrans%ls%lmin)
+        Calc%lmax = CTrans%ls%l(CTrans%ls%nl)
+        if (CP%DoLensing) Calc%lmax = State%CLdata%lmax_lensed
+
+        ThisResult%lmax = Calc%lmax
+
+        if (ThisParams%Slice_Base_L > 0 .and. ThisParams%Slice_Base_L < Calc%lmin) then
+            call GlobalError('Slice_Base_L must be at least 2', error_unsupported_params)
+            return
+        else if (ThisParams%Slice_Base_L > Calc%lmax) then
+            call GlobalError('Slice_Base_L is larger than the maximum multipole of the (lensed) spectra', &
+                error_unsupported_params)
+            return
+        end if
+
+        full_output = ThisParams%FullOutputFile /= ''
+        if (ThisParams%DoFisher) call GetSampleL(CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
+
+        if (Calc%lens_ix > 0) call InitLensingSpectra(Calc, State)
+        if (HasPrimordial(ThisParams)) then
+            if (DebugMsgs) call Timer%Start()
+            call GetRadialFunctions(Calc, State, CTrans)
+            if (DebugMsgs) call Timer%WriteTime('Time for primordial radial functions:')
+            if (ThisParams%export_alpha_beta) call WriteAlphaBeta(Calc, root)
+        end if
+        if (ThisParams%DoFisher) call InitFisher(Fisher, Calc, State, ThisParams, SampleL%nl)
+
+        ! Output is in (muK)^3 units
+        Bscale = (CP%TCMB*1d6)**3/InternalScale**2
+        if (full_output) then
+            allocate(full_files(Calc%nbispectra))
+            do i = 1, Calc%nbispectra
+                call full_files(i)%CreateFile(root // trim(ThisParams%FullOutputFile) // '_' // &
+                    trim(Calc%names(i)) // '.dat')
             end do
-        end do
-    end do
+        end if
 
-    if (ThisParams%do_lensing_bispectrum) then
-
-        if (.not. CP%DoLensing) call MpiStop('Must turn on lensing to get lensing bispectra')
-        print *, 'Getting lensing reduced bispectra'
-
-        allocate(CForLensing(lmax))
-
-        CPhi = 0
-        do i = lmin, lmax
-            CPhi(1, i) = State%CLdata%Cl_scalar(i, C_Phi)/real(i, dl)**4*InternalScale
-            ! set correlations to zero where very small to avoid numerical issues
-            if (i <= lmax_lensing_corrT) then
-                CPhi(2, i) = State%CLdata%Cl_scalar(i, C_PhiTemp)/real(i, dl)**3*InternalScale
-            end if
-            if (i <= lmax_lensing_corrE) then
-                CPhi(3, i) = State%CLdata%Cl_scalar(i, C_PhiE)/real(i, dl)**3*InternalScale
-            end if
-            tmp = i*(i + 1)/const_twopi
-            CLForLensingIn(:, i) = State%CLdata%Cl_lensed(i, CT_Temp:CT_Cross)*InternalScale/tmp
-            ! CForLensing(i)%C = 0
-            CForLensing(i)%C(1, 1) = CLForLensingIn(1, i)
-            CForLensing(i)%C(1, 2) = CLForLensingIn(4, i)
-            CForLensing(i)%C(2, 1) = CLForLensingIn(4, i)
-            CForLensing(i)%C(2, 2) = CLForLensingIn(2, i)
-            ! CForLensing(i)%C(3,3) = CL_lensed(i,1,CT_B) * InternalScale/tmp
-        end do
-
-#ifdef FISHER
-        allocate(SqueezedLensingKernel(nfields, nfields))
-        do field2 = 1, nfields
-            do field3 = 1, nfields
-                allocate(SqueezedLensingKernel(field2, field3)%b((lmax*(lmax + 1))/4, SampleL%nl))
-                SqueezedLensingKernel(field2, field3)%b = 0
-            end do
-        end do
-#endif
         if (DebugMsgs) call Timer%Start()
-
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 3), &
-        !$OMP PRIVATE(l1, l2, l3, max_l, min_l, bix, bi_ix, tmp1, tmp2, tmp3), &
-        !$OMP PRIVATE(field1, field2, field3, Bispectrum, a3j, a3j2)
-        do il1 = 1, SampleL%nl
-            l1 = SampleL%l(il1)
-            if (l1 > lmax_lensing_corrT) cycle ! no exit in parallel loop
-            tmp1 = l1*(l1 + 1)
-            bi_ix = 0
-            do l2 = max(lmin, l1), lmax
-                tmp2 = l2*(l2 + 1)
-                min_l = max(abs(l1 - l2), l2)
-                if (mod(l1 + l2 + min_l, 2) /= 0) then
-                    min_l = min_l + 1
-                end if
-                max_l = min(lmax, l1 + l2)
-                bix = bi_ix
-                a3j2(:, :, 1) = 0.5d0
-                if (nfields > 1) then
-                    call GetThreeJs(a3j(abs(l2 - l1)), l1, l2, 0, 0)
-                    call GetThreeJs(a3j2(max(2, abs(l2 - l1)), 1, 2), l1, l2, 2, 0)
-                    call GetThreeJs(a3j2(max(2, abs(l2 - l1)), 2, 2), l1, l2, 0, 2)
-                    call GetThreeJs(a3j2(max(0, abs(l2 - l1)), 3, 2), l1, l2, 2, -2)
-                    do l3 = min_l, max_l, 2
-                        a3j2(l3, :, 2) = a3j2(l3, :, 2)/a3j(l3)*0.5d0
-                    end do
-                end if
-                do field1 = 1, nfields
-                    do field2 = 1, nfields
-                        do field3 = 1, nfields
-                            Bispectrum => Bispectra(field1, field2, field3, lens_bispectrum_ix)
-                            bi_ix = bix
-                            do l3 = min_l, max_l, 2
-                                bi_ix = bi_ix + 1
-                                tmp3 = l3*(l3 + 1)
-                                ! bispectrum is the reduced bispectrum
-#ifdef FISHER
-                                if (field1 == 1) then
-                                    SqueezedLensingKernel(field2, field3)%b(bi_ix, il1) = (-tmp2 + tmp3 + tmp1)* &
-                                        (a3j2(l3, 2, field2)*CForLensing(l3)%C(field2, field3)) + &
-                                        (-tmp3 + tmp1 + tmp2)*(a3j2(l3, 2, field3)*CForLensing(l2)%C(field3, field2))
-                                end if
-#endif
-
-                                Bispectrum%b(bi_ix, il1) = &
-                                    (-tmp1 + tmp2 + tmp3)* &
-                                    (a3j2(l3, 1, field1)*CPhi(1 + field2, l2)*CForLensing(l3)%C(field1, field3) + &
-                                    a3j2(l3, 3, field1)*CPhi(1 + field3, l3)*CForLensing(l2)%C(field1, field2)) + &
-                                    (-tmp2 + tmp3 + tmp1)* &
-                                    (a3j2(l3, 3, field2)*CPhi(1 + field3, l3)*CForLensing(l1)%C(field2, field1) + &
-                                    a3j2(l3, 2, field2)*CPhi(1 + field1, l1)*CForLensing(l3)%C(field2, field3)) + &
-                                    (-tmp3 + tmp1 + tmp2)* &
-                                    (a3j2(l3, 2, field3)*CPhi(1 + field1, l1)*CForLensing(l2)%C(field3, field2) + &
-                                    a3j2(l3, 1, field3)*CPhi(1 + field2, l2)*CForLensing(l1)%C(field3, field1))
-
-                            end do
-                        end do
-                    end do
-                end do
-            end do
-        end do
-        !$OMP END PARALLEL DO
-
-        if (DebugMsgs) call Timer%WriteTime('Time for lensing:')
-
-        if (nfields == 1) ThisParams%do_parity_odd = .false.
-
-        if (ThisParams%do_parity_odd) then
-
-            allocate(OddBispectra(12))
-            oddix = 0
-            do field1 = 1, 3
-                do field2 = 1, 3
-                    do field3 = 1, 3
-                        if (parities(field1) + parities(field2) + parities(field3) /= 1) cycle
-                        oddix = oddix + 1
-                        ! Only store l2,l3 that are non-zero, array size is approx
-                        allocate(OddBispectra(oddix)%b((lmax*(lmax + 1))/4, SampleL%nl))
-                        OddBispectra(oddix)%b = 0
-                    end do
-                end do
-            end do
-
-            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 3), &
-            !$OMP PRIVATE(l1, l2, l3, max_l, min_l, bix, bi_ix, tmp1, tmp2, tmp3), &
-            !$OMP PRIVATE(field1, field2, field3, Bispectrum, a3j2, oddix)
+        if (ThisParams%DoFisher) then
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(il1, l1, b, kernel, field1, has_lensing)
             do il1 = 1, SampleL%nl
                 l1 = SampleL%l(il1)
-                if (l1 > lmax_lensing_corrT) cycle ! no exit in parallel loop
-                tmp1 = l1*(l1 + 1)
-                bi_ix = 0
-                do l2 = max(lmin, l1), lmax
-                    tmp2 = l2*(l2 + 1)
-                    min_l = max(abs(l1 - l2), l2)
-                    if (mod(l1 + l2 + min_l, 2) /= 1) then
-                        min_l = min_l + 1
-                    end if
-                    max_l = min(lmax, l1 + l2)
-                    bix = bi_ix
-
-                    a3j2(:, :, 1) = 0.5d0
-                    call GetThreeJs(a3j2(max(2, abs(l2 - l1)), 1, 2), l1, l2, 2, 0)
-                    call GetThreeJs(a3j2(max(2, abs(l2 - l1)), 2, 2), l1, l2, 0, 2)
-                    call GetThreeJs(a3j2(max(0, abs(l2 - l1)), 3, 2), l1, l2, 2, -2)
-                    do l3 = min_l, max_l, 2
-                        a3j2(l3, :, 2) = &
-                            a3j2(l3, :, 2)*0.5d0*sqrt(real((2*l1 + 1)*(2*l2 + 1), dl)*(2*l3 + 1)/(3.1415926535*4))
+                ! (one sample past the limit is needed to interpolate the kernel in l1)
+                has_lensing = Calc%lens_ix > 0 .and. &
+                    (l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT)
+                call GetShell(l1, has_lensing, b, kernel)
+                if (has_lensing) then
+                    do field1 = 1, nfields
+                        b(:, :, :, field1, Calc%lens_ix) = kernel
                     end do
-
-                    oddix = 0
-                    do field1 = 1, 3
-                        do field2 = 1, 3
-                            do field3 = 1, 3
-                                ! Only calculate terms with one B
-                                if (parities(field1) + parities(field2) + parities(field3) /= 1) cycle
-                                oddix = oddix + 1
-                                Bispectrum => OddBispectra(oddix)
-                                bi_ix = bix
-                                do l3 = min_l, max_l, 2
-                                    bi_ix = bi_ix + 1
-
-                                    tmp3 = l3*(l3 + 1)
-                                    ! bispectrum the non-reduced bispectrum without the i
-                                    if (parities(field1) == -1) then
-                                        Bispectrum%b(bi_ix, il1) = (-tmp1 + tmp2 + tmp3)* &
-                                            (a3j2(l3, 1, min(2, field1))*CPhi(1 + field2, l2)* &
-                                            CForLensing(l3)%C(2, field3) - &
-                                            a3j2(l3, 3, min(2, field1))*CPhi(1 + field3, l3)* &
-                                            CForLensing(l2)%C(2, field2))
-                                    else if (parities(field2) == -1) then
-                                        Bispectrum%b(bi_ix, il1) = (-tmp2 + tmp3 + tmp1)* &
-                                            (-a3j2(l3, 3, min(2, field2))*CPhi(1 + field3, l3)* &
-                                            CForLensing(l1)%C(2, field1) - &
-                                            a3j2(l3, 2, min(2, field2))*CPhi(1 + field1, l1)* &
-                                            CForLensing(l3)%C(2, field3))
-                                    else if (parities(field3) == -1) then
-                                        Bispectrum%b(bi_ix, il1) = (-tmp3 + tmp1 + tmp2)* &
-                                            (-a3j2(l3, 2, min(2, field3))*CPhi(1 + field1, l1)* &
-                                            CForLensing(l2)%C(2, field2) + &
-                                            a3j2(l3, 1, min(2, field3))*CPhi(1 + field2, l2)* &
-                                            CForLensing(l1)%C(2, field1))
-                                    end if
-
-                                end do
-                            end do
-                        end do
-                    end do
-                end do
+                end if
+                call AddFisherShell(Fisher, Calc, il1, l1, b, has_lensing)
+                deallocate(b, kernel)
             end do
             !$OMP END PARALLEL DO
         end if
-    end if
-
-    if (ThisParams%do_primordial_bispectrum) then
-
-        print *, 'getting reduced local fnl bispectra'
-
-        ! (the transfer functions go to higher L than the lensed spectra)
-        i = CTrans%ls%l(CTrans%ls%nl)
-        allocate(TransferPolFac(i))
-        TransferPolFac(1) = 0
-        do i = 2, size(TransferPolFac)
-            TransferPolFac(i) = sqrt(real((i + 1)*i, dl)*(i + 2)*(i - 1))
-        end do
-
-        if (shape /= shape_local) call MpiStop('Non-local shapes not working')
-
-        if (shape == shape_local) then
-            n = 1
-            np = 1
-            npd = 0 ! derivatives of function
-        else if (shape == shape_warm) then
-            n = 2
-            np = 3
-            npd = 0
-        else if (shape == shape_warm2) then
-            n = 1
-            np = 2
-            npd = 2
-        else
-            call MpiStop('unknown shape')
-        end if
-
-        allocate(ind(n))
-        allocate(indP(np))
-
-        if (npd > 0) then
-            call InitBesselDerivs(CTrans)
-            allocate(indPd(npd))
-        end if
-
-        if (shape == shape_warm) then
-            ! Separable form is very unstable and unworkable probably
-            ind(1) = 0
-            ind(2) = 2
-            indP(1) = 0
-            indP(2) = 2
-            indP(3) = -2
-        else if (shape == shape_warm2) then
-            ind(1) = 0
-            indP(1) = 0
-            indP(2) = -2
-            indPd(1) = 0
-            indPd(2) = -2
-        else
-            ind(1) = 0
-            indP(1) = 0
-        end if
-
-        test = 0
-        TimeStepsNongauss = State%TimeSteps
-        call TimeStepsNongauss%Add_delta(-State%taurst*10*CP%Accuracy%AccuracyBoost, State%taurst, State%dtaurec)
-        call TimeStepsNongauss%GetArray(.true.)
-
-        if (ThisParams%export_alpha_beta) then
-            ! Note that all the points outside recombination are not really needed
-            ! And these are for curvature perturbation, so do not include 3/5 factor
-            call file_alpha%CreateFile(trim(ThisOutputRoot) // '_alpha.txt') ! 100
-            call file_beta%CreateFile(trim(ThisOutputRoot) // '_beta.txt') ! 101
-            call file_alpha_beta_r%CreateFile(trim(ThisOutputRoot) // '_alpha_beta_r.txt') ! 102
-        end if
-
-        if (DebugMsgs) call Timer%Start()
-
-        allocate(res_l(1:CTrans%ls%l(CTrans%ls%nl), n, nfields, TimeStepsNongauss%npoints))
-        allocate(resP_l(1:CTrans%ls%l(CTrans%ls%nl), np, nfields, TimeStepsNongauss%npoints))
-
-        ! When writing to the files is requested, then do not OMP. This is done
-        ! by the IF(.not. ...).
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 3), &
-        !$OMP IF(.not. ThisParams%export_alpha_beta) &
-        !$OMP PRIVATE(r, res, resP, resPd, resPd_l, field, j)
-        do i = TimeStepsNongauss%npoints - 1, 2, -1
-            r = (State%tau0 - TimeStepsNongauss%points(i))
-
-            allocate(res(CTrans%ls%nl, n, nfields))
-            allocate(resP(CTrans%ls%nl, np, nfields))
-
-            if (npd > 0) then
-                allocate(resPd(CTrans%ls%nl, npd))
-                allocate(resPd_l(1:CTrans%ls%l(CTrans%ls%nl), npd))
-            end if
-
-            call NonGauss_l_r(CP, CTrans, ind, indP, res, resP, nfields, r)
-            if (npd > 0) call NonGauss_deriv_l_r(CP, CTrans, indPd, resPd, r, dJl, dddJl)
-
-            do field = 1, nfields
-                do j = 1, n
-                    call CTrans%ls%InterpolateClArr(res(1, j, field), res_l(lmin, j, field, i))
-                end do
-                do j = 1, np
-                    call CTrans%ls%InterpolateClArr(resP(1, j, field), resP_l(lmin, j, field, i))
-                end do
-            end do
-            deallocate(res, resP)
-
-            if (ThisParams%export_alpha_beta) then
-                write(file_alpha%unit, concat('(', lmax - lmin + 1, 'E15.5)')) res_l(lmin:lmax, 1, 1, i)
-                write(file_beta%unit, concat('(', lmax - lmin + 1, 'E15.5)')) resP_l(lmin:lmax, 1, 1, i)
-                write(file_alpha_beta_r%unit, '(1E15.5)') r
-            end if
-
-            if (npd > 0) then
-                do j = 1, npd
-                    call InterpolateClArr(CTrans%ls, resPd(1, j), resPd_l(lmin, j))
-                end do
-                deallocate(resPd)
-            end if
-            if (npd > 0) deallocate(resPd_l)
-        end do ! TimeStepsNongauss
-        !$OMP END PARALLEL DO
-
-        ! Parallel over l1 rather than time, so that threads do not add to the same elements
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), &
-        !$OMP PRIVATE(i, r, term, l1, l2, l3, min_l, max_l, tmp1, tmp2, Bispectrum), &
-        !$OMP PRIVATE(bi_ix, bix, field1, field2, field3)
-        do il1 = 1, SampleL%nl
-            l1 = SampleL%l(il1)
-            do i = TimeStepsNongauss%npoints - 1, 2, -1
-                r = State%tau0 - TimeStepsNongauss%points(i)
-                term = r**2*TimeStepsNongauss%dpoints(i)*(3./5)
-                bi_ix = 0
-                ! Restrict to l1<=l2<=l3
-                do l2 = max(lmin, l1), lmax
-                    min_l = max(abs(l1 - l2), l2)
-                    if (mod(l1 + l2 + min_l, 2) /= 0) then
-                        min_l = min_l + 1
-                    end if
-                    max_l = min(lmax, l1 + l2)
-                    do field1 = 1, nfields
-                        do field2 = 1, nfields
-                            tmp1 = 2*term*(res_l(l1, 1, field1, i)*resP_l(l2, 1, field2, i) + &
-                                res_l(l2, 1, field2, i)*resP_l(l1, 1, field1, i))
-                            tmp2 = 2*term*(resP_l(l1, 1, field1, i)*resP_l(l2, 1, field2, i))
-                            do field3 = 1, nfields
-                                Bispectrum => Bispectra(field1, field2, field3, fnl_bispectrum_ix)
-                                bix = bi_ix
-                                do l3 = min_l, max_l, 2
-                                    bix = bix + 1
-                                    Bispectrum%b(bix, il1) = Bispectrum%b(bix, il1) + &
-                                        (tmp1*resP_l(l3, 1, field3, i) + tmp2*res_l(l3, 1, field3, i))
-                                end do
-                            end do
-                        end do
-                    end do
-                    bi_ix = bix
-                end do ! l2
-            end do ! TimeStepsNongauss
-        end do ! il1
-        !$OMP END PARALLEL DO
-
-        if (ThisParams%export_alpha_beta) then
-            call file_alpha%Close()
-            call file_beta%Close()
-            call file_alpha_beta_r%Close()
-        end if
-        deallocate(TransferPolFac, res_l, resP_l)
-        call TimeStepsNongauss%Free()
-
-        if (DebugMsgs) call Timer%WriteTime('Time for fnl bispectrum:')
-
-    end if ! DoPrimordial
-
-    if (ThisParams%Slice_Base_L > 0 .or. ThisParams%FullOutputFile /= '') then
-        ! write out slice in (muK)^3 units
-        if (ThisParams%Slice_Base_L > 0) allocate(slice_bispectrum_files(nbispectra*ThisParams%ndelta))
-        if (ThisParams%FullOutputFile /= '') allocate(full_bispectrum_files(nbispectra))
-        Bscale = (COBE_CMBTemp*1d6)**3/InternalScale**2
-        do bispectrum_type = 1, nbispectra
-            if (ThisParams%Slice_Base_L > 0) then
-                do idelta = 1, ThisParams%ndelta
-                    if (mod(ThisParams%Slice_Base_L + ThisParams%deltas(idelta), 2) == 1 &
-                        .and. bispectrum_type /= lens_bispectrum_ix) cycle
-                    call slice_bispectrum_files(ThisParams%ndelta*(bispectrum_type - 1) + idelta)% &
-                        CreateFile(concat(trim(ThisOutputRoot) // 'bispectrum_' // &
-                        trim(BispectrumNames(bispectrum_type)) // '_base_', &
-                        ThisParams%Slice_Base_L, '_delta_', ThisParams%deltas(idelta), &
-                        trim(file_tag) // '.dat'))
-                end do
-            end if
-            if (ThisParams%FullOutputFile /= '') then
-                call full_bispectrum_files(bispectrum_type)%CreateFile(concat(trim(ThisOutputRoot), &
-                    ThisParams%FullOutputFile, '_', BispectrumNames(bispectrum_type), &
-                    file_tag, '.dat'))
-            end if
-        end do
-        do il1 = 1, SampleL%nl
-            l1 = SampleL%l(il1)
-            bi_ix = 0
-            do l2 = max(lmin, l1), lmax
-                min_l = max(abs(l1 - l2), l2)
-                if (mod(l1 + l2 + min_l, 2) /= 0) then
-                    min_l = min_l + 1
-                end if
-                max_l = min(lmax, l1 + l2)
-                do l3 = min_l, max_l, 2
-                    bi_ix = bi_ix + 1
-                    if (l1 == ThisParams%Slice_Base_L &
-                        .and. any(l3 - l2 == ThisParams%deltas(1:ThisParams%ndelta))) then
-                        ! Particular slice
-                        idelta = IndexOf(l3 - l2, ThisParams%deltas, ThisParams%ndelta)
-                        do bispectrum_type = 1, nbispectra
-                            fileid = slice_bispectrum_files(ThisParams%ndelta*(bispectrum_type - 1) + idelta)%unit
-                            write(fileid, '(1I5)', advance='NO') l2
-                            do field1 = 1, nfields
-                                do field2 = 1, nfields
-                                    do field3 = 1, nfields
-                                        write(fileid, '(1E15.5)', advance='NO') &
-                                            Bispectra(field1, field2, field3, bispectrum_type)%b(bi_ix, il1)*Bscale
-                                    end do
-                                end do
-                            end do
-                            write(fileid, '(a)') ''
-                        end do
-                    end if ! slice
-                    if (ThisParams%FullOutputFile /= '') then
-                        if (ThisParams%SparseFullOutput .and. .not. any(SampleL%l(1:SampleL%nl) == l2) .or. &
-                            l1 > 30 .and. mod(l3 - min_l, 10) /= 0 .and. l3 /= max_l) cycle
-
-                        do bispectrum_type = 1, nbispectra
-                            if (bispectrum_type == lens_bispectrum_ix .and. l1 > lmax_lensing_corrT) cycle
-                            write(full_bispectrum_files(bispectrum_type)%unit, '(3I5)', advance='NO') l1, l2, l3
-                            do field1 = 1, nfields
-                                do field2 = 1, nfields
-                                    do field3 = 1, nfields
-                                        write(full_bispectrum_files(bispectrum_type)%unit, '(1E14.5)', advance='NO') &
-                                            Bispectra(field1, field2, field3, bispectrum_type)%b(bi_ix, il1)*Bscale
-                                    end do
-                                end do
-                            end do
-                            write(full_bispectrum_files(bispectrum_type)%unit, '(a)') ''
-                        end do
-                    end if
-
-                end do
-            end do
-        end do
-        if (ThisParams%do_parity_odd) then
-            do il1 = 1, SampleL%nl
-                l1 = SampleL%l(il1)
-                bi_ix = 0
-                do l2 = max(lmin, l1), lmax
-                    min_l = max(abs(l1 - l2), l2)
-                    if (mod(l1 + l2 + min_l, 2) /= 1) then
-                        min_l = min_l + 1
-                    end if
-                    max_l = min(lmax, l1 + l2)
-                    do l3 = min_l, max_l, 2
-                        bi_ix = bi_ix + 1
-                        if (l1 == ThisParams%Slice_Base_L &
-                            .and. any(l3 - l2 == ThisParams%deltas(1:ThisParams%ndelta))) then
-                            ! Particular slice
-                            idelta = IndexOf(l3 - l2, ThisParams%deltas, ThisParams%ndelta)
-                            do bispectrum_type = 1, nbispectra
-                                if (bispectrum_type /= lens_bispectrum_ix) cycle
-                                fileid = slice_bispectrum_files(ThisParams%ndelta*(bispectrum_type - 1) + idelta)%unit
-                                write(fileid, '(1I5)', advance='NO') l2
-                                oddix = 0
-                                do field1 = 1, 3
-                                    do field2 = 1, 3
-                                        do field3 = 1, 3
-                                            if (parities(field1) + parities(field2) + parities(field3) /= 1) cycle
-                                            oddix = oddix + 1
-                                            write(fileid, '(1E15.5)', advance='NO') &
-                                                OddBispectra(oddix)%b(bi_ix, il1)*Bscale
-                                        end do
-                                    end do
-                                end do
-                                write(fileid, '(a)') ''
-                            end do
-                        end if ! slice
-
-                    end do
-                end do
-            end do
-        end if
-
-        ! The finalizer closes the files.
-        if (allocated(slice_bispectrum_files)) deallocate(slice_bispectrum_files)
-        if (allocated(full_bispectrum_files)) deallocate(full_bispectrum_files)
-
-    end if
-
-#ifdef FISHER
-    if (ThisParams%DoFisher) then
-        ! Get stuff for Fisher etc.
-
-        print *, 'Getting Fisher for lmax = ', lmax
-
-        allocate(Cl(4, lmin:CTrans%ls%l(CTrans%ls%nl)))
-        allocate(fish_contribs_sig(lmin:CTrans%ls%l(CTrans%ls%nl)))
-
-        Noise = ThisParams%FisherNoise/(COBE_CMBTemp*1e6)**2 ! Planckish, dimensionless units
-        NoiseP = ThisParams%FisherNoisePol/(COBE_CMBTemp*1e6)**2
-
-        do i = lmin, lmax
-            if (CP%DoLensing) then
-                Cl(:, i) = State%CLdata%Cl_lensed(i, CT_Temp:CT_Cross)
-            else
-                Cl(1, i) = State%CLdata%Cl_scalar(i, C_Temp)
-                Cl(2, i) = State%CLdata%Cl_scalar(i, C_E)
-                Cl(4, i) = State%CLdata%Cl_scalar(i, C_Cross)
-                Cl(3, i) = 0
-            end if
-            if (CP%WantTensors .and. i <= CP%Max_l_tensor .and. i >= 2) then
-                Cl(:, i) = Cl(:, i) + State%CLdata%Cl_tensor(i, CT_Temp:CT_Cross)
-            end if
-        end do
-        if (.false.) then
-            call OpenTxtFile('CAMBdefault_lensedCls.dat', 3)
-            do i = lmin, lmax
-                ! Assume T,E,B,X ordering
-                read(3, *) j, Cl(1:4, i)
-                if (j < lmin) read(3, *) j, Cl(1:4, i)
-                Cl(:, i) = Cl(:, i)/(COBE_CMBTemp*1e6)**2
-            end do
-            close(3)
-        end if
-
-        if (Noise > 0) then
-            file_tag = concat(file_tag, '_noise')
-        end if
-        xlc = 180*sqrt(8.*log(2.))/3.14159
-        sigma2 = (ThisParams%FisherNoiseFwhmArcmin/60/xlc)**2
-        allocate(InvC(lmax))
-        do l1 = lmin, lmax
-            tmp = l1*(l1 + 1)/const_twopi
-            Cl(1, l1) = Cl(1, l1)/tmp + Noise*exp(l1*(l1 + 1)*sigma2)
-            Cl(2:3, l1) = Cl(2:3, l1)/tmp + NoiseP*exp(l1*(l1 + 1)*sigma2)
-            Cl(4, l1) = Cl(4, l1)/tmp
-            allocate(InvC(l1)%C(nfields, nfields))
-            if (nfields > 2) call MpiStop('Not implemented nfields>2 in detail')
-            if (nfields == 1) then
-                InvC(l1)%C(1, 1) = (2*l1 + 1)/Cl(1, l1)/InternalScale
-            else
-                InvC(l1)%C(1, 1) = Cl(2, l1)
-                InvC(l1)%C(1, 2) = -Cl(4, l1)
-                InvC(l1)%C(2, 1) = -Cl(4, l1)
-                InvC(l1)%C(2, 2) = Cl(1, l1)
-                InvC(l1)%C = InvC(l1)%C*(2*l1 + 1)/(Cl(1, l1)*Cl(2, l1) - Cl(4, l1)**2)/InternalScale
-            end if
-        end do
-
-        if (DebugMsgs) call Timer%Start()
-        allocate(ifish_contribs(SampleL%nl, nbispectra, nbispectra, nfields, nfields))
-        ! This loop is just in case want to plot out lmax dependence
-        do lmaxcuti = SampleL%nl, SampleL%nl
-            !    call CreateTxtFile('TE-Planck-LensFish.txt',20)
-            !   do lmaxcuti=1, SampleL%nl
-            !   if (SampleL%l(lmaxcuti) < 425) cycle
-
-            lmax = SampleL%l(lmaxcuti)
-
-            ifish_contribs = 0
-            lstart = 2 ! lmin
-            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 3), &
-            !$OMP PRIVATE(il1, l1, l2, l3, fish_l1, bi_ix, min_l, max_l, a3j_00, a3j), &
-            !$OMP PRIVATE(Bispectrum, Bispectrum2, minl2, bix, tmp, tmp1, tmp2, tmpf), &
-            !$OMP PRIVATE(field1, field2, field3, f1, f2, f3, bispectrum_type, bispectrum_type2)
-            do il1 = 1, lmaxcuti !!!SampleL%nl
-                allocate(fish_l1(nbispectra, nbispectra, nfields, nfields)) ! last indices are field1,f1
-                l1 = SampleL%l(il1)
-                if (l1 < lstart) cycle
-                fish_l1 = 0
-                bi_ix = 0
-                do l2 = l1, lmax
-                    if (l2 < lstart) cycle
-                    min_l = max(lstart, max(abs(l1 - l2), l2))
-                    if (mod(l1 + l2 + min_l, 2) /= 0) then
-                        min_l = min_l + 1
-                    end if
-                    max_l = min(lmax, l1 + l2)
-                    call GetThreeJs(a3j(abs(l2 - l1)), l1, l2, 0, 0)
-                    do l3 = min_l, max_l, 2
-                        a3j_00(l3) = a3j(l3)**2
-                    end do
-
-                    tmp1 = 1.d0/const_fourpi ! (2l+1) factors included in InvC
-                    minl2 = min_l
-                    bix = bi_ix
-                    do field1 = 1, nfields
-                        do f1 = 1, nfields
-                            tmpf(1) = InvC(l1)%C(field1, f1)*tmp1
-                            do field2 = 1, nfields
-                                do f2 = 1, nfields
-                                    tmpf(2) = InvC(l2)%C(field2, f2)*tmpf(1)
-                                    do field3 = 1, nfields
-                                        do bispectrum_type = 1, nbispectra
-                                            if (bispectrum_type == lens_bispectrum_ix) then
-                                                Bispectrum => SqueezedLensingKernel(field2, field3)
-                                            else
-                                                Bispectrum => Bispectra(field1, field2, field3, bispectrum_type)
-                                            end if
-                                            do f3 = 1, nfields
-
-                                                do bispectrum_type2 = bispectrum_type, nbispectra
-                                                    if (bispectrum_type2 == lens_bispectrum_ix) then
-                                                        Bispectrum2 => SqueezedLensingKernel(f2, f3)
-                                                    else
-                                                        Bispectrum2 => Bispectra(f1, f2, f3, bispectrum_type2)
-                                                    end if
-
-                                                    min_l = minl2
-                                                    bi_ix = bix
-                                                    if (min_l == l2) then
-                                                        ! Symmetry factors
-                                                        bi_ix = bi_ix + 1
-                                                        l3 = l2
-                                                        if (l2 == l1) then
-                                                            ! l1 = l2 = l3
-                                                            tmp = Bispectrum%b(bi_ix, il1)*tmpf(2) &
-                                                                *Bispectrum2%b(bi_ix, il1) &
-                                                                *InvC(l3)%C(field3, f3)*a3j_00(l3)/6
-                                                        else
-                                                            ! l3 = l2 (l3=l1<>l2 can't happen because l1<=l2<=l3)
-                                                            tmp = Bispectrum%b(bi_ix, il1)*tmpf(2) &
-                                                                *Bispectrum2%b(bi_ix, il1) &
-                                                                *InvC(l3)%C(field3, f3)*a3j_00(l3)/2
-                                                        end if
-                                                        min_l = min_l + 2
-                                                    else
-                                                        tmp = 0
-                                                    end if
-                                                    tmp2 = 0
-                                                    do l3 = min_l, max_l, 2
-                                                        bi_ix = bi_ix + 1
-                                                        tmp2 = tmp2 + Bispectrum%b(bi_ix, il1)* &
-                                                            Bispectrum2%b(bi_ix, il1)*InvC(l3)%C(field3, f3)*a3j_00(l3)
-                                                    end do
-                                                    if (l2 == l1) then
-                                                        tmp2 = tmp2*tmpf(2)/2
-                                                    else
-                                                        tmp2 = tmp2*tmpf(2)
-                                                    end if
-                                                    fish_l1(bispectrum_type, bispectrum_type2, field1, f1) = &
-                                                        fish_l1(bispectrum_type, bispectrum_type2, field1, f1) + &
-                                                        (tmp + tmp2)
-
-                                                end do ! bispectrum_type2
-
-                                            end do
-                                        end do ! bispectrum_type
-                                    end do ! field3
-                                end do ! f2
-                            end do ! field2
-                        end do ! f1
-                    end do ! field1
-
-                end do ! l2
-
-                ifish_contribs(il1, :, :, :, :) = fish_l1(1:nbispectra, 1:nbispectra, :, :)/InternalScale
-                deallocate(fish_l1)
-
+        if (full_output) then
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), ORDERED, PRIVATE(l1, b, kernel, has_lensing)
+            do l1 = Calc%lmin, Calc%lmax
+                has_lensing = Calc%lens_ix > 0 .and. l1 <= lmax_lensing_corrT
+                if (.not. IsOutputL(l1) .or. .not. has_lensing .and. .not. HasPrimordial(ThisParams)) cycle
+                call GetShell(l1, has_lensing, b, kernel)
+                !$OMP ORDERED
+                call WriteFullShell(l1, b)
+                !$OMP END ORDERED
+                deallocate(b, kernel)
             end do
             !$OMP END PARALLEL DO
+        end if
+        if (ThisParams%Slice_Base_L > 0) then
+            call GetShell(ThisParams%Slice_Base_L, Calc%lens_ix > 0 .and. &
+                ThisParams%Slice_Base_L <= lmax_lensing_corrT, b, kernel)
+            call OutputSlices(b)
+            deallocate(b, kernel)
+        end if
+        if (DebugMsgs) call Timer%WriteTime('Time for bispectra:')
 
-            if (DebugMsgs) call Timer%WriteTime('Time for Fisher:')
+        if (ThisParams%DoFisher) then
+            call GetFisherResults(Fisher, Calc, SampleL, ThisResult)
+            if (FeedbackLevel > 0 .or. .not. present(Result)) call PrintFisherResults(Calc, ThisResult)
+        end if
+        if (present(Result)) Result = ThisResult
+    end associate
 
-            allocate(fish_contribs(lmin:CTrans%ls%l(CTrans%ls%nl), nfields, nfields))
-            allocate(Fisher(nbispectra, nbispectra))
-            allocate(tmpFisher(nbispectra, nbispectra))
-            allocate(Fisher_L1(lmin:CTrans%ls%l(CTrans%ls%nl), nbispectra*nfields, nbispectra*nfields))
+    contains
 
-            do bispectrum_type = 1, nbispectra
-                do bispectrum_type2 = bispectrum_type, nbispectra
+    subroutine AddType(name, ix)
+    character(len=*), intent(in) :: name
+    integer, intent(out) :: ix
 
-                    fish_contribs = 0
-                    do field1 = 1, nfields
-                        do f1 = 1, nfields
-                            call InterpolateClArr(SampleL, &
-                                ifish_contribs(1, bispectrum_type, bispectrum_type2, field1, f1), &
-                                fish_contribs(lmin, field1, f1), lmaxcuti) ! SampleL%nl)
-                        end do
-                    end do
-                    Fisher(bispectrum_type, bispectrum_type2) = 0
-                    do i = lmin, CTrans%ls%l(CTrans%ls%nl)
-                        do field1 = 1, nfields
-                            do f1 = 1, nfields
-                                Fisher_L1(i, (bispectrum_type - 1)*nfields + field1, &
-                                    (bispectrum_type2 - 1)*nfields + f1) = fish_contribs(i, field1, f1)
-                                Fisher_L1(i, (bispectrum_type2 - 1)*nfields + f1, &
-                                    (bispectrum_type - 1)*nfields + field1) = fish_contribs(i, field1, f1)
-                                tmp = fish_contribs(i, field1, f1)
-                                if (bispectrum_type == lens_bispectrum_ix) then
-                                    tmp = tmp*CPhi(1 + field1, i)
-                                end if
-                                if (bispectrum_type2 == lens_bispectrum_ix) then
-                                    tmp = tmp*CPhi(1 + f1, i)
-                                end if
-                                Fisher(bispectrum_type, bispectrum_type2) = &
-                                    Fisher(bispectrum_type, bispectrum_type2) + tmp
-                            end do
-                        end do
-                    end do
-                    Fisher(bispectrum_type2, bispectrum_type) = Fisher(bispectrum_type, bispectrum_type2)
+    Calc%nbispectra = Calc%nbispectra + 1
+    ix = Calc%nbispectra
+    Calc%names(ix) = name
 
-                    print *, 'Zero-signal Fisher ', &
-                        trim(BispectrumNames(bispectrum_type)) // '-' // trim(BispectrumNames(bispectrum_type2)), &
-                        ':', Fisher(bispectrum_type2, bispectrum_type)
+    end subroutine AddType
 
-                    !!!! contribution of lensing to the fnl variance for temperature:
-                    !           if (bispectrum_type == fnl_bispectrum_ix .and.
-                    !               bispectrum_type2 == fnl_bispectrum_ix ) then
-                    !              fish_contribs_sig = 0
-                    !              tmpArr = 0
-                    !              call InterpolateClArr(SampleL,ifish_contribs(1,1,2,1,1),tmpArr(lmin),lmaxcuti)
-                    !               do i=lmin, lmax_lensing_corrT
-                    !               if (CPhi(1+1,i)/=0) then
-                    !                 fish_contribs_sig(i) = &
-                    !                  tmpArr(i)**2*(1+ CPhi(1,i)*CForLensing(i)%C(1,1) /
-                    !                      (CPhi(1+1,i)*CPhi(1+1,i)))/(2*i+1)
-                    !               end if
-                    !              end do
-                    !              print *,'signal contribution to fnl variance', &
-                    !                  sum(fish_contribs_sig)/Fisher(bispectrum_type,bispectrum_type2)**2
-                    !           end if
-                    !!! same with polarization
-                    !  if (bispectrum_type == fnl_bispectrum_ix .and. bispectrum_type2 == lens_bispectrum_ix ) then
-                    !            fish_contribs_sig = 0
-                    !            do i=lmin, lmax_lensing_corrT
-                    !             corrsize = count(CPhi(2:1 + nfields,i) /= 0)
-                    !             allocate(fish_L_ij(corrsize,corrsize))
-                    !             allocate(fish_L_noise(corrsize,corrsize))
-                    !             fish_L_ij = 0
-                    !             ix1 = 0
-                    !             do field1=1,nfields
-                    !              ix1 = ix1 + 1
-                    !              ix2 = 0
-                    !              do f1=1,nfields
-                    !                 ix2 = ix2 + 1
-                    !                 fish_L_noise(ix1,ix2) = fish_contribs(i,field1, f1)
-                    !                 fish_L_ij(ix1,ix2) = (CPhi(1 + f1,i)*CPhi(1 + field1,i) + &
-                    !                     CPhi(1,i)*CForLensing(i)%C(field1,f1) )/(2*i+1)
-                    !              end do
-                    !             end do
-                    !             fish_L_ij = matmul(matmul((fish_L_noise(:,:)),fish_L_ij),transpose(fish_L_noise(:,:)))
-                    !             fish_contribs_sig(i) = sum(fish_L_ij)!Matrix_trace(fish_L_ij)
-                    !             deallocate(fish_L_ij)
-                    !             deallocate(fish_L_noise)
-                    !            end do
-                    !            print *,'fnl signal factor', sum(fish_contribs_sig)
-                    !       end if
+    subroutine AddPrimordial(name, shape, ix)
+    character(len=*), intent(in) :: name
+    real(dl), intent(in) :: shape(num_shape_terms)
+    integer, intent(out) :: ix
 
-                    if (bispectrum_type == lens_bispectrum_ix .and. bispectrum_type2 == lens_bispectrum_ix) then
-                        print *, 'doing signal part of the lensing variance'
-                        fish_contribs_sig = 0
-                        do i = lmin, min(lmax, lmax_lensing_corrT)
-                            corrsize = count(CPhi(2:1 + nfields, i) /= 0)
-                            allocate(fish_L_ij(corrsize, corrsize))
-                            allocate(fish_L_noise(corrsize, corrsize))
-                            fish_L_ij = 0
-                            ix1 = 0
-                            do field1 = 1, nfields
-                                if (CPhi(1 + field1, i) /= 0) then
-                                    ix1 = ix1 + 1
-                                    ix2 = 0
-                                    do f1 = 1, nfields
-                                        if (CPhi(1 + f1, i) /= 0) then
-                                            ix2 = ix2 + 1
-                                            fish_L_noise(ix1, ix2) = fish_contribs(i, field1, f1) &
-                                                *CPhi(1 + f1, i)*CPhi(1 + field1, i)
-                                            fish_L_ij(ix1, ix2) = (1 + &
-                                                CPhi(1, i)*CForLensing(i)%C(field1, f1) &
-                                                /(CPhi(1 + f1, i)*CPhi(1 + field1, i)))/(2*i + 1)
+    call AddType(name, ix)
+    Calc%shape(:, ix) = shape
+    if (any(shape(2:) /= 0)) Calc%Radial%num_func = max_radial
 
-                                        end if
-                                    end do
-                                end if
-                            end do
-                            call Matrix_Inverse(fish_L_noise)
-                            fish_L_ij = fish_L_ij + fish_L_noise
-                            call Matrix_Inverse(fish_L_ij)
-                            fish_contribs_sig(i) = sum(fish_L_ij)
-                            deallocate(fish_L_ij)
-                            deallocate(fish_L_noise)
-                        end do
-                        print *, 'Lensing Fisher including lensing variance ', sum(fish_contribs_sig)
-                        if (present(Result)) then
-                            Result%has_lensing_variance = .true.
-                            Result%LensingFisherWithVariance = sum(fish_contribs_sig)
-                        end if
+    end subroutine AddPrimordial
 
-                    end if
+    subroutine GetShell(l1, has_lensing, b, kernel)
+    ! All reduced bispectra b(:, field3, field2, field1, type) for given l1, and lensing kernel if has_lensing
+    integer, intent(in) :: l1
+    logical, intent(in) :: has_lensing
+    real(dl), allocatable, intent(out) :: b(:, :, :, :, :), kernel(:, :, :)
+    real(dl) factor
+    integer i, n, ref
 
-                end do
-            end do
-            deallocate(fish_contribs)
+    n = ShellSize(Calc, l1, .false.)
+    allocate(b(n, Calc%nfields, Calc%nfields, Calc%nfields, Calc%nbispectra))
+    allocate(kernel(merge(n, 0, has_lensing), Calc%nfields, Calc%nfields))
+    do i = 1, Calc%nbispectra
+        if (i == Calc%lens_ix) cycle
+        ! Faster to get only the difference from a multiple of a previous shape, chosen to cancel the local terms
+        ! (and for orthogonal minus equilateral, all but the last term)
+        ref = 0
+        if (i /= Calc%local_ix) ref = Calc%local_ix
+        if (i == Calc%ortho_ix .and. Calc%equil_ix > 0) ref = Calc%equil_ix
+        if (ref > 0) then
+            factor = Calc%shape(1, i)/Calc%shape(1, ref)
+            call GetPrimordialShell(Calc, l1, Calc%shape(:, i) - factor*Calc%shape(:, ref), b(:, :, :, :, i))
+            b(:, :, :, :, i) = b(:, :, :, :, i) + factor*b(:, :, :, :, ref)
+        else
+            call GetPrimordialShell(Calc, l1, Calc%shape(:, i), b(:, :, :, :, i))
+        end if
+    end do
+    if (Calc%lens_ix > 0) then
+        b(:, :, :, :, Calc%lens_ix) = 0
+        if (has_lensing) call GetLensingShell(Calc, l1, b(:, :, :, :, Calc%lens_ix), kernel)
+        if (l1 > lmax_lensing_corrT) b(:, :, :, :, Calc%lens_ix) = 0
+    end if
 
-            if (present(Result)) then
-                Result%has_fisher = .true.
-                Result%Fisher(1:nbispectra, 1:nbispectra) = Fisher(1:nbispectra, 1:nbispectra)
+    end subroutine GetShell
+
+    subroutine OutputSlices(b)
+    ! Write out l2 and the bispectra for all fields, for each delta = l3 - l2
+    real(dl), intent(in) :: b(:, :, :, :, :)
+    real(dl), allocatable :: odd_b(:, :, :, :)
+    integer idelta, delta, bispectrum_type, base
+
+    base = ThisParams%Slice_Base_L
+    if (ThisParams%do_parity_odd) then
+        allocate(odd_b(ShellSize(Calc, base, .true.), 3, 3, 3))
+        call GetOddLensingShell(Calc, base, odd_b)
+    end if
+    do bispectrum_type = 1, Calc%nbispectra
+        do idelta = 1, ThisParams%ndelta
+            delta = ThisParams%deltas(idelta)
+            if (mod(base + delta, 2) == 0) then
+                call OutputSlice(b(:, :, :, :, bispectrum_type), bispectrum_type, idelta, .false.)
+            else if (allocated(odd_b) .and. bispectrum_type == Calc%lens_ix) then
+                call OutputSlice(odd_b, bispectrum_type, idelta, .true.)
             end if
-
-            print *, 'Results assuming zero fiducial bispectra'
-            do bispectrum_type = 1, nbispectra
-                print *, trim(IntToStr(bispectrum_type)) // '-' // trim(BispectrumNames(bispectrum_type)), &
-                    ': 1/sqrt(F_ii) = ', 1/sqrt(Fisher(bispectrum_type, bispectrum_type))
-                if (present(Result)) &
-                    Result%Sigma(bispectrum_type) = 1/sqrt(Fisher(bispectrum_type, bispectrum_type))
-            end do
-
-            do bispectrum_type = 1, nbispectra
-                do bispectrum_type2 = bispectrum_type + 1, nbispectra
-                    bias = Fisher(bispectrum_type2, bispectrum_type)/Fisher(bispectrum_type, bispectrum_type)
-                    print *, 'Bias of ', trim(BispectrumNames(bispectrum_type2)), ' on ', &
-                        trim(BispectrumNames(bispectrum_type)), ':', bias
-                end do
-                !           if (bispectrum_type==1) write(1,concat('(1I10,',nbispectra,'E15.5)')) lmax, Fisher(1,1), &
-                !                                  Fisher(2:nbispectra,1)/Fisher(1,1)
-            end do
-
-            tmpFisher = Fisher
-            do bispectrum_type = 1, nbispectra
-                tmp = sqrt(tmpFisher(bispectrum_type, bispectrum_type))
-                tmpFisher(bispectrum_type, :) = tmpFisher(bispectrum_type, :)/tmp
-                tmpFisher(:, bispectrum_type) = tmpFisher(:, bispectrum_type)/tmp
-            end do
-            if (nbispectra > 1) then
-                print *, 'Zero-signal Bispectrum correlation matrix:'
-                do bispectrum_type = 1, nbispectra
-                    print *, tmpFisher(:, bispectrum_type)
-                end do
-
-                if (nbispectra > 1) then
-                    allocate(OptimalFisher(nbispectra, nbispectra))
-                    allocate(tmpBigFisher(nbispectra*nfields, nbispectra*nfields))
-                    ! allocate(diag(nbispectra*nfields))
-                    OptimalFisher = 0
-                    do i = lmin, lmax
-                        tmpBigFisher = Fisher_L1(i, :, :)
-                        if (lens_bispectrum_ix /= 0 .and. i <= lmax_lensing_corrT) then
-
-                            tmpBigFisher = (tmpBigFisher + transpose(tmpBigFisher))/2
-                            call Matrix_InverseAsymm(tmpBigFisher)
-                            tmpBigFisher = (tmpBigFisher + transpose(tmpBigFisher))/2
-                            do field1 = 1, nfields
-                                do field2 = 1, nfields
-                                    tmpBigFisher((lens_bispectrum_ix - 1)*nfields + field1, &
-                                        (lens_bispectrum_ix - 1)*nfields + field2) = &
-                                        tmpBigFisher((lens_bispectrum_ix - 1)*nfields + field1, &
-                                        (lens_bispectrum_ix - 1)*nfields + field2) + &
-                                        (CPhi(1 + field1, i)*CPhi(1 + field2, i) &
-                                        + CPhi(1, i)*CForLensing(i)%C(field1, field2))/(2*i + 1)
-                                end do
-                            end do
-                            tmpBigFisher = (tmpBigFisher + transpose(tmpBigFisher))/2
-                            call Matrix_InverseAsymm(tmpBigFisher)
-                            tmpBigFisher = (tmpBigFisher + transpose(tmpBigFisher))/2
-
-                        end if
-
-                        do field1 = 1, nfields
-                            do field2 = 1, nfields
-                                do bispectrum_type = 1, nbispectra
-                                    do bispectrum_type2 = 1, nbispectra
-                                        if (bispectrum_type == lens_bispectrum_ix) then
-                                            tmp = CPhi(1 + field1, i)
-                                        else
-                                            tmp = 1
-                                        end if
-                                        if (bispectrum_type2 == lens_bispectrum_ix) then
-                                            tmp = tmp*CPhi(1 + field2, i)
-                                        end if
-                                        OptimalFisher(bispectrum_type, bispectrum_type2) = &
-                                            OptimalFisher(bispectrum_type, bispectrum_type2) + &
-                                            tmp*tmpBigFisher((bispectrum_type - 1)*nfields + field1, &
-                                            (bispectrum_type2 - 1)*nfields + field2)
-                                    end do
-                                end do
-                            end do
-                        end do
-                    end do
-                    deallocate(tmpBigFisher)
-                end if
-
-                if (present(Result)) then
-                    Result%has_optimal_fisher = .true.
-                    Result%OptimalFisher(1:nbispectra, 1:nbispectra) = OptimalFisher(1:nbispectra, 1:nbispectra)
-                end if
-                do bispectrum_type = 1, nbispectra
-                    print *, 'Optimal Inc. lensing:', trim(IntToStr(bispectrum_type)) // '-' // &
-                        trim(BispectrumNames(bispectrum_type)), &
-                        ': 1/sqrt(F_ii) = ', 1/sqrt(OptimalFisher(bispectrum_type, bispectrum_type))
-                    if (present(Result)) &
-                        Result%OptimalSigma(bispectrum_type) = 1/sqrt(OptimalFisher(bispectrum_type, bispectrum_type))
-                end do
-                tmpFisher = OptimalFisher
-                call Matrix_Inverse(tmpFisher)
-                do bispectrum_type = 1, nbispectra
-                    print *, 'Optimal Inc. lensing:', trim(IntToStr(bispectrum_type)) // '-' // &
-                        trim(BispectrumNames(bispectrum_type)), &
-                        ': Cov_ii = ', sqrt(tmpFisher(bispectrum_type, bispectrum_type))
-                end do
-                tmpFisher = OptimalFisher
-                do bispectrum_type = 1, nbispectra
-                    tmp = sqrt(tmpFisher(bispectrum_type, bispectrum_type))
-                    tmpFisher(bispectrum_type, :) = tmpFisher(bispectrum_type, :)/tmp
-                    tmpFisher(:, bispectrum_type) = tmpFisher(:, bispectrum_type)/tmp
-                end do
-                print *, 'Optimal Bispectrum correlation matrix with lensing variance:'
-                do bispectrum_type = 1, nbispectra
-                    print *, tmpFisher(:, bispectrum_type)
-                end do
-            end if
-
-            deallocate(Fisher, tmpFisher)
-
-        end do
-
-        deallocate(ifish_contribs)
-        deallocate(InvC)
-        deallocate(Cl, fish_contribs_sig)
-
-    end if ! DoFIsher
-#else
-    if (ThisParams%DoFisher) call MpiStop('compile with FISHER defined')
-#endif
-
-    ! Tidy up a bit
-    do field1 = 1, nfields
-        do field2 = 1, nfields
-            do field3 = 1, nfields
-                do bispectrum_type = 1, nbispectra
-                    deallocate(Bispectra(field1, field2, field3, bispectrum_type)%b)
-                end do
-            end do
         end do
     end do
-    deallocate(Bispectra)
-    if (allocated(CForLensing)) deallocate(CForLensing)
 
-    if (allocated(OddBispectra)) then
-        oddix = 0
-        do field1 = 1, 3
-            do field2 = 1, 3
-                do field3 = 1, 3
-                    if (parities(field1) + parities(field2) + parities(field3) /= 1) cycle
-                    oddix = oddix + 1
-                    deallocate(OddBispectra(oddix)%b)
+    end subroutine OutputSlices
+
+    subroutine OutputSlice(b, bispectrum_type, idelta, odd)
+    real(dl), intent(in) :: b(:, :, :, :)
+    integer, intent(in) :: bispectrum_type, idelta
+    logical, intent(in) :: odd
+    type(TTextFile) :: slice_file
+    real(dl), allocatable :: row(:)
+    integer base, l2, ix, i, n, delta, f1, f2, f3
+
+    base = ThisParams%Slice_Base_L
+    delta = ThisParams%deltas(idelta)
+    if (ThisParams%write_slices) call slice_file%CreateFile(concat(root // 'bispectrum_' // &
+        trim(Calc%names(bispectrum_type)) // '_base_', base, '_delta_', delta, '.dat'))
+    ix = 0
+    do l2 = max(Calc%lmin, base), Calc%lmax
+        n = CountL3(base, l2, Calc%lmax, odd)
+        i = (l2 + delta - FirstL3(base, l2, odd))/2 + 1
+        if (delta >= 0 .and. i <= n) then
+            if (present(slices)) slices(:size(b, 2), :size(b, 3), :size(b, 4), l2, idelta, bispectrum_type) = &
+                b(ix + i, :, :, :)*Bscale
+            if (ThisParams%write_slices) then
+                allocate(row(0))
+                do f1 = 1, size(b, 4)
+                    do f2 = 1, size(b, 3)
+                        do f3 = 1, size(b, 2)
+                            ! Odd parity only has terms with one B
+                            if (odd .and. parities(f1) + parities(f2) + parities(f3) /= 1) cycle
+                            row = [row, b(ix + i, f3, f2, f1)*Bscale]
+                        end do
+                    end do
                 end do
+                write(slice_file%unit, '(1I5, *(1E15.5))') l2, row
+                deallocate(row)
+            end if
+        end if
+        ix = ix + n
+    end do
+
+    end subroutine OutputSlice
+
+    logical function IsOutputL(l)
+    ! Sampling of l1, and l2 if SparseFullOutput, for accurate interpolation (acoustic oscillations have period ~ 300)
+    integer, intent(in) :: l
+
+    IsOutputL = l <= lmax_dense_output .or. l < 100 .and. mod(l, 5) == 0 .or. mod(l, 10) == 0 .or. l == Calc%lmax
+
+    end function IsOutputL
+
+    logical function IsNearCut(l)
+    ! C^{T\psi} is cut at lmax_lensing_corrT, so splines are only accurate if every l is used around there
+    ! (the cut in C^{E\psi} is at lower l, where every l is output)
+    integer, intent(in) :: l
+
+    IsNearCut = Calc%lens_ix > 0 .and. abs(l - lmax_lensing_corrT) <= 20
+
+    end function IsNearCut
+
+    subroutine WriteFullShell(l1, b)
+    integer, intent(in) :: l1
+    real(dl), intent(in) :: b(:, :, :, :, :)
+    integer bispectrum_type, l2, l3, ix, i, n, f1, f2, f3
+
+    do bispectrum_type = 1, Calc%nbispectra
+        if (bispectrum_type == Calc%lens_ix .and. l1 > lmax_lensing_corrT) cycle
+        ix = 0
+        do l2 = max(Calc%lmin, l1), Calc%lmax
+            n = CountL3(l1, l2, Calc%lmax, .false.)
+            if (ThisParams%SparseFullOutput .and. .not. (l2 == l1 .or. IsOutputL(l2) .or. IsNearCut(l2))) then
+                ix = ix + n
+                cycle
+            end if
+            do i = 1, n
+                l3 = FirstL3(l1, l2, .false.) + 2*(i - 1)
+                ! l3 is in steps of 10, except at low l1, at the end, and around the cut
+                if (l1 > lmax_dense_output .and. mod(i - 1, 5) /= 0 .and. i /= n .and. .not. IsNearCut(l3)) cycle
+                write(full_files(bispectrum_type)%unit, '(3I5, *(E14.5))') l1, l2, l3, &
+                    (((b(ix + i, f3, f2, f1, bispectrum_type)*Bscale, f3=1, Calc%nfields), &
+                    f2=1, Calc%nfields), f1=1, Calc%nfields)
             end do
+            ix = ix + n
         end do
-        deallocate(OddBispectra)
-    end if
+    end do
+
+    end subroutine WriteFullShell
 
     end subroutine GetBispectrum
-
-    ! not needed for local NG
-    subroutine NonGauss_deriv_l_r(CP, CTrans, indP, resP, r, dJl, dddJl)
-    ! As above, but integral against derivative of bessel function to get derivative of function
-    class(CAMBParams) :: CP
-    type(ClTransferData) :: CTrans
-    real(dl), intent(in) :: dJl(BessRanges%npoints, CTrans%ls%nl), dddJl(BessRanges%npoints, CTrans%ls%nl)
-    integer, intent(in) :: indP(:)
-    real(dl) resP(CTrans%ls%nl, size(indP))
-    real(dl), intent(in) :: r
-    integer q_ix, j, bes_ix, i
-    integer nP, ellmax
-    real(dl) xf, dJ_l, fac, a2, k, dlnk, term, P, xsafe
-
-    nP = size(indP)
-    resP = 0
-    do q_ix = 1, CTrans%q%npoints
-
-        k = CTrans%q%points(q_ix)
-        xf = k*r ! kr
-        bes_ix = BessRanges%IndexOf(xf)
-        fac = BessRanges%points(bes_ix + 1) - BessRanges%points(bes_ix)
-        a2 = (BessRanges%points(bes_ix + 1) - xf)/fac
-        fac = fac**2*a2/6
-        dlnk = CTrans%q%dpoints(q_ix)/k
-        P = CP%InitPower%ScalarPower(k)  !!only first index for now
-        ! ellmax = max(xf/(1-xlimfrac), xf + xlimmin) * CP%Accuracy%AccuracyBoost
-        xsafe = max(xf, 1._dl)
-        ellmax = ceiling((xf + BJL_pre_peak_start_factor*xsafe**(1._dl/3._dl) + &
-            BJL_pre_peak_start_factor**2/(3._dl*xsafe**(1._dl/3._dl)) + 2._dl)*CP%Accuracy%AccuracyBoost)
-
-        do j = 1, CTrans%ls%nl
-            if (CTrans%ls%l(j) <= ellmax) then
-                dJ_l = a2*dJl(bes_ix, j) + (1 - a2)*(dJl(bes_ix + 1, j) - ((a2 + 1) &
-                    *dddJl(bes_ix, j) + (2 - a2)*dddJl(bes_ix + 1, j))*fac) ! cubic spline
-
-                term = CTrans%Delta_p_l_k(1, j, q_ix)*dJ_l*dlnk*k
-                do i = 1, nP
-                    resP(j, i) = resP(j, i) + term*k**indP(i)*P
-                end do
-
-            end if
-        end do
-    end do
-    resP = resP*const_fourpi
-
-    end subroutine NonGauss_deriv_l_r
 
     subroutine Bispectrum_SetDefParams(B)
     type(TBispectrumParams) :: B
@@ -1442,17 +1309,19 @@
     B%FisherNoiseFwhmArcmin = 7
     B%FullOutputFile = '' ! quite large
     B%SparseFullOutput = .false.
+    B%write_slices = .true.
     B%do_lensing_bispectrum = .true.
     B%do_primordial_bispectrum = .true.
+    B%do_equilateral_bispectrum = .false.
+    B%do_orthogonal_bispectrum = .false.
     B%do_parity_odd = .false.
     B%export_alpha_beta = .false.
 
     end subroutine Bispectrum_SetDefParams
 
-    subroutine Bispectrum_ReadParams(B, Ini, outroot)
+    subroutine Bispectrum_ReadParams(B, Ini)
     use IniObjects
     type(TBispectrumParams) :: B
-    character(len=*), intent(in) :: outroot
     type(TIniFile) :: Ini
     integer i
 
@@ -1460,30 +1329,45 @@
 
     B%do_lensing_bispectrum = Ini%Read_Logical('do_lensing_bispectrum', .false.)
     B%do_primordial_bispectrum = Ini%Read_Logical('do_primordial_bispectrum', .false.)
+    B%do_equilateral_bispectrum = Ini%Read_Logical('do_equilateral_bispectrum', .false.)
+    B%do_orthogonal_bispectrum = Ini%Read_Logical('do_orthogonal_bispectrum', .false.)
 
-    do_bispectrum = B%do_lensing_bispectrum .or. B%do_primordial_bispectrum
-
-    if (do_bispectrum) then
-
-        output_root = outroot
+    if (B%do_lensing_bispectrum .or. HasPrimordial(B)) then
 
         call Ini%Read('bispectrum_nfields', B%nfields)
-        if (B%nfields /= 2 .and. B%nfields /= 1) call MpiStop('Bispectrum: nfields=1 for T only or 2 for polarization')
+        if (B%nfields /= 2 .and. B%nfields /= 1) then
+            call GlobalError('Bispectrum: nfields=1 for T only or 2 for polarization', error_ini)
+            return
+        end if
         B%do_parity_odd = Ini%Read_Logical('do_parity_odd', .false.)
         if (B%do_parity_odd .and. (.not. B%do_lensing_bispectrum .or. B%nfields == 1)) then
             B%do_parity_odd = .false.
             write(*, *) 'Ignoring do_parity_odd since do_lensing_bispectrum=F or no polarization'
         end if
         call Ini%Read('bispectrum_slice_base_L', B%Slice_Base_L)
+        if (B%Slice_Base_L < 0) then
+            call GlobalError('Bispectrum: bispectrum_slice_base_L must not be negative', error_ini)
+            return
+        end if
         if (B%Slice_Base_L > 0) then
             call Ini%Read('bispectrum_ndelta', B%ndelta)
-            if (B%ndelta > max_bispectrum_deltas) call MpiStop('Bispectrum : increase max_bispectrum_deltas')
+            if (B%ndelta < 0 .or. B%ndelta > max_bispectrum_deltas) then
+                call GlobalError('Bispectrum: invalid bispectrum_ndelta (must be 0 to max_bispectrum_deltas)', &
+                    error_ini)
+                return
+            end if
             do i = 1, B%ndelta
                 B%deltas(i) = Ini%Read_Int_Array('bispectrum_delta', i)
             end do
+            if (any(B%deltas(1:B%ndelta) < 0)) then
+                call GlobalError('Bispectrum: bispectrum_delta must not be negative', error_ini)
+                return
+            end if
             if (.not. B%do_parity_odd .and. B%Slice_Base_L > 0 .and. &
-                any(mod(B%Slice_Base_L + B%deltas(1:B%ndelta), 2) /= 0)) &
-                stop 'Slice is zero for even parity with L1+L2+L3 odd, i.e. Base+DeltaL3 odd'
+                any(mod(B%Slice_Base_L + B%deltas(1:B%ndelta), 2) /= 0)) then
+                call GlobalError('Slice is zero for even parity with L1+L2+L3 odd, i.e. Base+DeltaL3 odd', error_ini)
+                return
+            end if
 
         end if
         call Ini%Read('bispectrum_do_fisher', B%DoFisher)
@@ -1491,13 +1375,17 @@
             call Ini%Read('bispectrum_fisher_noise', B%FisherNoise)
             call Ini%Read('bispectrum_fisher_noise_pol', B%FisherNoisePol)
             call Ini%Read('bispectrum_fisher_fwhm_arcmin', B%FisherNoiseFwhmArcmin)
+            if (B%FisherNoise < 0 .or. B%FisherNoisePol < 0 .or. B%FisherNoiseFwhmArcmin < 0) then
+                call GlobalError('Bispectrum: Fisher noise and beam width must not be negative', error_ini)
+                return
+            end if
         end if
         B%FullOutputFile = Ini%Read_String('bispectrum_full_output_file')
         if (B%FullOutputFile /= '') then
             call Ini%Read('bispectrum_full_output_sparse', B%SparseFullOutput)
         end if
 
-        if (B%do_primordial_bispectrum) then
+        if (HasPrimordial(B)) then
             call Ini%Read('bispectrum_export_alpha_beta', B%export_alpha_beta)
         end if
 
