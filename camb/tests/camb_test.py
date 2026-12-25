@@ -2514,6 +2514,108 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:31, :2])
         np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
 
+    def testIntegrationAccuracy(self):
+        # Errors from the time integration of the perturbations at default accuracy
+        for extra in (
+            {},
+            {"omk": -0.03},
+            {"w": -0.9, "wa": 0.2, "dark_energy_model": "ppf"},
+            {"dark_energy_model": "AxionEffectiveFluid", "w_n": 0.5, "fde_zc": 0.1, "zc": 3000, "theta_i": 2.8},
+            {"dark_energy_model": "AxionEffectiveFluid", "w_n": 1.0, "fde_zc": 0.03, "zc": 5},
+            {"initial_condition": "initial_iso_neutrino_vel"},
+        ):
+            condition = extra.get("initial_condition")
+            cls = []
+            for boost in (1, 5):
+                pars = camb.set_params(
+                    H0=67.5,
+                    ombh2=0.0223,
+                    omch2=0.12,
+                    mnu=0,
+                    lmax=1500,
+                    DoLensing=False,
+                    **{key: value for key, value in extra.items() if key != "initial_condition"},
+                )
+                if condition:
+                    pars.scalar_initial_condition = condition
+                pars.Accuracy.IntTolBoost = boost
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:1500, :2])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=1e-4, err_msg=str(extra))
+        # On large scales the baryon-CDM velocity is much smaller than the velocities
+        trans = []
+        for boost in (1, 5):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06)
+            pars.set_matter_power(redshifts=[0, 10], kmax=2)
+            pars.WantCls = False
+            pars.Accuracy.IntTolBoost = boost
+            trans.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[12])
+        np.testing.assert_allclose(trans[0], trans[1], rtol=1e-3)
+
+    def testTabulatedDarkEnergy(self):
+        def results(boost=1, cls=False, table=None, redshifts=(0, 0.5, 2), kmax=1, **kwargs):
+            kwargs = {"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "mnu": 0, "lmax": 1500} | kwargs
+            pars = camb.set_params(**kwargs)
+            if table is not None:
+                pars.DarkEnergy = dark_energy.DarkEnergyPPF()
+                pars.DarkEnergy.set_w_a_table(a, table)
+            if not cls:
+                pars.WantCls = False
+                pars.set_matter_power(redshifts=redshifts, kmax=kmax)
+            pars.Accuracy.IntTolBoost = boost
+            data = camb.get_results(pars)
+            if cls:
+                return data.get_total_cls(raw_cl=True)[2:1500, :2]
+            return data.get_matter_transfer_data().transfer_data[[model.Transfer_tot - 1, model.Transfer_Weyl - 1]]
+
+        # A smooth table is evolved like the same w, wa model
+        a = np.geomspace(0.01, 1, 200)
+        params = {"w": -0.9, "wa": 0.2, "dark_energy_model": "ppf"}
+        for cls in (False, True):
+            table = results(cls=cls, table=params["w"] + params["wa"] * (1 - a))
+            np.testing.assert_allclose(table, results(cls=cls, **params), rtol=1e-4)
+        # Time steps must resolve any narrow features, though they are long otherwise
+        a = np.geomspace(0.02, 1, 2000)
+        for w in (
+            -1 + 0.3 * np.exp(-((np.log(a / 0.8) / 0.01) ** 2) / 2),
+            -1 + 0.2 * np.sin(10 * np.log(a)),
+            -1 + 0.2 * np.sin(200 * np.log(a)),
+        ):
+            np.testing.assert_allclose(results(table=w), results(boost=4, table=w), rtol=5e-6)
+        # also with negative dark energy density
+        params = {"H0": 30, "omch2": 0.25, "table": w}
+        np.testing.assert_allclose(results(**params), results(boost=4, **params), rtol=5e-6)
+
+        # Relaxation of the PPF perturbations should be stable at high redshift, where they are tiny
+        for w0, wa in ((-0.9, 0), (-0.7, 0.6)):
+            params = {"w": w0, "wa": wa, "dark_energy_model": "ppf", "redshifts": [0, 5, 20, 50, 100], "kmax": 2}
+            ref = results(boost=4, **params)
+            for boost in (0.4, 1):
+                np.testing.assert_allclose(results(boost=boost, **params), ref, rtol=5e-6)
+
+    def testInvalidRedshifts(self):
+        # Repeated or unsorted redshifts give an error, rather than wrong results
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=500)
+        for WantCls in (False, True):
+            pars.WantCls = WantCls
+            for redshifts in ([1, 1, 0], [1, 0, 0], [0, 1]):
+                pars.set_matter_power(redshifts=[1, 0], kmax=1)
+                pars.Transfer.PK_redshifts = redshifts
+                with self.assertRaisesRegex(CAMBError, "redshifts must be in decreasing order and not repeated"):
+                    camb.get_results(pars)
+
+    def testVeryEarlyTransfers(self):
+        # Outputs before the time the evolution would otherwise start: super-horizon perturbations are independent of k
+        # (transfer functions are divided by k^2) and grow as tau^2
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06)
+        pars.set_matter_power(redshifts=[3e7, 1e7, 0], kmax=1)
+        pars.WantCls = False
+        results = camb.get_results(pars)
+        data = results.get_matter_transfer_data()
+        delta = data.transfer_data[model.Transfer_cdm - 1]
+        redshifts = np.array(results.transfer_redshifts)
+        early = [delta[:, np.argmin(np.abs(redshifts - z))] / results.conformal_time(z) ** 2 for z in (3e7, 1e7)]
+        np.testing.assert_allclose(early, early[0][0], rtol=1e-3)
+
     def testLateTimePhotons(self):
         # Photon multipoles are small at late times, when time steps are long
         evolution = []

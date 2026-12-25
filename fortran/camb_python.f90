@@ -11,7 +11,7 @@
     use SpherBessels, only: phi_recurs, phi_derivative, phi_first_peak_chi, phi_first_peak_amplitude
     use classes
     use Interpolation
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
+    use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     use Bispectrum, only: TBispectrumParams, TBispectrumResult
     implicit none
 
@@ -769,8 +769,8 @@
     integer, intent(in) :: nsources, ncustomsources
     real(dl) tau, tol1, tauend, taustart
     integer j, ind
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), cs2, opacity
+    type(TRungeKutta75) :: rk
+    real(dl) w(EV%nvar, rk75_nwork), y(EV%nvar), cs2, opacity
     real(dl) yprime(EV%nvar), ddelta, delta, adotoa, growth, a
     real(dl), target :: sources(nsources), custom_sources(ncustomsources)
     real, target :: Arr(Transfer_max)
@@ -793,7 +793,7 @@
         tauend = times(j)
         if (tauend < taustart) cycle
 
-        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
+        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
         yprime = 0
         EV%OutputTransfer => Arr
         EV%OutputSources => sources

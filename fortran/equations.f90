@@ -31,6 +31,7 @@
     use MassiveNu
     use DarkEnergyInterface
     use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
+    use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     use Transfer
     implicit none
     public
@@ -48,10 +49,6 @@
     integer, parameter :: ixt_H = 1, ixt_shear = 2 ! tensor indices
 
     logical :: DoTensorNeutrinos = .true.
-
-    ! Scalar evolution steps may run this many output intervals beyond the requested output time, with outputs
-    ! inside the step interpolated; zero to step exactly to every output time
-    real(dl), parameter :: dense_output_intervals = 2._dl
 
     ! Truncation of the scalar photon, polarization and neutrino hierarchies: they are evolved to l = 3, with the effect of
     ! all higher multipoles on l = 3 being that of a few damped modes u_j (complex)
@@ -109,8 +106,8 @@
     ! k*(curvature radius) less than this
     real(dl), parameter :: tail_min_kr = 400._dl
 
-    ! Up to the end of recombination, scalar modes with q below this take steps of at most 2 Mpc in CMB runs: steps
-    ! allowed by the tolerance alone give integration errors of a few 1e-4 at L < 100
+    ! Scalar modes with q below this use a smaller tolerance for high-precision transfer functions
+    ! (HighPrecisionTolFactor), and short steps up to the end of recombination in some models (SetScalarRKSettings)
     real(dl), parameter :: small_step_max_q = 0.02_dl
 
     real(dl) :: Magnetic = 0._dl
@@ -320,61 +317,78 @@
 
     end subroutine SetActiveState
 
-    subroutine SetScalarRKSettings(EV, tau, ind, rk_settings, tau_limit)
-    ! Step size limit and FSAL/dense output settings for evolving the scalar equations (also used for batches
-    ! of modes, equations_batch.f90)
+    subroutine SetScalarRKSettings(EV, tau, tauend, ind, rk, tau_limit)
+    ! Step size and error settings for evolving the scalar equations (also for batches of modes, equations_batch.f90)
     type(EvolutionVars) EV
-    real(dl), intent(in) :: tau
-    integer, intent(inout) :: ind
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
+    real(dl), intent(in) :: tau, tauend
+    integer, intent(in) :: ind
+    type(TRungeKutta75), intent(inout) :: rk
+    ! Time the integrator may step to beyond the output time tauend, which is then interpolated
     real(dl), intent(in), optional :: tau_limit
-    logical :: smooth_dark_energy
+    ! Not using shorter steps than this to resolve the time variation of the dark energy
+    real(dl), parameter :: min_dark_energy_step = 20._dl
+    real(dl) relaxation_rate
 
-    if (ind == 1) then
-        ! ind = 1 makes RungeKuttaDP45 reset every setting to its default (max_step_size=20), discarding the
-        ! limit set below for the whole first segment after each (re)start. Reset here and use ind = 2 instead.
-        rk_settings = RungeKuttaDP45Settings()
-        ind = 2
-    end if
-    ! Long steps could miss oscillations of a dark energy field, or features in a tabulated w(a)
-    smooth_dark_energy = CP%DarkEnergy%SmoothEvolution()
-    if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) then
-        rk_settings%max_step_size = min(2._dl, 20._dl/CP%Accuracy%IntTolBoost)
-    else if (smooth_dark_energy .and. &
-        (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles))) then
-        rk_settings%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
+    if (ind == 1) call rk%Restart()
+    rk%max_relative_step = 0
+    ! Perturbations are of order (k*tau)**2 outside the horizon, and are needed accurately relative to that
+    rk%error_floor_k = EV%k_buf
+    if (.not. CP%DarkEnergy%SmoothEvolution() .or. &
+        (CP%Scalar_initial_condition /= initial_adiabatic .and. tau <= State%taurend)) then
+        ! Long steps could miss oscillations of a dark energy field. With isocurvature initial conditions, the
+        ! perturbations giving the large-scale C_l can be tiny compared to the initial ones
+        rk%max_step_size = min_dark_energy_step/CP%Accuracy%IntTolBoost
+        if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) &
+            rk%max_step_size = min(2._dl, rk%max_step_size)
+    else if (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles)) then
+        ! Long steps could also miss features in a tabulated w(a)
+        rk%max_step_size = min(300._dl, max(min_dark_energy_step, State%dark_energy_time_step))/CP%Accuracy%IntTolBoost
+        ! Relaxing dark energy perturbations can be too small for the error estimate to keep the steps stable, which
+        ! needs step*rate*aH < 4.7 for any IntTolBoost, where aH is about 2/tau except at late times
+        if (EV%w_ix > 0) then
+            relaxation_rate = CP%DarkEnergy%MaxRelaxationRate()
+            if (relaxation_rate > 0) then
+                rk%max_relative_step = 4/(2*relaxation_rate)/max(1._dl, CP%Accuracy%IntTolBoost)
+                rk%max_step_size = min(rk%max_step_size, 4*dtauda(State, 1._dl)/relaxation_rate)
+            end if
+        end if
     else
-        rk_settings%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
+        rk%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if
-    rk_settings%reuse_first_derivative = .true.
+    rk%dense_limit = 0
     ! Tight coupling sets EV%pig, EV%pigdot in derivs for use at the switch, so must end on a derivs call
-    rk_settings%dense_output = present(tau_limit) .and. .not. EV%TightCoupling
-    if (rk_settings%dense_output) then
-        rk_settings%dense_limit = tau_limit
+    if (present(tau_limit) .and. .not. EV%TightCoupling) then
+        rk%dense_limit = tau_limit
         ! Do not step over the start of reionization, which can be narrower than the steps before it
-        if (tau < State%reion_tau_start) rk_settings%dense_limit = min(tau_limit, State%reion_tau_start)
+        if (tau < State%reion_tau_start) then
+            rk%dense_limit = min(tau_limit, State%reion_tau_start)
+        else if (.not. EV%no_phot_multpoles .and. tau < State%reion_tau_complete) then
+            ! The polarization generated is small compared to the tolerance, so limit steps using the output times,
+            ! which resolve the reionization
+            rk%dense_limit = min(tau_limit, tauend + 2*(tauend - tau))
+        end if
     end if
 
     end subroutine SetScalarRKSettings
 
     subroutine ScalarEvolutionError
-    call GlobalError('RungeKuttaDP45 error -3: the subroutine was unable  to  satisfy  the  error ' &
+    call GlobalError('RungeKutta75 error -3: the subroutine was unable  to  satisfy  the  error ' &
         // 'requirement  with a particular step-size that is less than or * ' &
         // 'equal to hmin, which may mean that tol is too small' &
         // '--- but most likely you''ve messed up the y array indexing; ' &
         // 'compiling with bounds checking may (or may not) help find the problem.', error_evolution)
     end subroutine ScalarEvolutionError
 
-    subroutine GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w, tau_limit)
+    subroutine GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk, w, tau_limit)
     type(EvolutionVars) EV
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), tol1, tau, tauend
+    type(TRungeKutta75), intent(inout) :: rk
+    real(dl) w(EV%nvar, rk75_nwork), y(EV%nvar), tol1, tau, tauend
     integer ind
     ! Time the integrator may step to beyond tauend, the result at tauend then being interpolated
     real(dl), intent(in), optional :: tau_limit
 
-    call SetScalarRKSettings(EV, tau, ind, rk_settings, tau_limit)
-    call RungeKuttaDP45(EV, EV%ScalEqsToPropagate, derivs, tau, y, tauend, tol1, ind, rk_settings, EV%nvar, w)
+    call SetScalarRKSettings(EV, tau, tauend, ind, rk, tau_limit)
+    call RungeKutta75(EV, EV%ScalEqsToPropagate, derivs, tau, y, tauend, tol1, ind, rk, EV%nvar, w)
     if (ind == -3) call ScalarEvolutionError
 
     end subroutine GaugeInterface_ScalEv
@@ -623,10 +637,10 @@
 
     end subroutine ApplyScalarSwitch
 
-    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
+    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
     type(EvolutionVars) EV
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(EV%nvar, 9), y(EV%nvar), tol1, tau, tauend
+    type(TRungeKutta75), intent(inout) :: rk
+    real(dl) w(EV%nvar, rk75_nwork), y(EV%nvar), tol1, tau, tauend
     integer ind
     real(dl) next_switch, smallTime
     type(TScalarSwitchTimes) sw
@@ -639,26 +653,24 @@
 
     if (next_switch < tauend) then
         if (next_switch > tau + smallTime) then
-            call GaugeInterface_ScalEv(EV, y, tau, next_switch, tol1, ind, rk_settings, w)
+            call GaugeInterface_ScalEv(EV, y, tau, next_switch, tol1, ind, rk, w)
             if (global_error_flag /= 0) return
         end if
 
         call ApplyScalarSwitch(EV, y, tau, sw, ind)
 
         ! Equations or variable layout changed, so any saved first-stage derivative is stale
-        rk_settings%first_derivative_valid = .false.
-        rk_settings%dense_valid = .false.
-        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk_settings, w)
+        call rk%Restart()
+        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
         return
     end if
 
     if (EV%tau_dense_limit > tauend) then
         ! Output times are often much closer together than the steps the tolerance allows, so let a step run
         ! on past tauend (but not past the next switch) and interpolate the outputs that fall inside it
-        call GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w, &
-            min(next_switch, EV%tau_dense_limit, tauend + dense_output_intervals*(tauend - tau)))
+        call GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk, w, min(next_switch, EV%tau_dense_limit))
     else
-        call GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk_settings, w)
+        call GaugeInterface_ScalEv(EV, y, tau, tauend, tol1, ind, rk, w)
     end if
 
     end subroutine GaugeInterface_EvolveScal
@@ -1822,8 +1834,9 @@
     end do
 
     ! Get time to switch off tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau, which
-    ! matters at low k). Errors in the C_l are < 3e-4 for ep = 0.1 with standard parameters, and grow rapidly above
-    ep = 0.1_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)
+    ! matters at low k). Errors in the C_l are about 1e-4 for ep = 0.08 with standard parameters, and grow
+    ! rapidly above (2e-4 for ep = 0.1)
+    ep = 0.08_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)
     EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
     EV%DampedTime = GetDampedTime(EV)
 

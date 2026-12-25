@@ -67,6 +67,7 @@
     use DarkEnergyInterface
     use MathUtils
     use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
+    use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     implicit none
     private
 
@@ -1061,6 +1062,11 @@
         taustart = min(taustart, 1.d-3/maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))/State%adotrad)
     end if
 
+    ! Start before any very early transfer function output
+    if (CP%WantTransfer .and. allocated(State%transfer_times)) then
+        if (State%num_transfer_redshifts > 0) taustart = min(taustart, 0.9_dl*State%transfer_times(1))
+    end if
+
     GetTauStart = taustart
 
     end function GetTauStart
@@ -1167,6 +1173,15 @@
         maxq = max(maxq, CP%Transfer%kmax*exp(1._dl/CP%Transfer%k_per_logint))
     end if
 
+    ! Calculating the times for the outputs of the transfer functions (needed by GetTauStart)
+    if (CP%WantTransfer .or. .not. allocated(State%transfer_times)) then
+        if (allocated(State%transfer_times)) deallocate(State%transfer_times)
+        ! allocate even if no transfer to prevent debugging access errors
+        allocate(State%transfer_times(0:State%num_transfer_redshifts + 1), source=huge(1._dl))
+        if (CP%WantTransfer) &
+            call State%TimeOfzArr(State%transfer_times(1:), State%transfer_redshifts, State%num_transfer_redshifts)
+    end if
+
     taumin = GetTauStart(maxq)
 
     !     Initialize baryon temperature and ionization fractions vs. time.
@@ -1191,15 +1206,6 @@
                 win%Redshift, win%tau, win%chi0, win%tau_start, win%tau_end
         end associate
     end do
-
-    ! Calculating the times for the outputs of the transfer functions.
-    if (CP%WantTransfer .or. .not. allocated(State%transfer_times)) then
-        if (allocated(State%transfer_times)) deallocate(State%transfer_times)
-        ! allocate even if no transfer to prevent debugging access errors
-        allocate(State%transfer_times(0:State%num_transfer_redshifts + 1))
-        if (CP%WantTransfer) &
-            call State%TimeOfzArr(State%transfer_times(1:), State%transfer_redshifts, State%num_transfer_redshifts)
-    end if
 
     end subroutine InitVars
 
@@ -1506,14 +1512,14 @@
     type(TEvolutionBatch), allocatable :: B
     real(dl) tau, tol1, tauend, taustart
     integer j, ind, itf, m
-    type(RungeKuttaDP45Settings) :: rk_settings
+    type(TRungeKutta75) :: rk
     real(dl), allocatable :: w(:, :), y(:)
     real(dl) sources(batch_width, size(ThisSources%LinearSrc, 2))
     logical skip(batch_width)
 
     allocate(B)
     call SetupBatch(B, ThisSources%Evolve_q%points, q_first, nmodes, .false., taustart)
-    allocate(w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar))
+    allocate(w(batch_width*B%lane(1)%nvar, rk75_nwork), y(batch_width*B%lane(1)%nvar))
     w = 0
     y = 0
     call InitialBatch(B, y, taustart)
@@ -1530,7 +1536,7 @@
         if (CP%Transfer%high_precision) tol1 = tol1/HighPrecisionTolFactor(B%lane(1)%q)
         do while (itf <= State%num_transfer_redshifts .and. State%TimeSteps%points(2) > State%transfer_times(itf))
             ! Just in case someone wants to get the transfer outputs well before recombination
-            call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(itf), tol1, ind, rk_settings, w)
+            call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(itf), tol1, ind, rk, w)
             if (global_error_flag /= 0) return
             call OutTransfBatch(B, y, tau, State%MT%TransferData, itf)
             itf = itf + 1
@@ -1551,7 +1557,7 @@
         else
             ! Integrate over time, calculate end point derivs and calc output
             ! (modes with skip set are evolved with the others, but get zero sources as when evolved alone)
-            call GaugeInterface_EvolveScalBatch(B, tau, y, tauend, tol1, ind, rk_settings, w)
+            call GaugeInterface_EvolveScalBatch(B, tau, y, tauend, tol1, ind, rk, w)
             if (global_error_flag /= 0) return
 
             call OutputBatch(B, y, j, tau, sources, CP%CustomSources%num_custom_sources)
@@ -1570,7 +1576,7 @@
                         if (tauend < State%transfer_times(itf) .and. State%TimeSteps%points(j + 1) &
                             > State%transfer_times(itf)) then
                             call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(itf), tol1, ind, &
-                                rk_settings, w)
+                                rk, w)
                             if (global_error_flag /= 0) return
                         end if
                     end if
@@ -1601,7 +1607,7 @@
     ! also separates batches of modes, see ScalarBatchKey)
     real(dl), intent(in) :: q
 
-    factor = merge(100._dl, 10._dl, q < small_step_max_q)
+    factor = merge(10._dl, 1._dl, q < small_step_max_q)
 
     end function HighPrecisionTolFactor
 
@@ -1609,14 +1615,14 @@
     ! Evolve the transfer-only modes with wavenumbers q_first:q_first+nmodes-1 together
     integer, intent(in) :: q_first, nmodes
     type(TEvolutionBatch), allocatable :: B
-    type(RungeKuttaDP45Settings) :: rk_settings
+    type(TRungeKutta75) :: rk
     real(dl), allocatable :: w(:, :), y(:)
     real(dl) tau, atol
     integer ind, i
 
     allocate(B)
     call SetupBatch(B, State%MT%q_trans, q_first, nmodes, .true., tau)
-    allocate(w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar))
+    allocate(w(batch_width*B%lane(1)%nvar, rk75_nwork), y(batch_width*B%lane(1)%nvar))
     w = 0
     atol = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
     if (CP%Transfer%high_precision) atol = atol/HighPrecisionTolFactor(B%lane(1)%q)
@@ -1627,7 +1633,7 @@
     if (global_error_flag /= 0) return
 
     do i = 1, State%num_transfer_redshifts
-        call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(i), atol, ind, rk_settings, w)
+        call GaugeInterface_EvolveScalBatch(B, tau, y, State%transfer_times(i), atol, ind, rk, w)
         if (global_error_flag /= 0) return
         call OutTransfBatch(B, y, tau, State%MT%TransferData, i)
     end do

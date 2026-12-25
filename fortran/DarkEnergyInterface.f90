@@ -22,8 +22,12 @@
     procedure :: PerturbationEvolveModes
     ! Whether the perturbations of several k modes can be evolved together (see SupportsBatchedEvolution)
     procedure :: SupportsBatchedEvolution
-    ! Whether the density is known to vary smoothly at late times, so that long time steps can be used
+    ! Whether the density varies smoothly, so that long time steps can be used (except as needed for features of a
+    ! tabulated w(a), see DarkEnergyTimeStep in results.f90)
     procedure :: SmoothEvolution => TDarkEnergyModel_SmoothEvolution
+    ! Largest rate, relative to the expansion rate aH, at which any perturbation relaxes exponentially (zero if none).
+    ! The integration time step must be short enough for this to be stable.
+    procedure :: MaxRelaxationRate => TDarkEnergyModel_MaxRelaxationRate
     procedure :: PrintFeedback
     ! do not have to implement w_de or grho_de if BackgroundDensityAndPressure is inherited directly
     procedure :: w_de => TDarkEnergyModel_w_de
@@ -37,7 +41,7 @@
         real(dl) :: w_lam = -1_dl ! p/rho for the dark energy (an effective value, used e.g. for halofit)
         real(dl) :: wa = 0._dl ! may not be used, just for compatibility with e.g. halofit
         real(dl) :: cs2_lam = 1_dl ! rest-frame sound speed, though may not be used
-        logical :: use_tabulated_w = .false. ! Use interpolated table; note this is quite slow.
+        logical :: use_tabulated_w = .false. ! Use interpolated table
         logical :: no_perturbations = .false. ! Don't change this, no perturbations is unphysical
         ! Interpolations if use_tabulated_w=.true.
         type(TCubicSpline) :: equation_of_state, logdensity
@@ -93,11 +97,17 @@
 
     end function TDarkEnergyModel_SmoothEvolution
 
+    real(dl) function TDarkEnergyModel_MaxRelaxationRate(this)
+    class(TDarkEnergyModel), intent(in) :: this
+
+    TDarkEnergyModel_MaxRelaxationRate = 0
+
+    end function TDarkEnergyModel_MaxRelaxationRate
+
     logical function TDarkEnergyEqnOfState_SmoothEvolution(this)
     class(TDarkEnergyEqnOfState), intent(in) :: this
 
-    ! A tabulated w(a) could have sharp features
-    TDarkEnergyEqnOfState_SmoothEvolution = .not. this%use_tabulated_w
+    TDarkEnergyEqnOfState_SmoothEvolution = .true.
 
     end function TDarkEnergyEqnOfState_SmoothEvolution
 

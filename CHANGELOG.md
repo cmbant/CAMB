@@ -9,7 +9,7 @@ implementation details.
 
 ## Changes in 2.0.6
 
-Most calculations are around ten times faster than 2.0.5, and more accurate. There are also many fixes for less commonly
+Most calculations are 10-20 times faster than 2.0.5, and more accurate. There are also many fixes for less commonly
 used options.
 
 ### Speed
@@ -18,18 +18,18 @@ Time in seconds with one thread, after the first call:
 
 | Calculation | 2.0.5 | 2.0.6 |
 |---|---|---|
-| Default lensed CMB, `lmax = 4000` | 3.1 | 0.19 |
-| with matter power at 25 redshifts, `kmax = 10` | 4.1 | 0.24 |
-| Matter transfer functions only, 25 redshifts, `kmax = 10` | 2.9 | 0.20 |
-| Unlensed CMB, `lmax = 2500` | 2.1 | 0.08 |
-| Lensed and tensor CMB, `lmax = 2500` | 3.0 | 0.26 |
-| `omk = 0.05`, `lmax = 2500` | 4.5 | 0.66 |
-| `omk = -0.05`, `lmax = 2500` | 12.4 | 1.15 |
-| PPF dark energy, `lmax = 4000` | 3.1 | 0.23 |
-| Fluid dark energy, `lmax = 4000` | 5.8 | 0.22 |
-| `AxionEffectiveFluid`, `lmax = 2500` | 4.6 | 0.27 |
-| `EarlyQuintessence`, `lmax = 2500` | 4.9 | 0.50 |
-| Three source windows, `lmax = 2000` | 5.3 | 0.49 |
+| Default lensed CMB, `lmax = 4000` | 3.1 | 0.16 |
+| with matter power at 25 redshifts, `kmax = 10` | 4.1 | 0.19 |
+| Matter transfer functions only, 25 redshifts, `kmax = 10` | 2.9 | 0.16 |
+| Unlensed CMB, `lmax = 2500` | 2.1 | 0.06 |
+| Lensed and tensor CMB, `lmax = 2500` | 3.0 | 0.23 |
+| `omk = 0.05`, `lmax = 2500` | 4.5 | 0.62 |
+| `omk = -0.05`, `lmax = 2500` | 12.4 | 1.10 |
+| PPF dark energy, `lmax = 4000` | 3.1 | 0.18 |
+| Fluid dark energy, `lmax = 4000` | 5.8 | 0.18 |
+| `AxionEffectiveFluid`, `lmax = 2500` | 4.6 | 0.16 |
+| `EarlyQuintessence`, `lmax = 2500` | 4.9 | 0.43 |
+| Three source windows, `lmax = 2000` | 5.3 | 0.44 |
 
 The main reasons are:
 
@@ -37,7 +37,8 @@ The main reasons are:
   ([note](docs/changelog/2026-12-18-batched-k-evolution.md)). Multipole hierarchies are truncated using modes fitted to free
   streaming, so can be shorter ([note](docs/changelog/2026-12-23-hierarchy-closure.md)), massive neutrinos become a fluid once
   non-relativistic ([note](docs/changelog/2026-12-22-massive-nu-fluid.md)), and radiation is dropped once damped
-  ([note](docs/changelog/2026-12-22-radiation-switches.md)). Sources are interpolated between time steps
+  ([note](docs/changelog/2026-12-22-radiation-switches.md)). The integrator is a low-dispersion Runge-Kutta method, which takes much
+  longer steps ([note](docs/changelog/2026-12-25-low-dispersion-integrator.md)). Sources are interpolated between time steps
   ([note](docs/changelog/2026-12-13-dense-output-scalar-evolution.md)), and dark energy sound waves are not followed deep inside the
   sound horizon ([note](docs/changelog/2026-12-24-profile-speedups.md)). The late-time CMB sources use longer time steps where they
   are smooth ([note](docs/changelog/2026-12-24-late-time-sources.md)).
@@ -183,6 +184,8 @@ Wrong results:
   wrong, fail or write to files with the wrong name. After running an `.ini` file with bispectra, later calls also calculated
   them and overwrote the files.
 - Bispectra in `muK^3`, and the noise for their Fisher matrices, assumed the default CMB temperature if `TCMB` was changed.
+- The baryon-CDM relative velocity transfer function (`v_baryon_cdm`) had errors of order unity at `k < 0.01` in runs without CMB spectra.
+- Transfer functions at redshifts above about 5e6 were wrong at low `k` (`delta_cdm` was 4 times too large at `z = 3e7`).
 - `get_sigma8` and `get_fsigma8` returned uninitialized values for results of `get_transfer_functions`.
 - `get_dark_energy_rho_w` gave unscaled densities for `EarlyQuintessence`, and critical redshifts below a few hundred failed.
 - Time evolution outputs, and spectra from saved time sources, could depend on other calculations done in between. After
@@ -209,6 +212,7 @@ Clear errors rather than crashes, hangs or wrong values:
   `get_lensed_gradient_cls`, including a custom `clpp` that is not one-dimensional.
 - `NonLinearModel`, `Reion` or `Recomb` set to `None`.
 - Primordial bispectra for non-flat models, which used the flat-model calculation.
+- Repeated or unsorted `Transfer.PK_redshifts`.
 - Non-linear models that fail or give NaN, and `get_sigmaR` or `Transfer.kmax` with too small a range of wavenumbers.
 - Invalid dark energy parameters. Early dark energy that remains today changes `H(z=0)`, which gives a warning above 1e-4 and an
   error above 1e-2.

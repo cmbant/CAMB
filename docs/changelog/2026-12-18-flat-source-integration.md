@@ -28,7 +28,8 @@ the first call; `lmax = 6000`: 2.6s to 1.0s), with results changed by up to 1e-4
   `0.002 < q < 0.02`, which the integration tolerance alone allows to be so long that TT
   at `L < 100` had errors of up to 2.5e-4. These modes are now also limited to steps of
   2 Mpc up to the end of recombination (`small_step_max_q` in `equations.f90`), reducing
-  that to below 1e-5 for 2.5% more evolution work.
+  that to below 1e-5 for 2.5% more evolution work. (Most models no longer need this limit with the error control of the
+  [new integrator](2026-12-25-low-dispersion-integrator.md).)
 - **Bessel table range.** With lensing the table was built to `x = max_eta_k`, though the
   Bessel integration stops at `k*tau0 = 3.6*max(850, lmax)*AccuracyBoost` (smaller
   scales use Limber for the lensing potential). The table now stops there:

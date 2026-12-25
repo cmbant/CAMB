@@ -97,7 +97,7 @@ class BatchedEvolutionTest(unittest.TestCase):
         # for W = 1 (derivs). Evolve batches of nearby modes and check the two give the same derivatives and sources
         # for each mode at many times, covering all approximation regimes
         width = _batch_width()
-        taus = np.concatenate([np.geomspace(1, 300, 30), np.linspace(310, 13000, 30)])
+        taus = np.concatenate([np.geomspace(1, 300, 100), np.linspace(310, 13000, 30)])
         seen = np.zeros(len(REGIMES), dtype=bool)
         non_uniform = False
         tested = 0
@@ -110,13 +110,15 @@ class BatchedEvolutionTest(unittest.TestCase):
                 pars.nu_mass_degeneracies = [pars.nu_mass_degeneracies[0] / len(mass_fractions)] * len(mass_fractions)
                 pars.nu_mass_fractions = mass_fractions
             data = camb.get_background(pars)
-            for q0 in (0.0005, 0.003, 0.03, 0.1, 0.5, 1, 3):
-                q = q0 * (1 + 0.01 * np.arange(width))
+            # the more widely spaced modes change approximation at more different times, so are not always uniform
+            batches = [(q0, 0.01) for q0 in (0.0005, 0.003, 0.03, 0.1, 0.5, 1, 3)] + [(q0, 0.08) for q0 in (0.05, 0.3)]
+            for q0, spread in batches:
+                q = q0 * (1 + spread * np.arange(width))
                 batchable, err_derivs, err_sources, regimes = self._kernel_errors(data, q, taus)
                 if not batchable:
                     continue  # modes that would not be evolved together
                 tested += 1
-                msg = f"mnu={mnu}, q={q0}"
+                msg = f"mnu={mnu}, q={q0}, spread={spread}"
                 self.assertLess(err_derivs.max(), 1e-13, msg)
                 self.assertLess(err_sources.max(), 1e-9, msg)
                 seen |= regimes.max(axis=0).astype(bool)
@@ -230,7 +232,8 @@ class BatchedEvolutionTest(unittest.TestCase):
 
     def test_transfer_no_late_rad_truncation(self):
         # Photon and massless neutrino hierarchies evolved to the end: all transfer functions at low k (where
-        # none crosses zero) should agree to well within the accuracy of the calculation
+        # none crosses zero) should agree to well within the accuracy of the calculation (for the photon
+        # density, which is not important today, the integration tolerance)
         pars = camb.set_params(mnu=0.06, lmax=2000, **_pars)
         pars.DoLateRadTruncation = False
         pars.set_matter_power(redshifts=[0, 2], kmax=5)
@@ -241,7 +244,8 @@ class BatchedEvolutionTest(unittest.TestCase):
             # v_b - v_c is a small difference of nearly equal velocities on large scales
             # and delta_photon can be close to crossing zero
             atol = {"v_baryon_cdm": 1e-5, "delta_photon": 1e-9}.get(name, 0) * np.max(np.abs(single))
-            np.testing.assert_allclose(batched, single, rtol=1e-5, atol=atol, err_msg=name)
+            rtol = 5e-4 if name == "delta_photon" else 3e-5
+            np.testing.assert_allclose(batched, single, rtol=rtol, atol=atol, err_msg=name)
 
     def test_low_accuracy(self):
         # Very low accuracy settings must still give sensible results with and without batching (the photon
@@ -257,9 +261,15 @@ class BatchedEvolutionTest(unittest.TestCase):
 
     def test_switch_times(self):
         # Each mode makes its switches at its own times: stopping for a switch of another mode of the batch must not
-        # move them (previously 1e-3 errors in single modes with switch times close together)
-        pars = camb.set_params(mnu=0.06, WantCls=False, redshifts=[0], kmax=2, **dict(_pars, ombh2=0.05, omch2=0.1))
+        # move them (previously 1e-3 errors in single modes with switch times close together). Massless neutrinos, as
+        # the modes of a batch change to the massive neutrino fluid at the same time at high k
+        pars = camb.set_params(mnu=0, WantCls=False, redshifts=[0], kmax=2, **dict(_pars, ombh2=0.05, omch2=0.1))
         pars.Accuracy.TimeSwitchBoost = 0.05
+        trans = [self._results(b, pars).get_matter_transfer_data().transfer_data[6, :, 0] for b in (False, True)]
+        np.testing.assert_allclose(trans[1], trans[0], rtol=1e-5)
+        # below that k each mode also changes to the fluid at its own time
+        pars.set_cosmology(H0=67.5, ombh2=0.05, omch2=0.1, mnu=0.06)
+        pars.Transfer.kmax = 0.15
         trans = [self._results(b, pars).get_matter_transfer_data().transfer_data[6, :, 0] for b in (False, True)]
         np.testing.assert_allclose(trans[1], trans[0], rtol=1e-5)
         # The photon hierarchy is kept until each mode's own tight coupling ends, also for modes given the variables
@@ -281,13 +291,14 @@ class BatchedEvolutionTest(unittest.TestCase):
             # changed by 7e-4 by IntTolBoost = 1.02 without batching)
             res = [self._results(b, pars) for b in (False, True)]
             self._compare_cmb(res, 2000, rtol=5e-3 if name == "EDE" else 3e-4)
-            # With matter power, which makes the integration tolerance 100 times smaller
+            # With matter power, which makes the integration tolerance 10 times smaller on large scales
             pars.set_matter_power(redshifts=[0, 1], kmax=2)
             res = [self._results(b, pars) for b in (False, True)]
             # early quintessence results are sensitive at ~5e-5 to the integration steps (also without batching)
-            self._compare_cmb(res, 2000, rtol=1e-4 if name == "EDE" else 1e-5)
+            # (others agree to about the integration tolerance)
+            self._compare_cmb(res, 2000, rtol=1e-4 if name == "EDE" else 3e-5)
             pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=1.5, npoints=50)[2] for r in res]
-            np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4 if name == "EDE" else 1e-5, err_msg=name)
+            np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4 if name == "EDE" else 3e-5, err_msg=name)
 
     @staticmethod
     def _evolved_recombination_pars(spin_temperature=False, line_reionization=False, **kwargs):
@@ -324,9 +335,9 @@ class BatchedEvolutionTest(unittest.TestCase):
         self._compare_cmb([self._results(b, pars) for b in (False, True)], 2000)
         pars.set_matter_power(redshifts=[0, 30], kmax=2)
         res = [self._results(b, pars) for b in (False, True)]
-        self._compare_cmb(res, 2000, rtol=1e-5)
+        self._compare_cmb(res, 2000, rtol=3e-5)
         pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=1.5, npoints=50)[2] for r in res]
-        np.testing.assert_allclose(pk[1], pk[0], rtol=1e-5)
+        np.testing.assert_allclose(pk[1], pk[0], rtol=3e-5)
 
         # 21cm, including the source from the photon quadrupole, and scattering at reionization. Transfer outputs
         # include a time before the matter temperature is evolved

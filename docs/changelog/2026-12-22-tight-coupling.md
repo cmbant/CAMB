@@ -28,6 +28,8 @@ Correcting `qgdot` alone would make the results slightly worse, since the error 
 terms.
 The option `second_order_tightcoupling = .false.` is removed.
 
+(The end of tight coupling is now at `k/opacity = 0.08`, see the [integrator note](2026-12-25-low-dispersion-integrator.md).)
+
 Since the expansion is more accurate, tight coupling now ends later at high `k`, at
 `k/opacity = 0.1/max(AccuracyBoost, 1)` rather than `0.065/AccuracyBoost` (errors grow rapidly for larger values, so it
 is not increased for `AccuracyBoost < 1`). The same value is used for all `k`: the previous smaller value of `0.02` for

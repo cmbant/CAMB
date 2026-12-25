@@ -1,5 +1,8 @@
 # Dense output for the scalar perturbation evolution
 
+The integrator and step limits described here are replaced by those in
+[2026-12-25-low-dispersion-integrator.md](2026-12-25-low-dispersion-integrator.md).
+
 ## Summary
 
 The scalar perturbation equations are integrated with the Dormand-Prince
