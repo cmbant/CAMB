@@ -1175,7 +1175,7 @@
     if (CP%WantTransfer .or. .not. allocated(State%transfer_times)) then
         if (allocated(State%transfer_times)) deallocate(State%transfer_times)
         ! allocate even if no transfer to prevent debugging access errors
-        allocate(State%transfer_times(0:State%num_transfer_redshifts + 1))
+        allocate(State%transfer_times(0:State%num_transfer_redshifts + 1), source=huge(1._dl))
         if (CP%WantTransfer) &
             call State%TimeOfzArr(State%transfer_times(1:), State%transfer_redshifts, State%num_transfer_redshifts)
     end if

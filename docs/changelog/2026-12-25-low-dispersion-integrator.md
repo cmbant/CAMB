@@ -48,7 +48,9 @@ Other useful properties are:
 - there is a fifth-order interpolant using one more evaluation, only needed for steps that contain output times. The
   interpolation error is small enough that steps need no extra restriction, unlike the fourth-order one of Dormand-Prince.
 
-Coefficients are as in the paper, checked against the order conditions.
+The coefficients, and the interpolant (which is not in the original method), are those of `CFMR7osc` in the Python package
+[extensisq](https://github.com/WRKampi/extensisq). In exact arithmetic they satisfy all the order conditions for order 7, 5 (error
+estimate) and 5 (interpolant), and the dispersion and dissipation orders and stability limit were checked numerically.
 
 ## Error control and step limits
 
@@ -56,8 +58,9 @@ Coefficients are as in the paper, checked against the order conditions.
   `max(1, abs(y))`, so there was almost no error control there. Steps were instead limited to 2 Mpc for `q < 0.02` until the end of
   recombination. Now the floor of the norm is `min(1, max(1e-4, 0.3*(k*tau)**2))`, and the 2 Mpc limit is not needed. (It is
   kept for isocurvature initial conditions, where the perturbations of interest can be tiny compared to the initial ones, and
-  for dark energy models without smooth evolution, where steps are also limited to 30 Mpc at all times, rather than 20, as each
-  has more stages.)
+  for dark energy models without smooth evolution, where steps are also limited to 20 Mpc at all times as before. As
+  each step has more stages, transfer-only runs with a tabulated `w(a)` can take up to 20% longer, but a limit of 30 Mpc gives errors of
+  2.6e-4 in the matter power at some `k` with `EarlyQuintessence`.)
 - **High-precision transfer functions.** With the better norm, `high_precision` reduces the tolerance by 10 for `q < 0.02` and does
   not change it at higher `q` (previously 100 and 10), with integration errors in the matter power around 1e-5 or less.
 - **After recombination** steps can be up to 300 Mpc (previously 100), and are no longer limited to two output intervals

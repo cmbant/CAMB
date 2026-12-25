@@ -674,7 +674,7 @@
     end subroutine TestModeEV
 
     real(dl) function TestTauStart(q)
-    ! As GetTauStart in cmbmain, but not before the start of the thermal history tables
+    ! As GetTauStart in cmbmain (without transfer outputs), but not before the start of the thermal history tables
     real(dl), intent(in) :: q
 
     if (State%flat) then

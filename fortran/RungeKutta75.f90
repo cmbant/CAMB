@@ -97,8 +97,9 @@
     real(dl), parameter :: e1 = 1689248233._dl/50104356120._dl - b1, e4 = 1._dl/4 - b4, &
         e5 = 28320758959727._dl/152103780259200._dl - b5, e6 = 66180849792._dl/341834007515._dl - b6, &
         e7 = 31163653341._dl/152322513280._dl - b7, e8 = 36241511875000._dl/394222326561063._dl - b8
-    ! Fifth order interpolation, y(x0 + theta*h) = y0 + h*sum_i theta**i sum_j interp(i, j)*f_j, with f_j the
-    ! derivatives for stages 1, 4-9 and at the end of the step
+    ! Fifth order interpolation, as in the Python package extensisq (CFMR7osc):
+    !   y(x0 + theta*h) = y0 + h*sum_i theta**i sum_j interp(i, j)*f_j
+    ! with f_j the derivatives for stages 1, 4-9 and at the end of the step
     real(dl), parameter :: interp(6, 8) = reshape([ &
         1._dl, -6248._dl/1183, 12056._dl/1183, -1345._dl/182, 97._dl/169, 160._dl/169, &
         0._dl, 661103345._dl/110527488, -12471420661._dl/828956160, 11535693337._dl/1105274880, &
