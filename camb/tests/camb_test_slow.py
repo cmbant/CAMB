@@ -124,6 +124,20 @@ class CambSlowTest(unittest.TestCase):
             te_delta = check_accuracy.normalized_te_delta(near_flat_cls, flat_cls)
             np.testing.assert_allclose(te_delta[ell >= min_ell], 0, atol=1e-3)
 
+    def test_cl_interpolation_high_damping(self):
+        # Damping much larger than the template used to interpolate C_L (see testClInterpolation), so that a linear fit to
+        # its amplitude becomes negative
+        spectra = []
+        for l_sample_boost in (1, 50):
+            pars = camb.set_params(
+                H0=67, ombh2=0.008, omch2=0.12, As=2.1e-9, ns=0.96, tau=0.06, lmax=5500, DoLensing=False
+            )
+            pars.Accuracy.lSampleBoost = l_sample_boost
+            spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(5500)[4000:, :2])
+        rms = np.sqrt(np.mean((spectra[0] / spectra[1] - 1) ** 2, axis=0))
+        self.assertLess(rms[0], 2e-3)
+        self.assertLess(rms[1], 1e-3)
+
     def test_early_quintessence_zc(self):
         lmax = 3000
         ells = np.array([2, 30, 200, 800, 1500, 2200, 3000])
@@ -146,9 +160,9 @@ class CambSlowTest(unittest.TestCase):
                 [1076.1765224859876, 0.0224910163509704, 0.0002762988063781705, 1.8907461741319163],
                 [5777.3642922583995, 0.7151774936331627, 0.013665208075925766, -13.43147679394134],
                 [2495.9189657599286, 15.806236831434676, 0.0877862975850047, -90.24625061373143],
-                [643.1387161402419, 12.442841666110192, 0.07389356447077607, 0.14894411740238123],
-                [130.55030169489353, 5.666556509736451, 0.03825349495105822, -3.4924169782358634],
-                [25.122133503752202, 0.852963346185299, 0.017715261376280392, -1.4880472222256693],
+                [643.0192680320667, 12.440904262088619, 0.07388699839938363, 0.1525384514202076],
+                [130.49397589760747, 5.664225842850738, 0.038251877289560934, -3.490554114746401],
+                [25.104836376373342, 0.852338059454618, 0.01772098893657304, -1.486892042738704],
             ]
         )
         np.testing.assert_allclose(cls[:, :3], expected_cls[:, :3], rtol=5e-4, atol=5e-8)

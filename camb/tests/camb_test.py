@@ -1398,6 +1398,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=3000,
+            lmax_phi=20000,
             delta_cls=False,
             use_lensing_template=True,
             low_l_ee_taper=True,  # the Fortran short-range (AccurateBB=F) path tapers the kernel
@@ -1440,10 +1441,12 @@ class CambTest(unittest.TestCase):
         )
         cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
         cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
-        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1 agrees to ~1e-4
+        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1
+        # neglects smaller-scale lenses, so is up to about 7e-4 higher in TT and EE
         np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
         np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1e-2)
+        # method 1 neglects smaller-scale lenses, so BB is about 1% too low near lmax
+        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1.5e-2)
         te_scale = np.sqrt(cls_lensed_curv[2:, 0] * cls_lensed_curv[2:, 1])
         self.assertLess(np.max(np.abs(cls_lensed_optimized[2:, 3] - cls_lensed_curv[2:, 3]) / te_scale), 1e-3)
         self.assertEqual(camb.config.lensing_method, original_method)
@@ -1788,6 +1791,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=1800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1811,6 +1815,7 @@ class CambTest(unittest.TestCase):
             data1.get_lens_potential_cls(data1.Params.max_l)[:, 0],
             lmax=min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400)))),
             lmax_lensed=800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1881,6 +1886,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=1800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1968,6 +1974,61 @@ class CambTest(unittest.TestCase):
         for scale in (0.98, data.lensing_template_l_scale()):
             tail = correlations._fit_template_tail(unlensed, lcut, 7999, scale, correlations._lensing_template())
             self.assertTrue(np.all(np.isfinite(tail)))
+
+    def testLensingSmallScaleDeflections(self):
+        # The deflection variance from lenses at L above the range of the lensed C_L sums reduces lensed C_L by about
+        # L(L+1)<alpha^2>/4 (8e-4 at L ~ 2400 for lmax = 2500, if neglected). LensingBoost increases the sum ranges.
+        # (the lensing method is a global setting, which other tests can change by reading .ini files)
+        self.addCleanup(setattr, camb.config, "lensing_method", camb.config.lensing_method)
+        camb.config.lensing_method = camb.lensing_method_optimized
+        for lmax in (2500, 4000):
+            pars = def_set_params(H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9, ns=0.96, lmax=lmax)
+            cls = camb.get_results(pars).get_lensed_scalar_cls(lmax)
+            pars.Accuracy.LensingBoost = 4
+            reference = camb.get_results(pars).get_lensed_scalar_cls(lmax)
+            ell = np.arange(500, lmax + 1)
+            for i, tol in enumerate((8e-5, 8e-5, 1.5e-3)):
+                self.assertLess(np.max(np.abs(cls[ell, i] / reference[ell, i] - 1)), tol)
+
+    def testClInterpolation(self):
+        # C_L are calculated at a subset of L and interpolated, using the difference from a Planck template with fitted
+        # amplitude. Check against calculating all L, for models far from the template.
+        def errors(initial_condition="initial_adiabatic", lmin=30, lmax=1500, **params):
+            spectra = []
+            for l_sample_boost in (1, 50):
+                pars = def_set_params(tau=0.06, lmax=lmax, DoLensing=False, **params)
+                pars.scalar_initial_condition = initial_condition
+                pars.Accuracy.lSampleBoost = l_sample_boost
+                spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(lmax)[lmin:].T)
+            cls, ref = spectra
+            te_err = (cls[3] - ref[3]) / np.sqrt(ref[0] * ref[1])
+            return [np.sqrt(np.mean(err**2)) for err in (cls[0] / ref[0] - 1, cls[1] / ref[1] - 1, te_err)]
+
+        standard = {"H0": 67, "ombh2": 0.022, "omch2": 0.12, "As": 2.1e-9, "ns": 0.96}
+        for params, tols in (
+            (standard | {"As": 6e-9, "ns": 0.8}, (2e-4, 1e-3, 3e-4)),
+            (standard | {"ombh2": 0.015}, (1e-4, 3e-4, 1.5e-4)),
+            # too few L to fit a slope
+            (standard | {"As": 1e-12, "lmin": 2, "lmax": 120}, (2e-4, 5e-4, 2e-4)),
+        ):
+            for err, tol in zip(errors(**params), tols):
+                self.assertLess(err, tol, params)
+        # the adiabatic template should not be used at all here
+        for err, tol in zip(errors("initial_iso_CDM", **standard), (1e-3, 3e-3, 1e-3)):
+            self.assertLess(err, tol)
+
+    def testUnlensedIndependentOfLensing(self):
+        # Including lensing limits the wavenumbers integrated at each L, which must still cover the CMB damping tail.
+        # In open models this is at larger k*D_M.
+        for omk in (0.15, 0):
+            spectra = []
+            for lensing in (True, False):
+                pars = def_set_params(
+                    H0=67, ombh2=0.0226, omch2=0.112, omk=omk, As=2.1e-9, ns=0.96, tau=0.055, lmax=1000
+                )
+                pars.DoLensing = lensing
+                spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(1000)[100:900, :2])
+            self.assertLess(np.max(np.abs(spectra[0] / spectra[1] - 1)), 1.2e-4)
 
     def testLensingPotentialTailAboveTemplate(self):
         # Lensed C_L at L ~ 5000-6500 depend on the lensing potential well above L = 8000 (where the template data
@@ -2158,6 +2219,8 @@ class CambTest(unittest.TestCase):
         pars = new_def_params()
         pars.set_cosmology(H0=71)
         pars.InitPower.set_params(ns=0.965, r=0)
+        # finer time steps, as errors in the lensing potential at L = 2 otherwise differ by about 1e-4
+        pars.Accuracy.TimeStepBoost = 2
         for m in ["fluid", "ppf"]:
             pars.set_dark_energy(w=-0.7, wa=0.2, dark_energy_model=m)
             C1 = camb.get_results(pars).get_cmb_power_spectra()
@@ -2486,6 +2549,8 @@ class CambTest(unittest.TestCase):
         results = []
         for custom in (False, True):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.12, lmax=2000)
+            # The default range of wavenumbers depends on whether there are custom sources
+            pars.Accuracy.BessIntBoost = 2
             if custom:
                 pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
             data = camb.get_results(pars)
@@ -2499,8 +2564,8 @@ class CambTest(unittest.TestCase):
             if ell_range.start < 900:
                 self.assertLess(np.max(diff), 1e-2 * np.std(lens2[ell_range, 1]))
             else:
-                # The correlation is < 0.002, and not converged to 1% with either choice of time steps
-                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 5e-5)
+                # The correlation is < 0.002, and not converged to 1% with either choice of time steps or range
+                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 1e-4)
 
         # The range of time integrated is long enough for the lowest multipoles
         for omk in (0, 0.05, -0.05):
@@ -3544,16 +3609,21 @@ class CambTest(unittest.TestCase):
                 expected = reduced_bispectrum((12, l2, l2 + 2), fields)
                 scale = np.max(np.abs(even[(slice(max(l2 - 5, 12), l2 + 6), *fields)]))
                 self.assertAlmostEqual(even[l2][fields] / scale, expected / scale, delta=1e-5)
-        # Reference values from an independent calculation
-        for fields, ref in {
-            (0, 0, 2): -2.27294e-6,
-            (0, 1, 2): 7.66129e-8,
-            (0, 2, 0): -1.78192e-5,
-            (0, 2, 1): 5.95623e-7,
-            (2, 0, 0): 4.31846e-7,
-            (2, 1, 0): -1.68555e-9,
-        }.items():
-            self.assertAlmostEqual(odd[100][fields] / ref, 1, delta=1e-3)
+        # Eq. 23 of arXiv:1101.2234 with B first, and i, j the other two; odd under permutations of (l, field)
+        ls = (12, 100, 101)
+        for p, i, j, sign in ((0, 1, 2, 1), (1, 0, 2, -1), (2, 0, 1, 1)):
+            for f_i, f_j in itertools.product(range(2), repeat=2):
+                expected = 0
+                for a, f_a, b, f_b, spin in ((i, f_i, j, f_j, (2, 0, -2)), (j, f_j, i, f_i, (2, -2, 0))):
+                    if f_a == 0 or ls[a] <= 40:
+                        expected += threej_pt(ls[p], ls[i], ls[j], *spin) * cross[f_a, ls[a]] * CMB[1, f_b, ls[b]]
+                expected *= sign * np.sqrt(np.prod(2 * np.array(ls) + 1) / (4 * np.pi)) / 2
+                expected *= ls[i] * (ls[i] + 1) + ls[j] * (ls[j] + 1) - ls[p] * (ls[p] + 1)
+                fields = [2, 2, 2]
+                fields[i], fields[j] = f_i, f_j
+                np.testing.assert_allclose(
+                    odd[100][tuple(fields)], expected, rtol=1e-5, atol=1e-14, err_msg=str(fields)
+                )
 
         for invalid in ({"deltas": [1]}, {"deltas": [-2]}, {"deltas": [0], "output_root": "/no_such_folder/x"}):
             root = invalid.pop("output_root", None)
@@ -3570,8 +3640,8 @@ class CambTest(unittest.TestCase):
         result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
         # Reference values are from summing over every l1, rather than interpolating
         self.assertEqual(result.lmax, 650)
-        np.testing.assert_allclose(result.fisher, [[2.04354e-2, -6.8619e-3], [-6.8619e-3, 19.4894]], rtol=2e-3)
-        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1731e-3, 15.3926], rtol=2e-3)
+        np.testing.assert_allclose(result.fisher, [[2.04364e-2, -6.8547e-3], [-6.8547e-3, 19.4822]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1674e-3, 15.3881], rtol=2e-3)
         np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
         np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
         self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)

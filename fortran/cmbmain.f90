@@ -350,8 +350,8 @@
             if (State%flat .and. CP%WantScalars) then
                 if (ThisSources%SourceNum == 3) then
                     ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
-                    spline_bessels_etak = min(spline_bessels_etak, max(850, ThisCT%ls%l(max_bessels_l_index))*3* &
-                        CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost*1.2_dl + 1)
+                    spline_bessels_etak = min(spline_bessels_etak, &
+                        CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
                 else if (allocated(window_qmax) .and. CP%CustomSources%num_custom_sources == 0) then
                     ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
                     spline_bessels_etak = min(spline_bessels_etak, &
@@ -359,7 +359,9 @@
                 end if
             end if
             if (.not. State%flat) then
-                spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), max_bessels_etak)
+                if (ThisSources%SourceNum == 3) spline_bessels_etak = min(spline_bessels_etak, &
+                    CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
+                spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), spline_bessels_etak)
             end if
             call InitSpherBessels(ThisCT%ls, CP, max_bessels_l_index, spline_bessels_etak)
             if (.not. State%flat) then
@@ -1903,6 +1905,25 @@
 
     end subroutine CorrectIntegrationWeights
 
+    pure real(dl) function CMBIntegralMaxq(l) result(qmax_int)
+    ! Wavenumber above which Bessel integrals are neglected at multipole l when the lensing potential is included (which
+    ! can need higher k, using the Limber approximation). Also sets the size of the Bessel table.
+    ! This is k = l/D_M, plus a margin set by the damping tail: that is a physical scale, so mostly does not depend on
+    ! D_M. Low l need less, and these integrals are the slowest. The aim is to neglect less than about 1e-4 of TT (tested
+    ! for a range of models: much less for EE and TE). It neglects up to about 5e-4 of sqrt(TT*PP) in the correlation of T
+    ! with the lensing potential at high l (late-time ISW).
+    integer, intent(in) :: l
+    real(dl) l_flat
+
+    l_flat = l*State%tau0/State%DMt0
+    qmax_int = (l_flat + min(1600 + 5._dl*l, 2300 + 0.4_dl*l_flat)* &
+        CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost)/State%tau0
+    ! Primordial bispectra use the transfer functions over the full range, not just where they contribute to C_l
+    if (State%resolve_all_transfer_k) qmax_int = max(qmax_int, &
+        max(850, l)*3*1.2_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost/State%tau0)
+
+    end function CMBIntegralMaxq
+
     real(dl) function LensingOnlyWindowsMinq(qmin_cmb) result(q_lens_only)
     ! Wavenumber above which only lensing window and magnification sources are integrated: above the CMB sources'
     ! range (see FlatSourceTransfers, including the extended range at low L with narrow windows) and the window_qmax
@@ -1914,7 +1935,7 @@
     q_lens_only = huge(1._dl)
     if (.not. allocated(window_qmax) .or. CP%CustomSources%num_custom_sources > 0) return
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
-    q_lens_only = max(qmin_cmb, max(850, maximum_l)*3*BessIntBoost*1.2_dl/State%tau0)
+    q_lens_only = max(qmin_cmb, CMBIntegralMaxq(maximum_l), max(850, maximum_l)*3*BessIntBoost*1.2_dl/State%tau0)
     do w_ix = 1, State%num_redshiftwindows
         associate(W => State%Redshift_W(w_ix))
             if (W%kind == window_lensing) cycle
@@ -2454,8 +2475,12 @@
                 80*ls(j)*BessIntBoostL*max(1._dl, min(8._dl, tail_lmax/ls(j))))
             ! Only do the integral if any useful contribution to the CMB, or large scale effects
             ! (the Bessel table is capped at this range in TimeSourcesToCl: change both together)
-            qmax_int(j) = max(850, ls(j))*3*BessIntBoostL/State%tau0*1.2
-            qmax_lens(j) = min(max(850, ls(j))*3*BessIntBoost/State%tau0*1.2, LensingResolvedq())
+            if (nsource == 3) then
+                qmax_int(j) = CMBIntegralMaxq(ls(j))
+            else
+                qmax_int(j) = max(CMBIntegralMaxq(ls(j)), max(850, ls(j))*3*BessIntBoostL/State%tau0*1.2)
+            end if
+            qmax_lens(j) = min(qmax_int(j), max(850, ls(j))*3*BessIntBoost/State%tau0*1.2, LensingResolvedq())
             if (.not. UseLimberCMB(ls(j))) qmax_lens_cmb(j) = qmax_lens(j)
             if (UseLimber(ls(j))) qmax_lens(j) = 0
         end if
@@ -2852,7 +2877,7 @@
     sums = 0._dl
     DoInt = .true.
     if (ThisSources%SourceNum /= 2) then
-        qmax_int = max(850, l)*3*BessIntBoost/State%tau0*1.2_dl
+        qmax_int = CMBIntegralMaxq(l)
         DoInt = nu_eff_tau < qmax_int
     end if
 
@@ -2996,7 +3021,7 @@
     sums = 0._dl
     DoInt = .true.
     if (ThisSources%SourceNum /= 2) then
-        qmax_int = max(850, l)*3*BessIntBoost/State%tau0*1.2_dl
+        qmax_int = CMBIntegralMaxq(l)
         DoInt = nu/State%curvature_radius < qmax_int
     end if
 
@@ -3098,7 +3123,7 @@
     end if
 
     sums = 0._dl
-    qmax_int = max(850, l)*3*BessIntBoost/State%DMt0*1.2_dl
+    qmax_int = CMBIntegralMaxq(l)
     DoInt = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
 
     if (DoInt) then
@@ -3233,7 +3258,7 @@
     if (ThisSources%SourceNum > 3) call MpiStop('Non-flat not implemented for extra sources')
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     ! Scalar lensing at high q only uses the Limber approximation below
-    qmax_int = max(850, l)*3*BessIntBoost/State%DMt0*1.2
+    qmax_int = CMBIntegralMaxq(l)
     DoInt = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
     sums = 0
 
