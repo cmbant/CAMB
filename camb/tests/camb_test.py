@@ -3209,6 +3209,23 @@ class CambTest(unittest.TestCase):
             bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [1]})
         with self.assertRaises(CAMBValueError):
             bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [-2]})
+        with self.assertRaises(CAMBValueError):
+            bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [0]}, output_root="/no_such_folder/x")
+        with self.assertRaises(CAMBError):
+            bispectrum.get_bispectrum(pars, {"Slice_Base_L": result.lmax + 2, "deltas": [0]}, output_root=None)
+
+        # At the largest l1, and not depending on whether other l1 are also calculated; and with a large beam
+        options = {"Slice_Base_L": 300, "deltas": [0], "FisherNoise": 1e-3, "FisherNoisePol": 1e-3}
+        b300 = bispectrum.get_bispectrum(pars, options, output_root=None).slices["lensing"]
+        self.assertTrue(np.all(b300[0, 300:340, 0, 0, 0] != 0))
+        options.update(DoFisher=True, FisherNoiseFwhmArcmin=1000)
+        result = bispectrum.get_bispectrum(pars, options, output_root=None)
+        np.testing.assert_allclose(result.slices["lensing"], b300, rtol=1e-8)
+        self.assertTrue(np.isfinite(result.fisher[0, 0]))
+        pars.min_l = 1
+        np.testing.assert_allclose(
+            bispectrum.get_bispectrum(pars, options, output_root=None).fisher, result.fisher, rtol=1e-3
+        )
 
     def testPrimordialBispectrum(self):
         from camb import bispectrum
@@ -3218,10 +3235,10 @@ class CambTest(unittest.TestCase):
             Slice_Base_L=10, deltas=[2], do_primordial_bispectrum=True, DoFisher=True, FisherNoise=0
         )
         result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
-        # Reference values are from CAMB 2.0.5, which used much finer sampling
+        # Reference values are from summing over every l1, rather than interpolating
         self.assertEqual(result.lmax, 650)
-        np.testing.assert_allclose(result.fisher, [[2.04359e-2, -6.83e-3], [-6.83e-3, 19.489]], rtol=2e-3)
-        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1407e-3, 15.393], rtol=2e-3)
+        np.testing.assert_allclose(result.fisher, [[2.04355e-2, -6.8686e-3], [-6.8686e-3, 19.4889]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1798e-3, 15.3921], rtol=2e-3)
         np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
         np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
         self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)

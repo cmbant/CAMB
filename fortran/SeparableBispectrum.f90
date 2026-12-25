@@ -86,7 +86,8 @@
     type TBispectrumFisher
         real(dl), allocatable :: InvC(:, :, :)
         real(dl), allocatable :: threej_A(:) ! for squares of 3j symbols with zero m
-        real(dl), allocatable :: contribs(:, :, :, :, :) ! l1 sample, type, type2, field1, field1 for type2
+        ! Without factor of InvC(field1, f1, l1): l1 sample, type, type2, field1, f1 (field1 for type2)
+        real(dl), allocatable :: contribs(:, :, :, :, :)
     end type TBispectrumFisher
 
     real(dl), parameter :: InternalScale = 1d10
@@ -462,7 +463,7 @@
     subroutine AddRows(n, nrows, stride, coeffs, rows, b)
     ! Add sum_j coeffs(j)*rows(:, j) to b
     integer, intent(in) :: n, nrows, stride
-    real(dl), intent(in) :: coeffs(num_unrolled), rows(stride, num_unrolled)
+    real(dl), intent(in) :: coeffs(num_unrolled), rows(stride, *)
     real(dl), intent(inout) :: b(n)
     integer i, j
 
@@ -556,7 +557,7 @@
     type(TBispectrumParams), intent(in) :: Params
     integer, intent(in) :: nl1
     integer l, i
-    real(dl) Noise, NoiseP, sigma2, fac, Cl(4)
+    real(dl) Noise, NoiseP, sigma2, beam, fac, Cl(4)
 
     Noise = Params%FisherNoise/(COBE_CMBTemp*1d6)**2 ! dimensionless units
     NoiseP = Params%FisherNoisePol/(COBE_CMBTemp*1d6)**2
@@ -574,8 +575,9 @@
         if (State%CP%WantTensors .and. l <= State%CP%Max_l_tensor) &
             Cl = Cl + State%CLdata%Cl_tensor(l, CT_Temp:CT_Cross)
         Cl = Cl*const_twopi/(l*(l + 1._dl))
-        Cl(CT_Temp) = Cl(CT_Temp) + Noise*exp(l*(l + 1)*sigma2)
-        Cl(CT_E) = Cl(CT_E) + NoiseP*exp(l*(l + 1)*sigma2)
+        beam = exp(min(l*(l + 1)*sigma2, 200._dl)) ! (avoid overflow)
+        Cl(CT_Temp) = Cl(CT_Temp) + Noise*beam
+        Cl(CT_E) = Cl(CT_E) + NoiseP*beam
         fac = (2*l + 1)/InternalScale
         if (Calc%nfields == 1) then
             this%InvC(1, 1, l) = fac/Cl(CT_Temp)
@@ -651,7 +653,7 @@
                                     end do
                                 end do
                                 this%contribs(il1, type1, type2, field1, f1) = &
-                                    this%contribs(il1, type1, type2, field1, f1) + tmp*InvC(field1, f1, l1)
+                                    this%contribs(il1, type1, type2, field1, f1) + tmp
                             end do
                         end do
                     end do
@@ -707,7 +709,16 @@
                 do f1 = 1, nf
                     i1 = (type1 - 1)*nf + field1
                     i2 = (type2 - 1)*nf + f1
-                    call SampleL%InterpolateClArr(this%contribs(:, type1, type2, field1, f1), contribs(:, i1, i2))
+                    ! Interpolate the smoother function: lensing terms do not have the acoustic
+                    ! oscillations of C_l1, but primordial ones do, cancelling those in InvC
+                    if (any([type1, type2] == Calc%lens_ix)) then
+                        call SampleL%InterpolateClArr(this%contribs(:, type1, type2, field1, f1), &
+                            contribs(:, i1, i2))
+                        contribs(:, i1, i2) = contribs(:, i1, i2)*this%InvC(field1, f1, :)
+                    else
+                        call SampleL%InterpolateClArr(this%contribs(:, type1, type2, field1, f1)* &
+                            this%InvC(field1, f1, SampleL%l), contribs(:, i1, i2))
+                    end if
                     if (type1 /= type2) contribs(:, i2, i1) = contribs(:, i1, i2)
                 end do
             end do
@@ -935,11 +946,17 @@
             return
         end if
 
-        Calc%lmin = CTrans%ls%lmin
+        Calc%lmin = max(2, CTrans%ls%lmin)
         Calc%lmax = CTrans%ls%l(CTrans%ls%nl)
         if (CP%DoLensing) Calc%lmax = State%CLdata%lmax_lensed
 
         ThisResult%lmax = Calc%lmax
+
+        if (ThisParams%Slice_Base_L > Calc%lmax) then
+            call GlobalError('Slice_Base_L is larger than the maximum multipole of the (lensed) spectra', &
+                error_unsupported_params)
+            return
+        end if
 
         call GetSampleL(ThisParams, CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
 
@@ -976,15 +993,17 @@
                 kernel = 0
                 b(:, :, :, :, Calc%lens_ix) = 0
                 ! (one sample past the limit is needed to interpolate the kernel in l1)
-                if (SampleL%l(max(1, il1 - 1)) < lmax_lensing_corrT) &
+                if (l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT) &
                     call GetLensingShell(Calc, l1, b(:, :, :, :, Calc%lens_ix), kernel)
                 if (l1 > lmax_lensing_corrT) b(:, :, :, :, Calc%lens_ix) = 0
             end if
 
             if (l1 == ThisParams%Slice_Base_L) call OutputSlices(b)
-            !$OMP ORDERED
-            if (full_output) call WriteFullShell(l1, b)
-            !$OMP END ORDERED
+            if (full_output) then
+                !$OMP ORDERED
+                call WriteFullShell(l1, b)
+                !$OMP END ORDERED
+            end if
 
             if (ThisParams%DoFisher) then
                 if (Calc%lens_ix > 0) then

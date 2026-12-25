@@ -118,6 +118,8 @@ class BispectrumParams(CAMB_Structure):
             raise CAMBValueError("Even-parity slice output requires Slice_Base_L + delta to be even")
         if self.do_parity_odd and (not self.do_lensing_bispectrum or self.nfields == 1):
             raise CAMBValueError("do_parity_odd requires lensing bispectrum with polarization")
+        if not all(x >= 0 for x in (self.FisherNoise, self.FisherNoisePol, self.FisherNoiseFwhmArcmin)):
+            raise CAMBValueError("Fisher noise and beam width must not be negative")
 
     def bispectrum_names(self) -> list[str]:
         names = []
@@ -131,12 +133,11 @@ class BispectrumParams(CAMB_Structure):
         """
         Return the normal slice/full-output filenames requested by these settings.
 
-        This helper mirrors the public large-output options and does not attempt to predict internal Fortran
-        diagnostic file-tag variants.
+        :param output_root: as for :func:`get_bispectrum`, so if None no slice files are included
         """
         root = str(output_root or "")
         files = []
-        if self.Slice_Base_L > 0:
+        if self.Slice_Base_L > 0 and output_root is not None:
             for name in self.bispectrum_names():
                 for delta in self.deltas:
                     if name != "lensing" and (self.Slice_Base_L + delta) % 2:
@@ -239,7 +240,7 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
     :param params: :class:`.model.CAMBparams` instance, or a dict passed to :func:`camb.set_params`
     :param bispectrum_params: optional :class:`.BispectrumParams` instance or dict
     :param output_root: filename prefix for file outputs. Use None if slices should only be returned, not also written
-        to files.
+        to files (any other output requested by ``bispectrum_params`` is still written).
     :return: :class:`.BispectrumResult`
     """
     if isinstance(params, dict):
@@ -272,6 +273,12 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
     res = CAMBdata()
     result = BispectrumResult()
     bispectrum_params._write_slices = output_root is not None
+    files = bispectrum_params.expected_output_files(output_root)
+    if bispectrum_params.export_alpha_beta:
+        files.append(Path(f"{output_root or ''}_alpha.txt"))
+    for folder in {file.parent for file in files}:
+        if not folder.is_dir():
+            raise CAMBValueError(f"Output directory does not exist: {folder}")
     output_root_buffer, output_root_len = filepath_to_fortran(output_root or "")
     names = bispectrum_params.bispectrum_names()
     deltas = bispectrum_params.deltas if bispectrum_params.Slice_Base_L > 0 else []
