@@ -174,7 +174,7 @@ def set_params(cp=None, verbose=False, **params):
     * :meth:`.model.CAMBparams.set_matter_power`
     * :meth:`.model.CAMBparams.set_for_lmax`
     * :meth:`.initialpower.InitialPowerLaw.set_params`  (or equivalent if a different initial power model class used)
-    * :meth:`.nonlinear.Halofit.set_params`
+    * :meth:`.nonlinear.Halofit.set_params` (or equivalent if a different non-linear model class used)
 
     :param params: the values of the parameters
     :param cp: use this CAMBparams instead of creating a new one
