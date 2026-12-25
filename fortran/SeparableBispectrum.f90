@@ -660,8 +660,8 @@
     integer l, i
     real(dl) Noise, NoiseP, sigma2, beam, fac, Cl(4)
 
-    Noise = Params%FisherNoise/(COBE_CMBTemp*1d6)**2 ! dimensionless units
-    NoiseP = Params%FisherNoisePol/(COBE_CMBTemp*1d6)**2
+    Noise = Params%FisherNoise/(State%CP%TCMB*1d6)**2 ! dimensionless units
+    NoiseP = Params%FisherNoisePol/(State%CP%TCMB*1d6)**2
     sigma2 = (Params%FisherNoiseFwhmArcmin/60*const_pi/180)**2/(8*log(2._dl))
     allocate(this%InvC(Calc%nfields, Calc%nfields, Calc%lmin:Calc%lmax))
     do l = Calc%lmin, Calc%lmax
@@ -1070,7 +1070,7 @@
         if (ThisParams%DoFisher) call InitFisher(Fisher, Calc, State, ThisParams, SampleL%nl)
 
         ! Output is in (muK)^3 units
-        Bscale = (COBE_CMBTemp*1d6)**3/InternalScale**2
+        Bscale = (CP%TCMB*1d6)**3/InternalScale**2
         if (full_output) then
             allocate(full_files(Calc%nbispectra))
             do i = 1, Calc%nbispectra

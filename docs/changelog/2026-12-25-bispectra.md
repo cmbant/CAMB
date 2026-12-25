@@ -19,7 +19,8 @@ required by causality.
 
 The integral for `alpha` needs the transfer functions at larger `k` than the power spectrum does at low `l`. For lensed models
 these are normally only sampled logarithmically at high `k`, which gave errors up to 1% for `l1 = 2`, and much more if the range
-was increased with `BessIntBoost`. They are now finely sampled up to the cut-off when calculating primordial bispectra.
+was increased with `BessIntBoost`. They are now calculated and finely sampled up to the cut-off when calculating primordial bispectra, even if
+`max_eta_k` is smaller.
 
 A good test is that `int r^2 dr alpha_l(r) beta_l(r) = C_l`. The maximum fractional errors for TT, using about 600 steps in `r`
 for `lmax = 2000` and 700 for `lmax = 4000`, are:
