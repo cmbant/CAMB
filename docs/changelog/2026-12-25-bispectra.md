@@ -16,6 +16,10 @@ only calculated for `k*tau0 < 3.6*max(850, l)`. This sharp cut-off made `alpha` 
 Now the integrand goes smoothly to zero over the last 20% of the range. `alpha` is then small except near recombination and at
 late times (for the ISW effect and reionization), and it is zero for `r > tau0`, as required by causality.
 
+The integral for `alpha` needs the transfer functions at larger `k` than the power spectrum does at low `l`. For lensed models
+these are normally only sampled logarithmically at high `k`, which gave errors up to 1% for `l1 = 2`, and much more if the range
+was increased with `BessIntBoost`. They are now finely sampled up to the cut-off when calculating primordial bispectra.
+
 A good test is that `int r^2 dr alpha_l(r) beta_l(r) = C_l`. With standard sampling of `k` and `l` and about 570 steps in `r`:
 
 | | l <= 10 | 30 <= l <= 1450 | l = 1800 | l = 2030 |
@@ -42,10 +46,16 @@ of the `l`, from acting twice with `J1.J2` on the state with zero `m`, so no rec
 
 with `Li = li(li+1)`, `D = L3-L1-L2` and `s = sqrt(L1 L2)`.
 
+Bispectra with one B, for odd `l1+l2+l3`, had the wrong relative sign of the two terms. The 3j symbol is then antisymmetric,
+so these must change sign when two of the fields and their `l` are exchanged, and are zero if they are the same. Before, they
+did not change sign. For example TTB with `l1 << l2, l3` is nearly unchanged but TBT changes sign, and BTT for
+`l = 12, 100, 101` changes by 30%. Now they agree with an independent calculation.
+
 ## Fisher matrices
 
 With lensing variance, the Fisher matrix at each `l1` is `(F^-1 + S)^-1`, where `S` is the covariance of the lensing
-modes. `F` can have a condition number above 1e16, since the bispectra have very different sizes, and inverting it lost
+modes (now including any noise in the T and E modes at `l1`: this reduces the optimal lensing element by 3% for Planck-like
+noise with polarization and `lmax = 2000`, but is negligible for temperature or without noise). `F` can have a condition number above 1e16, since the bispectra have very different sizes, and inverting it lost
 the small elements (an error of 0.5% for `f_NL` with `lmax = 600`). This is now calculated as `F (1 + S F)^-1`, which agrees
 with 60-digit arithmetic. Only small matrices are inverted, so LAPACK is not needed.
 
@@ -66,7 +76,8 @@ At `lmax = 600`, using the old sampling with the new code reproduces the old out
 - Slices with `l1 = 10` change by up to 1e-3 of the local maximum. The lensing slices change by up to 1e-2 for polarization where
   the bispectrum is close to zero, similar to the change with higher accuracy settings before.
 - Fisher elements for `f_NL` and lensing agree with a sum over every `l1` to 1.5e-4 for `lmax = 600` and `lmax = 2000`, and
-  their correlation to 1e-3. Before, the correlation had an error of 0.5% for `lmax = 600`.
+  their correlation to 1e-3. For `lmax = 4000` the lensing element agrees to 4e-4 (4e-5 including lensing variance). Before, the
+  correlation had an error of 0.5% for `lmax = 600`.
 - With `AccuracyBoost = 2`, primordial slices change by up to 2e-3 of the local maximum. The `f_NL` Fisher element changes by
   4e-4 for `lmax = 600` and 6e-4 for `lmax = 2000`, and that for lensing by 1.4e-3 and 6e-4. For `lmax = 4000` the lensing
   element changes by 3e-4, and that for `f_NL` by 3e-4 with `AccuracyBoost = 1.6`.

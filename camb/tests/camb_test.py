@@ -3188,7 +3188,7 @@ class CambTest(unittest.TestCase):
                 scale = np.max(np.abs(b[i, max(l2 - 5, 12) : l2 + 6][(slice(None), *fields)]))
                 self.assertAlmostEqual(b[i, l2][fields] / scale, expected / scale, delta=1e-5)
 
-        # Terms with one B are for odd l1 + l2 + l3; reference values from CAMB 2.0.5
+        # Terms with one B are for odd l1 + l2 + l3; reference values from an independent calculation
         result = bispectrum.get_bispectrum(
             pars, {"Slice_Base_L": 12, "deltas": [1, 2], "do_parity_odd": True}, output_root=None
         )
@@ -3196,14 +3196,20 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(even[..., :2, :2, :2], b[1], rtol=1e-8)
         self.assertTrue(np.all(odd[..., :2, :2, :2] == 0) and np.all(even[..., 2, :, :] == 0))
         for fields, ref in {
-            (0, 0, 2): -2.2689e-6,
-            (0, 1, 2): 7.6612e-8,
-            (0, 2, 0): 1.7825e-5,
-            (0, 2, 1): -5.9562e-7,
-            (2, 0, 0): 3.3171e-7,
-            (2, 1, 0): 1.6842e-9,
+            (0, 0, 2): -2.27294e-6,
+            (0, 1, 2): 7.66129e-8,
+            (0, 2, 0): -1.78192e-5,
+            (0, 2, 1): 5.95623e-7,
+            (2, 0, 0): 4.31846e-7,
+            (2, 1, 0): -1.68555e-9,
         }.items():
-            self.assertAlmostEqual(odd[100][fields] / ref, 1, delta=4e-3)
+            self.assertAlmostEqual(odd[100][fields] / ref, 1, delta=1e-3)
+        # The 3j symbol is antisymmetric, so these change sign if two (l, field) are exchanged
+        odd = bispectrum.get_bispectrum(
+            pars, {"Slice_Base_L": 5, "deltas": [0], "do_parity_odd": True}, output_root=None
+        ).slices["lensing"][0, 100]
+        self.assertTrue(np.max(np.abs(odd)) > 0)
+        np.testing.assert_allclose(odd, -np.swapaxes(odd, 1, 2), atol=1e-10 * np.max(np.abs(odd)))
 
         with self.assertRaises(CAMBValueError):
             bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [1]})
@@ -3237,8 +3243,8 @@ class CambTest(unittest.TestCase):
         result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
         # Reference values are from summing over every l1, rather than interpolating
         self.assertEqual(result.lmax, 650)
-        np.testing.assert_allclose(result.fisher, [[2.04355e-2, -6.8686e-3], [-6.8686e-3, 19.4889]], rtol=2e-3)
-        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1798e-3, 15.3921], rtol=2e-3)
+        np.testing.assert_allclose(result.fisher, [[2.04354e-2, -6.8619e-3], [-6.8619e-3, 19.4894]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1731e-3, 15.3926], rtol=2e-3)
         np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
         np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
         self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)
@@ -3250,6 +3256,14 @@ class CambTest(unittest.TestCase):
         }
         for L, ref in reference.items():
             np.testing.assert_allclose(b[L].ravel(), ref, rtol=5e-3)
+
+        # Not sensitive to integrating over a wider range of wavenumbers
+        options = {"Slice_Base_L": 2, "deltas": [0], "do_lensing_bispectrum": False, "do_primordial_bispectrum": True}
+        b2 = bispectrum.get_bispectrum(pars, options, output_root=None).slices["fnl"][0, 2:20]
+        wide_pars = pars.copy()
+        wide_pars.Accuracy.BessIntBoost = 3
+        b2_wide = bispectrum.get_bispectrum(wide_pars, options, output_root=None).slices["fnl"][0, 2:20]
+        np.testing.assert_allclose(b2_wide[:, 0, 0, 0], b2[:, 0, 0, 0], rtol=1e-2)
 
         # Results should not depend on earlier calculations, noise only affects the Fisher matrix, and source windows
         # (which add samples in l) are not used

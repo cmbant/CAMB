@@ -94,6 +94,7 @@
     call SetActiveState(OutData)
     OutData%HasScalarTimeSources = DefaultFalse(onlytimesources)
     OutData%OnlyTransfer = DefaultFalse(onlytransfer) .or. OutData%HasScalarTimeSources
+    OutData%resolve_all_transfer_k = .false.
 
     ! Vector and tensors first, so at end time steps in OutData are for scalars
     if (Params%WantCls .and. Params%WantTensors) then
@@ -132,6 +133,7 @@
         if (.not. P%DoLensing) P%Max_eta_k = max(P%Max_l + unlensed_etak_margin, P%Max_eta_k)
         P%WantTensors = .false.
         P%WantVectors = .false.
+        if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = BispectrumConfig%do_primordial_bispectrum
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &
             P%WantLateTimeSources()) P%WantTransfer = .true.
         call OutData%SetParams(P)

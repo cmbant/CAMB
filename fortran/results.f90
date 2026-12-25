@@ -244,6 +244,9 @@
         logical :: call_again = .false.
         ! if being called again with same parameters to get different thing
 
+        logical :: resolve_all_transfer_k = .false.
+        ! CMB transfer functions finely sampled at all k where they are calculated, not just those needed for the C_l
+
         real(dl) :: reion_tau_start, reion_tau_complete
         integer :: reion_n_steps
 

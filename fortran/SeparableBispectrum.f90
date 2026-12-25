@@ -264,7 +264,8 @@
 
     subroutine GetOddLensingShell(this, l1, b)
     ! Lensing bispectra b(:, field3, field2, field1) of T, E and B with one B and l1 + l2 + l3 odd, for given l1.
-    ! These are not the reduced bispectra, and are without the factor of i
+    ! These are not the reduced bispectra, and are without the factor of i. Since the 3j symbol for l1, l2, l3 is
+    ! antisymmetric, they change sign if any two (l, field) are exchanged.
     class(TBispectrumCalc), intent(in) :: this
     integer, intent(in) :: l1
     real(dl), intent(out) :: b(:, :, :, :)
@@ -293,19 +294,19 @@
                 do field2 = 1, 2
                     do field3 = 1, 2
                         b(ix + i, field3, field2, 3) = w1*( &
-                            g(l3, 1, 2)*CPhi(1 + field2, l2)*C(l3, 2, field3) - &
+                            g(l3, 1, 2)*CPhi(1 + field2, l2)*C(l3, 2, field3) + &
                             g(l3, 3, 2)*CPhi(1 + field3, l3)*C(l2, 2, field2))
                     end do
                 end do
                 do field1 = 1, 2
                     do field3 = 1, 2
                         b(ix + i, field3, 3, field1) = w2*( &
-                            -g(l3, 3, 2)*CPhi(1 + field3, l3)*C(l1, 2, field1) - &
+                            -g(l3, 3, 2)*CPhi(1 + field3, l3)*C(l1, 2, field1) + &
                             g(l3, 2, 2)*CPhi(1 + field1, l1)*C(l3, 2, field3))
                     end do
                     do field2 = 1, 2
                         b(ix + i, 3, field2, field1) = w3*( &
-                            -g(l3, 2, 2)*CPhi(1 + field1, l1)*C(l2, 2, field2) + &
+                            -g(l3, 2, 2)*CPhi(1 + field1, l1)*C(l2, 2, field2) - &
                             g(l3, 1, 2)*CPhi(1 + field2, l2)*C(l1, 2, field1))
                     end do
                 end do
@@ -600,13 +601,14 @@
 
     end subroutine InitFisher
 
-    subroutine AddFisherShell(this, Calc, il1, l1, b)
+    subroutine AddFisherShell(this, Calc, il1, l1, b, has_lensing)
     ! Set the contributions to the Fisher matrix from l1 (with l2, l3 >= l1), using bispectra
-    ! b(:, field3, field2, field1, type)
+    ! b(:, field3, field2, field1, type). The one for lensing is zero if not has_lensing
     class(TBispectrumFisher) :: this
     class(TBispectrumCalc), intent(in) :: Calc
     integer, intent(in) :: il1, l1
     real(dl), intent(in) :: b(:, :, :, :, :)
+    logical, intent(in) :: has_lensing
     real(dl) filtered(Calc%lmax/2 + 1, Calc%nfields), weight(Calc%lmax/2 + 1), C2, tmp
     integer l2, l3, first, i, n, ix, s, type1, type2, field1, field2, field3, f1, f2, f3
 
@@ -629,6 +631,7 @@
                 weight(1:n) = weight(1:n)/2
             end if
             do type1 = 1, Calc%nbispectra
+                if (type1 == Calc%lens_ix .and. .not. has_lensing) cycle
                 do field1 = 1, nfields
                     do f2 = 1, nfields
                         ! Inverse-variance weight type1 at l2 and l3
@@ -645,6 +648,7 @@
                             end do
                         end do
                         do type2 = type1, Calc%nbispectra
+                            if (type2 == Calc%lens_ix .and. .not. has_lensing) cycle
                             do f1 = 1, nfields
                                 tmp = 0
                                 do f3 = 1, nfields
@@ -733,10 +737,12 @@
         call AddTypes(contribs(l, :, :), Result%Fisher)
         if (Calc%lens_ix > 0 .and. l <= lmax_lensing_corrT) then
             ! Cosmic variance of the lensing modes at l1, from the covariance of the estimated C^{T\psi} and C^{E\psi}
+            ! (including any noise in the l1 modes)
+            signal = Calc%CPhi(1, l)*InverseMatrix(this%InvC(:, :, l))
             do field1 = 1, nf
                 do f1 = 1, nf
-                    signal(f1, field1) = (Calc%CPhi(1 + field1, l)*Calc%CPhi(1 + f1, l) + &
-                        Calc%CPhi(1, l)*Calc%CForLensing(l, field1, f1))/(2*l + 1)
+                    signal(f1, field1) = signal(f1, field1) + &
+                        Calc%CPhi(1 + field1, l)*Calc%CPhi(1 + f1, l)/(2*l + 1)
                 end do
             end do
             associate(F => contribs(l, i1 + 1:i1 + nf, i1 + 1:i1 + nf))
@@ -911,6 +917,7 @@
     character(len=:), allocatable :: root
     type(TTextFile), allocatable :: full_files(:)
     logical, allocatable :: is_sampled(:)
+    logical has_lensing
     real(dl), allocatable :: b(:, :, :, :, :), kernel(:, :, :)
     real(dl) Bscale
     integer il1, l1, n, i, field1
@@ -983,17 +990,20 @@
         end if
 
         if (DebugMsgs) call Timer%Start()
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), ORDERED, PRIVATE(il1, l1, n, b, kernel, field1)
+        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), ORDERED, &
+        !$OMP PRIVATE(il1, l1, n, b, kernel, field1, has_lensing)
         do il1 = 1, SampleL%nl
             l1 = SampleL%l(il1)
             n = ShellSize(Calc, l1, .false.)
             allocate(b(n, nfields, nfields, nfields, Calc%nbispectra), kernel(n, nfields, nfields))
             if (Calc%fnl_ix > 0) call GetPrimordialShell(Calc, l1, b(:, :, :, :, Calc%fnl_ix))
+            has_lensing = .false.
             if (Calc%lens_ix > 0) then
                 kernel = 0
                 b(:, :, :, :, Calc%lens_ix) = 0
                 ! (one sample past the limit is needed to interpolate the kernel in l1)
-                if (l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT) &
+                has_lensing = l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT
+                if (has_lensing) &
                     call GetLensingShell(Calc, l1, b(:, :, :, :, Calc%lens_ix), kernel)
                 if (l1 > lmax_lensing_corrT) b(:, :, :, :, Calc%lens_ix) = 0
             end if
@@ -1011,7 +1021,7 @@
                         b(:, :, :, field1, Calc%lens_ix) = kernel
                     end do
                 end if
-                call AddFisherShell(Fisher, Calc, il1, l1, b)
+                call AddFisherShell(Fisher, Calc, il1, l1, b, has_lensing)
             end if
             deallocate(b, kernel)
         end do

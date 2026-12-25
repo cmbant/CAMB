@@ -1843,6 +1843,9 @@
             max_k_dk = min(max_k_dk, max(3000._dl, maximum_l + unlensed_etak_margin)/min_dist)
         if (CP%WantScalars .and. .not. CP%DoLensing) &
             max_k_dk = max(max_k_dk, (maximum_l + unlensed_etak_margin)/min_dist)
+        ! Integrals for primordial bispectra are not damped by the power spectrum
+        if (State%resolve_all_transfer_k) max_k_dk = max(max_k_dk, &
+            max(850, maximum_l)*3*1.2_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost/State%tau0)
 
         call ThisCT%q%Add_delta(k_max_0, min(qmax_int, max_k_dk), dk)
         if (qmax_int > max_k_dk .and. State%num_redshiftwindows == 0) then
