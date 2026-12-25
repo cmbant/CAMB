@@ -2486,6 +2486,36 @@ class CambTest(unittest.TestCase):
             trans.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[12])
         np.testing.assert_allclose(trans[0], trans[1], rtol=1e-3)
 
+    def testTabulatedDarkEnergy(self):
+        def results(boost=1, cls=False, table=None, **kwargs):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, lmax=1500, **kwargs)
+            if table is not None:
+                pars.DarkEnergy = dark_energy.DarkEnergyPPF()
+                pars.DarkEnergy.set_w_a_table(a, table)
+            if not cls:
+                pars.WantCls = False
+                pars.set_matter_power(redshifts=[0, 0.5, 2], kmax=1)
+            pars.Accuracy.IntTolBoost = boost
+            data = camb.get_results(pars)
+            if cls:
+                return data.get_total_cls(raw_cl=True)[2:1500, :2]
+            return data.get_matter_transfer_data().transfer_data[[model.Transfer_tot - 1, model.Transfer_Weyl - 1]]
+
+        # A smooth table is evolved like the same w, wa model
+        a = np.geomspace(0.01, 1, 200)
+        params = {"w": -0.9, "wa": 0.2, "dark_energy_model": "ppf"}
+        for cls in (False, True):
+            table = results(cls=cls, table=params["w"] + params["wa"] * (1 - a))
+            np.testing.assert_allclose(table, results(cls=cls, **params), rtol=1e-4)
+        # Time steps must resolve any narrow features, though they are long otherwise
+        a = np.geomspace(0.02, 1, 2000)
+        for w in (
+            -1 + 0.3 * np.exp(-((np.log(a / 0.8) / 0.01) ** 2) / 2),
+            -1 + 0.2 * np.sin(10 * np.log(a)),
+            -1 + 0.2 * np.sin(200 * np.log(a)),
+        ):
+            np.testing.assert_allclose(results(table=w), results(boost=4, table=w), rtol=5e-6)
+
     def testVeryEarlyTransfers(self):
         # Outputs before the time the evolution would otherwise start: super-horizon perturbations are independent of k
         # (transfer functions are divided by k^2) and grow as tau^2

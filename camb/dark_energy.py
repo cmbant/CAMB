@@ -85,7 +85,8 @@ class DarkEnergyEqnOfState(DarkEnergyModel):
 
     def set_w_a_table(self, a, w) -> "DarkEnergyEqnOfState":
         """
-        Set w(a) from numerical values (used as cubic spline). Note this is quite slow.
+        Set w(a) from numerical values (used as cubic spline). This is slower if there are sharp features,
+        as they limit the time steps.
 
         :param a: array of scale factors
         :param w: array of w(a)

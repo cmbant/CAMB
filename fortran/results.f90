@@ -258,6 +258,9 @@
 
         real(dl), allocatable :: transfer_times(:)
 
+        ! Longest time step that resolves the variation of the dark energy, see DarkEnergyTimeStep
+        real(dl) :: dark_energy_time_step = 0._dl
+
         ! Matter transfer data
         type(MatterTransferData) :: MT
 
@@ -333,7 +336,7 @@
 
     ! Small helpers used in the interpolation table lookups; private so they can be inlined
     private :: Thermo_table_index, cubic_horner
-    private :: CheckSupportedParams
+    private :: CheckSupportedParams, DarkEnergyTimeStep
 
     contains
 
@@ -558,6 +561,7 @@
             this%nu_masses = 0
         end if
         call this%CP%DarkEnergy%Init(this)
+        if (global_error_flag == 0) this%dark_energy_time_step = DarkEnergyTimeStep(this)
         if (global_error_flag == 0) this%tau0 = this%TimeOfz(0._dl)
         if (global_error_flag == 0) then
             this%DMt0 = this%curvature_radius*this%rofChi(this%tau0/this%curvature_radius)
@@ -672,6 +676,38 @@
     end if
 
     end subroutine CAMBdata_SetParams
+
+    function DarkEnergyTimeStep(this) result(step)
+    ! Longest conformal time step (Mpc) that resolves the variation of the dark energy, or zero if not known. For a
+    ! tabulated w(a) this is the shortest over the table of a step in log(a) with
+    !   Omega_de(a)*abs(w'')*dlna**2 = max_change
+    ! where w'' is the second derivative with respect to log(a), about A/s**2 for a feature of amplitude A and width s.
+    class(CAMBdata) :: this
+    real(dl) step
+    real(dl), parameter :: max_change = 0.02_dl, tiny_change = 1.e-10_dl
+    real(dl) a, dtau_da, omega_de, dlna
+    integer i
+
+    step = 0
+    if (.not. this%CP%DarkEnergy%SmoothEvolution()) return
+    step = huge(1._dl)
+    select type (DE => this%CP%DarkEnergy)
+    class is (TDarkEnergyEqnOfState)
+        if (.not. DE%use_tabulated_w) return
+        associate(w => DE%equation_of_state)
+            do i = 1, w%n
+                a = exp(w%X(i))
+                dtau_da = dtauda(this, a)
+                omega_de = this%grhov*DE%grho_de(a)*dtau_da**2/3
+                dlna = sqrt(max_change/max(omega_de*abs(w%ddF(i)), tiny_change))
+                ! w' is discontinuous at the start of the table, as w is constant before
+                if (i == 1) dlna = min(dlna, max_change/max(omega_de*abs(w%Derivative(w%X(1))), tiny_change))
+                step = min(step, dlna*a*dtau_da)
+            end do
+        end associate
+    end select
+
+    end function DarkEnergyTimeStep
 
     subroutine CheckSupportedParams(P)
     ! Settings that are not supported by the perturbation code (rather than stopping there)
@@ -2906,10 +2942,11 @@
     logical function SmoothLateSources(State)
     ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
     class(CAMBdata), intent(in) :: State
+    real(dl), parameter :: min_dark_energy_step = 100._dl
 
     SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
         .not. do_bispectrum .and. State%num_redshiftwindows == 0 .and. &
-        State%CP%CustomSources%num_custom_sources == 0 .and. State%CP%DarkEnergy%SmoothEvolution()
+        State%CP%CustomSources%num_custom_sources == 0 .and. State%dark_energy_time_step > min_dark_energy_step
 
     end function SmoothLateSources
 
