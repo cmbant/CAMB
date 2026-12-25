@@ -60,8 +60,9 @@ the small elements (an error of 0.5% for `f_NL` with `lmax = 600`). This is now 
 with 60-digit arithmetic. Only small matrices are inverted, so LAPACK is not needed.
 
 The sum over `l1` is interpolated between samples. Terms with lensing do not have the acoustic oscillations of the temperature
-power spectrum at `l1`, so the inverse power spectrum is now multiplied in after interpolating. Before, the lensing element
-changed by 0.4% with `AccuracyBoost = 2` for `lmax = 4000`.
+power spectrum at `l1`, so the inverse power spectrum is now multiplied in after interpolating. Otherwise the lensing
+element changes by 0.4% with `AccuracyBoost = 2` for `lmax = 4000`. The `l1` of any slices is calculated separately, so does
+not affect the sum.
 
 The lensing variance uses the same expression for lensing on its own. Before, E was dropped for `l1 > 40`, where the
 correlation of E with the lensing potential is neglected, so the Fisher element changes by 0.3% for `lmax = 600`. The squeezed
@@ -78,7 +79,8 @@ At `lmax = 600`, using the old sampling with the new code reproduces the old out
 - Fisher elements for `f_NL` and lensing agree with a sum over every `l1` to 1.5e-4 for `lmax = 600` and `lmax = 2000`, and
   their correlation to 1e-3. For `lmax = 4000` the lensing element agrees to 4e-4 (4e-5 including lensing variance). Before, the
   correlation had an error of 0.5% for `lmax = 600`.
-- With `AccuracyBoost = 2`, primordial slices change by up to 2e-3 of the local maximum. The `f_NL` Fisher element changes by
+- With `AccuracyBoost = 3`, primordial slices with `l1` of 2, 10 and 200 change by up to 3e-3 of the local maximum for
+  `lmax = 600` and `lmax = 2000`. With `AccuracyBoost = 2`, the `f_NL` Fisher element changes by
   4e-4 for `lmax = 600` and 6e-4 for `lmax = 2000`, and that for lensing by 1.4e-3 and 6e-4. For `lmax = 4000` the lensing
   element changes by 3e-4, and that for `f_NL` by 3e-4 with `AccuracyBoost = 1.6`.
 - Slices with `l1` above 1000 can change by several percent with `AccuracyBoost` where the bispectrum is thousands of times

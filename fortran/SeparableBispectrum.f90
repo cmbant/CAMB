@@ -860,9 +860,9 @@
 
     end subroutine PrintFisherResults
 
-    subroutine GetSampleL(Params, AccuracyBoost, lmax, SampleL)
-    ! Values of l1 to calculate
-    type(TBispectrumParams), intent(in) :: Params
+    subroutine GetSampleL(AccuracyBoost, lmax, SampleL)
+    ! Values of l1 to calculate for the Fisher matrix and full output. Any l1 for slices is not included, since results
+    ! interpolated in l1 should not depend on it.
     real(dl), intent(in) :: AccuracyBoost
     integer, intent(in) :: lmax
     type(lSamples), intent(out) :: SampleL
@@ -870,31 +870,19 @@
 
     SampleL%lmin = 2
     SampleL%nl = 0
-    if (Params%DoFisher .or. Params%FullOutputFile /= '') then
-        l1 = 1
-        do while (l1 < lmax)
-            if (l1 <= lmax_lensing_corrE) then
-                l1 = l1 + 1
-            else if (l1 < 120) then
-                l1 = l1 + max(1, nint(7/AccuracyBoost))
-            else
-                l1 = l1 + max(1, nint(50/AccuracyBoost))
-            end if
-            l1 = min(l1, lmax)
-            if (Params%Slice_Base_L > 0 .and. SampleL%nl > 0) then
-                ! Make sure requested slice base is actually calculated
-                if (Params%Slice_Base_L < l1 .and. Params%Slice_Base_L > ls(SampleL%nl)) then
-                    SampleL%nl = SampleL%nl + 1
-                    ls(SampleL%nl) = Params%Slice_Base_L
-                end if
-            end if
-            SampleL%nl = SampleL%nl + 1
-            ls(SampleL%nl) = l1
-        end do
-    else if (Params%Slice_Base_L >= 2 .and. Params%Slice_Base_L <= lmax) then
-        SampleL%nl = 1
-        ls(1) = Params%Slice_Base_L
-    end if
+    l1 = 1
+    do while (l1 < lmax)
+        if (l1 <= lmax_lensing_corrE) then
+            l1 = l1 + 1
+        else if (l1 < 120) then
+            l1 = l1 + max(1, nint(7/AccuracyBoost))
+        else
+            l1 = l1 + max(1, nint(50/AccuracyBoost))
+        end if
+        l1 = min(l1, lmax)
+        SampleL%nl = SampleL%nl + 1
+        ls(SampleL%nl) = l1
+    end do
     allocate(SampleL%l, source=ls(1:SampleL%nl))
 
     end subroutine GetSampleL
@@ -920,7 +908,7 @@
     logical has_lensing
     real(dl), allocatable :: b(:, :, :, :, :), kernel(:, :, :)
     real(dl) Bscale
-    integer il1, l1, n, i, field1
+    integer il1, l1, i, field1
     logical full_output
     type(TTimer) :: Timer
 
@@ -965,7 +953,8 @@
             return
         end if
 
-        call GetSampleL(ThisParams, CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
+        full_output = ThisParams%FullOutputFile /= ''
+        if (ThisParams%DoFisher .or. full_output) call GetSampleL(CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
 
         if (Calc%lens_ix > 0) call InitLensingSpectra(Calc, State)
         if (Calc%fnl_ix > 0) then
@@ -978,7 +967,6 @@
 
         ! Output is in (muK)^3 units
         Bscale = (COBE_CMBTemp*1d6)**3/InternalScale**2
-        full_output = ThisParams%FullOutputFile /= ''
         if (full_output) then
             allocate(full_files(Calc%nbispectra))
             do i = 1, Calc%nbispectra
@@ -991,24 +979,13 @@
 
         if (DebugMsgs) call Timer%Start()
         !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), ORDERED, &
-        !$OMP PRIVATE(il1, l1, n, b, kernel, field1, has_lensing)
+        !$OMP PRIVATE(il1, l1, b, kernel, field1, has_lensing)
         do il1 = 1, SampleL%nl
             l1 = SampleL%l(il1)
-            n = ShellSize(Calc, l1, .false.)
-            allocate(b(n, nfields, nfields, nfields, Calc%nbispectra), kernel(n, nfields, nfields))
-            if (Calc%fnl_ix > 0) call GetPrimordialShell(Calc, l1, b(:, :, :, :, Calc%fnl_ix))
-            has_lensing = .false.
-            if (Calc%lens_ix > 0) then
-                kernel = 0
-                b(:, :, :, :, Calc%lens_ix) = 0
-                ! (one sample past the limit is needed to interpolate the kernel in l1)
-                has_lensing = l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT
-                if (has_lensing) &
-                    call GetLensingShell(Calc, l1, b(:, :, :, :, Calc%lens_ix), kernel)
-                if (l1 > lmax_lensing_corrT) b(:, :, :, :, Calc%lens_ix) = 0
-            end if
-
-            if (l1 == ThisParams%Slice_Base_L) call OutputSlices(b)
+            ! (one sample past the limit is needed to interpolate the kernel in l1)
+            has_lensing = Calc%lens_ix > 0 .and. &
+                (l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT)
+            call GetShell(l1, has_lensing, b, kernel)
             if (full_output) then
                 !$OMP ORDERED
                 call WriteFullShell(l1, b)
@@ -1026,6 +1003,12 @@
             deallocate(b, kernel)
         end do
         !$OMP END PARALLEL DO
+        if (ThisParams%Slice_Base_L > 0) then
+            call GetShell(ThisParams%Slice_Base_L, Calc%lens_ix > 0 .and. &
+                ThisParams%Slice_Base_L <= lmax_lensing_corrT, b, kernel)
+            call OutputSlices(b)
+            deallocate(b, kernel)
+        end if
         if (DebugMsgs) call Timer%WriteTime('Time for bispectra:')
 
         if (ThisParams%DoFisher) then
@@ -1046,6 +1029,25 @@
     Calc%names(ix) = name
 
     end subroutine AddType
+
+    subroutine GetShell(l1, has_lensing, b, kernel)
+    ! All reduced bispectra b(:, field3, field2, field1, type) for given l1, and lensing kernel if has_lensing
+    integer, intent(in) :: l1
+    logical, intent(in) :: has_lensing
+    real(dl), allocatable, intent(out) :: b(:, :, :, :, :), kernel(:, :, :)
+    integer n
+
+    n = ShellSize(Calc, l1, .false.)
+    allocate(b(n, Calc%nfields, Calc%nfields, Calc%nfields, Calc%nbispectra))
+    allocate(kernel(n, Calc%nfields, Calc%nfields), source=0._dl)
+    if (Calc%fnl_ix > 0) call GetPrimordialShell(Calc, l1, b(:, :, :, :, Calc%fnl_ix))
+    if (Calc%lens_ix > 0) then
+        b(:, :, :, :, Calc%lens_ix) = 0
+        if (has_lensing) call GetLensingShell(Calc, l1, b(:, :, :, :, Calc%lens_ix), kernel)
+        if (l1 > lmax_lensing_corrT) b(:, :, :, :, Calc%lens_ix) = 0
+    end if
+
+    end subroutine GetShell
 
     subroutine OutputSlices(b)
     ! Write out l2 and the bispectra for all fields, for each delta = l3 - l2

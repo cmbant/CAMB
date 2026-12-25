@@ -49,9 +49,8 @@ The main reasons are:
 - **Non-linear corrections:** HMcode is several times faster, from interpolating the one-halo sum in `k` and calculating
   `sigma(R)` on a fixed grid.
 - **Bispectra:** lensing bispectra take less than a second for `lmax = 2000`. Local primordial bispectra with `lmax = 600`
-  take 0.4 seconds rather than 15 minutes (four threads), `lmax = 2000` takes 4 seconds, and memory use is around 50 times
-  smaller
-  ([note](docs/changelog/2026-12-25-bispectra.md)).
+  take 0.4 seconds rather than 15 minutes (four threads), `lmax = 2000` takes 2 seconds, and memory use is around 50 times
+  smaller ([note](docs/changelog/2026-12-25-bispectra.md)).
 - **Backgrounds:** conformal time and sound horizon integrals are 20 or more times faster
   ([note](docs/changelog/2026-12-13-conformal-time-sections.md)), and `EarlyQuintessence` set up more than 10 times
   ([note](docs/changelog/2026-12-13-early-dark-energy-review.md)).

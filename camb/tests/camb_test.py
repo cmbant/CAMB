@@ -3228,6 +3228,15 @@ class CambTest(unittest.TestCase):
         result = bispectrum.get_bispectrum(pars, options, output_root=None)
         np.testing.assert_allclose(result.slices["lensing"], b300, rtol=1e-8)
         self.assertTrue(np.isfinite(result.fisher[0, 0]))
+        # Fisher matrices should not depend on whether or which slices are calculated
+        no_slice = bispectrum.get_bispectrum(
+            pars, {"DoFisher": True, "FisherNoise": 1e-3, "FisherNoisePol": 1e-3, "FisherNoiseFwhmArcmin": 1000}
+        )
+        for base in (171, 300, 324):
+            options.update(Slice_Base_L=base, deltas=[base % 2])
+            result = bispectrum.get_bispectrum(pars, options, output_root=None)
+            np.testing.assert_allclose(result.fisher, no_slice.fisher, rtol=1e-8)
+            np.testing.assert_allclose(result.LensingFisherWithVariance, no_slice.LensingFisherWithVariance, rtol=1e-8)
         pars.min_l = 1
         np.testing.assert_allclose(
             bispectrum.get_bispectrum(pars, options, output_root=None).fisher, result.fisher, rtol=1e-3
