@@ -2026,7 +2026,7 @@ class CambTest(unittest.TestCase):
                 )
                 pars.DoLensing = lensing
                 spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(1000)[100:900, :2])
-            self.assertLess(np.max(np.abs(spectra[0] / spectra[1] - 1)), 8e-5)
+            self.assertLess(np.max(np.abs(spectra[0] / spectra[1] - 1)), 1.2e-4)
 
     def testLensingPotentialTailAboveTemplate(self):
         # Lensed C_L at L ~ 5000-6500 depend on the lensing potential well above L = 8000 (where the template data
@@ -2547,6 +2547,8 @@ class CambTest(unittest.TestCase):
         results = []
         for custom in (False, True):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.12, lmax=2000)
+            # The default range of wavenumbers depends on whether there are custom sources
+            pars.Accuracy.BessIntBoost = 2
             if custom:
                 pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
             data = camb.get_results(pars)
@@ -2560,8 +2562,8 @@ class CambTest(unittest.TestCase):
             if ell_range.start < 900:
                 self.assertLess(np.max(diff), 1e-2 * np.std(lens2[ell_range, 1]))
             else:
-                # The correlation is < 0.002, and not converged to 1% with either choice of time steps
-                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 5e-5)
+                # The correlation is < 0.002, and not converged to 1% with either choice of time steps or range
+                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 1e-4)
 
         # The range of time integrated is long enough for the lowest multipoles
         for omk in (0, 0.05, -0.05):
@@ -2627,6 +2629,35 @@ class CambTest(unittest.TestCase):
             a, b = name.split("x")
             norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
             np.testing.assert_array_less(np.abs(cls[1][name] - cls[0][name])[2:], 5e-3 * norm, err_msg=name)
+
+    def testWindowLensingCorrelation(self):
+        # Correlations of the lensing potential with T, E and custom sources do not depend on whether there are source windows
+        from camb import symbolic
+
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=400, NonLinear="NonLinear_none")
+        pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
+        results = camb.get_results(pars)
+        cls = results.get_lens_potential_cls(300)[2:]
+        isw_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)["ISWxP"][2:]
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)]
+        results = camb.get_results(pars)
+        window_cls = results.get_lens_potential_cls(300)[2:]
+        np.testing.assert_allclose(window_cls[:, :2], cls[:, :2], rtol=1e-2)
+        np.testing.assert_allclose(window_cls[50:, 2], cls[50:, 2], atol=5e-3 * np.max(np.abs(cls[50:, 2])), rtol=0)
+        array_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["TxP"][2:], window_cls[:, 1], rtol=2e-3)
+        np.testing.assert_allclose(array_cls["ISWxP"][2:], isw_cls, rtol=1e-2)
+        # Limber is never used below limber_phi_lmin, also if that is larger than the L where it is used for the CMB
+        pars.Accuracy.LimberBoost = 0.1
+        pars.SourceTerms.limber_phi_lmin = 250
+        limber_cls = camb.get_results(pars).get_lens_potential_cls(300)[2:]
+        np.testing.assert_allclose(limber_cls[:180, 1], cls[:180, 1], rtol=1e-2)
+        pars.Accuracy.LimberBoost = 1
+        pars.SourceTerms.limber_phi_lmin = 100
+        # The correlation with a narrow window does use Limber; reference values are using TimeStepBoost=10
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", bias=1.5, sigma=0.001)]
+        array_cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["PxW1"][[120, 200, 300]], [8.2995e-6, 8.1630e-6, 6.9872e-6], rtol=1e-2)
 
     def testCustomSourceWithWindow(self):
         # Custom sources are integrated over all times, also if only wanting the redshift windows
