@@ -96,7 +96,7 @@
     integer, parameter :: lmax_lensing_corrT = 300
     integer, parameter :: lmax_lensing_corrE = 40 ! assume C^{E\psi} zero above this for CMB lensing
     ! Full bispectrum output has every l up to this
-    integer, parameter :: lmax_dense_output = 100
+    integer, parameter :: lmax_dense_output = 60
 
     integer, parameter :: parities(3) = [1, 1, -1] ! T, E, B
 
@@ -1123,7 +1123,7 @@
     ! Sampling of l1, and l2 if SparseFullOutput, for accurate interpolation (acoustic oscillations have period ~ 300)
     integer, intent(in) :: l
 
-    IsOutputL = l <= lmax_dense_output .or. mod(l, 10) == 0 .or. l == Calc%lmax
+    IsOutputL = l <= lmax_dense_output .or. l < 100 .and. mod(l, 5) == 0 .or. mod(l, 10) == 0 .or. l == Calc%lmax
 
     end function IsOutputL
 
