@@ -347,7 +347,7 @@
         ! Non-flat models only use the table for near-flat scalar integration (not for tensors)
         if (State%flat .or. CP%WantScalars) then
             spline_bessels_etak = max_bessels_etak
-            if (State%flat .and. CP%WantScalars .and. .not. do_bispectrum) then
+            if (State%flat .and. CP%WantScalars) then
                 if (ThisSources%SourceNum == 3) then
                     ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
                     spline_bessels_etak = min(spline_bessels_etak, max(850, ThisCT%ls%l(max_bessels_l_index))*3* &
@@ -1757,10 +1757,6 @@
     qmax_int = min(qmax, max_bessels_etak/State%tau0)
 
     IntSampleBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%IntkAccuracyBoost
-    if (do_bispectrum) then
-        IntSampleBoost = IntSampleBoost*2
-        if (hard_bispectrum) IntSampleBoost = IntSampleBoost*2
-    end if
 
     ! Fixing the # of k for the integration.
 
@@ -1799,8 +1795,6 @@
 
     k_max_log = lognum*dk0
     k_max_0 = no*dk0
-
-    if (do_bispectrum) k_max_0 = max(10.d0, k_max_0)
 
     q_win = huge(1._dl)
     if (State%num_redshiftwindows > 0) then
@@ -1849,6 +1843,9 @@
             max_k_dk = min(max_k_dk, max(3000._dl, maximum_l + unlensed_etak_margin)/min_dist)
         if (CP%WantScalars .and. .not. CP%DoLensing) &
             max_k_dk = max(max_k_dk, (maximum_l + unlensed_etak_margin)/min_dist)
+        ! Integrals for primordial bispectra are not damped by the power spectrum
+        if (State%resolve_all_transfer_k) max_k_dk = max(max_k_dk, &
+            max(850, maximum_l)*3*1.2_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost/State%tau0)
 
         call ThisCT%q%Add_delta(k_max_0, min(qmax_int, max_k_dk), dk)
         if (qmax_int > max_k_dk .and. State%num_redshiftwindows == 0) then
@@ -2207,15 +2204,14 @@
     end function UseLimber
 
     real(dl) function LensingResolvedq()
-    ! Largest wavenumber for which the late time steps (tau0/(500*AccuracyBoost*TimeStepBoost), three times finer
-    ! for bispectrum) resolve the Bessel oscillations of the lensing potential without aliasing (k*step < 2*pi;
+    ! Largest wavenumber for which the late time steps (tau0/(500*AccuracyBoost*TimeStepBoost))
+    ! resolve the Bessel oscillations of the lensing potential without aliasing (k*step < 2*pi;
     ! 850*3*1.2/500 = 6.12). Above this, the lensing potential uses the Limber approximation: a larger range of
     ! integration (from BessIntBoost, high l with LimberBoost / limber_phi_lmin, or DMt0 < tau0 in closed models)
     ! is only better with smaller steps.
 
     LensingResolvedq = 850*3*1.2_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost/ &
         (State%tau0*LateTimeStepFactor(State))
-    if (do_bispectrum) LensingResolvedq = 3*LensingResolvedq
 
     end function LensingResolvedq
 
@@ -2431,6 +2427,8 @@
         x_start(j) = max(0._dl, ls(j) - BJL_pre_peak_start_factor*ls(j)**(1._dl/3._dl))
         ! (a range proportional to l is not enough at low l)
         x_end(j) = 80*max(ls(j), 32)*BessIntBoost
+        ! Primordial bispectra integrate up to 850*3.6*BessIntBoost/tau0: avoid cutting off recombination at l <= 38
+        if (State%resolve_all_transfer_k) x_end(j) = max(x_end(j), 850*3*1.2_dl*BessIntBoost)
         qmax_int(j) = huge(1._dl)
         qmax_lens(j) = huge(1._dl)
         if (scalar_lens) then
@@ -2446,7 +2444,7 @@
             if (UseLimber(ls(j))) qmax_lens(j) = 0
         end if
     end do
-    if (full_bessel_integration .or. do_bispectrum) x_end = 1e30_dl
+    if (full_bessel_integration) x_end = 1e30_dl
 
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
@@ -2820,7 +2818,7 @@
     tmax = State%tau0 - xlim/nu_eff_tau
     if (tmax < State%TimeSteps%points(2)) return
 
-    if (full_bessel_integration .or. do_bispectrum) then
+    if (full_bessel_integration) then
         tmin = State%TimeSteps%points(2)
     else
         xlmax1 = 80._dl*max(l, 32)*BessIntBoost
@@ -2914,7 +2912,7 @@
     ! phi small where chi <~  chi_t- \frac{5\eta^{1/3}}{\nu\left(1-K\eta^2/\nu^2\right)^{1/6}}
     ! but here x is the j_l argument, so looks like flat formula.
     xlim = max(0._dl, real(l, dl) - BJL_pre_peak_start_factor*real(l, dl)**(1._dl/3._dl))
-    if (full_bessel_integration .or. do_bispectrum) then
+    if (full_bessel_integration) then
         xlmax1 = huge(1._dl)
     else
         xlmax1 = 80._dl*max(l, 32)*BessIntBoost
@@ -3069,7 +3067,7 @@
     tmax = State%tau0 - chi_start*State%curvature_radius
     if (tmax < State%TimeSteps%points(2)) return
 
-    if (full_bessel_integration .or. do_bispectrum) then
+    if (full_bessel_integration) then
         tmin = State%TimeSteps%points(2)
     else
         xlmax1 = 80._dl*max(l, 32)*BessIntBoost
@@ -3254,7 +3252,7 @@
             chi = ChiStart
             nnow = nstart
 
-            if (full_bessel_integration .or. do_bispectrum) then
+            if (full_bessel_integration) then
                 nmin_osc = 2
             else
                 xlmax1 = 80._dl*max(l, 32)*BessIntBoost

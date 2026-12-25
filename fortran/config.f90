@@ -37,9 +37,6 @@
     integer :: ThreadNum = 0
     ! If zero assigned automatically, obviously only used if parallelised
 
-    logical :: do_bispectrum = .false.
-    logical, parameter :: hard_bispectrum = .false. ! e.g. warm inflation where delicate cancellations
-
     logical, parameter :: full_bessel_integration = .false. ! (go into the tails when calculating the sources)
 
     real(dl), parameter :: OutputDenominator = const_twopi

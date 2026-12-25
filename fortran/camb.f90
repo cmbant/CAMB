@@ -72,7 +72,8 @@
 
     ! Call this routine with a set of parameters to generate the results you want.
     subroutine CAMB_GetResults(OutData, Params, error, onlytransfer, onlytimesources, &
-        BispectrumConfig, BispectrumResult, bispectrum_output_root)
+        BispectrumConfig, BispectrumResult, bispectrum_output_root, bispectrum_slices)
+    ! Also calculates bispectra if BispectrumConfig is present
     use CAMBmain
     use lensing
     use Bispectrum
@@ -83,22 +84,17 @@
     type(TBispectrumParams), intent(in), optional :: BispectrumConfig
     type(TBispectrumResult), optional :: BispectrumResult
     character(len=*), intent(in), optional :: bispectrum_output_root
+    real(dl), intent(inout), optional :: bispectrum_slices(:, :, :, 0:, :, :)
     type(CAMBParams) P
-    logical :: call_again, calc_bispectrum, old_do_bispectrum
+    logical :: call_again
 
     global_error_flag = 0
-    old_do_bispectrum = do_bispectrum
-    if (present(BispectrumConfig)) then
-        calc_bispectrum = BispectrumConfig%do_lensing_bispectrum .or. BispectrumConfig%do_primordial_bispectrum
-        do_bispectrum = calc_bispectrum
-    else
-        calc_bispectrum = do_bispectrum
-    end if
     call_again = .false.
     call OutData%Free()
     call SetActiveState(OutData)
     OutData%HasScalarTimeSources = DefaultFalse(onlytimesources)
     OutData%OnlyTransfer = DefaultFalse(onlytransfer) .or. OutData%HasScalarTimeSources
+    OutData%resolve_all_transfer_k = .false.
 
     ! Vector and tensors first, so at end time steps in OutData are for scalars
     if (Params%WantCls .and. Params%WantTensors) then
@@ -111,7 +107,6 @@
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
         call_again = .true.
@@ -127,7 +122,6 @@
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
         call_again = .true.
@@ -135,18 +129,20 @@
 
     if (Params%WantCls .and. Params%WantScalars) then
         P = Params
-        if (calc_bispectrum) P%Accuracy%lSampleBoost = max(P%Accuracy%lSampleBoost, 50._dl)
         P%Max_eta_k = max(min(P%Max_l, 3000)*2.5_dl, P%Max_eta_k)
         if (.not. P%DoLensing) P%Max_eta_k = max(P%Max_l + unlensed_etak_margin, P%Max_eta_k)
         P%WantTensors = .false.
         P%WantVectors = .false.
+        if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = BispectrumConfig%do_primordial_bispectrum
+        ! Integrals for primordial bispectra need higher k than the power spectra, especially at low l
+        if (OutData%resolve_all_transfer_k) P%Max_eta_k = max(P%Max_eta_k, &
+            max(850, min(P%Max_l, 2000))*3*1.2_dl*P%Accuracy%AccuracyBoost*P%Accuracy%BessIntBoost)
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &
             P%WantLateTimeSources()) P%WantTransfer = .true.
         call OutData%SetParams(P)
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
         call_again = .true.
@@ -162,7 +158,6 @@
         if (global_error_flag == 0) call cmbmain
         if (global_error_flag /= 0) then
             if (present(error)) error = global_error_flag
-            do_bispectrum = old_do_bispectrum
             return
         end if
     end if
@@ -172,7 +167,6 @@
     OutData%CP%WantVectors = Params%WantVectors
     OutData%CP%WantTransfer = Params%WantTransfer
     OutData%CP%Accuracy = Params%Accuracy
-    if (calc_bispectrum) OutData%CP%Accuracy%lSampleBoost = max(OutData%CP%Accuracy%lSampleBoost, 50._dl)
     OutData%CP%Reion%Reionization = Params%Reion%Reionization
     OutData%CP%Transfer%high_precision = Params%Transfer%high_precision
     OutData%CP%WantDerivedParameters = Params%WantDerivedParameters
@@ -182,21 +176,11 @@
             call lens_Cls(OutData)
         end if
 
-        if (calc_bispectrum .and. global_error_flag == 0) then
-            if (present(BispectrumConfig)) then
-                if (present(bispectrum_output_root)) then
-                    call GetBispectrum(OutData, OutData%CLdata%CTransScal, &
-                        BispectrumConfig, BispectrumResult, bispectrum_output_root)
-                else
-                    call GetBispectrum(OutData, OutData%CLdata%CTransScal, BispectrumConfig, BispectrumResult)
-                end if
-            else
-                call GetBispectrum(OutData, OutData%CLdata%CTransScal)
-            end if
-        end if
+        if (present(BispectrumConfig) .and. global_error_flag == 0) &
+            call GetBispectrum(OutData, OutData%CLdata%CTransScal, BispectrumConfig, BispectrumResult, &
+            bispectrum_output_root, bispectrum_slices)
     end if
     if (global_error_flag /= 0 .and. present(error)) error = global_error_flag
-    do_bispectrum = old_do_bispectrum
 
     end subroutine CAMB_GetResults
 
@@ -854,6 +838,7 @@
     real(dl) :: output_factor
     logical PK_WantTransfer
     type(CAMBdata) :: ActiveState
+    type(TBispectrumParams) :: BispectrumConfig
 
     call SetActiveState(ActiveState)
     CAMB_RunFromIni = .false.
@@ -902,7 +887,11 @@
         end do
     end if
 
-    call Bispectrum_ReadParams(BispectrumParams, Ini, outroot)
+    call Bispectrum_ReadParams(BispectrumConfig, Ini)
+    if (global_error_flag /= 0) then
+        ErrMsg = trim(global_error_message)
+        return
+    end if
 
     output_factor = Ini%Read_Double('CMB_outputscale', 1.d0)
 
@@ -959,9 +948,6 @@
 
     call Ini%Read('output_file_headers', output_file_headers)
 
-    if (do_bispectrum) then
-        P%Accuracy%lSampleBoost = 50
-    end if
     if (outroot /= '') then
         if (InputFile /= trim(outroot) // 'params.ini') then
             call Ini%SaveReadValues(trim(outroot) // 'params.ini')
@@ -975,7 +961,13 @@
         return
     end if
 
-    if (global_error_flag == 0) call CAMB_GetResults(State, P)
+    if (global_error_flag == 0) then
+        if (BispectrumConfig%do_lensing_bispectrum .or. BispectrumConfig%do_primordial_bispectrum) then
+            call CAMB_GetResults(State, P, BispectrumConfig=BispectrumConfig, bispectrum_output_root=outroot)
+        else
+            call CAMB_GetResults(State, P)
+        end if
+    end if
     if (global_error_flag /= 0) then
         ErrMsg = trim(global_error_message)
         return

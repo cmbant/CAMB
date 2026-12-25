@@ -1,8 +1,5 @@
 #CAMB Makefile
 
-#Set FISHER=Y to compile bispectrum fisher matrix code
-FISHER=
-
 #Set FORUTILSPATH to the path where the libforutils.a file can be found.
 #The OUTPUT_DIR will be appended.
 
@@ -84,9 +81,6 @@ endif
 MODOUT = -module $(OUTPUT_DIR)
 AR     = xiar
 SMODOUT = -module $(DLL_DIR)
-ifneq ($(FISHER),)
-FFLAGS += -mkl
-endif
 
 else
 gfortErr = $(shell which gfortran >/dev/null; echo $$?)
@@ -124,7 +118,6 @@ endif
 
 MODOUT =  -J$(OUTPUT_DIR)
 SMODOUT = -J$(DLL_DIR)
-FISHER_LINK = -lblas -llapack
 
 ifeq ($(shell uname -s),Darwin)
 NONNATIVE = 1
@@ -167,7 +160,6 @@ endif
 
 MODOUT  = -module-dir $(OUTPUT_DIR)
 SMODOUT = -module-dir $(DLL_DIR)
-FISHER_LINK = -lblas -llapack
 
 ifeq ($(shell uname -s),Darwin)
 NONNATIVE = 1
@@ -179,11 +171,6 @@ endif
 endif
 
 IFLAG = -I
-
-ifneq ($(FISHER),)
-# Its dependencies are all meet by the libutils.a which always added.
-FFLAGS += -DFISHER
-endif
 
 DEBUGFLAGS ?= $(FFLAGS)
 Debug: FFLAGS = $(DEBUGFLAGS)

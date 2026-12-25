@@ -1,16 +1,18 @@
 import os
 import sys
+import tempfile
 import unittest
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 
 try:
     import camb
-    from camb import check_accuracy, recombination
+    from camb import bispectrum, check_accuracy, recombination, sources
 except ImportError:
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
     import camb
-    from camb import check_accuracy, recombination
+    from camb import bispectrum, check_accuracy, recombination, sources
 
 
 def _planck_recfast_set_params(**kwargs):
@@ -284,3 +286,109 @@ class CambSlowTest(unittest.TestCase):
         for omk, expected in [(-0.05, [6.250e-14, 1.0982e-11]), (0.05, [3.512e-14, 6.087e-12])]:
             pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2.1e-9, ns=0.965, tau=0.055, mnu=0.06, omk=omk)
             np.testing.assert_allclose(postborn.get_field_rotation_power(pars, lsamp=[2, 100])[1], expected, rtol=3e-3)
+
+    def test_bispectrum_options(self):
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=300)
+
+        def get(params=pars, **options):
+            return bispectrum.get_bispectrum(params, options, output_root=None)
+
+        with self.assertRaises(camb.CAMBError):
+            get(Slice_Base_L=352, deltas=[0])  # less than max_l, but larger than the maximum of the lensed spectra
+
+        with self.assertRaises(camb.CAMBValueError):
+            get(DoFisher=True, FisherNoise=np.inf)
+
+        # Invalid options in .ini files give errors rather than ending the process
+        with tempfile.TemporaryDirectory() as tmp:
+            ini_file = os.path.join(tmp, "test.ini")
+            pars.write_ini(ini_file)
+            with open(ini_file, encoding="utf-8") as f:
+                ini = f.read()
+            slice_ini = "do_lensing_bispectrum = T\nbispectrum_nfields = 2\nbispectrum_ndelta = 1\n"
+            for options, message in {
+                "bispectrum_slice_base_L = 10\nbispectrum_delta(1) = 1": "even parity",
+                "bispectrum_slice_base_L = 10\nbispectrum_delta(1) = -2": "negative",
+                "bispectrum_do_fisher = T\nbispectrum_fisher_noise = -1": "negative",
+            }.items():
+                with open(ini_file, "w", encoding="utf-8") as f:
+                    f.write(f"{ini}\noutput_root = {os.path.join(tmp, 'test')}\n{slice_ini}{options}\n")
+                with self.assertRaisesRegex(camb.CAMBError, message):
+                    camb.run_ini(ini_file, no_validate=True)
+
+        with self.assertRaises(camb.CAMBValueError):
+            _ = get(Slice_Base_L=10, deltas=[0]).sigma  # no Fisher results without DoFisher
+
+        # For odd l1 + l2 + l3 the 3j symbol is antisymmetric, so these change sign if two (l, field) are exchanged
+        odd = get(Slice_Base_L=5, deltas=[0], do_parity_odd=True).slices["lensing"][0, 100]
+        self.assertGreater(np.max(np.abs(odd)), 0)
+        np.testing.assert_allclose(odd, -np.swapaxes(odd, 1, 2), atol=1e-10 * np.max(np.abs(odd)))
+
+        # Fisher matrices should not depend on whether or which slices are calculated, nor slices on Fisher matrices
+        fisher = {"DoFisher": True, "FisherNoise": 1e-3, "FisherNoisePol": 1e-3, "FisherNoiseFwhmArcmin": 1000}
+        no_slice = get(**fisher)
+        self.assertTrue(np.isfinite(no_slice.fisher[0, 0]))
+        for base in (171, 300, 324):
+            result = get(Slice_Base_L=base, deltas=[base % 2], **fisher)
+            np.testing.assert_allclose(result.fisher, no_slice.fisher, rtol=1e-8)
+            np.testing.assert_allclose(result.LensingFisherWithVariance, no_slice.LensingFisherWithVariance, rtol=1e-8)
+            only_slice = get(Slice_Base_L=base, deltas=[base % 2]).slices["lensing"]
+            np.testing.assert_allclose(result.slices["lensing"], only_slice, rtol=1e-8)
+            self.assertEqual(bool(np.any(only_slice)), base <= 300)
+        # Reference values are from an exact sum over l1, l2 and l3 in Python, with noise also in the lensing variance
+        noisy = get(DoFisher=True, FisherNoise=1e-4, FisherNoisePol=3e-4, params=pars.copy().set_for_lmax(600))
+        self.assertEqual(noisy.lmax, 650)
+        np.testing.assert_allclose([noisy.fisher[0, 0], noisy.optimal_fisher[0, 0]], [5.09380, 4.68226], rtol=1e-3)
+
+        pars.min_l = 1
+        np.testing.assert_allclose(get(**fisher).fisher, no_slice.fisher, rtol=1e-3)
+        pars.min_l = 2
+
+        # Sampling of the full output files is good enough to interpolate, including near the cut at l=300
+        with tempfile.TemporaryDirectory() as tmp:
+            options = {"full_output_file": "full", "SparseFullOutput": True}
+            bispectrum.get_bispectrum(pars, options, output_root=os.path.join(tmp, ""))
+            full = np.loadtxt(os.path.join(tmp, "full_lensing.dat"))
+        exact = get(Slice_Base_L=100, deltas=[0, 24, 60]).slices["lensing"]
+        full = full[full[:, 0] == 100]
+        L2 = np.unique(full[:, 1])
+        np.testing.assert_array_equal(L2[:5], [100, 110, 120, 130, 140])
+        for i, delta in enumerate([0, 24, 60]):
+            sampled = [L for L in L2 if L + delta <= 280]
+            rows = [full[full[:, 1] == L] for L in sampled]
+            at_delta = [CubicSpline(row[:, 2] - L, row[:, 3])(delta) for L, row in zip(sampled, rows)]
+            L = np.arange(100, sampled[-1] + 1).astype(int)
+            expected = exact[i, L, 0, 0, 0]
+            np.testing.assert_allclose(
+                CubicSpline(sampled, at_delta)(L), expected, atol=2e-3 * np.max(np.abs(expected)), rtol=0
+            )
+
+        # Not sensitive to integrating over a wider range of wavenumbers
+        options = {"do_lensing_bispectrum": False, "do_primordial_bispectrum": True}
+        wide_pars = pars.copy()
+        wide_pars.Accuracy.BessIntBoost = 3
+        b, b_wide = (get(p, Slice_Base_L=2, deltas=[0], **options).slices["fnl"][0, 2:20] for p in (pars, wide_pars))
+        np.testing.assert_allclose(b_wide[:, 0, 0, 0], b[:, 0, 0, 0], rtol=1e-2)
+
+        # High enough wavenumbers are used even if not needed for the power spectra, and units are for the model's T_CMB
+        cosmo = {"H0": 67.5, "ombh2": 0.022, "omch2": 0.122, "tau": 0.06, "ns": 0.965, "As": 2e-9, "lmax": 300}
+        b, b_low_k, b_hot = (
+            get(camb.set_params(**cosmo, **args), Slice_Base_L=2, deltas=[0], **options).slices["fnl"][
+                0, [2, 90], 0, 0, 0
+            ]
+            for args in ({}, {"lens_potential_accuracy": 0}, {"TCMB": 2.7255 * 1.001})
+        )
+        np.testing.assert_allclose(b_low_k, b, rtol=1e-3)
+        np.testing.assert_allclose(b_hot / b, 1.001**3, atol=1.5e-3)
+
+        # Noise only affects the Fisher matrix, and source windows (which add samples in l) are not used
+        options.update(Slice_Base_L=10, deltas=[2], DoFisher=True)
+        result = get(**options)
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", bias=1.2, sigma=0.05)]
+        result2 = get(**options, FisherNoise=1e-3)
+        np.testing.assert_allclose(result2.slices["fnl"], result.slices["fnl"], rtol=1e-6)
+        self.assertLess(result2.fisher[0, 0], result.fisher[0, 0])
+        self.assertEqual(len(pars.SourceWindows), 1)
+
+        with self.assertRaises(camb.CAMBValueError):
+            get(camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.01, lmax=300), **options)

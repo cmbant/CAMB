@@ -63,11 +63,11 @@ def get_results(params):
 
 def get_bispectrum(params, bispectrum_params=None, output_root=""):
     """
-    Calculate local primordial and/or CMB lensing bispectrum outputs.
+    Calculate local primordial and/or CMB lensing bispectrum outputs, see :func:`.bispectrum.get_bispectrum`.
 
     :param params: :class:`.model.CAMBparams` instance
     :param bispectrum_params: optional :class:`.bispectrum.BispectrumParams` instance or dict
-    :param output_root: filename prefix for requested large file outputs
+    :param output_root: filename prefix for file outputs, or None to only return slices
     :return: :class:`.bispectrum.BispectrumResult`
     """
     if isinstance(params, dict):
