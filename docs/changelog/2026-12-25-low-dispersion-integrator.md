@@ -5,7 +5,8 @@
 The scalar perturbations are now integrated with a nine-stage 7(5) Runge-Kutta pair, `RungeKutta75`, designed for oscillating
 solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for tensors, vectors, recombination and dark energy
 backgrounds). Together with changes to the error control and step limits this more than halves the number of steps, and
-makes integration errors in the CMB spectra at least 5 times smaller for standard models. Some of the time saved is used to end tight coupling
+makes integration errors in the CMB spectra at least 5 times smaller for standard models. Most of the reduction in time is from the
+error control and step limits, and most of the reduction in error from the new method. Some of the time saved is used to end tight coupling
 slightly earlier, as this was then the largest error at high `L`.
 
 Total time for a call in ms, after the first (median of interleaved runs of the two versions on a 4-core virtual machine):
@@ -22,6 +23,7 @@ Total time for a call in ms, after the first (median of interleaved runs of the 
 | Matter transfer functions only, `kmax = 10`, PPF `w0`, `wa` | 1 | 102 | 74 |
 | Lensed CMB, `lmax = 2500`, tabulated `w(a)` | 1 | 356 | 184 |
 | Matter transfer functions only, `kmax = 10`, tabulated `w(a)` | 1 | 167 | 77 |
+| Lensed CMB, `lmax = 2500`, `AxionEffectiveFluid` | 1 | 262 | 157 |
 | Lensed CMB, `lmax = 4000` | 4 | 63 | 53 |
 | same, with matter power at 4 redshifts, `kmax = 10` | 4 | 76 | 59 |
 | Matter transfer functions only, `kmax = 10` | 4 | 19 | 15 |
@@ -45,18 +47,57 @@ error against a very accurate solution:
 - where the step is limited by stability (before recombination, by the Thomson scattering rate, for which the damping rate
   times step size is about 3 for Dormand-Prince) the cost is about the same. The new method is stable for up to 4.7, with nine rather than
   six evaluations a step
-- the Tsitouras 5(4), Bogacki-Shampine 5(4), a phase-fitted seventh-order method, and DOP853 were all less efficient overall.
+- the Tsitouras 5(4), Bogacki-Shampine 5(4), a phase-fitted seventh-order method, and DOP853 were all less efficient overall, though
+  Tsitouras 5(4) is close (see below).
 
 Other useful properties are:
 
 - the error estimate does not need the last stage, so a rejected step costs seven evaluations rather than nine (the first derivative is
   kept)
-- there is a fifth-order interpolant using one more evaluation, only needed for steps that contain output times. The
-  interpolation error is small enough that steps need no extra restriction, unlike the fourth-order one of Dormand-Prince.
+- there is a fifth-order interpolant. This also uses the derivative at the end of the step, but that is the first one of the next step, so
+  outputs inside a step need no more evaluations. The interpolation error is small enough that steps need no extra restriction, unlike the fourth-order one of Dormand-Prince.
 
 The coefficients, and the interpolant (which is not in the original method), are those of `CFMR7osc` in the Python package
 [extensisq](https://github.com/WRKampi/extensisq). In exact arithmetic they satisfy all the order conditions for order 7, 5 (error
 estimate) and 5 (interpolant), and the dispersion and dissipation orders and stability limit were checked numerically.
+
+### Comparison of methods in full calculations
+
+As a separate check, other Runge-Kutta pairs were used in place of this one in complete CAMB calculations, with the same error norm, step limits,
+step size control and approximation switches. The table has the number of derivative evaluations (weighted by the number of variables) relative to
+`RungeKutta75`, for the same maximum error in the unlensed TT, TE and EE for `L <= 2500`. It is an average over a flat model, `omk = -0.05` and PPF
+dark energy, from varying the tolerance (blank if errors are smaller for all the tolerances used, in at least one model). Interpolation of outputs was replaced by separate steps that are not counted, so this is the best case for
+methods without an accurate interpolant.
+
+| Method | Evaluations per step | Error 1e-4 | 3e-5 | 1e-5 |
+|---|---|---|---|---|
+| Calvo et al. 7(5), `RungeKutta75` | 9 | 1 | 1 | 1 |
+| Tsitouras 5(4) | 6 | 0.87 | 0.90 | 0.93 |
+| Calvo et al. 6(5) | 8 | 0.92 | 0.98 | 0.99 |
+| Dormand-Prince 5(4) | 6 | 0.96 | 1.04 | 1.16 |
+| Verner 6(5) | 8 | 0.95 | 1.03 | 1.17 |
+| Higham-Hall 5(4) | 6 | 0.97 | 1.07 | 1.20 |
+| Verner 7(6) | 10 | | | 1.05 |
+| Prince 7(5) | 10 | 1.22 | 1.18 | 1.19 |
+| Dormand-Prince 8(7) | 13 | 1.26 | 1.23 | 1.19 |
+| Verner 8(7) | 13 | 1.45 | 1.39 | 1.35 |
+
+The differences are small because more than half of the work is before the end of recombination, where the steps are mostly limited by stability. The
+stability limit for real eigenvalues divided by the number of evaluations is 0.37 to 0.72 for these methods, and 0.52 here. Changing the tolerance by a
+factor of 100 only changes the number of evaluations by 25-30%. No other explicit Runge-Kutta method is therefore likely to be much faster.
+
+Tsitouras 5(4) needs slightly fewer evaluations, but its free interpolant is only fourth order, and there is some additional time for
+each step. With an optimized implementation, in the time for a lensed CMB calculation with matter power (`lmax = 4000`, `kmax = 10`) and the
+maximum integration errors of the lensed spectra for `L > 1000`, it is not better:
+
+| Method | Tolerance | Time (ms) | TT | EE |
+|---|---|---|---|---|
+| `RungeKutta75` | 1 | 153 | 9e-6 | 1e-6 |
+| Tsitouras 5(4) | 1 | 150 | 7e-5 | 1e-4 |
+| Tsitouras 5(4) | 0.3 | 154 | 2e-5 | 3e-5 |
+| Tsitouras 5(4) | 0.1 | 159 | 7e-6 | 1e-5 |
+
+The advantage of the new method is therefore smaller errors for the same time, by a factor of 2 in TT and 30 in EE, rather than speed.
 
 ## Error control and step limits
 
@@ -73,6 +114,10 @@ estimate) and 5 (interpolant), and the dispersion and dissipation orders and sta
   oscillations and random splines, integration errors of the matter and Weyl potential transfer functions are then less than 1e-6 at
   `k < 2`, compared to 1e-4 with no limit. The late-time CMB sources also use the longer time steps of other smooth models if the limit is
   more than 100 Mpc.
+- **`AxionEffectiveFluid`** is also now treated as smooth, since its `w(a)` and sound speed only vary on the expansion time scale. For 28 random models with
+  transition redshifts from 2 to 30000, integration errors are below 1e-6 in the transfer functions and 3e-5 in the lensed spectra and lensing potential. The
+  longer time steps for the late-time CMB sources change the spectra by up to 2e-4. The previous limits would have made this model slower than before, as a method with
+  more stages is less efficient if the limit sets the step size.
 - **PPF.** The equations are the same, but written to need fewer divisions and to vectorize over modes. The variable `Gamma` relaxes at
   a rate of up to `31*a*H`, and at high redshift is too small for the error estimate to notice if long steps make this unstable. Without a
   limit this gave errors of up to 5% in the Weyl potential transfer function at some `k` for redshifts above 5 with massless neutrinos (the matter power

@@ -197,8 +197,8 @@
         call initial(B%lane(m), ylane, tau)
         y(m, :) = ylane
     end do
-    ! At high k, stop evolving the radiation and change to the massive neutrino fluid when valid for all modes, so they
-    ! keep the same variables. This changes the matter transfer functions by about 2e-5 (up to 1e-4 for heavy neutrinos
+    ! Stop evolving damped radiation, and at high k change to the massive neutrino fluid, when valid for all modes, so
+    ! that they keep the same variables. This changes the matter transfer functions by about 2e-5 (up to 1e-4 for heavy neutrinos
     ! or neutrino isocurvature). The other switches have larger effects so are made mode by mode, as is changing to the
     ! fluid at lower k, where it would change the neutrino perturbations by up to 1e-3
     B%lane(:)%DampedTime = maxval(B%lane(:)%DampedTime)

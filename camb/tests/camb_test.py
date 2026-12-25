@@ -2457,6 +2457,8 @@ class CambTest(unittest.TestCase):
             {},
             {"omk": -0.03},
             {"w": -0.9, "wa": 0.2, "dark_energy_model": "ppf"},
+            {"dark_energy_model": "AxionEffectiveFluid", "w_n": 0.5, "fde_zc": 0.1, "zc": 3000, "theta_i": 2.8},
+            {"dark_energy_model": "AxionEffectiveFluid", "w_n": 1.0, "fde_zc": 0.03, "zc": 5},
             {"initial_condition": "initial_iso_neutrino_vel"},
         ):
             condition = extra.get("initial_condition")

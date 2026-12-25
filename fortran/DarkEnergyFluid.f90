@@ -46,6 +46,7 @@
     procedure, private :: PerturbationCoefficients => TAxionEffectiveFluid_PerturbationCoefficients
     procedure :: assume_scale_indep_lowz_growth => TAxionEffectiveFluid_assume_scale_indep_lowz_growth
     procedure :: SupportsBatchedEvolution => TAxionEffectiveFluid_SupportsBatchedEvolution
+    procedure :: SmoothEvolution => TAxionEffectiveFluid_SmoothEvolution
     end type TAxionEffectiveFluid
 
     contains
@@ -444,6 +445,14 @@
     OK = .true.
 
     end function TAxionEffectiveFluid_SupportsBatchedEvolution
+
+    logical function TAxionEffectiveFluid_SmoothEvolution(this)
+    ! w(a) and the sound speed are averages over the field oscillations, so only vary on the expansion time scale
+    class(TAxionEffectiveFluid), intent(in) :: this
+
+    TAxionEffectiveFluid_SmoothEvolution = .true.
+
+    end function TAxionEffectiveFluid_SmoothEvolution
 
     function TAxionEffectiveFluid_assume_scale_indep_lowz_growth(this)
     ! cs2 in TAxionEffectiveFluid_PerturbationEvolve is genuinely scale-dependent while the

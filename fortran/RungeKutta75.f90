@@ -69,11 +69,13 @@
     type(TRungeKutta75), intent(inout) :: rk
     external fcn
     ! Columns of w: derivatives for stages 1-9 (first index 1-9), derivative at the end of the step, and y at the start
-    ! and end
+    ! and end. The derivative at the end is only used for interpolation and as stage 1 of the next step, so interpolating
+    ! needs no more evaluations than not interpolating (nine a step)
     integer, parameter :: ix_end = 10, ix_y0 = 11, ix_y = 12
     real(dl) max_step
     real(dl), parameter :: safety = 0.8_dl, max_increase = 2._dl
-    ! A step this much larger than the expected size is allowed if it then ends at the limit
+    ! A step this much larger than the expected size is allowed if it then ends at the limit. Must have stretch*safety < 1,
+    ! as otherwise a rejected step ending at the limit could be repeated with the same size for ever
     real(dl), parameter :: stretch = 1.2_dl
     real(dl), parameter :: err_power = 1._dl/6, min_err = 1.e-9_dl
     real(dl), parameter :: c2 = 4._dl/63, c3 = 2._dl/21, c4 = 1._dl/7, c5 = 7._dl/17, c6 = 13._dl/24, c7 = 7._dl/9, &
