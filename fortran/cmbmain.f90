@@ -2198,11 +2198,10 @@
     ! note increasing non-limber is not necessarily more accurate unless AccuracyBoost much higher
     ! use **0.5 to at least give some sensitivity to Limber effects
     ! Could be lower but care with phi-T correlation at lower L
-    if (CP%SourceTerms%limber_windows) then
-        UseLimber = l >= CP%SourceTerms%limber_phi_lmin
-    else
-        UseLimber = l > 400*(CP%Accuracy%AccuracyBoost*CP%Accuracy%LimberBoost)**0.5
-    end if
+    UseLimber = l > 400*(CP%Accuracy%AccuracyBoost*CP%Accuracy%LimberBoost)**0.5
+    ! With windows the lensing power spectrum above limber_phi_lmin is from CalcLimberScalCls instead, but this is still
+    ! used for the correlations with T and E, which are not accurate using Limber at low L
+    if (CP%SourceTerms%limber_windows) UseLimber = UseLimber .and. l >= CP%SourceTerms%limber_phi_lmin
 
     end function UseLimber
 
@@ -4280,10 +4279,8 @@
             cl(C_Cross) = sums(m, 1, 2)
             if (CTrans%NumSources > 2) then
                 if (j < limber_min(3)) cl(C_Phi) = sums(m, 3, 3)
-                if (CP%SourceTerms%limber_phi_lmin == 0 .or. j < limber_min(3)) then
-                    cl(C_PhiTemp) = sums(m, 1, 3)
-                    cl(C_PhiE) = sums(m, 2, 3)
-                end if
+                cl(C_PhiTemp) = sums(m, 1, 3)
+                cl(C_PhiE) = sums(m, 2, 3)
             end if
 
             ! Output l(l+1)C_l/OutputDenominator

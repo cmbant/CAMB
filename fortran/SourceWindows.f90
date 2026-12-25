@@ -51,6 +51,7 @@
         logical :: limber_windows = .true.
         integer :: limber_phi_lmin = 100
         ! for l>limber_phi use limber approx for lensing potential when sourceTerms%LimberWindows=True;
+        ! but not for its correlations with T and E at l<400.
         ! Limber is also used if LimberWindows=False but via the time integrals instead.
         logical :: counts_density = .true.
         logical :: counts_redshift = .true.

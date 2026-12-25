@@ -2567,6 +2567,18 @@ class CambTest(unittest.TestCase):
             norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
             np.testing.assert_array_less(np.abs(cls[1][name] - cls[0][name])[2:], 5e-3 * norm, err_msg=name)
 
+    def testWindowLensingCorrelation(self):
+        # Correlations of the lensing potential with T and E do not depend on whether there are source windows
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=400, NonLinear="NonLinear_none")
+        cls = camb.get_results(pars).get_lens_potential_cls(300)[2:]
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)]
+        results = camb.get_results(pars)
+        window_cls = results.get_lens_potential_cls(300)[2:]
+        np.testing.assert_allclose(window_cls[:, :2], cls[:, :2], rtol=1e-2)
+        np.testing.assert_allclose(window_cls[50:, 2], cls[50:, 2], atol=5e-3 * np.max(np.abs(cls[50:, 2])), rtol=0)
+        array_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["TxP"][2:], window_cls[:, 1], rtol=2e-3)
+
     def testCustomSourceWithWindow(self):
         # Custom sources are integrated over all times, also if only wanting the redshift windows
         from camb import symbolic

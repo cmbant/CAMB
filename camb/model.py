@@ -250,7 +250,8 @@ class SourceTermParams(CAMB_Structure):
             c_int,
             (
                 "When limber_windows=True, the minimum L to use Limber approximation for the "
-                "lensing potential and other sources (which may use higher but not lower)"
+                "lensing potential and other sources (which may use higher but not lower). "
+                "Correlations of the lensing potential with T and E do not use it at L < 400"
             ),
         ),
         ("counts_density", c_bool, "Include the density perturbation source"),
