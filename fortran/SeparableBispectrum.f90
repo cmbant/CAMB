@@ -271,7 +271,7 @@
     class(TBispectrumCalc), intent(in) :: this
     integer, intent(in) :: l1
     real(dl), intent(out) :: b(:, :, :, :)
-    real(dl) g(0:2*this%lmax + 1, 3, 2) ! 3j symbols with spins at l1 and l3, at l2 and l3, and at l1 and l2
+    real(dl) g(0:2*this%lmax + 1, 3) ! 3j symbols with spins at l1 and l3, at l2 and l3, and at l1 and l2
     real(dl) w1, w2, w3
     integer l2, l3, i, n, ix, field1, field2, field3
 
@@ -280,13 +280,12 @@
     associate(ll => this%ll, CPhi => this%CPhi, C => this%CForLensing)
         do l2 = max(this%lmin, l1), this%lmax
             n = CountL3(l1, l2, this%lmax, .true.)
-            call GetThreeJs(g(max(2, l2 - l1), 1, 2), l1, l2, 2, 0)
-            call GetThreeJs(g(max(2, l2 - l1), 2, 2), l1, l2, 0, 2)
-            call GetThreeJs(g(l2 - l1, 3, 2), l1, l2, 2, -2)
-            g(:, :, 1) = 0.5_dl
+            call GetThreeJs(g(max(2, l2 - l1), 1), l1, l2, 2, 0)
+            call GetThreeJs(g(max(2, l2 - l1), 2), l1, l2, 0, 2)
+            call GetThreeJs(g(l2 - l1, 3), l1, l2, 2, -2)
             do i = 1, n
                 l3 = FirstL3(l1, l2, .true.) + 2*(i - 1)
-                g(l3, :, 2) = g(l3, :, 2)*0.5_dl*sqrt((2*l1 + 1._dl)*(2*l2 + 1)*(2*l3 + 1)/const_fourpi)
+                g(l3, :) = g(l3, :)*0.5_dl*sqrt((2*l1 + 1._dl)*(2*l2 + 1)*(2*l3 + 1)/const_fourpi)
             end do
             do i = 1, n
                 l3 = FirstL3(l1, l2, .true.) + 2*(i - 1)
@@ -296,20 +295,20 @@
                 do field2 = 1, 2
                     do field3 = 1, 2
                         b(ix + i, field3, field2, 3) = w1*( &
-                            g(l3, 1, 2)*CPhi(1 + field2, l2)*C(l3, 2, field3) + &
-                            g(l3, 3, 2)*CPhi(1 + field3, l3)*C(l2, 2, field2))
+                            g(l3, 1)*CPhi(1 + field2, l2)*C(l3, 2, field3) + &
+                            g(l3, 3)*CPhi(1 + field3, l3)*C(l2, 2, field2))
                     end do
                 end do
                 do field1 = 1, 2
                     do field3 = 1, 2
                         b(ix + i, field3, 3, field1) = w2*( &
-                            -g(l3, 3, 2)*CPhi(1 + field3, l3)*C(l1, 2, field1) + &
-                            g(l3, 2, 2)*CPhi(1 + field1, l1)*C(l3, 2, field3))
+                            -g(l3, 3)*CPhi(1 + field3, l3)*C(l1, 2, field1) + &
+                            g(l3, 2)*CPhi(1 + field1, l1)*C(l3, 2, field3))
                     end do
                     do field2 = 1, 2
                         b(ix + i, 3, field2, field1) = w3*( &
-                            -g(l3, 2, 2)*CPhi(1 + field1, l1)*C(l2, 2, field2) - &
-                            g(l3, 1, 2)*CPhi(1 + field2, l2)*C(l1, 2, field1))
+                            -g(l3, 2)*CPhi(1 + field1, l1)*C(l2, 2, field2) - &
+                            g(l3, 1)*CPhi(1 + field2, l2)*C(l1, 2, field1))
                     end do
                 end do
             end do
@@ -929,6 +928,10 @@
         ThisResult%nfields = nfields
         if (present(Result)) Result = ThisResult
 
+        if (.not. CP%Want_CMB) then
+            call GlobalError('Must have want_CMB = T to get CMB bispectra', error_unsupported_params)
+            return
+        end if
         if (Calc%lens_ix > 0 .and. .not. CP%DoLensing) then
             call GlobalError('Must turn on lensing to get lensing bispectra', error_unsupported_params)
             return
@@ -1200,23 +1203,39 @@
     if (B%do_lensing_bispectrum .or. B%do_primordial_bispectrum) then
 
         call Ini%Read('bispectrum_nfields', B%nfields)
-        if (B%nfields /= 2 .and. B%nfields /= 1) call MpiStop('Bispectrum: nfields=1 for T only or 2 for polarization')
+        if (B%nfields /= 2 .and. B%nfields /= 1) then
+            call GlobalError('Bispectrum: nfields=1 for T only or 2 for polarization', error_ini)
+            return
+        end if
         B%do_parity_odd = Ini%Read_Logical('do_parity_odd', .false.)
         if (B%do_parity_odd .and. (.not. B%do_lensing_bispectrum .or. B%nfields == 1)) then
             B%do_parity_odd = .false.
             write(*, *) 'Ignoring do_parity_odd since do_lensing_bispectrum=F or no polarization'
         end if
         call Ini%Read('bispectrum_slice_base_L', B%Slice_Base_L)
+        if (B%Slice_Base_L < 0) then
+            call GlobalError('Bispectrum: bispectrum_slice_base_L must not be negative', error_ini)
+            return
+        end if
         if (B%Slice_Base_L > 0) then
             call Ini%Read('bispectrum_ndelta', B%ndelta)
-            if (B%ndelta > max_bispectrum_deltas) call MpiStop('Bispectrum : increase max_bispectrum_deltas')
+            if (B%ndelta < 0 .or. B%ndelta > max_bispectrum_deltas) then
+                call GlobalError('Bispectrum: invalid bispectrum_ndelta (must be 0 to max_bispectrum_deltas)', &
+                    error_ini)
+                return
+            end if
             do i = 1, B%ndelta
                 B%deltas(i) = Ini%Read_Int_Array('bispectrum_delta', i)
             end do
-            if (any(B%deltas(1:B%ndelta) < 0)) call MpiStop('Bispectrum: bispectrum_delta must not be negative')
+            if (any(B%deltas(1:B%ndelta) < 0)) then
+                call GlobalError('Bispectrum: bispectrum_delta must not be negative', error_ini)
+                return
+            end if
             if (.not. B%do_parity_odd .and. B%Slice_Base_L > 0 .and. &
-                any(mod(B%Slice_Base_L + B%deltas(1:B%ndelta), 2) /= 0)) &
-                stop 'Slice is zero for even parity with L1+L2+L3 odd, i.e. Base+DeltaL3 odd'
+                any(mod(B%Slice_Base_L + B%deltas(1:B%ndelta), 2) /= 0)) then
+                call GlobalError('Slice is zero for even parity with L1+L2+L3 odd, i.e. Base+DeltaL3 odd', error_ini)
+                return
+            end if
 
         end if
         call Ini%Read('bispectrum_do_fisher', B%DoFisher)
@@ -1224,6 +1243,10 @@
             call Ini%Read('bispectrum_fisher_noise', B%FisherNoise)
             call Ini%Read('bispectrum_fisher_noise_pol', B%FisherNoisePol)
             call Ini%Read('bispectrum_fisher_fwhm_arcmin', B%FisherNoiseFwhmArcmin)
+            if (B%FisherNoise < 0 .or. B%FisherNoisePol < 0 .or. B%FisherNoiseFwhmArcmin < 0) then
+                call GlobalError('Bispectrum: Fisher noise and beam width must not be negative', error_ini)
+                return
+            end if
         end if
         B%FullOutputFile = Ini%Read_String('bispectrum_full_output_file')
         if (B%FullOutputFile /= '') then

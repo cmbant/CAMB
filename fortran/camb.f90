@@ -888,6 +888,10 @@
     end if
 
     call Bispectrum_ReadParams(BispectrumConfig, Ini)
+    if (global_error_flag /= 0) then
+        ErrMsg = trim(global_error_message)
+        return
+    end if
 
     output_factor = Ini%Read_Double('CMB_outputscale', 1.d0)
 

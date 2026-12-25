@@ -49,7 +49,12 @@ class BispectrumParams(CAMB_Structure):
         ("nfields", c_int, "1 for T only, 2 for T and E"),
         ("Slice_Base_L", c_int, "Base L for slice output; zero disables slice output"),
         ("ndelta", c_int, "Number of L3-L2 offsets for slice output"),
-        ("deltas", c_int * max_bispectrum_deltas, {"size": "ndelta"}, "L3-L2 offsets for slice output"),
+        (
+            "deltas",
+            c_int * max_bispectrum_deltas,
+            {"size": "ndelta"},
+            "L3-L2 offsets for slice output (no more than Slice_Base_L)",
+        ),
         ("do_parity_odd", c_bool, "Calculate parity-odd lensing slices"),
         ("DoFisher", c_bool, "Calculate Fisher matrix outputs"),
         ("export_alpha_beta", c_bool, "Export primordial radial alpha/beta functions"),
@@ -274,8 +279,8 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
     if not params.ombh2:
         raise CAMBValueError("Parameter values not set")
     bispectrum_params.validate()
-    if not (params.WantCls and params.WantScalars):
-        raise CAMBValueError("get_bispectrum requires params.WantCls and params.WantScalars")
+    if not (params.WantCls and params.WantScalars and params.Want_CMB):
+        raise CAMBValueError("get_bispectrum requires params.WantCls, params.WantScalars and params.Want_CMB")
     if bispectrum_params.Slice_Base_L > params.max_l:
         raise CAMBValueError("Slice_Base_L is larger than params.max_l")
     if bispectrum_params.do_lensing_bispectrum and not params.DoLensing:
