@@ -8,20 +8,23 @@ backgrounds). Together with changes to the error control and step limits this mo
 makes integration errors in the CMB spectra at least 5 times smaller for standard models. Some of the time saved is used to end tight coupling
 slightly earlier, as this was then the largest error at high `L`.
 
-Total time for a call in ms, after the first (interleaved runs of the two versions on a shared 4-core virtual machine, so there is
-some noise: minimum / median):
+Total time for a call in ms, after the first (median of interleaved runs of the two versions on a 4-core virtual machine):
 
 | Calculation | Threads | Before | Now |
 |---|---|---|---|
-| Lensed CMB, `lmax = 4000` | 1 | 165 / 208 | 135 / 174 |
-| same, massless neutrinos | 1 | 125 / 164 | 114 / 142 |
-| Lensed CMB, `lmax = 2500` | 1 | 136 / 175 | 111 / 142 |
-| Lensed CMB with matter power, `kmax = 10` | 1 | 164 / 177 | 99 / 127 |
-| Matter transfer functions only, `kmax = 10` | 1 | 45 / 59 | 35 / 45 |
-| Matter transfer functions only, `kmax = 100` | 1 | 63 / 81 | 50 / 64 |
-| Lensed CMB, `lmax = 4000` | 4 | 56 / 63 | 49 / 53 |
-| Matter transfer functions only, `kmax = 10` | 4 | 16 / 17 | 12 / 13 |
+| Lensed CMB, `lmax = 4000` | 1 | 218 | 178 |
+| same, with matter power at 4 redshifts, `kmax = 10` | 1 | 267 | 199 |
+| same, massless neutrinos, no matter power | 1 | 165 | 144 |
+| Lensed CMB, `lmax = 2500` | 1 | 191 | 152 |
+| Matter transfer functions only, `kmax = 10` | 1 | 65 | 50 |
+| Matter transfer functions only, `kmax = 100` | 1 | 89 | 70 |
+| Lensed CMB, `lmax = 2500`, tabulated `w(a)` | 1 | 360 | 406 |
+| Matter transfer functions only, `kmax = 10`, tabulated `w(a)` | 1 | 169 | 200 |
+| Lensed CMB, `lmax = 4000` | 4 | 63 | 53 |
+| same, with matter power at 4 redshifts, `kmax = 10` | 4 | 76 | 59 |
+| Matter transfer functions only, `kmax = 10` | 4 | 19 | 15 |
 
+Tabulated `w(a)` is slower because of the step limit described below.
 For CMB runs around half of the time before was the perturbation evolution, which is the only part that is faster.
 
 ## Method
@@ -59,7 +62,7 @@ estimate) and 5 (interpolant), and the dispersion and dissipation orders and sta
   recombination. Now the floor of the norm is `min(1, max(1e-4, 0.3*(k*tau)**2))`, and the 2 Mpc limit is not needed. (It is
   kept for isocurvature initial conditions, where the perturbations of interest can be tiny compared to the initial ones, and
   for dark energy models without smooth evolution, where steps are also limited to 20 Mpc at all times as before. As
-  each step has more stages, transfer-only runs with a tabulated `w(a)` can take up to 20% longer, but a limit of 30 Mpc gives errors of
+  each step has more stages, runs with a tabulated `w(a)` take 10-20% longer, but a limit of 30 Mpc gives errors of
   2.6e-4 in the matter power at some `k` with `EarlyQuintessence`.)
 - **High-precision transfer functions.** With the better norm, `high_precision` reduces the tolerance by 10 for `q < 0.02` and does
   not change it at higher `q` (previously 100 and 10), with integration errors in the matter power around 1e-5 or less.
@@ -67,7 +70,8 @@ estimate) and 5 (interpolant), and the dispersion and dissipation orders and sta
   past the output time. During reionization, where the generated polarization is small compared to the tolerance, that limit
   is kept.
 - **Early transfer functions.** The evolution now starts before the first transfer function output. Previously the equations were
-  integrated backwards from the usual starting time for outputs at redshifts above a few `1e6`, with errors of order unity.
+  integrated backwards from the usual starting time for outputs at redshifts above about `5e6`, with `delta_cdm` 4 times too
+  large at `z = 3e7` for low `k`.
 - **Restarts.** The step size is kept over approximation switches, rather than starting again from the default.
 
 ## Tight coupling
@@ -112,7 +116,7 @@ Maximum fractional errors in the lensed spectra from the time integration, compa
 Matter transfer function errors are about 1e-5 or less with `high_precision`. They were about 1e-6 before, but with other approximation
 errors of about 1e-4 this makes no difference.
 
-The baryon-CDM relative velocity transfer function had errors of order unity at `k < 0.01`, as it is a small difference of
+The baryon-CDM relative velocity transfer function had errors of order unity at `k < 0.01` in runs without CMB spectra, as it is a small difference of
 velocities on large scales. The error is now about 1e-5.
 
 Spectra change by up to about 2e-4 at high `L`. `testIntegrationAccuracy` in `camb/tests/camb_test.py` checks the integration errors.
