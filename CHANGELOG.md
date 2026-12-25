@@ -148,7 +148,8 @@ Wrong results:
 - `limber_phi_lmin = 0` gave zero lensing potential spectra with source windows.
 - `get_lens_potential_cls` gave zero correlation of the lensing potential with T and E above `limber_phi_lmin = 100` with source
   windows, and the interpolated result was 40% low at `L = 100`. `TxP` and `ExP` from `get_cmb_unlensed_scalar_array_dict` were
-  not zero, but `TxP` was up to 22% wrong for `L` of 100 to 400. All now agree with results without windows to 1% or better.
+  not zero, but for `L` of 100 to 400 `TxP` was up to 22% wrong, `ExP` typically 40%, and custom sources several per cent. They
+  now agree with results without windows to 1% or better for `L < 400`.
 - Custom source spectra were wrong with source windows if `Want_CMB = False`, and their cross-spectra did not include
   the lensing factors.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, the sharp-shell 21cm files, and the column labels

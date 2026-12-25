@@ -2578,6 +2578,10 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(window_cls[50:, 2], cls[50:, 2], atol=5e-3 * np.max(np.abs(cls[50:, 2])), rtol=0)
         array_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)
         np.testing.assert_allclose(array_cls["TxP"][2:], window_cls[:, 1], rtol=2e-3)
+        # The correlation with a narrow window does use Limber; reference values are using TimeStepBoost=10
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", bias=1.5, sigma=0.001)]
+        array_cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["PxW1"][[120, 200, 300]], [8.2995e-6, 8.1630e-6, 6.9872e-6], rtol=1e-2)
 
     def testCustomSourceWithWindow(self):
         # Custom sources are integrated over all times, also if only wanting the redshift windows
