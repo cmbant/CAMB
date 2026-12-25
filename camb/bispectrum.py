@@ -25,8 +25,8 @@ class BispectrumParams(CAMB_Structure):
     Settings for calculating primordial and CMB lensing bispectra.
 
     The default settings calculate the CMB lensing bispectrum using temperature and polarization fields. For
-    primordial bispectra set ``do_primordial_bispectrum=True`` for the local shape, ``do_equilateral_bispectrum=True`` or
-    ``do_orthogonal_bispectrum=True`` (with ``do_lensing_bispectrum=False`` if lensing is not wanted). They are
+    primordial bispectra set ``do_primordial_bispectrum=True`` for the local shape, ``do_equilateral_bispectrum=True``
+    or ``do_orthogonal_bispectrum=True`` (with ``do_lensing_bispectrum=False`` if lensing is not wanted). They are
     normalized to ``f_NL=1``, and are the same for three equal wavenumbers. The lensing bispectrum is assumed to be zero
     when the smallest multipole is larger than 300, and the correlation of E with the lensing potential is neglected
     above 40.
@@ -171,16 +171,17 @@ class BispectrumResult(CAMB_Structure):
 
     :ivar lmax: largest multipole used
     :ivar slices: dictionary of slices requested by :attr:`BispectrumParams.Slice_Base_L`, with a key for each type of
-        bispectrum ("fnl", "fnl_equil", "fnl_ortho" or "lensing"). Each is an array of reduced bispectra in :math:`\mu{\rm K}^3`, with element
-        ``[i, L2, f1, f2, f3]`` for ``L1=Slice_Base_L`` and ``L3=L2+deltas[i]``, where the ``f`` are the fields at each L:
-        0 for T, 1 for E (and 2 for B if using ``do_parity_odd``). Elements that are not calculated are zero. For odd
-        ``L1+L2+L3`` the lensing slices are of the bispectrum, not the reduced bispectrum, without a factor of i.
+        bispectrum ("fnl", "fnl_equil", "fnl_ortho" or "lensing"). Each is an array of reduced bispectra in
+        :math:`\mu{\rm K}^3`, with element ``[i, L2, f1, f2, f3]`` for ``L1=Slice_Base_L`` and ``L3=L2+deltas[i]``,
+        where the ``f`` are the fields at each L: 0 for T, 1 for E (and 2 for B if using ``do_parity_odd``). Elements
+        that are not calculated are zero. For odd ``L1+L2+L3`` the lensing slices are of the bispectrum, not the
+        reduced bispectrum, without a factor of i.
 
     If the Fisher calculation was requested, there are also Fisher matrices for the amplitudes of the bispectra (in the
     order given by :meth:`BispectrumParams.bispectrum_names`), and the corresponding errors ignoring the other
     bispectra. The "optimal" results include the lensing cosmic variance; the others assume no signal variance.
-    For lensing, the Fisher matrices only include terms where the smallest multipole is the one correlated with the lensing
-    potential, which dominate at high ``lmax``.
+    For lensing, the Fisher matrices only include terms where the smallest multipole is the one correlated with the
+    lensing potential, which dominate at high ``lmax``.
     """
 
     _fields_ = (
@@ -201,7 +202,12 @@ class BispectrumResult(CAMB_Structure):
         super().__init__()
         self.slices = {}
 
+    def _check_fisher(self) -> None:
+        if not self.has_fisher:
+            raise CAMBValueError("Fisher results are only calculated if BispectrumParams.DoFisher is True")
+
     def _matrix(self, values) -> np.ndarray:
+        self._check_fisher()
         return (
             np.ctypeslib.as_array(values)
             .reshape((max_bispectra, max_bispectra), order="F")[: self.nbispectra, : self.nbispectra]
@@ -218,10 +224,12 @@ class BispectrumResult(CAMB_Structure):
 
     @property
     def sigma(self) -> np.ndarray:
+        self._check_fisher()
         return np.ctypeslib.as_array(self.Sigma)[: self.nbispectra].copy()
 
     @property
     def optimal_sigma(self) -> np.ndarray:
+        self._check_fisher()
         return np.ctypeslib.as_array(self.OptimalSigma)[: self.nbispectra].copy()
 
 
@@ -251,7 +259,7 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
 
         from camb import bispectrum
 
-        pars = camb.set_params(lmax=600)
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, lmax=600)
         result = bispectrum.get_bispectrum(pars, {"Slice_Base_L": 10, "deltas": [0, 2]}, output_root=None)
         b_TTT = result.slices["lensing"][0, :, 0, 0, 0]  # for L1=10, L2=L3
 
