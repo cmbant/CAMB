@@ -46,8 +46,12 @@ with `Li = li(li+1)`, `D = L3-L1-L2` and `s = sqrt(L1 L2)`.
 
 With lensing variance, the Fisher matrix at each `l1` is `(F^-1 + S)^-1`, where `S` is the covariance of the lensing
 modes. `F` can have a condition number above 1e16, since the bispectra have very different sizes, and inverting it lost
-the small elements (an error of 0.5% for `f_NL` with `lmax = 600`). This is now calculated as `F (1 + S F)^-1`, which agrees with 60-digit arithmetic. Only small
-matrices are inverted, so LAPACK is not needed.
+the small elements (an error of 0.5% for `f_NL` with `lmax = 600`). This is now calculated as `F (1 + S F)^-1`, which agrees
+with 60-digit arithmetic. Only small matrices are inverted, so LAPACK is not needed.
+
+The sum over `l1` is interpolated between samples. Terms with lensing do not have the acoustic oscillations of the temperature
+power spectrum at `l1`, so the inverse power spectrum is now multiplied in after interpolating. Before, the lensing element
+changed by 0.4% with `AccuracyBoost = 2` for `lmax = 4000`.
 
 The lensing variance uses the same expression for lensing on its own. Before, E was dropped for `l1 > 40`, where the
 correlation of E with the lensing potential is neglected, so the Fisher element changes by 0.3% for `lmax = 600`. The squeezed
@@ -61,7 +65,10 @@ At `lmax = 600`, using the old sampling with the new code reproduces the old out
 
 - Slices with `l1 = 10` change by up to 1e-3 of the local maximum. The lensing slices change by up to 1e-2 for polarization where
   the bispectrum is close to zero, similar to the change with higher accuracy settings before.
-- Fisher elements change by 1.6e-4 for `f_NL`, 7e-4 for its correlation with lensing, and 2e-4 for lensing.
+- Fisher elements for `f_NL` and lensing agree with a sum over every `l1` to 1.5e-4 for `lmax = 600` and `lmax = 2000`, and
+  their correlation to 1e-3. Before, the correlation had an error of 0.5% for `lmax = 600`.
 - With `AccuracyBoost = 2`, primordial slices change by up to 2e-3 of the local maximum. The `f_NL` Fisher element changes by
-  4e-4, and that for lensing by 1e-3. For `lmax = 2000` these are 6e-4 and 3e-4, and for `lmax = 4000` they are 3e-4 and 5e-3
-  with `AccuracyBoost = 1.6`.
+  4e-4 for `lmax = 600` and 6e-4 for `lmax = 2000`, and that for lensing by 1.4e-3 and 6e-4. For `lmax = 4000` the lensing
+  element changes by 3e-4, and that for `f_NL` by 3e-4 with `AccuracyBoost = 1.6`.
+- Slices with `l1` above 1000 can change by several percent with `AccuracyBoost` where the bispectrum is thousands of times
+  smaller than for squeezed triangles, relative to the power spectra. There different terms nearly cancel.
