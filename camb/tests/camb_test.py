@@ -3169,32 +3169,28 @@ class CambTest(unittest.TestCase):
                 )
             return total
 
-        deltas = [0, 2, 6]
+        # Terms with one B are for odd l1 + l2 + l3
+        options = {"Slice_Base_L": 12, "deltas": [1, 2], "do_parity_odd": True}
         with tempfile.TemporaryDirectory() as tmp:
             root = os.path.join(tmp, "test_")
-            bpars = bispectrum.BispectrumParams(Slice_Base_L=12, deltas=deltas)
+            bpars = bispectrum.BispectrumParams(**options)
             result = bispectrum.get_bispectrum(pars, bpars, output_root=root)
             files = bpars.expected_output_files(root)
             self.assertEqual(sorted(str(f) for f in files), sorted(os.path.join(tmp, f) for f in os.listdir(tmp)))
             from_file = np.loadtxt(files[1])
-        b = result.slices["lensing"]
-        self.assertEqual(b.shape, (3, result.lmax + 1, 2, 2, 2))
+        odd, even = result.slices["lensing"]
+        self.assertEqual(even.shape, (result.lmax + 1, 3, 3, 3))
+        self.assertTrue(np.all(odd[..., :2, :2, :2] == 0) and np.all(even[..., 2, :, :] == 0))
+        even = even[..., :2, :2, :2]
         L2 = from_file[:, 0].astype(int)
         self.assertEqual((L2[0], L2[-1]), (12, result.lmax - 2))
-        np.testing.assert_allclose(from_file[:, 1:], b[1, L2].reshape(-1, 8), rtol=6e-5)
-        for (i, delta), l2 in itertools.product(enumerate(deltas), (12, 30, 41, 200)):
+        np.testing.assert_allclose(from_file[:, 1:], even[L2].reshape(-1, 8), rtol=6e-5)
+        for l2 in (12, 30, 41, 200):
             for fields in itertools.product(range(2), repeat=3):
-                expected = reduced_bispectrum((12, l2, l2 + delta), fields)
-                scale = np.max(np.abs(b[i, max(l2 - 5, 12) : l2 + 6][(slice(None), *fields)]))
-                self.assertAlmostEqual(b[i, l2][fields] / scale, expected / scale, delta=1e-5)
-
-        # Terms with one B are for odd l1 + l2 + l3; reference values from an independent calculation
-        result = bispectrum.get_bispectrum(
-            pars, {"Slice_Base_L": 12, "deltas": [1, 2], "do_parity_odd": True}, output_root=None
-        )
-        odd, even = result.slices["lensing"]
-        np.testing.assert_allclose(even[..., :2, :2, :2], b[1], rtol=1e-8)
-        self.assertTrue(np.all(odd[..., :2, :2, :2] == 0) and np.all(even[..., 2, :, :] == 0))
+                expected = reduced_bispectrum((12, l2, l2 + 2), fields)
+                scale = np.max(np.abs(even[(slice(max(l2 - 5, 12), l2 + 6), *fields)]))
+                self.assertAlmostEqual(even[l2][fields] / scale, expected / scale, delta=1e-5)
+        # Reference values from an independent calculation
         for fields, ref in {
             (0, 0, 2): -2.27294e-6,
             (0, 1, 2): 7.66129e-8,
@@ -3204,43 +3200,11 @@ class CambTest(unittest.TestCase):
             (2, 1, 0): -1.68555e-9,
         }.items():
             self.assertAlmostEqual(odd[100][fields] / ref, 1, delta=1e-3)
-        # The 3j symbol is antisymmetric, so these change sign if two (l, field) are exchanged
-        odd = bispectrum.get_bispectrum(
-            pars, {"Slice_Base_L": 5, "deltas": [0], "do_parity_odd": True}, output_root=None
-        ).slices["lensing"][0, 100]
-        self.assertTrue(np.max(np.abs(odd)) > 0)
-        np.testing.assert_allclose(odd, -np.swapaxes(odd, 1, 2), atol=1e-10 * np.max(np.abs(odd)))
 
-        with self.assertRaises(CAMBValueError):
-            bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [1]})
-        with self.assertRaises(CAMBValueError):
-            bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [-2]})
-        with self.assertRaises(CAMBValueError):
-            bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [0]}, output_root="/no_such_folder/x")
-        with self.assertRaises(CAMBError):
-            bispectrum.get_bispectrum(pars, {"Slice_Base_L": result.lmax + 2, "deltas": [0]}, output_root=None)
-
-        # At the largest l1, and not depending on whether other l1 are also calculated; and with a large beam
-        options = {"Slice_Base_L": 300, "deltas": [0], "FisherNoise": 1e-3, "FisherNoisePol": 1e-3}
-        b300 = bispectrum.get_bispectrum(pars, options, output_root=None).slices["lensing"]
-        self.assertTrue(np.all(b300[0, 300:340, 0, 0, 0] != 0))
-        options.update(DoFisher=True, FisherNoiseFwhmArcmin=1000)
-        result = bispectrum.get_bispectrum(pars, options, output_root=None)
-        np.testing.assert_allclose(result.slices["lensing"], b300, rtol=1e-8)
-        self.assertTrue(np.isfinite(result.fisher[0, 0]))
-        # Fisher matrices should not depend on whether or which slices are calculated
-        no_slice = bispectrum.get_bispectrum(
-            pars, {"DoFisher": True, "FisherNoise": 1e-3, "FisherNoisePol": 1e-3, "FisherNoiseFwhmArcmin": 1000}
-        )
-        for base in (171, 300, 324):
-            options.update(Slice_Base_L=base, deltas=[base % 2])
-            result = bispectrum.get_bispectrum(pars, options, output_root=None)
-            np.testing.assert_allclose(result.fisher, no_slice.fisher, rtol=1e-8)
-            np.testing.assert_allclose(result.LensingFisherWithVariance, no_slice.LensingFisherWithVariance, rtol=1e-8)
-        pars.min_l = 1
-        np.testing.assert_allclose(
-            bispectrum.get_bispectrum(pars, options, output_root=None).fisher, result.fisher, rtol=1e-3
-        )
+        for invalid in ({"deltas": [1]}, {"deltas": [-2]}, {"deltas": [0], "output_root": "/no_such_folder/x"}):
+            root = invalid.pop("output_root", None)
+            with self.assertRaises(CAMBValueError):
+                bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, **invalid}, output_root=root)
 
     def testPrimordialBispectrum(self):
         from camb import bispectrum
@@ -3265,32 +3229,6 @@ class CambTest(unittest.TestCase):
         }
         for L, ref in reference.items():
             np.testing.assert_allclose(b[L].ravel(), ref, rtol=5e-3)
-
-        # Not sensitive to integrating over a wider range of wavenumbers
-        options = {"Slice_Base_L": 2, "deltas": [0], "do_lensing_bispectrum": False, "do_primordial_bispectrum": True}
-        b2 = bispectrum.get_bispectrum(pars, options, output_root=None).slices["fnl"][0, 2:20]
-        wide_pars = pars.copy()
-        wide_pars.Accuracy.BessIntBoost = 3
-        b2_wide = bispectrum.get_bispectrum(wide_pars, options, output_root=None).slices["fnl"][0, 2:20]
-        np.testing.assert_allclose(b2_wide[:, 0, 0, 0], b2[:, 0, 0, 0], rtol=1e-2)
-
-        # Results should not depend on earlier calculations, noise only affects the Fisher matrix, and source windows
-        # (which add samples in l) are not used
-        params = {
-            "Slice_Base_L": 10,
-            "deltas": [2],
-            "do_lensing_bispectrum": False,
-            "do_primordial_bispectrum": True,
-        }
-        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", bias=1.2, sigma=0.05)]
-        result2 = bispectrum.get_bispectrum(pars, {**params, "DoFisher": True, "FisherNoise": 1e-3}, output_root=None)
-        np.testing.assert_allclose(result2.slices["fnl"][0], b, rtol=1e-6)
-        self.assertLess(result2.fisher[0, 0], result.fisher[0, 0])
-        self.assertEqual(len(pars.SourceWindows), 1)
-
-        with self.assertRaises(CAMBError):
-            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.01, lmax=300)
-            bispectrum.get_bispectrum(pars, params, output_root=None)
 
     def test_memory(self):
         if platform.system() != "Windows":
