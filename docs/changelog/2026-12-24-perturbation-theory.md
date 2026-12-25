@@ -129,12 +129,15 @@ where `W_1 = exp[-(4k/k_pt)^4]`, `W_2 = exp[-(2k/k_pt)^4]`, and `P_dd` is the `P
 
 The fits alone are accurate for the cosmology they are calibrated on, but are about 0.5-0.8% too low at `0.02 < k < 0.08/Mpc`, only depend on the shape of the linear power spectrum through its BAO and amplitude, and do not become linear at high redshift.
 For `omch2` of 0.105 or 0.14 rather than 0.12, one-loop results at the same `sigma_12 = 0.45` differ by up to 1% at `k = 0.1/Mpc` relative to the fit. The polynomials are only used for `0.2 < sigma_12 < 1` (`sigma_12` is the linear rms in spheres of radius `12 Mpc`):
-below this the correction is scaled by `sigma_12^2`, and above it is kept constant. The damping is extended as a power law in `k` above `0.56/Mpc`, where it is not calibrated.
+below this the correction to the velocity power is scaled by `sigma_12^2` (`c_1` and `c_2` below already have this limit), and above it is kept constant. The damping is extended as a power law in `k` above `0.56/Mpc`, or as a constant where it would increase
+(mostly for `sigma_12 < 0.35`). This is not calibrated, and is only intended to be well behaved. At high redshift the velocity power then goes back to nearly linear for `k > k_pt/4`: at `z = 10` and `k = 2 h/Mpc` the ratio is 1.007, compared to 1.054 at one-loop.
+At `sigma_12 = 0.2` and `k = 0.55/Mpc` the simulations are between the two, so for small scales at high redshift the difference from `SecondOrderPK` is an indication of the uncertainty.
 
 Two equations in version 1 of the paper do not agree with the results in its figures. The coefficients `c_1` and `c_2` (its equation 11) should have powers 2, 4 and 6 of `sigma_12` rather than 1, 2 and 3 (agreeing with the plotted curves to 0.001). The BAO damping (equation 4) should be `exp(-k^2 sigma_v^2)`,
-without the factor of 1/2, which is also the form used in the authors' emulator code. With these changes the fit for `P_tt` here agrees with the plotted one to 0.2% rms.
+without the factor of 1/2, which is also the form used in the authors' emulator code. The width of the Gaussian term is also given inconsistently (`S` or `S^2`), and the figures need `exp[-(ln k - C)^2/1.245]`. With these changes the fit for `P_tt` here agrees with the plotted one to 0.2% rms.
 
-Rms percent differences from the simulations of that paper, as read from the vector graphics of its Figure 1, for `0.2 <= sigma_12 <= 0.825` (`0 <= z <= 4.2`):
+Rms percent differences from the simulations of that paper, as read from the vector graphics of its Figure 1, for `0.2 <= sigma_12 <= 0.825` (`0 <= z <= 4.2`). This is not an independent test, as the fits and the choice of `k_pt/4` and `k_pt/2` use the same simulations.
+Differences for the density-velocity spectrum at `k > 0.2/Mpc` and `z = 0` (about 2%) are mostly from the density power of HMcode.
 
 | | k = 0.015-0.04 | 0.04-0.08 | 0.08-0.12 | 0.12-0.2 | 0.2-0.3 | 0.3-0.45 1/Mpc |
 |---|---|---|---|---|---|---|

@@ -4711,6 +4711,7 @@
                 ! Sources
                 if (all21) then
                     call Transfer_Get21cmPowerData(MTrans, State, PK_data, itf_PK)
+                    if (global_error_flag /= 0) return
                 else
                     call Transfer_GetMatterPowerData(State, MTrans, PK_data, itf_PK)
                     ! JD 08/13 for nonlinear lensing of CMB + LSS compatibility

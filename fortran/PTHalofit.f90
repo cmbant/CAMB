@@ -232,10 +232,12 @@
 
     call this%CheckParams()
     if (global_error_flag /= 0) return
-    h = 0
     select type (State)
     class is (CAMBdata)
         h = State%CP%H0/100
+    class default
+        call GlobalError('PTHalofit: unsupported state type for velocities', error_nonlinear)
+        return
     end select
 
     allocate(CAMB_Pk%nonlin_ratio_vv(CAMB_Pk%num_k, CAMB_Pk%num_z), &
@@ -319,8 +321,10 @@
     ! Fits of arXiv:2605.13948, which are functions of sigma_12, the linear rms in spheres of radius 12 Mpc.
     ! Two equations differ from those in v1 of the paper, to agree with the results in their figures: c(1) and c(2) have
     ! powers 2, 4, 6 of sigma_12 (not 1, 2, 3), and the BAO damping is exp(-k^2 sigma_v^2) (not exp(-k^2 sigma_v^2/2)).
+    ! The width of the Gaussian also has inconsistent notation: the figures need exp(-(ln k - C)^2/1.245).
     ! The fits are for 0.2 < sigma_12 < 1. They do not become linear for small sigma_12, so for sigma_12 < 0.2 the
-    ! correction at 0.2 is scaled by sigma_12^2, as for one-loop corrections. For sigma_12 > 1 the result for 1 is used.
+    ! correction to P_tt at 0.2 is scaled by sigma_12^2, as for one-loop corrections (c already has this limit).
+    ! For sigma_12 > 1 the result for 1 is used.
     class(TVelocityFit) :: this
     type(TOneLoopGrid), intent(in) :: grid
     real(dl), intent(in) :: P(grid%n), h

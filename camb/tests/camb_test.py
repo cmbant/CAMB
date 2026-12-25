@@ -2846,6 +2846,23 @@ class CambTest(unittest.TestCase):
             ],
         ]
         np.testing.assert_allclose(velocity_ratios, reference, rtol=1e-3)
+        # On smaller scales, against the fits of arXiv:2605.13948 at redshift zero, where BAO are not important
+        k_fit = np.array([0.4, 0.5])  # 1/Mpc
+        s = self.data.get_sigmaR(12, hubble_units=False)[-1]
+        damping = np.exp(
+            -k_fit * (0.2895 * s + 3.448 * s**2 - 2.925 * s**3)
+            - k_fit**2 * (1.176 - 11.4 * s + 14.76 * s**2 - 2.134 * s**3)
+            - k_fit**3 * (-0.8032 + 6.697 * s - 5.915 * s**2 - 1.712 * s**3)
+        )
+        gaussian = (11.39 - 338.4 * s**2 - 4751 * s**4) * np.exp(-((np.log(k_fit) + 3.156) ** 2) / 1.245)
+        expected = damping + gaussian / (self.linear_power.P(0, k_fit / 0.67) / 0.67**3)
+        fit_ratios = [velocity_ratio[0] for velocity_ratio in get_velocity_ratios(kh=k_fit / 0.67)]
+        np.testing.assert_allclose(fit_ratios[0], expected, rtol=4e-3)
+        density = [self.data.get_matter_power_interpolator(nonlinear).P(0, k_fit / 0.67) for nonlinear in (False, True)]
+        c1 = 0.851 * s**2 - 1.328 * s**4 + 0.7462 * s**6
+        c2 = -0.1596 * s**2 + 4.262 * s**4 - 2.769 * s**6
+        expected = np.sqrt(fit_ratios[0] * density[1] / density[0]) * np.exp(-c1 * k_fit - c2 * k_fit**2)
+        np.testing.assert_allclose(fit_ratios[1], expected, rtol=1e-3)  # not exact due to interpolation
         # Tends to one-loop result at high redshift, and is well behaved outside the range of the fits
         k_highz = np.array([0.05, 0.1, 0.2, 0.4])
         np.testing.assert_allclose(

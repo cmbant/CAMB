@@ -434,9 +434,10 @@ class PTHalofit(NonLinearModel):
 
     Velocity and density-velocity power spectra (for ``v_newtonian_cdm`` and ``v_newtonian_baryon``, see
     :ref:`transfer-variables`) are combined in the same way, but with one-loop results used for
-    :math:`k \lesssim k_{\rm pt}/4` and the fits to simulations of `arXiv:2605.13948 <https://arxiv.org/abs/2605.13948>`_
-    on smaller scales. They agree with the simulations of that paper to around 1% for :math:`k < 0.5/{\rm Mpc}`,
-    :math:`z<4` and :math:`\sigma_{12}<0.85`. For :math:`k > 0.56/{\rm Mpc}` they are only an extrapolation. Results are for
+    :math:`k \lesssim k_{\rm pt}/4` (:math:`k_{\rm pt}/2` for the density-velocity correlation coefficient) and the fits
+    to simulations of `arXiv:2605.13948 <https://arxiv.org/abs/2605.13948>`_ on smaller scales. They agree with the
+    simulations of that paper to 1-2% for :math:`k < 0.45/{\rm Mpc}`, :math:`z<4` and :math:`\sigma_{12}<0.85`.
+    For :math:`k > 0.56/{\rm Mpc}` they are only an extrapolation, including at high redshift. Results are for
     the volume-weighted velocity divergence, gravity only (baryonic feedback only affects the density).
 
     ``BaseModel`` is a :class:`Halofit` model. Use ``BaseModel=None`` to only use perturbation theory, which is not useful
