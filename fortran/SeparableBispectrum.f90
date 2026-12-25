@@ -987,7 +987,7 @@
                 has_lensing = Calc%lens_ix > 0 .and. &
                     (l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT)
                 call GetShell(l1, has_lensing, b, kernel)
-                if (Calc%lens_ix > 0) then
+                if (has_lensing) then
                     do field1 = 1, nfields
                         b(:, :, :, field1, Calc%lens_ix) = kernel
                     end do
@@ -1046,7 +1046,7 @@
 
     n = ShellSize(Calc, l1, .false.)
     allocate(b(n, Calc%nfields, Calc%nfields, Calc%nfields, Calc%nbispectra))
-    allocate(kernel(n, Calc%nfields, Calc%nfields), source=0._dl)
+    allocate(kernel(merge(n, 0, has_lensing), Calc%nfields, Calc%nfields))
     if (Calc%fnl_ix > 0) call GetPrimordialShell(Calc, l1, b(:, :, :, :, Calc%fnl_ix))
     if (Calc%lens_ix > 0) then
         b(:, :, :, :, Calc%lens_ix) = 0

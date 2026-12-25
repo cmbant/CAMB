@@ -7,7 +7,7 @@ their amplitudes. It is not imported by default with ``import camb``, so import 
    import camb
    from camb import bispectrum
 
-   pars = camb.set_params(lmax=2000)
+   pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, lmax=2000)
    bpars = bispectrum.BispectrumParams(
        do_lensing_bispectrum=True,
        do_primordial_bispectrum=True,

@@ -299,6 +299,9 @@ class CambSlowTest(unittest.TestCase):
         with self.assertRaises(camb.CAMBValueError):
             get(DoFisher=True, FisherNoise=np.inf)
 
+        with self.assertRaises(camb.CAMBValueError):
+            _ = get(Slice_Base_L=10, deltas=[0]).sigma  # no Fisher results without DoFisher
+
         # For odd l1 + l2 + l3 the 3j symbol is antisymmetric, so these change sign if two (l, field) are exchanged
         odd = get(Slice_Base_L=5, deltas=[0], do_parity_odd=True).slices["lensing"][0, 100]
         self.assertGreater(np.max(np.abs(odd)), 0)
