@@ -2451,6 +2451,41 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:31, :2])
         np.testing.assert_allclose(cls[0], cls[1], rtol=3e-5)
 
+    def testIntegrationAccuracy(self):
+        # Errors from the time integration of the perturbations at default accuracy
+        for extra in (
+            {},
+            {"omk": -0.03},
+            {"w": -0.9, "wa": 0.2, "dark_energy_model": "ppf"},
+            {"initial_condition": "initial_iso_neutrino_vel"},
+        ):
+            condition = extra.get("initial_condition")
+            cls = []
+            for boost in (1, 5):
+                pars = camb.set_params(
+                    H0=67.5,
+                    ombh2=0.0223,
+                    omch2=0.12,
+                    mnu=0,
+                    lmax=1500,
+                    DoLensing=False,
+                    **{key: value for key, value in extra.items() if key != "initial_condition"},
+                )
+                if condition:
+                    pars.scalar_initial_condition = condition
+                pars.Accuracy.IntTolBoost = boost
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:1500, :2])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=1e-4, err_msg=str(extra))
+        # On large scales the baryon-CDM velocity is much smaller than the velocities
+        trans = []
+        for boost in (1, 5):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06)
+            pars.set_matter_power(redshifts=[0, 10], kmax=2)
+            pars.WantCls = False
+            pars.Accuracy.IntTolBoost = boost
+            trans.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[12])
+        np.testing.assert_allclose(trans[0], trans[1], rtol=1e-3)
+
     def testLateTimePhotons(self):
         # Photon multipoles are small at late times, when time steps are long
         evolution = []

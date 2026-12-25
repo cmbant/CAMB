@@ -204,7 +204,7 @@
         - one_plus_w*k*(v + z) - adotoa*dw_dloga*Hv3_over_k
     ! velocity: the equation is singular as 1 + w -> 0, so the velocity is frozen for abs(1 + w) <= w_freeze/2.
     ! Between w_freeze/2 and w_freeze it is switched on continuously (cubic smoothstep): a jump in the derivatives
-    ! where w(a) crosses the threshold stops RungeKuttaDP45 (error -3) at tight tolerances.
+    ! where w(a) crosses the threshold stops the integrator (error -3) at tight tolerances.
     ramp = (abs(one_plus_w) - w_freeze/2)/(w_freeze/2)
     if (ramp > 0) then
         vdot = -adotoa*(1 - 3*cs2)*v + k*cs2*clx/one_plus_w

@@ -1,16 +1,17 @@
     module GaugeInterfaceBatch
     ! Scalar perturbation evolution for batches of batch_width neighbouring k modes at once.
     !
-    ! The modes of a batch are evolved in lockstep by the standard RungeKuttaDP45 integrator acting on the
+    ! The modes of a batch are evolved in lockstep by the RungeKutta75 integrator acting on the
     ! combined state y(batch_width, nvar) (mode index first), so steps and error control are shared (the error
     ! norm is the maximum over all modes). derivs_batch evaluates the derivatives of all modes together: background
     ! and thermal history quantities depend only on tau and are computed once, and the per-mode arithmetic is on
     ! arrays over the batch that the compiler vectorizes.
     !
-    ! Each mode keeps the variables, approximations and switch times it has when evolved alone: switches are
-    ! made mode by mode with the scalar code (GetScalarSwitchTimes, ApplyScalarSwitch) at each mode's own time
-    ! (results are sensitive at the 1e-4 level to e.g. the tight coupling and k*tau switch times). Between
-    ! the first and last mode of a batch making a switch the modes have different variables, and derivatives
+    ! Each mode keeps the variables, approximations and switch times it has when evolved alone (except for two switches
+    ! that have little effect and are made together, see InitialBatch): switches are made mode by mode with the
+    ! scalar code (GetScalarSwitchTimes, ApplyScalarSwitch) at each mode's own time (results are sensitive at the
+    ! 1e-4 level to e.g. the tight coupling and k*tau switch times). Between the first and last mode of a batch
+    ! making a switch the modes have different variables, and derivatives
     ! are calculated mode by mode by derivs (as single-mode evolution, but in lockstep). ScalarBatchKey groups
     ! modes with the same equations at the start, so the modes are usually uniform and derivs_batch is used.
     !
@@ -24,7 +25,7 @@
     use results
     use MassiveNu
     use GaugeInterface
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
+    use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     implicit none
     private
 
@@ -35,6 +36,8 @@
     ! A mode is not batched if a batch of modes like it would be more than this fraction of the total
     ! estimated work, to keep load balance between threads (the result must not depend on thread number)
     real(dl), parameter, public :: batch_max_work_fraction = 0.16_dl
+    ! Modes in a batch change to the massive neutrino fluid at the same time if all k (in 1/Mpc) are greater than this
+    real(dl), parameter :: shared_nu_fluid_min_k = 0.2_dl
     ! Number of integers in the key returned by ScalarBatchKey
     integer, parameter, public :: batch_key_size = 8 + 5*max_nu
     ! Number of regime flags returned by TestBatchedDerivs
@@ -183,7 +186,7 @@
     real(dl), intent(in) :: tau
     real(dl) y(batch_width, B%lane(1)%nvar)
     real(dl) ylane(B%lane(1)%nvar)
-    integer m, lmax
+    integer m, lmax, nu_i
 
     if (B%nmodes == 1) then
         call initial(B%lane(1), y, tau)
@@ -194,6 +197,16 @@
         call initial(B%lane(m), ylane, tau)
         y(m, :) = ylane
     end do
+    ! At high k, stop evolving the radiation and change to the massive neutrino fluid when valid for all modes, so they
+    ! keep the same variables. This changes the matter transfer functions by about 2e-5 (up to 1e-4 for heavy neutrinos
+    ! or neutrino isocurvature). The other switches have larger effects so are made mode by mode, as is changing to the
+    ! fluid at lower k, where it would change the neutrino perturbations by up to 1e-3
+    B%lane(:)%DampedTime = maxval(B%lane(:)%DampedTime)
+    if (all(B%lane(:)%k_buf > shared_nu_fluid_min_k)) then
+        do nu_i = 1, CP%Nu_mass_eigenstates
+            B%lane(:)%NuFluidTime(nu_i) = maxval(B%lane(:)%NuFluidTime(nu_i))
+        end do
+    end if
     lmax = B%lane(1)%MaxlNeeded
     do m = 1, batch_width
         B%k(m) = B%lane(m)%k_buf
@@ -306,39 +319,40 @@
 
     end subroutine LaneView
 
-    subroutine ScalEvBatch(B, y, tau, tauend, tol1, ind, rk_settings, w, tau_limit)
+    subroutine ScalEvBatch(B, y, tau, tauend, tol1, ind, rk, w, tau_limit)
     type(TEvolutionBatch) B
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(batch_width*B%lane(1)%nvar, 9), y(batch_width*B%lane(1)%nvar), tol1, tau, tauend
+    type(TRungeKutta75), intent(inout) :: rk
+    real(dl) w(batch_width*B%lane(1)%nvar, rk75_nwork), y(batch_width*B%lane(1)%nvar), tol1, tau, tauend
     integer ind, m
     real(dl), intent(in), optional :: tau_limit
 
     ! Settings depend on the mode only through the key, and tight coupling (no dense output if any mode is
-    ! tightly coupled), and whether radiation is evolved (so using the mode with most equations)
+    ! tightly coupled), whether radiation is evolved (so using the mode with most equations), and k for the error floor
     m = maxloc(B%lane(:)%ScalEqsToPropagate, 1)
     if (any(B%tight)) then
-        call SetScalarRKSettings(B%lane(m), tau, ind, rk_settings)
+        call SetScalarRKSettings(B%lane(m), tau, tauend, ind, rk)
     else
-        call SetScalarRKSettings(B%lane(m), tau, ind, rk_settings, tau_limit)
+        call SetScalarRKSettings(B%lane(m), tau, tauend, ind, rk, tau_limit)
     end if
-    call RungeKuttaDP45(B, batch_width*maxval(B%lane(:)%ScalEqsToPropagate), derivs_batch, tau, y, tauend, tol1, &
-        ind, rk_settings, batch_width*B%lane(1)%nvar, w)
+    rk%error_floor_k = minval(B%lane(:)%k_buf)
+    call RungeKutta75(B, batch_width*maxval(B%lane(:)%ScalEqsToPropagate), derivs_batch, tau, y, tauend, tol1, &
+        ind, rk, batch_width*B%lane(1)%nvar, w)
     if (ind == -3) call ScalarEvolutionError
 
     end subroutine ScalEvBatch
 
-    subroutine GaugeInterface_EvolveScalBatch(B, tau, y, tauend, tol1, ind, rk_settings, w)
+    subroutine GaugeInterface_EvolveScalBatch(B, tau, y, tauend, tol1, ind, rk, w)
     ! Batched GaugeInterface_EvolveScal: evolve from tau to tauend, making each mode's switches at its own time
     type(TEvolutionBatch) B
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(batch_width*B%lane(1)%nvar, 9), y(batch_width, B%lane(1)%nvar), tol1, tau, tauend
+    type(TRungeKutta75), intent(inout) :: rk
+    real(dl) w(batch_width*B%lane(1)%nvar, rk75_nwork), y(batch_width, B%lane(1)%nvar), tol1, tau, tauend
     integer ind
     real(dl) next_switch, tau_lane(batch_width)
     real(dl), allocatable :: ylane(:)
     integer m, ind_lane
 
     if (B%nmodes == 1) then
-        call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk_settings, w)
+        call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk, w)
         return
     end if
     tau_lane = tau
@@ -350,7 +364,7 @@
         if (any(B%sw(:)%next == next_switch .and. &
             (tau /= tau_lane .or. next_switch > tau + min(tau, 1/B%k)/100)) .and. &
             next_switch > tau + 1.e-12_dl*max(1._dl, tau)) then
-            call ScalEvBatch(B, y, tau, next_switch, tol1, ind, rk_settings, w)
+            call ScalEvBatch(B, y, tau, next_switch, tol1, ind, rk, w)
             if (global_error_flag /= 0) return
         end if
         allocate(ylane(B%lane(1)%nvar))
@@ -370,15 +384,13 @@
         deallocate(ylane)
         call UpdateBatch(B, y)
         ! Equations or variables changed, so any saved first-stage derivative is stale
-        rk_settings%first_derivative_valid = .false.
-        rk_settings%dense_valid = .false.
+        call rk%Restart()
     end do
 
     if (B%lane(1)%tau_dense_limit > tauend) then
-        call ScalEvBatch(B, y, tau, tauend, tol1, ind, rk_settings, w, &
-            min(next_switch, B%lane(1)%tau_dense_limit, tauend + dense_output_intervals*(tauend - tau)))
+        call ScalEvBatch(B, y, tau, tauend, tol1, ind, rk, w, min(next_switch, B%lane(1)%tau_dense_limit))
     else
-        call ScalEvBatch(B, y, tau, tauend, tol1, ind, rk_settings, w)
+        call ScalEvBatch(B, y, tau, tauend, tol1, ind, rk, w)
     end if
 
     end subroutine GaugeInterface_EvolveScalBatch
@@ -528,7 +540,7 @@
     integer, intent(out) :: regimes(test_num_regimes, ntau)
     logical, intent(out) :: batchable
     type(TEvolutionBatch), allocatable :: B
-    type(RungeKuttaDP45Settings) :: rk_settings
+    type(TRungeKutta75) :: rk
     real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:), yprime_full(:), &
         yprime_view(:)
     real(dl) tau, src_lane(3)
@@ -547,7 +559,7 @@
     B%lane(:)%tau_dense_limit = 0
     ind = 1
     do it = 1, ntau
-        call GaugeInterface_EvolveScalBatch(B, tau, y, taus(it), base_tol, ind, rk_settings, w)
+        call GaugeInterface_EvolveScalBatch(B, tau, y, taus(it), base_tol, ind, rk, w)
         if (global_error_flag /= 0) return
         neq = maxval(B%lane(:)%ScalEqsToPropagate)
         yprime = 0
@@ -639,7 +651,7 @@
         taustart = min(taustart, TestTauStart(q(m)))
     end do
     B%nmodes = batch_width
-    allocate(y(batch_width, B%lane(1)%nvar), w(batch_width*B%lane(1)%nvar, 9))
+    allocate(y(batch_width, B%lane(1)%nvar), w(batch_width*B%lane(1)%nvar, rk75_nwork))
     y = 0
     w = 0
     call InitialBatch(B, y, taustart)

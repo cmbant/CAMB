@@ -37,7 +37,8 @@ The main reasons are:
   ([note](docs/changelog/2026-12-18-batched-k-evolution.md)). Multipole hierarchies are truncated using modes fitted to free
   streaming, so can be shorter ([note](docs/changelog/2026-12-23-hierarchy-closure.md)), massive neutrinos become a fluid once
   non-relativistic ([note](docs/changelog/2026-12-22-massive-nu-fluid.md)), and radiation is dropped once damped
-  ([note](docs/changelog/2026-12-22-radiation-switches.md)). Sources are interpolated between time steps
+  ([note](docs/changelog/2026-12-22-radiation-switches.md)). The integrator is a low-dispersion Runge-Kutta method, which takes much
+  longer steps ([note](docs/changelog/2026-12-25-low-dispersion-integrator.md)). Sources are interpolated between time steps
   ([note](docs/changelog/2026-12-13-dense-output-scalar-evolution.md)), and dark energy sound waves are not followed deep inside the
   sound horizon ([note](docs/changelog/2026-12-24-profile-speedups.md)). The late-time CMB sources use longer time steps where they
   are smooth ([note](docs/changelog/2026-12-24-late-time-sources.md)).

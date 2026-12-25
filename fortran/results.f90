@@ -2137,9 +2137,12 @@
     real(dl), intent(in) :: opacity
     integer j
     real(dl) Thermo_OpacityToTime
-    ! Do this the bad slow way for now..
-    ! The answer is approximate
+    ! The answer is approximate (first table point below the opacity). Coarse steps first, as the table is long
     j = 1
+    do while (j + 100 < this%nthermo)
+        if (this%dotmu(j + 100) <= opacity) exit
+        j = j + 100
+    end do
     do while (this%dotmu(j) > opacity)
         j = j + 1
     end do
