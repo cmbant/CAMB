@@ -348,6 +348,17 @@ class CambSlowTest(unittest.TestCase):
         b, b_wide = (get(p, Slice_Base_L=2, deltas=[0], **options).slices["fnl"][0, 2:20] for p in (pars, wide_pars))
         np.testing.assert_allclose(b_wide[:, 0, 0, 0], b[:, 0, 0, 0], rtol=1e-2)
 
+        # High enough wavenumbers are used even if not needed for the power spectra, and units are for the model's T_CMB
+        cosmo = {"H0": 67.5, "ombh2": 0.022, "omch2": 0.122, "tau": 0.06, "ns": 0.965, "As": 2e-9, "lmax": 300}
+        b, b_low_k, b_hot = (
+            get(camb.set_params(**cosmo, **args), Slice_Base_L=2, deltas=[0], **options).slices["fnl"][
+                0, [2, 90], 0, 0, 0
+            ]
+            for args in ({}, {"lens_potential_accuracy": 0}, {"TCMB": 2.7255 * 1.001})
+        )
+        np.testing.assert_allclose(b_low_k, b, rtol=1e-3)
+        np.testing.assert_allclose(b_hot / b, 1.001**3, atol=1.5e-3)
+
         # Noise only affects the Fisher matrix, and source windows (which add samples in l) are not used
         options.update(Slice_Base_L=10, deltas=[2], DoFisher=True)
         result = get(**options)

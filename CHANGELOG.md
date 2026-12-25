@@ -153,6 +153,7 @@ Wrong results:
 - After a lensing-only bispectrum calculation, or one with noise, later bispectrum calculations in the same process could be
   wrong, fail or write to files with the wrong name. After running an `.ini` file with bispectra, later calls also calculated
   them and overwrote the files.
+- Bispectra in `muK^3`, and the noise for their Fisher matrices, assumed the default CMB temperature if `TCMB` was changed.
 - `get_sigma8` and `get_fsigma8` returned uninitialized values for results of `get_transfer_functions`.
 - `get_dark_energy_rho_w` gave unscaled densities for `EarlyQuintessence`, and critical redshifts below a few hundred failed.
 - Time evolution outputs, and spectra from saved time sources, could depend on other calculations done in between. After

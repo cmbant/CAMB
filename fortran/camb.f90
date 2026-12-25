@@ -134,6 +134,9 @@
         P%WantTensors = .false.
         P%WantVectors = .false.
         if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = BispectrumConfig%do_primordial_bispectrum
+        ! Integrals for primordial bispectra need higher k than the power spectra, especially at low l
+        if (OutData%resolve_all_transfer_k) P%Max_eta_k = max(P%Max_eta_k, &
+            max(850, min(P%Max_l, 2000))*3*1.2_dl*P%Accuracy%AccuracyBoost*P%Accuracy%BessIntBoost)
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &
             P%WantLateTimeSources()) P%WantTransfer = .true.
         call OutData%SetParams(P)
