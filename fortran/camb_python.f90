@@ -360,29 +360,21 @@
 
     end function CAMBdata_GetTransfers
 
-    function CAMBdata_GetBispectrum(Data, Params, BParams, BResult, output_root) result(error)
+    function CAMBdata_GetBispectrum(Data, Params, BParams, BResult, output_root, slices, &
+        slice_fields, slice_lmax, num_slices, num_types) result(error)
     type(CAMBdata) :: Data
     type(CAMBParams) :: Params
     type(TBispectrumParams) :: BParams
     type(TBispectrumResult) :: BResult
     character(len=*), intent(in) :: output_root
+    integer, intent(in) :: slice_fields, slice_lmax, num_slices, num_types
+    real(dl), intent(inout) :: slices(slice_fields, slice_fields, slice_fields, 0:slice_lmax, num_slices, num_types)
     integer :: error
 
     error = 0
-    call CAMB_GetResults(Data, Params, error, .false., .false., BParams, BResult, output_root)
+    call CAMB_GetResults(Data, Params, error, .false., .false., BParams, BResult, output_root, slices)
 
     end function CAMBdata_GetBispectrum
-
-    function CAMB_BispectrumFisherCompiled() result(compiled)
-    integer :: compiled
-
-#ifdef FISHER
-    compiled = 1
-#else
-    compiled = 0
-#endif
-
-    end function CAMB_BispectrumFisherCompiled
 
     function CAMBdata_CalcBackgroundTheory(Data, P) result(error)
     use CAMBmain, only: InitVars

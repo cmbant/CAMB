@@ -48,6 +48,9 @@ The main reasons are:
   over every integer wavenumber up to the lensing `kmax`.
 - **Non-linear corrections:** HMcode is several times faster, from interpolating the one-halo sum in `k` and calculating
   `sigma(R)` on a fixed grid.
+- **Bispectra:** lensing bispectra take less than a second for `lmax = 2000`. Local primordial bispectra with `lmax = 600`
+  take 0.4 seconds rather than 15 minutes (four threads), `lmax = 2000` takes 2 seconds, and memory use is around 50 times
+  smaller ([note](docs/changelog/2026-12-25-bispectra.md)).
 - **Backgrounds:** conformal time and sound horizon integrals are 20 or more times faster
   ([note](docs/changelog/2026-12-13-conformal-time-sections.md)), and `EarlyQuintessence` set up more than 10 times
   ([note](docs/changelog/2026-12-13-early-dark-energy-review.md)).
@@ -90,7 +93,7 @@ Some models and options change by more:
   `IntkAccuracyBoost` of 2, as fewer wavenumbers are used for the CMB (errors are up to 6e-3 for `cos(18000 k)` with 10% amplitude).
 - **Open models:** lensed and unlensed TT increase by up to 1e-3 at `l = 840` for `omk = 0.15` (3e-4 for `omk = 0.05`, and 1.5e-4 for
   flat models) when including lensing, as the wavenumber range integrated was too small. The range is now smaller where not needed, so
-  non-flat models are 5-20% faster ([note](docs/changelog/2026-12-25-open-model-k-range.md)).
+  non-flat models are also 5-15% faster ([note](docs/changelog/2026-12-25-open-model-k-range.md)).
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
   1000 times too large for `omk = 0.3`). With neutrino masses of about 0.4 eV or more, tensor spectra were wrong by 2-10%.
 - **Early quintessence:** EE changes by up to 5e-3.
@@ -116,6 +119,11 @@ Some models and options change by more:
 - **Sign change:** the `PP_perp` and `TP_perp` columns (3 and 5, zero based) of `get_lensed_gradient_cls` have the opposite sign to
   before. They now follow the definitions in appendix C of [1101.2234](https://arxiv.org/abs/1101.2234), where the printed
   Eq. (C20) has a sign error.
+- Equilateral and orthogonal primordial bispectra, with `do_equilateral_bispectrum` and `do_orthogonal_bispectrum`, and
+  marginalized errors and correlations of the amplitudes in the Python results ([note](docs/changelog/2026-12-25-bispectra.md)).
+- `camb.bispectrum` can calculate Fisher matrices in any build (the `FISHER` make option and LAPACK are not needed). Slices are
+  returned as arrays as well as written to files, or only returned if `output_root=None`. Full output files are sampled more
+  finely, so that they can be interpolated accurately in all three multipoles, but are larger.
 - The default lensing method uses Gauss-Legendre integration for all runs, and is 2-3 times faster. The previous default
   is `lensing_method_curv_corr` ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)).
 - `camb.set_params(..., DoLensing=False)`, and `set_for_lmax` if `DoLensing` is already false, now only calculate what is needed for the
@@ -146,6 +154,7 @@ Some models and options change by more:
   own variables, and `PerturbedStressEnergyModes` and `PerturbationEvolveModes` can be defined to vectorize them.
 - The `dDeltaxe_dtau` method of recombination classes takes arrays over modes.
 - `ClTransferData.cmb_ix` gives the multipoles at which CMB transfer functions are calculated, as source windows use extra ones.
+- `do_bispectrum` and `hard_bispectrum` are removed from `config.f90`: bispectra now use similar sampling to the power spectra.
 - The tight coupling approximation is derived in the new notebook `docs/TightCoupling.ipynb`
   ([note](docs/changelog/2026-12-22-tight-coupling.md)).
 
@@ -153,7 +162,15 @@ Some models and options change by more:
 
 Wrong results:
 
-- Local primordial bispectra were not reproducible with more than one thread.
+- Parity-odd lensing bispectra (`do_parity_odd`) had the wrong relative sign of the two terms: `TBT` changes sign, and `BTT` can
+  change by tens of per cent. The optimal lensing Fisher matrix neglected noise in the variance of the lensing modes, so was a few
+  per cent too large for Planck-like noise with polarization ([note](docs/changelog/2026-12-25-bispectra.md)).
+- Local primordial bispectra were not reproducible with more than one thread. The Fisher matrix element for `f_NL` including
+  lensing variance was inaccurate (by 0.5% for `lmax = 600`) from inverting ill-conditioned matrices.
+- After a lensing-only bispectrum calculation, or one with noise, later bispectrum calculations in the same process could be
+  wrong, fail or write to files with the wrong name. After running an `.ini` file with bispectra, later calls also calculated
+  them and overwrote the files.
+- Bispectra in `muK^3`, and the noise for their Fisher matrices, assumed the default CMB temperature if `TCMB` was changed.
 - `get_sigma8` and `get_fsigma8` returned uninitialized values for results of `get_transfer_functions`.
 - `get_dark_energy_rho_w` gave unscaled densities for `EarlyQuintessence`, and critical redshifts below a few hundred failed.
 - Time evolution outputs, and spectra from saved time sources, could depend on other calculations done in between. After
@@ -172,6 +189,7 @@ Clear errors rather than crashes, hangs or wrong values:
 - Requesting spectra, `sigma8` or transfer functions that were not calculated, and errors in `get_lensed_cls_with_spectrum` and
   `get_lensed_gradient_cls`, including a custom `clpp` that is not one-dimensional.
 - `NonLinearModel`, `Reion` or `Recomb` set to `None`.
+- Primordial bispectra for non-flat models, which used the flat-model calculation.
 - Non-linear models that fail or give NaN, and `get_sigmaR` or `Transfer.kmax` with too small a range of wavenumbers.
 - Invalid dark energy parameters. Early dark energy that remains today changes `H(z=0)`, which gives a warning above 1e-4 and an
   error above 1e-2.
