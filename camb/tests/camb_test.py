@@ -359,6 +359,11 @@ class CambTest(unittest.TestCase):
             round_tripped_reion = camb.read_ini(reion_ini)
             self.assertFalse(round_tripped_reion.Reion.Reionization)
 
+            iso_pars = camb.set_params(H0=67, ombh2=0.022)
+            iso_pars.scalar_initial_condition = "initial_iso_CDM"
+            iso_pars.write_ini(reion_ini)
+            self.assertEqual(camb.read_ini(reion_ini).scalar_initial_condition, "initial_iso_CDM")
+
             # original_filename should be the top-level file, not the last INCLUDEd one
             os.mkdir(os.path.join(temp_dir, "sub"))
             with open(os.path.join(temp_dir, "sub", "base.ini"), "w") as f:
@@ -2494,6 +2499,35 @@ class CambTest(unittest.TestCase):
             a, b = key.split("x")
             norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
             self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
+
+    def testEarlyReionization(self):
+        # Reionization during recombination gives an error rather than ending the process
+        for args in ({"zrei": 9, "reion_exp_power": 0.4}, {"zrei": 100}):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, lmax=100, reionization_model="ExpReionization", **args)
+            with self.assertRaisesRegex(CAMBError, "Reionization starts before recombination"):
+                camb.get_results(pars)
+
+    def testReionizationTransfers(self):
+        # The relative velocity transfer function depends on reionization, also if CMB spectra are not calculated
+        var = {"var1": "v_baryon_cdm", "var2": "v_baryon_cdm", "nonlinear": False}
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.055, lmax=300)
+        PK = camb.get_matter_power_interpolator(pars, zs=[0, 3], kmax=1, **var)
+        pars.set_matter_power(redshifts=[0, 3], kmax=1)
+        ref = camb.get_results(pars).get_matter_power_interpolator(**var)
+        k = np.array([1e-3, 0.01, 0.1, 0.5])
+        for z in (0, 3):
+            np.testing.assert_allclose(PK.P(z, k), ref.P(z, k), rtol=5e-3)
+
+    def testLowAccuracyBoosts(self):
+        # Sampling must not be aliased for low accuracy settings
+        spectra = []
+        for boosts in ({}, {"AccuracyBoost": 0.75}, {"LensingBoost": 0.5}):
+            pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055, As=2e-9, ns=0.965, lmax=2000)
+            for name, boost in boosts.items():
+                setattr(pars.Accuracy, name, boost)
+            spectra.append(camb.get_results(pars).get_lensed_scalar_cls(2000)[2:, :2])
+        for cls in spectra[1:]:
+            np.testing.assert_allclose(cls, spectra[0], rtol=5e-3)
 
     def testLowLIntegrationTolerance(self):
         # evolution steps through recombination are short enough for the large-scale temperature

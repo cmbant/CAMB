@@ -423,8 +423,6 @@
         if (.not. P%WantCls) then
             ! High-precision P(k) needs accurate polarization (~3e-4 effect at k~0.1/Mpc)
             if (.not. P%Transfer%high_precision) this%CP%Accuracy%AccuratePolarization = .false.
-            ! Sources
-            this%CP%Reion%Reionization = this%CP%transfer_21cm_cl
         end if
     end if
 
@@ -2601,9 +2599,11 @@
         end if
 
         fe = (1._dl - CP%Yhe)*xe_a(i)/(1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*xe_a(i))
-        dtbdla = -2._dl*this%tb(i)
         if (a*this%tb(i) - CP%TCMB < -1e-8) then
-            dtbdla = dtbdla - thomc0*fe/adot*(a*this%tb(i) - CP%TCMB)/a**3
+            dtbdla = -2._dl*this%tb(i) - thomc0*fe/adot*(a*this%tb(i) - CP%TCMB)/a**3
+        else
+            ! coupled to the photon temperature
+            dtbdla = -this%tb(i)
         end if
         barssc = barssc0*(1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*xe_a(i))
         cs2_orig = barssc*this%tb(i)*(1 - dtbdla/this%tb(i)/3._dl)
@@ -2718,6 +2718,12 @@
         cf1 = 1._dl
         ns = nthermo
     else
+        ! (emmu is only down to 1e-30, so taurst would be wrong)
+        if (sdotmu(ncount) < -30) then
+            call GlobalError('Reionization starts before recombination is complete', error_reionization)
+            call free_window_temps
+            return
+        end if
         cf1 = exp(-sdotmu(ncount))
         ns = ncount
     end if
@@ -4612,7 +4618,7 @@
             ! after last step just extrapolate with previous size
             nsub = max(1, nint(k_step*min(maxR, 4/(kh*h))))
         end if
-        nsub = nint(nsub*State%CP%Accuracy%AccuracyBoost)
+        nsub = max(1, nint(nsub*State%CP%Accuracy%AccuracyBoost))
         dkh = k_step/nsub
         do subk = 1, nsub
             k = kh*h

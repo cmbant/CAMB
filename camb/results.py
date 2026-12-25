@@ -1336,7 +1336,7 @@ class CAMBdata(F2003Class):
         r"""
         Get tensor CMB power spectra. Must have already calculated power spectra.
 
-        :param lmax: lmax to output to
+        :param lmax: lmax to output to (default ``max_l_tensor``; results are zero above that)
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE
@@ -1344,7 +1344,6 @@ class CAMBdata(F2003Class):
 
         if lmax is None:
             lmax = self.Params.max_l_tensor
-        lmax = self._lmax_setting(lmax, unlensed=True)
         res = np.empty((lmax + 1, 4))
         opt = c_int(lmax)
         CAMB_SetTensorCls(byref(self), byref(opt), res)

@@ -1257,7 +1257,9 @@
     ! Could use sound horizon, but for tensors that is not relevant
 
     q_cmb = 2*l_smooth_sample/State%DMt0*SourceAccuracyBoost ! assume everything is smooth at l > l_smooth_sample
-    if (CP%Want_CMB .and. maximum_l > 5000 .and. CP%Accuracy%AccuratePolarization) q_cmb = q_cmb*1.4
+    ! (unlensed spectra are less smooth, and calculated only up to the output lmax)
+    if (CP%Want_CMB .and. maximum_l > merge(5000, 4000, CP%DoLensing) .and. CP%Accuracy%AccuratePolarization) &
+        q_cmb = q_cmb*1.4
     q_cmb = max(q_switch*2, q_cmb)
     ! prevent EE going wild in tail
     dksmooth = q_cmb/2/(SourceAccuracyBoost)**2
@@ -1764,7 +1766,8 @@
 
     qmax_int = min(qmax, max_bessels_etak/State%tau0)
 
-    IntSampleBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%IntkAccuracyBoost
+    ! (much longer steps are aliased, see below)
+    IntSampleBoost = max(0.9_dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%IntkAccuracyBoost)
 
     ! Fixing the # of k for the integration.
 

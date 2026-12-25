@@ -216,6 +216,8 @@ def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
     if isinstance(expected.NonLinearModel, (PTHalofit, SecondOrderPK)):
         # always set by the model when initialized for a calculation
         expected.NonLinearModel.Min_kh_nonlinear = type(expected.NonLinearModel)().Min_kh_nonlinear
+    if expected.scalar_initial_condition != "initial_adiabatic":
+        expected.use_cl_spline_template = False  # always set by read_ini
     return expected
 
 

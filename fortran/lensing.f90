@@ -1507,7 +1507,8 @@
     type(TTimer) :: Timer
 
     associate(CP => State%CP)
-        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
+        ! (fewer points than lmax_sum would be aliased)
+        LensAccuracyBoost = max(0.8_dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost)
         sampling_factor = 1.4_dl*LensAccuracyBoost
         npoints = int(sampling_factor*lmax_sum) + 1
         if (.not. CP%Accuracy%AccurateBB) then
