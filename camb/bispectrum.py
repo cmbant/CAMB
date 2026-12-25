@@ -31,7 +31,9 @@ class BispectrumParams(CAMB_Structure):
 
     Set :attr:`Slice_Base_L` and :attr:`deltas` to get slices with fixed ``L1=Slice_Base_L`` (the smallest of the three
     multipoles) and given values of ``L3-L2``. Full bispectra can be too large to return to Python, so are only written
-    to a file, if :attr:`full_output_file` is set.
+    to a file, if :attr:`full_output_file` is set. This has every multipole up to 60 and then steps of 10, so that it can be
+    interpolated accurately (with every ``L3`` around the cut in the lensing bispectrum at 300). Every ``L2`` is included
+    unless :attr:`SparseFullOutput` is set, which gives much smaller files.
 
     Set ``DoFisher=True`` to also calculate Fisher matrices for the amplitudes of the bispectra.
     """
@@ -53,7 +55,7 @@ class BispectrumParams(CAMB_Structure):
         (
             "SparseFullOutput",
             c_bool,
-            "Only write full bispectra for sampled L2 (L1, and L3 for L1 > 30, are always sampled)",
+            "Only write full bispectra for sampled L2 (L1, and L3 for L1 > 60, are always sampled)",
         ),
         ("_write_slices", c_bool),
     )

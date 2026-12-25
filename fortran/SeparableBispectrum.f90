@@ -95,6 +95,8 @@
     ! assume C^{T\psi} zero above this for CMB lensing; also neglect lensing contributions to variance
     integer, parameter :: lmax_lensing_corrT = 300
     integer, parameter :: lmax_lensing_corrE = 40 ! assume C^{E\psi} zero above this for CMB lensing
+    ! Full bispectrum output has every l up to this
+    integer, parameter :: lmax_dense_output = 60
 
     integer, parameter :: parities(3) = [1, 1, -1] ! T, E, B
 
@@ -861,8 +863,7 @@
     end subroutine PrintFisherResults
 
     subroutine GetSampleL(AccuracyBoost, lmax, SampleL)
-    ! Values of l1 to calculate for the Fisher matrix and full output. Any l1 for slices is not included, since results
-    ! interpolated in l1 should not depend on it.
+    ! Values of l1 to calculate for the Fisher matrix, for interpolating the sum over l2 and l3
     real(dl), intent(in) :: AccuracyBoost
     integer, intent(in) :: lmax
     type(lSamples), intent(out) :: SampleL
@@ -904,7 +905,6 @@
     type(lSamples) :: SampleL
     character(len=:), allocatable :: root
     type(TTextFile), allocatable :: full_files(:)
-    logical, allocatable :: is_sampled(:)
     logical has_lensing
     real(dl), allocatable :: b(:, :, :, :, :), kernel(:, :, :)
     real(dl) Bscale
@@ -957,7 +957,7 @@
         end if
 
         full_output = ThisParams%FullOutputFile /= ''
-        if (ThisParams%DoFisher .or. full_output) call GetSampleL(CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
+        if (ThisParams%DoFisher) call GetSampleL(CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
 
         if (Calc%lens_ix > 0) call InitLensingSpectra(Calc, State)
         if (Calc%fnl_ix > 0) then
@@ -976,36 +976,40 @@
                 call full_files(i)%CreateFile(root // trim(ThisParams%FullOutputFile) // '_' // &
                     trim(Calc%names(i)) // '.dat')
             end do
-            allocate(is_sampled(Calc%lmax), source=.false.)
-            is_sampled(SampleL%l) = .true.
         end if
 
         if (DebugMsgs) call Timer%Start()
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), ORDERED, &
-        !$OMP PRIVATE(il1, l1, b, kernel, field1, has_lensing)
-        do il1 = 1, SampleL%nl
-            l1 = SampleL%l(il1)
-            ! (one sample past the limit is needed to interpolate the kernel in l1)
-            has_lensing = Calc%lens_ix > 0 .and. &
-                (l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT)
-            call GetShell(l1, has_lensing, b, kernel)
-            if (full_output) then
-                !$OMP ORDERED
-                call WriteFullShell(l1, b)
-                !$OMP END ORDERED
-            end if
-
-            if (ThisParams%DoFisher) then
+        if (ThisParams%DoFisher) then
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(il1, l1, b, kernel, field1, has_lensing)
+            do il1 = 1, SampleL%nl
+                l1 = SampleL%l(il1)
+                ! (one sample past the limit is needed to interpolate the kernel in l1)
+                has_lensing = Calc%lens_ix > 0 .and. &
+                    (l1 <= lmax_lensing_corrT .or. SampleL%l(max(1, il1 - 1)) <= lmax_lensing_corrT)
+                call GetShell(l1, has_lensing, b, kernel)
                 if (Calc%lens_ix > 0) then
                     do field1 = 1, nfields
                         b(:, :, :, field1, Calc%lens_ix) = kernel
                     end do
                 end if
                 call AddFisherShell(Fisher, Calc, il1, l1, b, has_lensing)
-            end if
-            deallocate(b, kernel)
-        end do
-        !$OMP END PARALLEL DO
+                deallocate(b, kernel)
+            end do
+            !$OMP END PARALLEL DO
+        end if
+        if (full_output) then
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), ORDERED, PRIVATE(l1, b, kernel, has_lensing)
+            do l1 = Calc%lmin, Calc%lmax
+                has_lensing = Calc%lens_ix > 0 .and. l1 <= lmax_lensing_corrT
+                if (.not. IsOutputL(l1) .or. .not. has_lensing .and. Calc%fnl_ix == 0) cycle
+                call GetShell(l1, has_lensing, b, kernel)
+                !$OMP ORDERED
+                call WriteFullShell(l1, b)
+                !$OMP END ORDERED
+                deallocate(b, kernel)
+            end do
+            !$OMP END PARALLEL DO
+        end if
         if (ThisParams%Slice_Base_L > 0) then
             call GetShell(ThisParams%Slice_Base_L, Calc%lens_ix > 0 .and. &
                 ThisParams%Slice_Base_L <= lmax_lensing_corrT, b, kernel)
@@ -1115,6 +1119,23 @@
 
     end subroutine OutputSlice
 
+    logical function IsOutputL(l)
+    ! Sampling of l1, and l2 if SparseFullOutput, for accurate interpolation (acoustic oscillations have period ~ 300)
+    integer, intent(in) :: l
+
+    IsOutputL = l <= lmax_dense_output .or. mod(l, 10) == 0 .or. l == Calc%lmax
+
+    end function IsOutputL
+
+    logical function IsNearCut(l)
+    ! C^{T\psi} is cut at lmax_lensing_corrT, so splines are only accurate if every l is used around there
+    ! (the cut in C^{E\psi} is at lower l, where every l is output)
+    integer, intent(in) :: l
+
+    IsNearCut = Calc%lens_ix > 0 .and. abs(l - lmax_lensing_corrT) <= 20
+
+    end function IsNearCut
+
     subroutine WriteFullShell(l1, b)
     integer, intent(in) :: l1
     real(dl), intent(in) :: b(:, :, :, :, :)
@@ -1125,11 +1146,14 @@
         ix = 0
         do l2 = max(Calc%lmin, l1), Calc%lmax
             n = CountL3(l1, l2, Calc%lmax, .false.)
+            if (ThisParams%SparseFullOutput .and. .not. (l2 == l1 .or. IsOutputL(l2) .or. IsNearCut(l2))) then
+                ix = ix + n
+                cycle
+            end if
             do i = 1, n
-                ! Only every fifth l3 except at low l1 (whether or not SparseFullOutput)
-                if (ThisParams%SparseFullOutput .and. .not. is_sampled(l2) .or. &
-                    l1 > 30 .and. mod(i - 1, 5) /= 0 .and. i /= n) cycle
                 l3 = FirstL3(l1, l2, .false.) + 2*(i - 1)
+                ! l3 is in steps of 10, except at low l1, at the end, and around the cut
+                if (l1 > lmax_dense_output .and. mod(i - 1, 5) /= 0 .and. i /= n .and. .not. IsNearCut(l3)) cycle
                 write(full_files(bispectrum_type)%unit, '(3I5, *(E14.5))') l1, l2, l3, &
                     (((b(ix + i, f3, f2, f1, bispectrum_type)*Bscale, f3=1, Calc%nfields), &
                     f2=1, Calc%nfields), f1=1, Calc%nfields)

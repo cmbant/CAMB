@@ -105,7 +105,8 @@ Some models and options change by more:
   before. They now follow the definitions in appendix C of [1101.2234](https://arxiv.org/abs/1101.2234), where the printed
   Eq. (C20) has a sign error.
 - `camb.bispectrum` can calculate Fisher matrices in any build (the `FISHER` make option and LAPACK are not needed). Slices are
-  returned as arrays as well as written to files, or only returned if `output_root=None`.
+  returned as arrays as well as written to files, or only returned if `output_root=None`. Full output files are sampled more
+  finely, so that they can be interpolated accurately in all three multipoles, but are larger.
 - The default lensing method uses Gauss-Legendre integration for all runs, and is 2-3 times faster. The previous default
   is `lensing_method_curv_corr` ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)).
 - `camb.set_params(..., DoLensing=False)`, and `set_for_lmax` if `DoLensing` is already false, now only calculate what is needed for the

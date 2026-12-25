@@ -70,6 +70,18 @@ correlation of E with the lensing potential is neglected, so the Fisher element 
 kernel is also calculated at one sample of `l1` above the maximum of 300, where before it was interpolated to zero, which
 changes the lensing Fisher element by 0.3% for `lmax = 2000`, and by 1.5% for `lmax = 4000`.
 
+## Full output
+
+Files with the full bispectra are now sampled so that they can be interpolated accurately. There is every `l1` up to 60 and then
+steps of 10, where before steps increased to 50. Steps of `l3` are 10 for `l1 > 60`, as before for `l1 > 30`, but with every `l3`
+within 20 of the cut at `l = 300` in the correlation of temperature and lensing. Before, splines across the cut gave errors of
+tens of per cent. Sparse output has the same sampling for `l2` as for `l1`.
+
+Interpolating sparse output for `lmax = 800` in all three `l` has errors of around 1e-5 of the local maximum for `f_NL`, and below
+1e-3 for lensing. It is worse within about 10 of the cut (1e-2) and for multipoles below 100 at the edges of the triangle
+condition. With steps of 50 in `l2` errors were 1e-2 to 0.5. For `lmax = 2000` sparse files have a total size of 170 MB (previously
+11 MB) and the others 1.5 GB (previously 0.4 GB).
+
 ## Validation
 
 At `lmax = 600`, using the old sampling with the new code reproduces the old output (lensing to all digits, primordial to

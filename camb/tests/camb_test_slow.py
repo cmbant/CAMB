@@ -1,8 +1,10 @@
 import os
 import sys
+import tempfile
 import unittest
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 
 try:
     import camb
@@ -313,6 +315,25 @@ class CambSlowTest(unittest.TestCase):
         pars.min_l = 1
         np.testing.assert_allclose(get(**fisher).fisher, no_slice.fisher, rtol=1e-3)
         pars.min_l = 2
+
+        # Sampling of the full output files is good enough to interpolate, including near the cut at l=300
+        with tempfile.TemporaryDirectory() as tmp:
+            options = {"full_output_file": "full", "SparseFullOutput": True}
+            bispectrum.get_bispectrum(pars, options, output_root=os.path.join(tmp, ""))
+            full = np.loadtxt(os.path.join(tmp, "full_lensing.dat"))
+        exact = get(Slice_Base_L=100, deltas=[0, 24, 60]).slices["lensing"]
+        full = full[full[:, 0] == 100]
+        L2 = np.unique(full[:, 1])
+        np.testing.assert_array_equal(L2[:5], [100, 110, 120, 130, 140])
+        for i, delta in enumerate([0, 24, 60]):
+            sampled = [L for L in L2 if L + delta <= 280]
+            rows = [full[full[:, 1] == L] for L in sampled]
+            at_delta = [CubicSpline(row[:, 2] - L, row[:, 3])(delta) for L, row in zip(sampled, rows)]
+            L = np.arange(100, sampled[-1] + 1).astype(int)
+            expected = exact[i, L, 0, 0, 0]
+            np.testing.assert_allclose(
+                CubicSpline(sampled, at_delta)(L), expected, atol=2e-3 * np.max(np.abs(expected)), rtol=0
+            )
 
         # Not sensitive to integrating over a wider range of wavenumbers
         options = {"do_lensing_bispectrum": False, "do_primordial_bispectrum": True}
