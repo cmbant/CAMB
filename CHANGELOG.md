@@ -88,9 +88,9 @@ Some models and options change by more:
   above `L = 1000` (by up to 10% at `L = 1500` for `omk = -0.05`).
 - **Features in the primordial power spectrum:** oscillations in `k` faster than about `cos(6000 k)` (`k` in 1/Mpc) can need
   `IntkAccuracyBoost` of 2, as fewer wavenumbers are used for the CMB (errors are up to 6e-3 for `cos(18000 k)` with 10% amplitude).
-- **Open models:** lensed and unlensed TT increase by up to 1e-3 at `l = 840` for `omk = 0.15` (2e-4 for `omk = 0.05`) when including
-  lensing, as the wavenumber range integrated was too small. This makes very open models slower, by about 40% for
-  `omk = 0.15` ([note](docs/changelog/2026-12-25-open-model-k-range.md)).
+- **Open models:** lensed and unlensed TT increase by up to 1e-3 at `l = 840` for `omk = 0.15` (3e-4 for `omk = 0.05`, and 1.5e-4 for
+  flat models) when including lensing, as the wavenumber range integrated was too small. The range is now smaller where not needed, so
+  non-flat models are 5-20% faster ([note](docs/changelog/2026-12-25-open-model-k-range.md)).
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
   1000 times too large for `omk = 0.3`). With neutrino masses of about 0.4 eV or more, tensor spectra were wrong by 2-10%.
 - **Early quintessence:** EE changes by up to 5e-3.
