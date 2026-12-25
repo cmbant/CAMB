@@ -543,7 +543,7 @@
         write(file_alpha%unit, '(*(E15.5))') (this%Radial%f(l/2, radial_alpha, ir, 1, mod(l, 2)), l=this%lmin, &
             this%lmax)
         write(file_beta%unit, '(*(E15.5))') (this%Radial%f(l/2, radial_beta, ir, 1, mod(l, 2)), l=this%lmin, this%lmax)
-        write(file_r%unit, '(1E15.5)') this%Radial%r(ir)
+        write(file_r%unit, '(1E20.12)') this%Radial%r(ir)
     end do
     call file_alpha%Close()
     call file_beta%Close()

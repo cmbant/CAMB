@@ -163,6 +163,8 @@ class BispectrumResult(CAMB_Structure):
     If the Fisher calculation was requested, there are also Fisher matrices for the amplitudes of the bispectra (in the
     order given by :meth:`BispectrumParams.bispectrum_names`), and the corresponding errors ignoring the other
     bispectra. The "optimal" results include the lensing cosmic variance; the others assume no signal variance.
+    For lensing, the Fisher matrices only include terms where the smallest multipole is the one correlated with the lensing
+    potential, which dominate at high ``lmax``.
     """
 
     _fields_ = (
