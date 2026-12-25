@@ -27,13 +27,18 @@ class BispectrumParams(CAMB_Structure):
     The default settings calculate the CMB lensing bispectrum using temperature and polarization fields. To calculate
     the local primordial bispectrum instead, set ``do_lensing_bispectrum=False`` and
     ``do_primordial_bispectrum=True``. The primordial bispectrum is normalized to ``f_NL=1``. The lensing bispectrum is
-    assumed to be zero when the smallest multipole is larger than 300.
+    assumed to be zero when the smallest multipole is larger than 300, and the correlation of E with the lensing potential
+    is neglected above 40.
 
     Set :attr:`Slice_Base_L` and :attr:`deltas` to get slices with fixed ``L1=Slice_Base_L`` (the smallest of the three
     multipoles) and given values of ``L3-L2``. Full bispectra can be too large to return to Python, so are only written
-    to a file, if :attr:`full_output_file` is set. This has every multipole up to 60 and then steps of 10, so that it can be
-    interpolated accurately (with every ``L3`` around the cut in the lensing bispectrum at 300). Every ``L2`` is included
-    unless :attr:`SparseFullOutput` is set, which gives much smaller files.
+    to a file, if :attr:`full_output_file` is set. This has every multipole up to 100 and then steps of 10, so that it can be
+    interpolated accurately (with every ``L3`` around the cut in the lensing bispectrum at 300). Lensing bispectra should be
+    interpolated separately on each side of 40 (with polarization) and 300, where they are not continuous. Every ``L2`` is
+    included unless :attr:`SparseFullOutput` is set, which gives much smaller files.
+
+    For large ``lmax`` memory use increases with the number of OpenMP threads, by up to about 170MB per thread for
+    ``lmax=4000``.
 
     Set ``DoFisher=True`` to also calculate Fisher matrices for the amplitudes of the bispectra.
     """
@@ -55,7 +60,7 @@ class BispectrumParams(CAMB_Structure):
         (
             "SparseFullOutput",
             c_bool,
-            "Only write full bispectra for sampled L2 (L1, and L3 for L1 > 60, are always sampled)",
+            "Only write full bispectra for sampled L2 (L1, and L3 for L1 > 100, are always sampled)",
         ),
         ("_write_slices", c_bool),
     )
@@ -120,8 +125,8 @@ class BispectrumParams(CAMB_Structure):
             raise CAMBValueError("Even-parity slice output requires Slice_Base_L + delta to be even")
         if self.do_parity_odd and (not self.do_lensing_bispectrum or self.nfields == 1):
             raise CAMBValueError("do_parity_odd requires lensing bispectrum with polarization")
-        if not all(x >= 0 for x in (self.FisherNoise, self.FisherNoisePol, self.FisherNoiseFwhmArcmin)):
-            raise CAMBValueError("Fisher noise and beam width must not be negative")
+        if not all(0 <= x < np.inf for x in (self.FisherNoise, self.FisherNoisePol, self.FisherNoiseFwhmArcmin)):
+            raise CAMBValueError("Fisher noise and beam width must be finite and not negative")
 
     def bispectrum_names(self) -> list[str]:
         names = []
@@ -268,6 +273,8 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
         raise CAMBValueError("Slice_Base_L is larger than params.max_l")
     if bispectrum_params.do_lensing_bispectrum and not params.DoLensing:
         raise CAMBValueError("do_lensing_bispectrum requires params.DoLensing = True")
+    if bispectrum_params.do_primordial_bispectrum and abs(params.omk) > 5e-7:
+        raise CAMBValueError("Primordial bispectra are only implemented for flat models")
     if _debug_params:
         print(params)
     if params.SourceWindows:

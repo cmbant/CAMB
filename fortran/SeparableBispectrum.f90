@@ -96,7 +96,7 @@
     integer, parameter :: lmax_lensing_corrT = 300
     integer, parameter :: lmax_lensing_corrE = 40 ! assume C^{E\psi} zero above this for CMB lensing
     ! Full bispectrum output has every l up to this
-    integer, parameter :: lmax_dense_output = 60
+    integer, parameter :: lmax_dense_output = 100
 
     integer, parameter :: parities(3) = [1, 1, -1] ! T, E, B
 
@@ -1213,6 +1213,7 @@
             do i = 1, B%ndelta
                 B%deltas(i) = Ini%Read_Int_Array('bispectrum_delta', i)
             end do
+            if (any(B%deltas(1:B%ndelta) < 0)) call MpiStop('Bispectrum: bispectrum_delta must not be negative')
             if (.not. B%do_parity_odd .and. B%Slice_Base_L > 0 .and. &
                 any(mod(B%Slice_Base_L + B%deltas(1:B%ndelta), 2) /= 0)) &
                 stop 'Slice is zero for even parity with L1+L2+L3 odd, i.e. Base+DeltaL3 odd'

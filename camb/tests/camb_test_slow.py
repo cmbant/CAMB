@@ -296,6 +296,9 @@ class CambSlowTest(unittest.TestCase):
         with self.assertRaises(camb.CAMBError):
             get(Slice_Base_L=352, deltas=[0])  # less than max_l, but larger than the maximum of the lensed spectra
 
+        with self.assertRaises(camb.CAMBValueError):
+            get(DoFisher=True, FisherNoise=np.inf)
+
         # For odd l1 + l2 + l3 the 3j symbol is antisymmetric, so these change sign if two (l, field) are exchanged
         odd = get(Slice_Base_L=5, deltas=[0], do_parity_odd=True).slices["lensing"][0, 100]
         self.assertGreater(np.max(np.abs(odd)), 0)
@@ -351,5 +354,5 @@ class CambSlowTest(unittest.TestCase):
         self.assertLess(result2.fisher[0, 0], result.fisher[0, 0])
         self.assertEqual(len(pars.SourceWindows), 1)
 
-        with self.assertRaises(camb.CAMBError):
+        with self.assertRaises(camb.CAMBValueError):
             get(camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.01, lmax=300), **options)
