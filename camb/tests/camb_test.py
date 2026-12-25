@@ -1990,6 +1990,31 @@ class CambTest(unittest.TestCase):
             for i, tol in enumerate((8e-5, 8e-5, 1.5e-3)):
                 self.assertLess(np.max(np.abs(cls[ell, i] / reference[ell, i] - 1)), tol)
 
+    def testClInterpolation(self):
+        # C_L are calculated at a subset of L and interpolated, using the difference from a Planck template with fitted
+        # amplitude. Check against calculating all L, for models far from the template.
+        def errors(initial_condition="initial_adiabatic", **params):
+            spectra = []
+            for l_sample_boost in (1, 50):
+                pars = def_set_params(tau=0.06, lmax=1500, DoLensing=False, **params)
+                pars.scalar_initial_condition = initial_condition
+                pars.Accuracy.lSampleBoost = l_sample_boost
+                spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(1500)[30:].T)
+            cls, ref = spectra
+            te_err = (cls[3] - ref[3]) / np.sqrt(ref[0] * ref[1])
+            return [np.sqrt(np.mean(err**2)) for err in (cls[0] / ref[0] - 1, cls[1] / ref[1] - 1, te_err)]
+
+        for params, tols in (
+            ({"H0": 67, "ombh2": 0.022, "omch2": 0.12, "As": 6e-9, "ns": 0.8}, (2e-4, 1e-3, 3e-4)),
+            ({"H0": 67, "ombh2": 0.015, "omch2": 0.12, "As": 2.1e-9, "ns": 0.96}, (1e-4, 3e-4, 1.5e-4)),
+        ):
+            for err, tol in zip(errors(**params), tols):
+                self.assertLess(err, tol)
+        # the adiabatic template should not be used at all here
+        for mode in ("initial_iso_CDM", "initial_iso_baryon"):
+            for err, tol in zip(errors(mode, H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9), (1e-3, 3e-3, 1e-3)):
+                self.assertLess(err, tol)
+
     def testLensingPotentialTailAboveTemplate(self):
         # Lensed C_L at L ~ 5000-6500 depend on the lensing potential well above L = 8000 (where the template data
         # ends; truncating it there gives errors of a few percent), so the template is continued above that

@@ -72,6 +72,12 @@ Some models and options change by more:
   from including the deflection variance from lenses at higher `L` than the range of the lensed `C_l` sums. Lensed BB near
   `lmax` increases by 1-2% for `lmax` of 2500 or less
   ([note](docs/changelog/2026-12-25-lensing-small-scale-deflections.md)).
+- **Isocurvature modes:** `C_l` calculated from Python for pure isocurvature `scalar_initial_condition` had large interpolation errors, up to
+  65% in TT for CDM and a factor of 20 for baryon isocurvature, and more in EE. Results from `.ini` files were correct
+  ([note](docs/changelog/2026-12-25-cl-interpolation-template.md)).
+- **Interpolation in `l`:** rms errors are typically two or more times smaller for models that are not close to the Planck best fit. For
+  parameters within about 20% of it, with `mnu < 0.8`, TT changes by up to about 6e-4 below `l = 4000`, and EE by up to 3e-3 near minima, and by
+  more for extreme models ([note](docs/changelog/2026-12-25-cl-interpolation-template.md)).
 - **`lmax` above 5000:** lensed spectra had errors of 1% at `lmax = 6000` and 20-30% at 8000, which are now about 1e-3.
 - **Source windows:** errors fall from about 1% to 0.1-0.4%. Number counts use a next-order Limber approximation
   ([note](docs/changelog/2026-12-21-redshift-window-accuracy.md),
@@ -95,6 +101,8 @@ Some models and options change by more:
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times. This has little effect on
   the total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include self-absorption.
+- **Massive neutrinos with `nnu` below 3.044:** compared to 2.0.0, `set_cosmology` with the default degenerate hierarchy now has the requested `mnu`.
+  In 2.0.0 the mass was lower by `(nnu/3.044)^0.75` (e.g. 0.47 rather than 0.6 eV for `nnu = 2.2`). This was already fixed in 2.0.5.
 - **Age of the universe:** this increases by a fraction 2e-5.
 
 ### New features and changed defaults

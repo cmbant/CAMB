@@ -46,7 +46,6 @@
         derived_zEQ = 10, derived_keq = 11, derived_thetaEQ = 12, derived_theta_rs_EQ = 13
     integer, parameter :: nthermo_derived = 13
     real(dl), parameter :: lsample_scale_tol = 0.03_dl
-    real(dl), parameter :: template_shift_scale_tol = 0.01_dl
     ! Limber switch for number counts with the next-order Limber approximation, in units of chi0/sigma_chi
     ! (first-order Limber uses 12; next order is 2-4 times more accurate at 6-8 than first order at 12)
     real(dl), parameter :: limber_next_order_switch = 7._dl
@@ -1731,9 +1730,19 @@
     if (allocated(this%cmb_ix)) deallocate(this%cmb_ix)
     this%lmin = lmin
     this%use_spline_template = State%CP%use_cl_spline_template
+    ! The template is adiabatic, and isocurvature modes have different acoustic phases, so do not use it if they dominate
+    ! (Scalar_initial_condition is 1 for initial_adiabatic, 0 for initial_vector with adiabatic amplitude first)
+    if (State%CP%Scalar_initial_condition == 0) then
+        if (allocated(State%CP%InitialConditionVector)) then
+            associate(amp => abs(State%CP%InitialConditionVector))
+                if (amp(1) < maxval(amp(2:))) this%use_spline_template = .false.
+            end associate
+        end if
+    else if (State%CP%Scalar_initial_condition /= 1) then
+        this%use_spline_template = .false.
+    end if
     this%template_l_scale = 1._dl
-    if (this%use_spline_template .and. abs(State%scale - 1._dl) > template_shift_scale_tol) &
-        this%template_l_scale = State%scale
+    if (this%use_spline_template) this%template_l_scale = State%lensing_template_l_scale()
     lmin_log = State%CP%min_l_logl_sampling
     associate(Accuracy => State%CP%Accuracy)
         if (State%scale < 1._dl - lsample_scale_tol) then
@@ -1986,9 +1995,9 @@
         if (template_index <= 3) then
             ! interpolate only the difference between the C_l and an accurately interpolated template.
             ! Using unlensed for template, seems to be good enough
+            ! The template is shifted in l by the acoustic peak-scale ratio, with fitted amplitude.
             maxdelta = max_ind
             template_scale = lSet%template_l_scale
-            ! Template shifted in l by the acoustic peak-scale ratio (unshifted if template_scale = 1)
             do while (maxdelta > 1 .and. lSet%l(maxdelta)/template_scale > lmax_extrap_highl)
                 maxdelta = maxdelta - 1
             end do
@@ -2001,6 +2010,7 @@
             do il = lSet%lmin, lSet%l(maxdelta)
                 template_cl(il) = HighLTemplateAt(il/template_scale, template_index)
             end do
+            call FitTemplateAmplitude
             do il = 1, maxdelta
                 DeltaCL(il) = iCl(il) - template_cl(lSet%l(il))
             end do
@@ -2023,6 +2033,61 @@
     end if
 
     call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
+
+    contains
+
+    subroutine FitTemplateAmplitude
+    ! Multiply template_cl by the linear function of l that best fits the sampled C_l (weighted least squares).
+    ! Models differ from the template in amplitude and damping, and the oscillations left in the difference would
+    ! otherwise dominate the interpolation error. The same linear function is used outside the fitted range, as a kink
+    ! in the difference would give interpolation errors.
+    integer, parameter :: fit_lmin = 100, fit_lmax = 4000, min_samples = 4, slope_min_lmax = 1000
+    integer :: i, n, l_top
+    real(dl) :: x, w, t, y, det, amp, slope, s0, s1, s2, r0, r1
+
+    n = 0
+    l_top = fit_lmin
+    s0 = 0
+    s1 = 0
+    s2 = 0
+    r0 = 0
+    r1 = 0
+    do i = 1, maxdelta
+        associate(l => lSet%l(i))
+            if (l < fit_lmin .or. l > fit_lmax) cycle
+            if (template_index == C_Cross) then
+                w = HighLTemplateAt(l/template_scale, C_Temp)*HighLTemplateAt(l/template_scale, C_E)
+            else
+                w = template_cl(l)**2
+            end if
+            if (w <= 0) cycle
+            n = n + 1
+            l_top = l
+            x = real(l - fit_lmin, dl)/fit_lmax
+            t = template_cl(l)
+            y = iCl(i)
+            s0 = s0 + t**2/w
+            s1 = s1 + x*t**2/w
+            s2 = s2 + x**2*t**2/w
+            r0 = r0 + t*y/w
+            r1 = r1 + x*t*y/w
+        end associate
+    end do
+    if (n < min_samples) return
+    det = s0*s2 - s1**2
+    if (l_top >= slope_min_lmax .and. det > 0) then
+        amp = (s2*r0 - s1*r1)/det
+        slope = (s0*r1 - s1*r0)/det
+    else
+        ! too short a range to constrain the slope
+        amp = r0/s0
+        slope = 0
+    end if
+    do i = lSet%lmin, lSet%l(maxdelta)
+        template_cl(i) = template_cl(i)*(amp + slope*(i - fit_lmin)/fit_lmax)
+    end do
+
+    end subroutine FitTemplateAmplitude
 
     end subroutine InterpolateClArrTemplated
 
