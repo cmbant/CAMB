@@ -15,6 +15,8 @@
     type, public :: TRungeKutta75
         ! Settings, which can be changed between calls
         real(dl) :: max_step_size = 20._dl
+        ! Largest step relative to x if non-zero, e.g. for stability of relaxation at a rate proportional to 1/x
+        real(dl) :: max_relative_step = 0._dl
         ! The estimated error of each step is less than the tolerance times max(floor, abs(y(i))), where
         !   floor = min(1, max(error_floor_min, 0.3*(error_floor_k*x)**2))
         ! This is for perturbations that are of order one inside the horizon (k*x > 1), but of order (k*x)**2 outside
@@ -69,6 +71,7 @@
     ! Columns of w: derivatives for stages 1-9 (first index 1-9), derivative at the end of the step, and y at the start
     ! and end
     integer, parameter :: ix_end = 10, ix_y0 = 11, ix_y = 12
+    real(dl) max_step
     real(dl), parameter :: safety = 0.8_dl, max_increase = 2._dl
     ! A step this much larger than the expected size is allowed if it then ends at the limit
     real(dl), parameter :: stretch = 1.2_dl
@@ -137,10 +140,12 @@
             rk%first_derivative_valid = .true.
         end if
 
-        h = min(rk%step, rk%max_step_size)
+        max_step = rk%max_step_size
+        if (x > 0 .and. rk%max_relative_step > 0) max_step = min(max_step, rk%max_relative_step*x)
+        h = min(rk%step, max_step)
         limit = xend
         if (h > xend - x) limit = max(xend, rk%dense_limit)
-        if (limit - x <= min(stretch*h, rk%max_step_size)) then
+        if (limit - x <= min(stretch*h, max_step)) then
             h = limit - x
             x_new = limit
         else

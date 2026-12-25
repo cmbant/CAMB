@@ -327,8 +327,10 @@
     real(dl), intent(in), optional :: tau_limit
     ! Not using shorter steps than this to resolve the time variation of the dark energy
     real(dl), parameter :: min_dark_energy_step = 20._dl
+    real(dl) relaxation_rate
 
     if (ind == 1) call rk%Restart()
+    rk%max_relative_step = 0
     ! Perturbations are of order (k*tau)**2 outside the horizon, and are needed accurately relative to that
     rk%error_floor_k = EV%k_buf
     if (.not. CP%DarkEnergy%SmoothEvolution() .or. &
@@ -341,6 +343,12 @@
     else if (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles)) then
         ! Long steps could also miss features in a tabulated w(a)
         rk%max_step_size = min(300._dl, max(min_dark_energy_step, State%dark_energy_time_step))/CP%Accuracy%IntTolBoost
+        ! Relaxing dark energy perturbations can be too small for the error estimate to keep the steps stable, which
+        ! needs step*rate*aH < 4.7, where aH is about 2/tau except at late times (when the limit above is shorter)
+        if (EV%w_ix > 0) then
+            relaxation_rate = CP%DarkEnergy%MaxRelaxationRate()
+            if (relaxation_rate > 0) rk%max_relative_step = 4/(2*relaxation_rate)/CP%Accuracy%IntTolBoost
+        end if
     else
         rk%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
     end if

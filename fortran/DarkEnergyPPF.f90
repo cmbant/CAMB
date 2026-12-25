@@ -16,9 +16,13 @@
     procedure :: diff_rhopi_Add_Term => TDarkEnergyPPF_diff_rhopi_Add_Term
     procedure :: PerturbationEvolveModes => TDarkEnergyPPF_PerturbationEvolveModes
     procedure :: SupportsBatchedEvolution => TDarkEnergyPPF_SupportsBatchedEvolution
+    procedure :: MaxRelaxationRate => TDarkEnergyPPF_MaxRelaxationRate
     procedure, nopass :: SelfPointer => TDarkEnergyPPF_SelfPointer
     procedure, private :: setcgammappf
     end type TDarkEnergyPPF
+
+    ! (c_Gamma k/aH)**2 above which Gamma relaxes to its quasi-static value at a fixed rate relative to aH
+    real(dl), parameter :: quasi_static_ckH2 = 30._dl
 
     public TDarkEnergyPPF
 
@@ -150,7 +154,6 @@
     real(dl), intent(in) :: c_Gamma_ppf, dgq, dgrho, grho, grhov_t, w, gpres_noDE, etak, adotoa, k, kf1, Gamma
     real(dl), intent(out) :: dgrhoe, dgqe, Gammadot
     real(dl) :: S_Gamma, S_Gamma_relax, ckH2, relax, Fa_num, sigma, vT, grhoT, k_rec, kf1_rec, adotoa_rec
-    real(dl), parameter :: quasi_static_ckH2 = 30._dl
     ! (Written to need few divisions, and with merge rather than a branch so that it vectorizes)
 
     k_rec = 1/(k*kf1)
@@ -201,5 +204,13 @@
     OK = .true.
 
     end function TDarkEnergyPPF_SupportsBatchedEvolution
+
+    real(dl) function TDarkEnergyPPF_MaxRelaxationRate(this)
+    class(TDarkEnergyPPF), intent(in) :: this
+
+    TDarkEnergyPPF_MaxRelaxationRate = 0
+    if (.not. this%no_perturbations) TDarkEnergyPPF_MaxRelaxationRate = 1 + quasi_static_ckH2
+
+    end function TDarkEnergyPPF_MaxRelaxationRate
 
     end module DarkEnergyPPF

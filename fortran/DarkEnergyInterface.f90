@@ -25,6 +25,9 @@
     ! Whether the density varies smoothly, so that long time steps can be used (except as needed for features of a
     ! tabulated w(a), see DarkEnergyTimeStep in results.f90)
     procedure :: SmoothEvolution => TDarkEnergyModel_SmoothEvolution
+    ! Largest rate, relative to the expansion rate aH, at which any perturbation relaxes exponentially (zero if none).
+    ! The integration time step must be short enough for this to be stable.
+    procedure :: MaxRelaxationRate => TDarkEnergyModel_MaxRelaxationRate
     procedure :: PrintFeedback
     ! do not have to implement w_de or grho_de if BackgroundDensityAndPressure is inherited directly
     procedure :: w_de => TDarkEnergyModel_w_de
@@ -93,6 +96,13 @@
     TDarkEnergyModel_SmoothEvolution = this%is_cosmological_constant
 
     end function TDarkEnergyModel_SmoothEvolution
+
+    real(dl) function TDarkEnergyModel_MaxRelaxationRate(this)
+    class(TDarkEnergyModel), intent(in) :: this
+
+    TDarkEnergyModel_MaxRelaxationRate = 0
+
+    end function TDarkEnergyModel_MaxRelaxationRate
 
     logical function TDarkEnergyEqnOfState_SmoothEvolution(this)
     class(TDarkEnergyEqnOfState), intent(in) :: this

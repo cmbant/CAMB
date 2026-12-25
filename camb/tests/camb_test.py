@@ -2487,14 +2487,15 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(trans[0], trans[1], rtol=1e-3)
 
     def testTabulatedDarkEnergy(self):
-        def results(boost=1, cls=False, table=None, **kwargs):
-            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, lmax=1500, **kwargs)
+        def results(boost=1, cls=False, table=None, redshifts=(0, 0.5, 2), kmax=1, **kwargs):
+            kwargs = {"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "mnu": 0, "lmax": 1500} | kwargs
+            pars = camb.set_params(**kwargs)
             if table is not None:
                 pars.DarkEnergy = dark_energy.DarkEnergyPPF()
                 pars.DarkEnergy.set_w_a_table(a, table)
             if not cls:
                 pars.WantCls = False
-                pars.set_matter_power(redshifts=[0, 0.5, 2], kmax=1)
+                pars.set_matter_power(redshifts=redshifts, kmax=kmax)
             pars.Accuracy.IntTolBoost = boost
             data = camb.get_results(pars)
             if cls:
@@ -2515,6 +2516,25 @@ class CambTest(unittest.TestCase):
             -1 + 0.2 * np.sin(200 * np.log(a)),
         ):
             np.testing.assert_allclose(results(table=w), results(boost=4, table=w), rtol=5e-6)
+        # also with negative dark energy density
+        params = {"H0": 30, "omch2": 0.25, "table": w}
+        np.testing.assert_allclose(results(**params), results(boost=4, **params), rtol=5e-6)
+
+        # Relaxation of the PPF perturbations should be stable at high redshift, where they are tiny
+        for w0, wa in ((-0.9, 0), (-0.7, 0.6)):
+            params = {"w": w0, "wa": wa, "dark_energy_model": "ppf", "redshifts": [0, 5, 20, 50, 100], "kmax": 2}
+            np.testing.assert_allclose(results(**params), results(boost=4, **params), rtol=5e-6)
+
+    def testInvalidRedshifts(self):
+        # Repeated or unsorted redshifts give an error, rather than wrong results
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=500)
+        for WantCls in (False, True):
+            pars.WantCls = WantCls
+            for redshifts in ([1, 1, 0], [1, 0, 0], [0, 1]):
+                pars.set_matter_power(redshifts=[1, 0], kmax=1)
+                pars.Transfer.PK_redshifts = redshifts
+                with self.assertRaisesRegex(CAMBError, "redshifts must be in decreasing order and not repeated"):
+                    camb.get_results(pars)
 
     def testVeryEarlyTransfers(self):
         # Outputs before the time the evolution would otherwise start: super-horizon perturbations are independent of k

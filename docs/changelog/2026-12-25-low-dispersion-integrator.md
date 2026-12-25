@@ -68,11 +68,15 @@ estimate) and 5 (interpolant), and the dispersion and dissipation orders and sta
   limit of 30 Mpc gives errors of 2.6e-4 in the matter power at some `k` with `EarlyQuintessence`.)
 - **Tabulated `w(a)`.** The short steps for models without smooth evolution were also used for any table, so a table of the same
   `w0`, `wa` took twice as long. Now the longest step is calculated from the table, as the shortest step in `log(a)` with
-  `Omega_de(a)*abs(d^2w/dlog(a)^2)*dlog(a)**2 = 0.02` (but not less than 20 Mpc). For bumps with widths of 0.005 to 0.3 in `log(a)`, smooth steps,
+  `abs(Omega_de(a)*d^2w/dlog(a)^2)*dlog(a)**2 = 0.02` (but not less than 20 Mpc), and similarly for `dw/dlog(a)` at the start of the
+  table, where the slope is discontinuous. For bumps with widths of 0.005 to 0.3 in `log(a)`, smooth steps,
   oscillations and random splines, integration errors of the matter and Weyl potential transfer functions are then less than 1e-6 at
   `k < 2`, compared to 1e-4 with no limit. The late-time CMB sources also use the longer time steps of other smooth models if the limit is
   more than 100 Mpc.
-- **PPF.** The equations are the same, but written to need fewer divisions and to vectorize over modes.
+- **PPF.** The equations are the same, but written to need fewer divisions and to vectorize over modes. The variable `Gamma` relaxes at
+  a rate of up to `31*a*H`, and at high redshift is too small for the error estimate to notice if long steps make this unstable. Without a
+  limit this gave errors of up to 5% in the Weyl potential transfer function at some `k` for redshifts above 5 with massless neutrinos (the matter power
+  was accurate to 6e-5). After recombination steps are therefore also limited to `4/(2*31)` of the conformal time, so that `step*rate < 4.7`, giving errors below 1e-6.
 - **High-precision transfer functions.** With the better norm, `high_precision` reduces the tolerance by 10 for `q < 0.02` and does
   not change it at higher `q` (previously 100 and 10), with integration errors in the matter power around 1e-5 or less.
 - **After recombination** steps can be up to 300 Mpc (previously 100), and are no longer limited to two output intervals
@@ -81,6 +85,7 @@ estimate) and 5 (interpolant), and the dispersion and dissipation orders and sta
 - **Early transfer functions.** The evolution now starts before the first transfer function output. Previously the equations were
   integrated backwards from the usual starting time for outputs at redshifts above about `5e6`, with `delta_cdm` 4 times too
   large at `z = 3e7` for low `k`.
+- **Repeated or unsorted redshifts** for the matter power spectrum now give a clear error (previously an integration error, or ending the process).
 - **Restarts.** The step size is kept over approximation switches, rather than starting again from the default.
 
 ## Tight coupling

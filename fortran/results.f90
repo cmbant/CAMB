@@ -698,7 +698,7 @@
             do i = 1, w%n
                 a = exp(w%X(i))
                 dtau_da = dtauda(this, a)
-                omega_de = this%grhov*DE%grho_de(a)*dtau_da**2/3
+                omega_de = abs(this%grhov*DE%grho_de(a)*dtau_da**2/3) ! (can be negative in flat models)
                 dlna = sqrt(max_change/max(omega_de*abs(w%ddF(i)), tiny_change))
                 ! w' is discontinuous at the start of the table, as w is constant before
                 if (i == 1) dlna = min(dlna, max_change/max(omega_de*abs(w%Derivative(w%X(1))), tiny_change))
@@ -718,6 +718,12 @@
     if (P%WantTransfer) then
         if (any(P%Transfer%PK_redshifts(1:P%Transfer%PK_num_redshifts) < 0)) &
             call GlobalError('Matter power redshifts must be non-negative', error_unsupported_params)
+        associate(z => P%Transfer%PK_redshifts, n => P%Transfer%PK_num_redshifts)
+            ! (with some tolerance as the results are interpolated in time)
+            if (any(z(1:n - 1) - z(2:n) <= 1.e-8_dl*(1 + z(2:n)))) &
+                call GlobalError('Matter power redshifts must be in decreasing order and not repeated', &
+                error_unsupported_params)
+        end associate
     end if
     if (P%Scalar_initial_condition == 0 .and. (P%WantScalars .or. P%WantTransfer)) then
         ! initial_vector, needs all initial_nummodes = 5 amplitudes
