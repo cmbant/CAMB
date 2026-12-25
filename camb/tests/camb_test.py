@@ -2716,6 +2716,331 @@ class CambTest(unittest.TestCase):
         power = results.get_matter_power_spectrum(maxkh=1, npoints=20, have_power_spectra=True)[2]
         self.assertTrue(np.all(power > 0))
 
+    def testPerturbationTheory(self):
+        nonlinear = camb.nonlinear
+        redshifts = [0, 1, 2]
+
+        def get_ratio(non_linear_model, kh, kmax=10, redshifts=redshifts, **kwargs):
+            # non-linear/linear power at redshifts
+            args = {"H0": 67, "ombh2": 0.0219961, "omch2": 0.121203, "mnu": 0, "ns": 0.96, "As": 2.1109e-9} | kwargs
+            pars = camb.set_params(**args)
+            pars.set_matter_power(redshifts=redshifts, kmax=kmax, silent=True)
+            pars.NonLinearModel = non_linear_model
+            pars.NonLinear = model.NonLinear_pk
+            data = camb.get_results(pars)
+            self.sigma8 = data.get_sigma8_0()
+            power = [
+                data.get_matter_power_interpolator(nonlinear=nonlinear, extrap_kmax=500, silent=True)
+                for nonlinear in (False, True)
+            ]
+            self.linear_power = power[0]
+            self.data = data
+            return power[1].P(redshifts, kh) / power[0].P(redshifts, kh)
+
+        # Standard one-loop power spectra against direct integration, using r = q/k and x for the angle.
+        # Spectra are for the density and velocity, with P_13 kernel polynomials and small and large r limits
+        spectra = {
+            ("delta_tot", "delta_tot"): ((12, -158, 100, -42), (7, 2), 252, 232 / 315, -122 / 315),
+            ("v_newtonian_cdm", "v_newtonian_baryon"): ((12, -82, 4, -6), (1, 2), 84, -8 / 105, -6 / 5),
+            ("delta_cdm", "v_newtonian_cdm"): ((24, -202, 56, -30), (5, 4), 252, 104 / 315, -50 / 63),
+        }
+
+        def one_loop(k, z, variables):
+            def power(q):
+                return self.linear_power.P(z, q, grid=False)
+
+            def panels(edges):
+                x, w = np.polynomial.legendre.leggauss(12)
+                mid, half = (edges[1:] + edges[:-1]) / 2, np.diff(edges) / 2
+                return (mid[:, None] + half[:, None] * x).ravel(), (half[:, None] * w).ravel()
+
+            # q < |k-q|, and double for P_22
+            edges = [np.linspace(np.log(q1 / k), np.log(q2 / k), 40) for q1, q2 in [(2e-4, k / 2), (k, 500)]]
+            log_r, w_r = panels(np.concatenate(edges))
+            r = np.exp(log_r)
+            loop_22 = []
+            for r_i in r:
+                x, w_x = panels(np.linspace(-1, min(1, 1 / (2 * r_i)), 12))
+                y2 = 1 + r_i**2 - 2 * r_i * x
+                kernel = 1 / y2**2
+                for variable in variables:
+                    if variable.startswith("v_"):
+                        kernel = kernel * (-r_i + x * (7 - 6 * r_i * x))
+                    else:
+                        kernel = kernel * (3 * r_i + x * (7 - 10 * r_i * x))
+                loop_22.append(np.dot(w_x, kernel * power(k * np.sqrt(y2))) / 49)
+            p, p_log, norm, small_r, large_r = spectra[variables]
+            log_term = 3 / r**3 * (r**2 - 1) ** 3 * (p_log[0] * r**2 + p_log[1]) * np.log((1 + r) / np.abs(1 - r))
+            kernel_13 = (p[0] / r**2 + p[1] + p[2] * r**2 + p[3] * r**4 + log_term) / norm
+            kernel_13[r < 0.01] = -2 / 3 + small_r * r[r < 0.01] ** 2
+            kernel_13[r > 100] = large_r
+            integrand = r * power(k * r) * (loop_22 + kernel_13 * power(k))
+            return k**3 / (4 * np.pi**2) * np.dot(w_r, integrand)
+
+        ks = np.array([0.03, 0.1, 0.25])
+        get_ratio(nonlinear.SecondOrderPK(), ks, kmax=20)
+        for var1, var2 in spectra:
+            linear, full = (
+                self.data.get_matter_power_interpolator(nonlinear=nonlinear, var1=var1, var2=var2).P(redshifts, ks)
+                for nonlinear in (False, True)
+            )
+            for z_ix, z in enumerate(redshifts):
+                for k_ix, k in enumerate(ks):
+                    expected = 1 + one_loop(k, z, (var1, var2)) / self.linear_power.P(z, k)
+                    self.assertAlmostEqual(full[z_ix, k_ix] / linear[z_ix, k_ix], expected, delta=2e-5)
+            # also when interpolated in fortran
+            kh, _, interpolated = self.data.get_matter_power_spectrum(0.05, 0.2, 5, var1, var2, have_power_spectra=True)
+            PK = self.data.get_matter_power_interpolator(var1=var1, var2=var2)
+            np.testing.assert_allclose(interpolated, PK.P(redshifts, kh), rtol=1e-3)
+        # Correction should still use the density if a velocity is the default variable, also in files
+        velocity_power = self.data.get_nonlinear_matter_power_spectrum("v_newtonian_cdm", "v_newtonian_cdm")[2]
+        old_var = camb.config.transfer_power_var
+        try:
+            camb.config.transfer_power_var = model.Transfer_Newt_vel_cdm
+            data = camb.get_results(self.data.Params)
+            np.testing.assert_allclose(data.get_nonlinear_matter_power_spectrum()[2], velocity_power, rtol=1e-5)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                filename = os.path.join(tmpdir, "velocity.ini")
+                camb.write_ini(self.data.Params, filename)
+                with open(filename, "a", encoding="utf-8") as f:
+                    f.write(f"\noutput_root = {os.path.join(tmpdir, 'velocity')}\n")
+                    f.write("transfer_interp_matterpower = F\ntransfer_power_var = 11\n")
+                    f.writelines(
+                        f"transfer_filename({i}) =\ntransfer_matterpower({i}) = matterpower{i}.dat\n" for i in (1, 2, 3)
+                    )
+                camb.run_ini(filename)
+                for i in (1, 2, 3):
+                    power = np.loadtxt(os.path.join(tmpdir, f"velocity_matterpower{i}.dat"))[:, 1]
+                    np.testing.assert_allclose(power, velocity_power[-i], rtol=1e-4)
+            # Spectra should not be for the previous variable if changed after a calculation
+            data.get_nonlinear_matter_power_spectrum()
+            camb.config.transfer_power_var = model.Transfer_b
+            for get_spectrum in (data.get_linear_matter_power_spectrum, data.get_nonlinear_matter_power_spectrum):
+                np.testing.assert_allclose(
+                    get_spectrum()[2], get_spectrum("delta_baryon", "delta_baryon")[2], rtol=1e-6
+                )
+            self.assertGreater(np.max(np.abs(get_spectrum()[2] / get_spectrum("delta_tot", "delta_tot")[2] - 1)), 1e-3)
+        finally:
+            camb.config.transfer_power_var = old_var
+
+        # Infrared resummed one-loop result without counterterm, against reference values
+        ks = np.array([0.05, 0.1, 0.15, 0.2, 0.25])
+        resummed = get_ratio(nonlinear.PTHalofit(BaseModel=None, PT_cs2_amp=0), ks)
+        np.testing.assert_allclose(resummed[0], [0.9856, 1.0340, 1.1319, 1.2968, 1.5684], rtol=1e-3)
+        np.testing.assert_allclose(resummed[2], [0.9975, 1.0061, 1.0228, 1.0494, 1.0984], rtol=1e-3)
+        # Counterterm, set by the linear density smoothed with a Gaussian of width 5 Mpc/h
+        counterterm = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks) / resummed
+        q = np.geomspace(1e-4, 5, 2000)
+        for z, ratio_z in zip(redshifts, counterterm):
+            integrand = q**3 * self.linear_power.P(z, q) * np.exp(-((5 * q) ** 2)) / (2 * np.pi**2)
+            variance = np.sum(integrand) * np.log(q[1] / q[0])
+            cs2 = 4 * variance**1.3 * np.exp(-((ks / 0.55) ** 4))
+            np.testing.assert_allclose(ratio_z, np.exp(-2 * cs2 * ks**2), rtol=1e-4)
+
+        # Combined with HMcode, against reference values
+        ratio = get_ratio(nonlinear.PTHalofit(), ks)
+        self.assertAlmostEqual(self.sigma8, 0.83, 3)
+        reference = [
+            [0.9784, 1.0046, 1.0614, 1.1605, 1.3352],
+            [0.9928, 1.0048, 1.0301, 1.0726, 1.1541],
+            [0.9968, 1.0031, 1.0160, 1.0372, 1.0791],
+        ]
+        np.testing.assert_allclose(ratio, reference, rtol=1e-3)
+
+        def get_velocity_ratios(non_linear_model=None, redshifts=redshifts, kh=ks):
+            # for the velocity and density-velocity power, by default for the last calculation
+            if non_linear_model is not None:
+                get_ratio(non_linear_model, kh, redshifts=redshifts)
+            ratios = []
+            for var in ("v_newtonian_cdm", "delta_tot"):
+                power = [
+                    self.data.get_matter_power_interpolator(nonlinear, var, "v_newtonian_cdm").P(redshifts, kh)
+                    for nonlinear in (False, True)
+                ]
+                ratios.append(power[1] / power[0])
+            return ratios
+
+        # Velocities, combined with fits to simulations on smaller scales, against reference values
+        velocity_ratios = get_velocity_ratios()
+        reference = [
+            [
+                [0.9158, 0.8382, 0.7740, 0.7266, 0.7170],
+                [0.9677, 0.9262, 0.8930, 0.8704, 0.8716],
+                [0.9846, 0.9651, 0.9473, 0.9343, 0.9358],
+            ],
+            [
+                [0.9440, 0.9044, 0.8797, 0.8781, 0.9201],
+                [0.9792, 0.9606, 0.9502, 0.9500, 0.9768],
+                [0.9902, 0.9821, 0.9773, 0.9782, 0.9953],
+            ],
+        ]
+        np.testing.assert_allclose(velocity_ratios, reference, rtol=1e-3)
+        # On smaller scales, against the fits of arXiv:2605.13948 at redshift zero, where BAO are not important
+        k_fit = np.array([0.4, 0.5])  # 1/Mpc
+        s = self.data.get_sigmaR(12, hubble_units=False)[-1]
+        damping = np.exp(
+            -k_fit * (0.2895 * s + 3.448 * s**2 - 2.925 * s**3)
+            - k_fit**2 * (1.176 - 11.4 * s + 14.76 * s**2 - 2.134 * s**3)
+            - k_fit**3 * (-0.8032 + 6.697 * s - 5.915 * s**2 - 1.712 * s**3)
+        )
+        gaussian = (11.39 - 338.4 * s**2 - 4751 * s**4) * np.exp(-((np.log(k_fit) + 3.156) ** 2) / 1.245)
+        expected = damping + gaussian / (self.linear_power.P(0, k_fit / 0.67) / 0.67**3)
+        fit_ratios = [velocity_ratio[0] for velocity_ratio in get_velocity_ratios(kh=k_fit / 0.67)]
+        np.testing.assert_allclose(fit_ratios[0], expected, rtol=4e-3)
+        density = [self.data.get_matter_power_interpolator(nonlinear).P(0, k_fit / 0.67) for nonlinear in (False, True)]
+        c1 = 0.851 * s**2 - 1.328 * s**4 + 0.7462 * s**6
+        c2 = -0.1596 * s**2 + 4.262 * s**4 - 2.769 * s**6
+        expected = np.sqrt(fit_ratios[0] * density[1] / density[0]) * np.exp(-c1 * k_fit - c2 * k_fit**2)
+        np.testing.assert_allclose(fit_ratios[1], expected, rtol=1e-3)  # not exact due to interpolation
+        # Against independent simulations (arXiv:2608.16489), averaged over bins in k, using ratios to about z=2 in the
+        # same simulation to reduce sample variance
+        k_sims = np.array([0.125, 0.176, 0.258, 0.357, 0.49])  # 1/Mpc
+        for h, omch2, z_sims, sims in [
+            (0.67556, 0.12038, [0, 1, 2], [[0.790, 0.764, 0.719, 0.638, 0.539], [0.936, 0.932, 0.916, 0.895, 0.867]]),
+            (
+                0.6,
+                0.13,
+                [0, 0.1619, 1.1073, 2.117],
+                [[0.781, 0.749, 0.698, 0.614, 0.511], [0.933, 0.927, 0.909, 0.886, 0.857]],
+            ),
+        ]:
+            args = {"H0": h * 100, "ombh2": 0.022032, "omch2": omch2, "As": 2.215e-9, "ns": 0.9619}
+            get_ratio(nonlinear.PTHalofit(), k_sims / h, redshifts=z_sims, **args)
+            ratio_vv = get_velocity_ratios(redshifts=z_sims, kh=k_sims / h)[0]
+            np.testing.assert_allclose(ratio_vv[-3:-1] / ratio_vv[-1], sims, rtol=0.04)
+        # Tends to one-loop result at high redshift, and is well behaved outside the range of the fits
+        k_highz = np.array([0.05, 0.1, 0.2, 0.4])
+        np.testing.assert_allclose(
+            get_velocity_ratios(nonlinear.PTHalofit(), [0, 15], k_highz)[0][1],
+            get_velocity_ratios(nonlinear.SecondOrderPK(), [0, 15], k_highz)[0][1],
+            atol=2e-5,
+        )
+        k_all = np.geomspace(0.001, 9, 200)
+        for velocity_ratio in get_velocity_ratios(nonlinear.PTHalofit(), [0, 1, 4, 15], k_all):
+            self.assertTrue(np.all((velocity_ratio > 0.01) & (velocity_ratio < 10)))
+            self.assertLess(np.max(np.abs(np.diff(np.log(velocity_ratio), axis=1))), 0.05)
+        # Other models use the density correction for velocities
+        ratio_halofit = get_ratio(nonlinear.Halofit(), ks)
+        np.testing.assert_allclose(get_velocity_ratios(), [ratio_halofit] * 2, rtol=1e-4)
+
+        # High redshift, important for CMB lensing
+        ratio_highz = get_ratio(nonlinear.PTHalofit(), [0.1, 0.2, 0.3, 0.5, 0.7], redshifts=[0, 4])[1]
+        np.testing.assert_allclose(ratio_highz, [1.0014, 1.0148, 1.0494, 1.1284, 1.2304], rtol=1e-3)
+
+        # Only perturbation theory on large scales, only HMcode on small scales
+        pt_ratio = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks)
+        np.testing.assert_allclose(pt_ratio[:, :2], ratio[:, :2], rtol=1e-3)
+        # Integrals should not be sensitive to maximum wavenumber calculated
+        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(BaseModel=None), ks, kmax=1), pt_ratio, rtol=1e-4)
+        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-5)
+        # Baryonic feedback should be the same as in the base model
+        feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)
+        spk = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
+        spk_pt = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
+        spk_pt.BaseModel = nonlinear.PTHalofit()
+        no_feedback = get_ratio(nonlinear.Halofit(), ks)
+        for pt_model, base_model in [(nonlinear.PTHalofit(BaseModel=feedback), feedback), (spk_pt, spk)]:
+            suppression = get_ratio(base_model, ks) / no_feedback
+            self.assertLess(suppression[0, -1], 0.995)
+            np.testing.assert_allclose(get_ratio(pt_model, ks) / ratio, suppression, rtol=1e-6)
+            self.assertEqual(self.data.Params.NonLinearModel.Min_kh_nonlinear, 0.001)
+            # only affects the density for the cross-spectrum
+            expected = [velocity_ratios[0], velocity_ratios[1] * np.sqrt(suppression)]
+            np.testing.assert_allclose(get_velocity_ratios(), expected, rtol=1e-6)
+
+        # Halofit parameters are for the base model of PTHalofit
+        spk_pt.set_params(halofit_version="takahashi")
+        self.assertEqual(spk_pt.BaseModel.BaseModel.halofit_version, "takahashi")
+        with self.assertRaises(CAMBValueError):
+            spk_pt.set_params(SPk_feedback=True, halofit_version="mead2020_feedback")
+        spk_pt.set_params(SPk_feedback=True)
+        # Feedback cannot be included twice
+        spk_pt.BaseModel = nonlinear.PTHalofit(BaseModel=feedback)
+        for invalid_model in (spk_pt, nonlinear.PTHalofit(PT_kpt_amp=0)):
+            with self.assertRaises(CAMBError):
+                get_ratio(invalid_model, ks)
+        with self.assertRaises(TypeError):
+            nonlinear.PTHalofit(BaseModel=spk)
+
+        # Setting parameters and .ini files
+        pars = camb.set_params(H0=67, non_linear_model="PTHalofit", halofit_version="takahashi", PT_cs2_amp=5)
+        models = [
+            pars.NonLinearModel,
+            nonlinear.PTHalofit(BaseModel=None),
+            nonlinear.Halofit(halofit_version="mead2016"),
+            spk,
+            nonlinear.SecondOrderPK(),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "model.ini")
+            for non_linear_model in models:
+                pars.NonLinearModel = non_linear_model
+                camb.write_ini(pars, filename)
+                self.assertEqual(repr(camb.read_ini(filename).NonLinearModel), repr(non_linear_model))
+
+        # CMB lensing, for a model with massive neutrinos, curvature and dark energy: ratio to HMcode reference values
+        pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0.3, omk=0.01, As=2.1e-9, ns=0.965, lmax=2000)
+        pars.set_dark_energy(w=-0.9, wa=-0.2, dark_energy_model="ppf")
+        lensing = []
+        for non_linear_model in (nonlinear.PTHalofit(), nonlinear.Halofit(), nonlinear.PTHalofit(PT_cs2_amp=8)):
+            pars.NonLinearModel = non_linear_model
+            lensing.append(camb.get_results(pars).get_lens_potential_cls(2000)[:, 0])
+        np.testing.assert_allclose(
+            lensing[0][[50, 300, 1000, 2000]] / lensing[1][[50, 300, 1000, 2000]],
+            [0.9986, 0.9971, 1.0003, 1.0094],
+            atol=2e-4,
+        )
+        # changing parameters of the existing model
+        pars.NonLinearModel.PT_cs2_amp = 4
+        np.testing.assert_allclose(
+            camb.get_results(pars).get_lens_potential_cls(2000)[2:, 0], lensing[0][2:], rtol=1e-8
+        )
+        self.assertGreater(np.max(np.abs(lensing[2][2:] / lensing[0][2:] - 1)), 1e-3)
+
+    def testNonLinear21cmPower(self):
+        # Density and velocity power at k = l/chi output with 21cm C_l from .ini file
+        redshifts = [12, 8]
+        pars = camb.set_params(H0=67.5, mnu=0, As=2e-9, ns=0.965, WantCls=False, Do21cm=True, transfer_21cm_cl=True)
+        pars.set_matter_power(redshifts=redshifts, kmax=2, silent=True)
+        pars.NonLinearModel = camb.nonlinear.PTHalofit()
+        data = camb.get_results(pars)
+        with tempfile.TemporaryDirectory() as tmpdir:
+
+            def run(name, **settings):
+                settings |= {"output_root": os.path.join(tmpdir, name), "feedback_level": 0}
+                for i in (1, 2):
+                    settings[f"transfer_filename({i})"] = settings[f"transfer_matterpower({i})"] = ""
+                    settings[f"transfer_cl_filename({i})"] = f"cl{i}.dat"
+                filename = os.path.join(tmpdir, name + ".ini")
+                camb.write_ini(pars, filename)
+                with open(filename, encoding="utf-8") as f:
+                    lines = [line for line in f if line.split("=")[0].strip() not in settings]
+                with open(filename, "w", encoding="utf-8") as f:
+                    f.write("".join(lines).rstrip() + "\n")
+                    f.writelines(f"{key} = {value}\n" for key, value in settings.items())
+                camb.run_ini(filename)
+                return [np.loadtxt(os.path.join(tmpdir, f"{name}_cl{i}.dat")) for i in (1, 2)]
+
+            linear = run("linear", do_nonlinear=0)
+            full = run("nonlinear", do_nonlinear=1)
+            for z, linear_z, full_z in zip(redshifts, linear, full):
+                kh = linear_z[:, 0] / data.comoving_radial_distance(z) / 0.675
+                use = (kh > 0.02) & (kh < 2)
+                self.assertGreater(np.sum(use), 20)
+                for column, variable in [(2, "delta_tot"), (3, "v_newtonian_baryon")]:
+                    power = [
+                        data.get_matter_power_interpolator(nonlinear=nonlinear, var1=variable, var2=variable)
+                        for nonlinear in (False, True)
+                    ]
+                    expected = power[1].P(z, kh[use]) / power[0].P(z, kh[use])
+                    np.testing.assert_allclose(full_z[use, column] / linear_z[use, column], expected, rtol=1e-3)
+
+            with self.assertRaisesRegex(CAMBError, "does not include non-linear velocities"):
+                run("halofit", do_nonlinear=1, nonlinear_model="Halofit")
+            for name, message in [("ExternalNonLinearRatio", "only be used from python"), ("Bad", "can be Halofit")]:
+                with self.assertRaisesRegex(CAMBValueError, message):
+                    run("bad", do_nonlinear=1, nonlinear_model=name)
+
     def testLateTimeSources(self):
         # Longer steps at late times, where the sources are smooth, against short steps. Most sensitive for early or
         # sharp reionization, and low matter density, where the early ISW lasts longer (other errors are also larger).

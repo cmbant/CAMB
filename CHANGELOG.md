@@ -98,6 +98,18 @@ Some models and options change by more:
 
 ### New features and changed defaults
 
+- New `PTHalofit` non-linear model (set `non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear scales
+  and HMcode (or another `halofit_version`) on smaller scales. Compared to EuclidEmulator1, EuclidEmulator2 and BACCO
+  (also used to fit its parameters, except for massive neutrinos and `w0, wa`), rms differences at `k < 0.2 h/Mpc` are 0.25-0.45%, compared to
+  0.6-0.85% with HMcode only. For CMB lensing at `L < 3000` rms differences from using EuclidEmulator2
+  are up to 0.7%, compared to 1.9%, mainly from `z > 2` where HMcode is too low. It also has non-linear
+  velocity and density-velocity power spectra, for `v_newtonian_cdm` and `v_newtonian_baryon`, using fits to simulations. Independent
+  simulations support the velocity power to about 2-4% for `k < 0.56/Mpc` and `z < 1.6`. The default model has not changed
+  ([note](docs/changelog/2026-12-24-perturbation-theory.md)).
+- `SecondOrderPK` (standard one-loop perturbation theory) is about 10,000 times faster, and more accurate on large scales. It can be used
+  from `.ini` files, and gives non-linear velocity and density-velocity power spectra for `v_newtonian_cdm` and `v_newtonian_baryon`.
+  Models other than this and `PTHalofit` still use the density correction for velocities, which is not realistic (use `nonlinear=False`).
+- `SPkNonLinear` with a base model that already includes feedback gives a `CAMBError` rather than ending the Python process.
 - `get_lensed_gradient_cls` has a `full_sky` option, which is faster and more accurate than the flat-sky calculation. The new
   `get_lensed_gradient_gradient_cls` calculates the spectra needed for the second-order lensing response
   ([note](docs/changelog/2026-12-18-lensed-gradient-gradient-cls.md)).
@@ -161,6 +173,8 @@ Wrong results:
 - Time evolution outputs, and spectra from saved time sources, could depend on other calculations done in between. After
   `calc_background` with new parameters, results could mix old and new parameters. `get_BAO` changed the results object.
 - Non-linear matter power spectra used the previous non-linear model if its parameters were changed after a calculation.
+- Non-linear corrections were wrong if `transfer_power_var` was set to a velocity or potential, as this was then used as the density.
+  Matter power spectra could be for the previous variable if `transfer_power_var` was changed after a calculation.
 - Spectra above the last sampled multipole were zero with `Log_lvalues`.
 - `limber_phi_lmin = 0` gave zero lensing potential spectra with source windows.
 - `get_lens_potential_cls` gave zero correlation of the lensing potential with T and E above `limber_phi_lmin = 100` with source
@@ -175,6 +189,7 @@ Wrong results:
 
 Clear errors rather than crashes, hangs or wrong values:
 
+- Non-linear sharp-shell 21cm files using a model without velocities. More than one redshift now also works.
 - Requesting spectra, `sigma8` or transfer functions that were not calculated, and errors in `get_lensed_cls_with_spectrum` and
   `get_lensed_gradient_cls`, including a custom `clpp` that is not one-dimensional.
 - `NonLinearModel`, `Reion` or `Recomb` set to `None`.
