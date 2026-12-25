@@ -1540,8 +1540,8 @@
         lfacs(l) = real(l, dl)*(l + 1)
     end do
 
-    ! The kernel needs d^l_{u+n,v-n}, |n| <= 2, for each channel; map these to distinct canonical d^l_{ab}, a >= |b|, each
-    ! computed by the recurrence in l.
+    ! The kernel needs d^l_{u+n,v-n}, |n| <= 2, for each channel; map these to distinct canonical d^l_{ab}, a >= |b|,
+    ! each computed by the recurrence in l.
     max_pairs = 5*nchannels
     allocate(pair_a(max_pairs), pair_b(max_pairs), pair_norm(max_pairs))
     npairs = 0

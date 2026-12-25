@@ -474,9 +474,9 @@ def lensing_correlations(clpp, xvals, lmax=None):
 
 
 def _deflection_correlations(clpp, xvals, lmax_phi, npoints):
-    # sigma^2 and C_gl,2 from lensing_correlations with clpp up to lmax_phi, as in Fortran LensedSpinCorrelationTransforms:
-    # an integration with npoints points would alias power scattered to high l by lenses at L > npoints, so only the
-    # total deflection variance from these is included
+    # sigma^2 and C_gl,2 from lensing_correlations with clpp up to lmax_phi, as in Fortran
+    # LensedSpinCorrelationTransforms: an integration with npoints points would alias power scattered to high l by
+    # lenses at L > npoints, so only the total deflection variance from these is included
     lmax_defl = min(lmax_phi, npoints)
     sigma2, cg2 = lensing_correlations(clpp, xvals, lmax_defl)
     ls = np.arange(lmax_defl + 1, lmax_phi + 1, dtype=np.float64)

@@ -1441,7 +1441,8 @@ class CambTest(unittest.TestCase):
         )
         cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
         cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
-        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1 agrees to ~1e-4
+        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1
+        # neglects smaller-scale lenses, so is up to about 7e-4 higher in TT and EE
         np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
         np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
         # method 1 neglects smaller-scale lenses, so BB is about 1% too low near lmax
