@@ -20,16 +20,16 @@ The integral for `alpha` needs the transfer functions at larger `k` than the pow
 these are normally only sampled logarithmically at high `k`, which gave errors up to 1% for `l1 = 2`, and much more if the range
 was increased with `BessIntBoost`. They are now finely sampled up to the cut-off when calculating primordial bispectra.
 
-A good test is that `int r^2 dr alpha_l(r) beta_l(r) = C_l`. With standard sampling of `k` and `l` and about 570 steps in `r`:
+A good test is that `int r^2 dr alpha_l(r) beta_l(r) = C_l`. The maximum fractional errors for TT, using about 600 steps in `r`
+for `lmax = 2000` and 700 for `lmax = 4000`, are:
 
-| | l <= 10 | 30 <= l <= 1450 | l = 1800 | l = 2030 |
-|---|---|---|---|---|
-| TT, sharp cut-off | 2.0e-3 | 9e-4 | 1.6e-3 | 2.3e-3 |
-| TT, smooth cut-off | 1.0e-3 | 4e-4 | 1.6e-3 | 2.2e-3 |
-| EE, either | 4e-4 | 7e-4 | 4e-5 | 5e-4 |
+| | l <= 10 | 30 <= l <= 1450 | l > 1450 |
+|---|---|---|---|
+| lmax = 2000 | 1.3e-3 | 6e-4 | 3e-4 |
+| lmax = 4000 | 2.0e-3 | 6e-4 | 5e-4 |
 
-(maximum fractional error at 12 values of `l`, for `lmax = 2000`). With a sharp cut-off the steps in `r` also have to resolve the
-oscillations: using the time steps of the power spectrum calculation, errors were 2% at low `l`, rather than 7e-4.
+With a sharp cut-off the steps in `r` also have to resolve the oscillations: using the time steps of the power spectrum
+calculation, errors were 2% at low `l`.
 
 The `r` steps are 8 Mpc from one recombination time before the big bang to just after recombination (smaller for
 `lmax > 2100`, since the functions vary on scale `r/l`), and `tau0/500` later. Late times only contribute at low `l`, so are not
@@ -53,11 +53,12 @@ did not change sign. For example TTB with `l1 << l2, l3` is nearly unchanged but
 
 ## Fisher matrices
 
-With lensing variance, the Fisher matrix at each `l1` is `(F^-1 + S)^-1`, where `S` is the covariance of the lensing
-modes (now including any noise in the T and E modes at `l1`: this reduces the optimal lensing element by 3% for Planck-like
-noise with polarization and `lmax = 2000`, but is negligible for temperature or without noise). `F` can have a condition number above 1e16, since the bispectra have very different sizes, and inverting it lost
-the small elements (an error of 0.5% for `f_NL` with `lmax = 600`). This is now calculated as `F (1 + S F)^-1`, which agrees
-with 60-digit arithmetic. Only small matrices are inverted, so LAPACK is not needed.
+With lensing variance, the Fisher matrix at each `l1` is `(F^-1 + S)^-1`, where `S` is the covariance of the lensing modes
+(now including any noise in the T and E modes at `l1`: this reduces the optimal lensing element by 3% for white noise of
+9e-5 (T) and 3e-4 (E) muK^2 sr with a 7 arcmin beam and `lmax = 2000`, but is negligible for temperature or without noise).
+`F` can have a condition number above 1e16, since the bispectra have very different sizes, and inverting it lost the small
+elements (an error of 0.5% for `f_NL` with `lmax = 600`). This is now calculated as `F (1 + S F)^-1`, which agrees with
+60-digit arithmetic. Only small matrices are inverted, so LAPACK is not needed.
 
 The sum over `l1` is interpolated between samples. Terms with lensing do not have the acoustic oscillations of the temperature
 power spectrum at `l1`, so the inverse power spectrum is now multiplied in after interpolating. Otherwise the lensing
@@ -81,7 +82,7 @@ At `lmax = 600`, using the old sampling with the new code reproduces the old out
   correlation had an error of 0.5% for `lmax = 600`.
 - With `AccuracyBoost = 3`, primordial slices with `l1` of 2, 10 and 200 change by up to 3e-3 of the local maximum for
   `lmax = 600` and `lmax = 2000`. With `AccuracyBoost = 2`, the `f_NL` Fisher element changes by
-  4e-4 for `lmax = 600` and 6e-4 for `lmax = 2000`, and that for lensing by 1.4e-3 and 6e-4. For `lmax = 4000` the lensing
+  4e-4 for `lmax = 600` and 7e-4 for `lmax = 2000`, and that for lensing by 1.4e-3 and 6e-4. For `lmax = 4000` the lensing
   element changes by 3e-4, and that for `f_NL` by 3e-4 with `AccuracyBoost = 1.6`.
 - Slices with `l1` above 1000 can change by several percent with `AccuracyBoost` where the bispectrum is thousands of times
   smaller than for squeezed triangles, relative to the power spectra. There different terms nearly cancel.

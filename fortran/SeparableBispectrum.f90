@@ -947,7 +947,10 @@
 
         ThisResult%lmax = Calc%lmax
 
-        if (ThisParams%Slice_Base_L > Calc%lmax) then
+        if (ThisParams%Slice_Base_L > 0 .and. ThisParams%Slice_Base_L < Calc%lmin) then
+            call GlobalError('Slice_Base_L must be at least 2', error_unsupported_params)
+            return
+        else if (ThisParams%Slice_Base_L > Calc%lmax) then
             call GlobalError('Slice_Base_L is larger than the maximum multipole of the (lensed) spectra', &
                 error_unsupported_params)
             return

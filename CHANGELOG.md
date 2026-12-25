@@ -145,8 +145,8 @@ Some models and options change by more:
 Wrong results:
 
 - Parity-odd lensing bispectra (`do_parity_odd`) had the wrong relative sign of the two terms: `TBT` changes sign, and `BTT` can
-  change by tens of per cent. The optimal lensing Fisher matrix neglected noise in the variance of the lensing modes, so was 3%
-  too large for Planck-like noise with polarization ([note](docs/changelog/2026-12-25-bispectra.md)).
+  change by tens of per cent. The optimal lensing Fisher matrix neglected noise in the variance of the lensing modes, so was a few
+  per cent too large for Planck-like noise with polarization ([note](docs/changelog/2026-12-25-bispectra.md)).
 - Local primordial bispectra were not reproducible with more than one thread. The Fisher matrix element for `f_NL` including
   lensing variance was inaccurate (by 0.5% for `lmax = 600`) from inverting ill-conditioned matrices.
 - After a lensing-only bispectrum calculation, or one with noise, later bispectrum calculations in the same process could be
