@@ -5,7 +5,7 @@
 The scalar perturbations are now integrated with a nine-stage 7(5) Runge-Kutta pair, `RungeKutta75`, designed for oscillating
 solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for tensors, vectors, recombination and dark energy
 backgrounds). Together with changes to the error control and step limits this more than halves the number of steps, and
-makes integration errors in the CMB spectra 5 times smaller or better (over 20 at high `L`). Some of the time saved is used to end tight coupling
+makes integration errors in the CMB spectra at least 5 times smaller for standard models. Some of the time saved is used to end tight coupling
 slightly earlier, as this was then the largest error at high `L`.
 
 Total time for a call in ms, after the first (interleaved runs of the two versions on a shared 4-core virtual machine, so there is
@@ -56,12 +56,15 @@ Coefficients are as in the paper, checked against the order conditions.
   `max(1, abs(y))`, so there was almost no error control there. Steps were instead limited to 2 Mpc for `q < 0.02` until the end of
   recombination. Now the floor of the norm is `min(1, max(1e-4, 0.3*(k*tau)**2))`, and the 2 Mpc limit is not needed. (It is
   kept for isocurvature initial conditions, where the perturbations of interest can be tiny compared to the initial ones, and
-  for dark energy models without smooth evolution, where steps are also limited to 20 Mpc as before.)
+  for dark energy models without smooth evolution, where steps are also limited to 30 Mpc at all times, rather than 20, as each
+  has more stages.)
 - **High-precision transfer functions.** With the better norm, `high_precision` reduces the tolerance by 10 for `q < 0.02` and does
   not change it at higher `q` (previously 100 and 10), with integration errors in the matter power around 1e-5 or less.
 - **After recombination** steps can be up to 300 Mpc (previously 100), and are no longer limited to two output intervals
   past the output time. During reionization, where the generated polarization is small compared to the tolerance, that limit
   is kept.
+- **Early transfer functions.** The evolution now starts before the first transfer function output. Previously the equations were
+  integrated backwards from the usual starting time for outputs at redshifts above a few `1e6`, with errors of order unity.
 - **Restarts.** The step size is kept over approximation switches, rather than starting again from the default.
 
 ## Tight coupling

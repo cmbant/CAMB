@@ -2486,6 +2486,19 @@ class CambTest(unittest.TestCase):
             trans.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[12])
         np.testing.assert_allclose(trans[0], trans[1], rtol=1e-3)
 
+    def testVeryEarlyTransfers(self):
+        # Outputs before the time the evolution would otherwise start: super-horizon perturbations are independent of k
+        # (transfer functions are divided by k^2) and grow as tau^2
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06)
+        pars.set_matter_power(redshifts=[3e7, 1e7, 0], kmax=1)
+        pars.WantCls = False
+        results = camb.get_results(pars)
+        data = results.get_matter_transfer_data()
+        delta = data.transfer_data[model.Transfer_cdm - 1]
+        redshifts = np.array(results.transfer_redshifts)
+        early = [delta[:, np.argmin(np.abs(redshifts - z))] / results.conformal_time(z) ** 2 for z in (3e7, 1e7)]
+        np.testing.assert_allclose(early, early[0][0], rtol=1e-3)
+
     def testLateTimePhotons(self):
         # Photon multipoles are small at late times, when time steps are long
         evolution = []

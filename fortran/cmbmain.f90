@@ -1060,6 +1060,11 @@
         taustart = min(taustart, 1.d-3/maxval(State%nu_masses(1:CP%Nu_mass_eigenstates))/State%adotrad)
     end if
 
+    ! Start before any very early transfer function output
+    if (CP%WantTransfer .and. allocated(State%transfer_times)) then
+        if (State%num_transfer_redshifts > 0) taustart = min(taustart, 0.9_dl*State%transfer_times(1))
+    end if
+
     GetTauStart = taustart
 
     end function GetTauStart
@@ -1166,6 +1171,15 @@
         maxq = max(maxq, CP%Transfer%kmax*exp(1._dl/CP%Transfer%k_per_logint))
     end if
 
+    ! Calculating the times for the outputs of the transfer functions (needed by GetTauStart)
+    if (CP%WantTransfer .or. .not. allocated(State%transfer_times)) then
+        if (allocated(State%transfer_times)) deallocate(State%transfer_times)
+        ! allocate even if no transfer to prevent debugging access errors
+        allocate(State%transfer_times(0:State%num_transfer_redshifts + 1))
+        if (CP%WantTransfer) &
+            call State%TimeOfzArr(State%transfer_times(1:), State%transfer_redshifts, State%num_transfer_redshifts)
+    end if
+
     taumin = GetTauStart(maxq)
 
     !     Initialize baryon temperature and ionization fractions vs. time.
@@ -1190,15 +1204,6 @@
                 win%Redshift, win%tau, win%chi0, win%tau_start, win%tau_end
         end associate
     end do
-
-    ! Calculating the times for the outputs of the transfer functions.
-    if (CP%WantTransfer .or. .not. allocated(State%transfer_times)) then
-        if (allocated(State%transfer_times)) deallocate(State%transfer_times)
-        ! allocate even if no transfer to prevent debugging access errors
-        allocate(State%transfer_times(0:State%num_transfer_redshifts + 1))
-        if (CP%WantTransfer) &
-            call State%TimeOfzArr(State%transfer_times(1:), State%transfer_redshifts, State%num_transfer_redshifts)
-    end if
 
     end subroutine InitVars
 

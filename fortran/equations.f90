@@ -325,14 +325,16 @@
     type(TRungeKutta75), intent(inout) :: rk
     ! Time the integrator may step to beyond the output time tauend, which is then interpolated
     real(dl), intent(in), optional :: tau_limit
+    logical smooth_dark_energy
 
     if (ind == 1) call rk%Restart()
     ! Perturbations are of order (k*tau)**2 outside the horizon, and are needed accurately relative to that
     rk%error_floor_k = EV%k_buf
-    if (.not. CP%DarkEnergy%SmoothEvolution() .or. CP%Scalar_initial_condition /= initial_adiabatic) then
+    smooth_dark_energy = CP%DarkEnergy%SmoothEvolution()
+    if (.not. smooth_dark_energy .or. CP%Scalar_initial_condition /= initial_adiabatic .and. tau <= State%taurend) then
         ! Long steps could miss oscillations of a dark energy field, or features in a tabulated w(a). With isocurvature
         ! initial conditions, the perturbations giving the large-scale C_l can be tiny compared to the initial ones
-        rk%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
+        rk%max_step_size = merge(20._dl, 30._dl, smooth_dark_energy)/CP%Accuracy%IntTolBoost
         if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) &
             rk%max_step_size = min(2._dl, rk%max_step_size)
     else if (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles)) then
