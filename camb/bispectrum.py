@@ -33,10 +33,10 @@ class BispectrumParams(CAMB_Structure):
 
     Set :attr:`Slice_Base_L` and :attr:`deltas` to get slices with fixed ``L1=Slice_Base_L`` (the smallest of the three
     multipoles) and given values of ``L3-L2``. Full bispectra can be too large to return to Python, so are only written
-    to a file, if :attr:`full_output_file` is set. This has every multipole up to 100 and then steps of 10, so that it can be
-    interpolated accurately (with every ``L3`` around the cut in the lensing bispectrum at 300). Lensing bispectra should be
-    interpolated separately on each side of 40 (with polarization) and 300, where they are not continuous. Every ``L2`` is
-    included unless :attr:`SparseFullOutput` is set, which gives much smaller files.
+    to a file, if :attr:`full_output_file` is set. This has every multipole up to 60, then steps of 5 up to 100 and 10
+    above, so that it can be interpolated accurately (with every ``L3`` around the cut in the lensing bispectrum at
+    300). Lensing bispectra should be interpolated separately on each side of 40 (with polarization) and 300, where they
+    are not continuous. Every ``L2`` is included unless :attr:`SparseFullOutput` is set, which gives much smaller files.
 
     For large ``lmax`` memory use increases with the number of OpenMP threads, by up to about 170MB per thread for
     ``lmax=4000``.
@@ -63,7 +63,7 @@ class BispectrumParams(CAMB_Structure):
         (
             "SparseFullOutput",
             c_bool,
-            "Only write full bispectra for sampled L2 (L1, and L3 for L1 > 100, are always sampled)",
+            "Only write full bispectra for sampled L2 (L1, and L3 for L1 > 60, are always sampled)",
         ),
         ("_write_slices", c_bool),
     )
