@@ -1978,6 +1978,9 @@ class CambTest(unittest.TestCase):
     def testLensingSmallScaleDeflections(self):
         # The deflection variance from lenses at L above the range of the lensed C_L sums reduces lensed C_L by about
         # L(L+1)<alpha^2>/4 (8e-4 at L ~ 2400 for lmax = 2500, if neglected). LensingBoost increases the sum ranges.
+        # (the lensing method is a global setting, which other tests can change by reading .ini files)
+        self.addCleanup(setattr, camb.config, "lensing_method", camb.config.lensing_method)
+        camb.config.lensing_method = camb.lensing_method_optimized
         for lmax in (2500, 4000):
             pars = def_set_params(H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9, ns=0.96, lmax=lmax)
             cls = camb.get_results(pars).get_lensed_scalar_cls(lmax)
