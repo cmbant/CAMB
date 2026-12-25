@@ -2525,7 +2525,9 @@ class CambTest(unittest.TestCase):
         # Relaxation of the PPF perturbations should be stable at high redshift, where they are tiny
         for w0, wa in ((-0.9, 0), (-0.7, 0.6)):
             params = {"w": w0, "wa": wa, "dark_energy_model": "ppf", "redshifts": [0, 5, 20, 50, 100], "kmax": 2}
-            np.testing.assert_allclose(results(**params), results(boost=4, **params), rtol=5e-6)
+            ref = results(boost=4, **params)
+            for boost in (0.4, 1):
+                np.testing.assert_allclose(results(boost=boost, **params), ref, rtol=5e-6)
 
     def testInvalidRedshifts(self):
         # Repeated or unsorted redshifts give an error, rather than wrong results

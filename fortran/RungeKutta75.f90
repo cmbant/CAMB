@@ -183,9 +183,9 @@
         end do
         err = err*h/tol
         if (err > 1) then
-            ! Rejected
-            h_min = 10*epsilon(1._dl)*max(1/tol, abs(x))
-            if (.not. h > h_min) then
+            ! Rejected. A step of h_min can have been stretched
+            h_min = 10*max(tiny(1._dl), epsilon(1._dl)*abs(x))
+            if (h <= stretch*h_min) then
                 ind = -3
                 return
             end if
@@ -219,7 +219,8 @@
         y = y + h*(b1*w(1:n, 1) + b4*w(1:n, 4) + b5*w(1:n, 5) + b6*w(1:n, 6) + b7*w(1:n, 7) &
             + b8*w(1:n, 8) + b9*w(1:n, 9))
         x = x_new
-        ! Always done at xend, as the last call of fcn can be used to set quantities in EV at the end point
+        ! Done at xend if not stepping beyond it (dense_limit = 0), as the last call of fcn can then be used to set
+        ! quantities in EV at the end point
         call fcn(EV, n, x, y, w(1, 1))
     end do
 
