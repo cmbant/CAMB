@@ -1398,6 +1398,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=3000,
+            lmax_phi=20000,
             delta_cls=False,
             use_lensing_template=True,
             low_l_ee_taper=True,  # the Fortran short-range (AccurateBB=F) path tapers the kernel
@@ -1788,6 +1789,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=1800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1811,6 +1813,7 @@ class CambTest(unittest.TestCase):
             data1.get_lens_potential_cls(data1.Params.max_l)[:, 0],
             lmax=min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400)))),
             lmax_lensed=800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1881,6 +1884,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=1800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1968,6 +1972,18 @@ class CambTest(unittest.TestCase):
         for scale in (0.98, data.lensing_template_l_scale()):
             tail = correlations._fit_template_tail(unlensed, lcut, 7999, scale, correlations._lensing_template())
             self.assertTrue(np.all(np.isfinite(tail)))
+
+    def testLensingSmallScaleDeflections(self):
+        # The deflection variance from lenses at L above the range of the lensed C_L sums reduces lensed C_L by about
+        # L(L+1)<alpha^2>/4 (8e-4 at L ~ 2400 for lmax = 2500, if neglected). LensingBoost increases the sum ranges.
+        for lmax in (2500, 4000):
+            pars = def_set_params(H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9, ns=0.96, lmax=lmax)
+            cls = camb.get_results(pars).get_lensed_scalar_cls(lmax)
+            pars.Accuracy.LensingBoost = 4
+            reference = camb.get_results(pars).get_lensed_scalar_cls(lmax)
+            ell = np.arange(500, lmax + 1)
+            for i, tol in enumerate((8e-5, 8e-5, 1.5e-3)):
+                self.assertLess(np.max(np.abs(cls[ell, i] / reference[ell, i] - 1)), tol)
 
     def testLensingPotentialTailAboveTemplate(self):
         # Lensed C_L at L ~ 5000-6500 depend on the lensing potential well above L = 8000 (where the template data

@@ -174,20 +174,22 @@ def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, ble
     return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + b * np.log1p(xe / lcut) + jump * np.exp(-xe / blend_l))
 
 
-def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
+def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0, lmax_phi=None):
+    # cls to lmax, and clpp to lmax_phi >= lmax (default lmax)
+    lmax_phi = lmax if lmax_phi is None else lmax_phi
     cls_lmax = cls.shape[0] - 1
     clpp_lmax = clpp.shape[0] - 1
-    if lmax <= cls_lmax and lmax <= clpp_lmax:
+    if lmax <= cls_lmax and lmax_phi <= clpp_lmax:
         return cls, clpp
 
     template = _lensing_template()
-    if lmax >= template.shape[0]:
+    if lmax_phi >= template.shape[0]:
         raise ValueError(f"High-L lensing template only goes to lmax={template.shape[0] - 1}")
 
     cls_out = np.zeros((lmax + 1, 4), dtype=np.float64)
     cls_out[: min(cls_lmax, lmax) + 1] = cls[: min(cls_lmax, lmax) + 1]
-    clpp_out = np.zeros(lmax + 1, dtype=np.float64)
-    clpp_out[: min(clpp_lmax, lmax) + 1] = clpp[: min(clpp_lmax, lmax) + 1]
+    clpp_out = np.zeros(lmax_phi + 1, dtype=np.float64)
+    clpp_out[: min(clpp_lmax, lmax_phi) + 1] = clpp[: min(clpp_lmax, lmax_phi) + 1]
 
     if lmax > cls_lmax:
         if cls_lmax < 2:
@@ -217,14 +219,14 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0):
         cls_out[cls_lmax + 1 :, [0, 1, 3]] = tail
         cls_out[cls_lmax + 1 :, 2] = template[cls_lmax + 1 : lmax + 1, 2]
 
-    if lmax > clpp_lmax:
+    if lmax_phi > clpp_lmax:
         if clpp_lmax < 2:
             raise ValueError("clpp must include l>=2 to extrapolate with the high-L template")
-        tail = _fit_phi_tail(clpp, clpp_lmax, lmax, template)
+        tail = _fit_phi_tail(clpp, clpp_lmax, lmax_phi, template)
         if tail is None:
             # too few multipoles to fit: rescale to match clpp at clpp_lmax
             clpp_scale = clpp_out[clpp_lmax] / template[clpp_lmax, 4] if template[clpp_lmax, 4] > 0 else 0.0
-            tail = template[clpp_lmax + 1 : lmax + 1, 4] * clpp_scale
+            tail = template[clpp_lmax + 1 : lmax_phi + 1, 4] * clpp_scale
         clpp_out[clpp_lmax + 1 :] = tail
 
     return cls_out, clpp_out
@@ -457,6 +459,16 @@ def lensing_correlations(clpp, xvals, lmax=None):
     return sigmasq.reshape(shape), Cg2.reshape(shape)
 
 
+def _deflection_correlations(clpp, xvals, lmax_phi, npoints):
+    # sigma^2 and C_gl,2 from lensing_correlations with clpp up to lmax_phi, as in Fortran LensedSpinCorrelationTransforms:
+    # an integration with npoints points would alias power scattered to high l by lenses at L > npoints, so only the
+    # total deflection variance from these is included
+    lmax_defl = min(lmax_phi, npoints)
+    sigma2, cg2 = lensing_correlations(clpp, xvals, lmax_defl)
+    ls = np.arange(lmax_defl + 1, lmax_phi + 1, dtype=np.float64)
+    return sigma2 + np.sum((2 * ls + 1) / (2 * ls * (ls + 1)) * clpp[lmax_defl + 1 : lmax_phi + 1]), cg2
+
+
 def lensing_R(clpp, lmax=None):
     r"""
     Get :math:`R \equiv \frac{1}{2} \langle |\nabla \phi|^2\rangle`
@@ -485,6 +497,7 @@ def lensed_correlations(
     theta_max=None,
     apodize_point_width=10,
     low_l_ee_taper=False,
+    lmax_phi=None,
 ):
     r"""
     Get the lensed correlation function from the unlensed power spectra, evaluated at
@@ -510,6 +523,8 @@ def lensed_correlations(
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param low_l_ee_taper: smoothly taper the reionization-bump EE (l<20) out of the lensing kernel, matching
         the Fortran short-range convention; otherwise its low-L lensed BB is window-sensitive when theta_max is set
+    :param lmax_phi: optional maximum L to use from clpp, if larger than lmax. For L > len(xvals), only the total
+        deflection variance is included.
     :return: 2D array of corrs[i, ix], where ix=0,1,2,3 are T, Q+U, Q-U and cross;
         if weights is not None, then return corrs, lensed_cls
     """
@@ -558,11 +573,19 @@ def lensed_correlations(
         apodize_theta_width = 0.0
 
     corrs = np.zeros((len(xvals[imin:]), 4))
+    use_highl_phi = lmax_phi is not None and lmax_phi > lmax
+    if use_highl_phi:
+        if lmax_phi >= clpp.shape[0]:
+            raise ValueError("lmax_phi must be less than the length of clpp")
+        sigma2_all, Cg2_all = _deflection_correlations(clpp, xvals[imin:], lmax_phi, len(xvals))
 
     for i, x in enumerate(xvals[imin:]):
         (P, dP), (d11, dm11), (d20, d22, d2m2) = legendre_funcs(lmax, x, [0, 1, 2], lfacs, lfacs2, lrootfacs)
-        sigma2 = np.dot(1 - d11, cphil3)
-        Cg2 = np.dot(dm11, cphil3)
+        if use_highl_phi:
+            sigma2, Cg2 = sigma2_all[i], Cg2_all[i]
+        else:
+            sigma2 = np.dot(1 - d11, cphil3)
+            Cg2 = np.dot(dm11, cphil3)
 
         c2fac = lfacsall[1:] * Cg2 / 2
         c2fac2 = c2fac[1:] ** 2
@@ -648,6 +671,7 @@ def lensed_cls(
     use_lensing_template=False,
     low_l_ee_taper=False,
     template_l_scale=1.0,
+    lmax_phi=None,
 ):
     r"""
     Get the lensed power spectra from the unlensed power spectra and the lensing potential power.
@@ -687,6 +711,9 @@ def lensed_cls(
         to match the Fortran code
     :param low_l_ee_taper: smoothly taper the reionization-bump EE (l<20) out of the lensing kernel, matching
         the Fortran short-range convention; otherwise its low-L lensed BB is window-sensitive when theta_max is set
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax (default: lmax). Smaller-scale
+        lenses reduce the lensed cls at high L by increasing the deflection variance, by about 1e-3 at L=3500
+        from L>7000. Use 20000 to match the Fortran code.
     :return: 2D array of cls[L, ix], with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
         cls include :math:`\ell(\ell+1)/2\pi` factors.
     """
@@ -697,9 +724,10 @@ def lensed_cls(
     if cls.ndim == 2 and cls.shape[1] > 4:
         # only TT, EE, BB, TE columns are used; tolerate extra trailing columns
         cls = cls[:, :4]
+    lmax_phi = lmax if lmax_phi is None else max(lmax, lmax_phi)
     if use_lensing_template:
-        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale)
-    elif lmax >= cls.shape[0] or lmax >= clpp.shape[0]:
+        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale, lmax_phi)
+    elif lmax >= cls.shape[0] or lmax_phi >= clpp.shape[0]:
         raise ValueError("lmax is larger than the input arrays; set use_lensing_template=True to extrapolate")
     npoints = int(sampling_factor * lmax) + 1
     if leggaus:
@@ -718,6 +746,7 @@ def lensed_cls(
         theta_max=theta_max,
         apodize_point_width=apodize_point_width,
         low_l_ee_taper=low_l_ee_taper,
+        lmax_phi=lmax_phi,
     )
     if not delta_cls:
         lensedcls += cls[: lmax + 1, :]
@@ -843,6 +872,7 @@ def _lensed_channel_cls(
     use_lensing_template,
     low_l_ee_taper,
     template_l_scale,
+    lmax_phi,
 ):
     r"""
     Lensed spectra :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle/(\nu^{(1)}_L\nu^{(2)}_L)` of the channels,
@@ -854,21 +884,23 @@ def _lensed_channel_cls(
         lmax = cls.shape[0] - 1
     cls = np.asarray(cls)[:, :4]
     clpp = np.asarray(clpp)
+    lmax_phi = lmax if lmax_phi is None else max(lmax, lmax_phi)
     if use_lensing_template:
-        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale)
-    elif lmax >= cls.shape[0] or lmax >= clpp.shape[0]:
+        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale, lmax_phi)
+    elif lmax >= cls.shape[0] or lmax_phi >= clpp.shape[0]:
         raise ValueError("lmax is larger than the input arrays; set use_lensing_template=True to extrapolate")
     lmax_out = lmax if lmax_lensed is None else lmax_lensed
     if lmax_out > lmax:
         raise ValueError("lmax_lensed must be <= lmax")
-    xvals, weights = _cached_gauss_legendre(int(sampling_factor * lmax) + 1, cache)
+    npoints = int(sampling_factor * lmax) + 1
+    xvals, weights = _cached_gauss_legendre(npoints, cache)
     if theta_max is not None:
         keep = xvals >= np.cos(theta_max)
         xvals, weights = xvals[keep], weights[keep].copy()
         apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
         for i, x in enumerate(xvals):
             weights[i] = _c2_apodized_weight(weights[i], np.arccos(x), theta_max, apodize_theta_width)
-    sigma2, cg2 = lensing_correlations(clpp, xvals, lmax)
+    sigma2, cg2 = _deflection_correlations(clpp, xvals, lmax_phi, npoints)
 
     ls = np.arange(lmax + 1, dtype=np.float64)
     lfacs = ls * (ls + 1)
@@ -936,6 +968,7 @@ def lensed_gradient_cls(
     use_lensing_template=False,
     low_l_ee_taper=False,
     template_l_scale=1.0,
+    lmax_phi=None,
 ):
     r"""
     Get the full-sky lensed gradient power spectra, the curved-sky versions of the flat-sky spectra returned by
@@ -971,6 +1004,7 @@ def lensed_gradient_cls(
         as :func:`lensed_cls`
     :param low_l_ee_taper: taper the reionization-bump EE out of the lensing kernel, as :func:`lensed_cls`
     :param template_l_scale: L scaling of the template, as :func:`lensed_cls`
+    :param lmax_phi: maximum L of the lensing potential, as :func:`lensed_cls`
     :return: array cls[L, ix] with ix=0..7 :math:`T\nabla T`, :math:`E\nabla E`, :math:`B\nabla B`,
         :math:`PP_\perp`, :math:`T\nabla E`, :math:`TP_\perp`, :math:`(\nabla T)^2`, :math:`\nabla T\nabla T`
     """
@@ -987,6 +1021,7 @@ def lensed_gradient_cls(
         use_lensing_template,
         low_l_ee_taper,
         template_l_scale,
+        lmax_phi,
     )
     lmax_out = corr.shape[0] - 1
     if lmax_out >= 2:
@@ -1018,6 +1053,7 @@ def lensed_gradient_gradient_cls(
     use_lensing_template=False,
     low_l_ee_taper=False,
     template_l_scale=1.0,
+    lmax_phi=None,
 ):
     r"""
     Get the full-sky lensed gradient-gradient spectra, the lensed cross-spectra of the remapped gradients of
@@ -1071,6 +1107,7 @@ def lensed_gradient_gradient_cls(
         as :func:`lensed_cls`
     :param low_l_ee_taper: taper the reionization-bump EE out of the lensing kernel, as :func:`lensed_cls`
     :param template_l_scale: L scaling of the template, as :func:`lensed_cls`
+    :param lmax_phi: maximum L of the lensing potential, as :func:`lensed_cls`
     :return: array cls[L, ix] with ix=0..11 the columns above, including :math:`\ell(\ell+1)/2\pi` factors
     """
     corr, c = _lensed_channel_cls(
@@ -1086,6 +1123,7 @@ def lensed_gradient_gradient_cls(
         use_lensing_template,
         low_l_ee_taper,
         template_l_scale,
+        lmax_phi,
     )
     unlensed = np.array([c[:, 0], c[:, 1] - c[:, 2], c[:, 1] + c[:, 2], c[:, 3]])
     res = corr + unlensed[[ch[1] for ch in _gradient_gradient_channels]].T
