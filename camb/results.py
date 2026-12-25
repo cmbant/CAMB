@@ -969,7 +969,7 @@ class CAMBdata(F2003Class):
            include a velocity; arbitrary cross-spectra are not separately
            calibrated nonlinear models. Velocities are only realistic using
            :class:`~.nonlinear.PTHalofit`, or :class:`~.nonlinear.SecondOrderPK`
-           at high redshift. Other models (including the default) also use the
+           at high redshift (also if used as a base model). Other models (including the default) also use the
            matter-spectrum correction for velocities.
 
         :param var1: variable i (index, or name of variable; default delta_tot)

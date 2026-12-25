@@ -2863,6 +2863,22 @@ class CambTest(unittest.TestCase):
         c2 = -0.1596 * s**2 + 4.262 * s**4 - 2.769 * s**6
         expected = np.sqrt(fit_ratios[0] * density[1] / density[0]) * np.exp(-c1 * k_fit - c2 * k_fit**2)
         np.testing.assert_allclose(fit_ratios[1], expected, rtol=1e-3)  # not exact due to interpolation
+        # Against independent simulations (arXiv:2608.16489), averaged over bins in k, using ratios to about z=2 in the
+        # same simulation to reduce sample variance
+        k_sims = np.array([0.125, 0.176, 0.258, 0.357, 0.49])  # 1/Mpc
+        for h, omch2, z_sims, sims in [
+            (0.67556, 0.12038, [0, 1, 2], [[0.790, 0.764, 0.719, 0.638, 0.539], [0.936, 0.932, 0.916, 0.895, 0.867]]),
+            (
+                0.6,
+                0.13,
+                [0, 0.1619, 1.1073, 2.117],
+                [[0.781, 0.749, 0.698, 0.614, 0.511], [0.933, 0.927, 0.909, 0.886, 0.857]],
+            ),
+        ]:
+            args = {"H0": h * 100, "ombh2": 0.022032, "omch2": omch2, "As": 2.215e-9, "ns": 0.9619}
+            get_ratio(nonlinear.PTHalofit(), k_sims / h, redshifts=z_sims, **args)
+            ratio_vv = get_velocity_ratios(redshifts=z_sims, kh=k_sims / h)[0]
+            np.testing.assert_allclose(ratio_vv[-3:-1] / ratio_vv[-1], sims, rtol=0.04)
         # Tends to one-loop result at high redshift, and is well behaved outside the range of the fits
         k_highz = np.array([0.05, 0.1, 0.2, 0.4])
         np.testing.assert_allclose(
@@ -2903,6 +2919,12 @@ class CambTest(unittest.TestCase):
             expected = [velocity_ratios[0], velocity_ratios[1] * np.sqrt(suppression)]
             np.testing.assert_allclose(get_velocity_ratios(), expected, rtol=1e-6)
 
+        # Halofit parameters are for the base model of PTHalofit
+        spk_pt.set_params(halofit_version="takahashi")
+        self.assertEqual(spk_pt.BaseModel.BaseModel.halofit_version, "takahashi")
+        with self.assertRaises(CAMBValueError):
+            spk_pt.set_params(SPk_feedback=True, halofit_version="mead2020_feedback")
+        spk_pt.set_params(SPk_feedback=True)
         # Feedback cannot be included twice
         spk_pt.BaseModel = nonlinear.PTHalofit(BaseModel=feedback)
         for invalid_model in (spk_pt, nonlinear.PTHalofit(PT_kpt_amp=0)):

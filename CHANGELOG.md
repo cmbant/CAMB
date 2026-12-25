@@ -91,11 +91,12 @@ Some models and options change by more:
 ### New features and changed defaults
 
 - New `PTHalofit` non-linear model (set `non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear scales
-  and HMcode (or another `halofit_version`) on smaller scales. Compared to EuclidEmulator1, EuclidEmulator2 and BACCO, rms differences at
-  `k < 0.2 h/Mpc` are 0.25-0.45%, compared to 0.6-0.85% with HMcode only. For CMB lensing at `L < 3000` rms differences from using EuclidEmulator2
+  and HMcode (or another `halofit_version`) on smaller scales. Compared to EuclidEmulator1, EuclidEmulator2 and BACCO
+  (also used to fit its parameters, except for massive neutrinos and `w0, wa`), rms differences at `k < 0.2 h/Mpc` are 0.25-0.45%, compared to
+  0.6-0.85% with HMcode only. For CMB lensing at `L < 3000` rms differences from using EuclidEmulator2
   are up to 0.7%, compared to 1.9%, mainly from `z > 2` where HMcode is too low. It also has non-linear
-  velocity and density-velocity power spectra, for `v_newtonian_cdm` and `v_newtonian_baryon`, which agree with simulations to 1-2%
-  for `k < 0.45/Mpc`. The default model has not changed
+  velocity and density-velocity power spectra, for `v_newtonian_cdm` and `v_newtonian_baryon`, using fits to simulations. Independent
+  simulations support the velocity power to about 2-4% for `k < 0.56/Mpc` and `z < 1.6`. The default model has not changed
   ([note](docs/changelog/2026-12-24-perturbation-theory.md)).
 - `SecondOrderPK` (standard one-loop perturbation theory) is about 10,000 times faster, and more accurate on large scales. It can be used
   from `.ini` files, and gives non-linear velocity and density-velocity power spectra for `v_newtonian_cdm` and `v_newtonian_baryon`.

@@ -111,7 +111,7 @@ Alternatives tested, which were not better:
 The velocity and density-velocity ratios of `SecondOrderPK` are now used for non-linear power spectra of `v_newtonian_cdm` and `v_newtonian_baryon` (before, only for
 sharp-shell 21cm files, and other velocity spectra used the density ratio). Other models still use the density ratio, which is not realistic, and give an error for sharp-shell 21cm files.
 
-`PTHalofit` also has velocities, combining one-loop results in the same way as for the density, but with the fits to simulations of [2605.13948](https://arxiv.org/abs/2605.13948) (Esposito et al.) on smaller scales.
+`PTHalofit` also has velocities, combining one-loop results in the same way as for the density, but with the fits to simulations of [2605.13948](https://arxiv.org/abs/2605.13948) (Esposito et al., MNRAS 552, stag1648) on smaller scales.
 With `x` the one-loop correction relative to the linear power (with infrared resummation) and `theta` the velocity divergence, scaled to equal the density at linear order,
 
 \[
@@ -130,11 +130,12 @@ where `W_1 = exp[-(4k/k_pt)^4]`, `W_2 = exp[-(2k/k_pt)^4]`, and `P_dd` is the `P
 The fits alone are accurate for the cosmology they are calibrated on, but are about 0.5-0.8% too low at `0.02 < k < 0.08/Mpc`, only depend on the shape of the linear power spectrum through its BAO and amplitude, and do not become linear at high redshift.
 For `omch2` of 0.105 or 0.14 rather than 0.12, one-loop results at the same `sigma_12 = 0.45` differ by up to 1% at `k = 0.1/Mpc` relative to the fit. The polynomials are only used for `0.2 < sigma_12 < 1` (`sigma_12` is the linear rms in spheres of radius `12 Mpc`):
 below this the correction to the velocity power is scaled by `sigma_12^2` (`c_1` and `c_2` below already have this limit), and above it is kept constant. The damping is extended as a power law in `k` above `0.56/Mpc`, or as a constant where it would increase
-(mostly for `sigma_12 < 0.35`). This is not calibrated, and is only intended to be well behaved. At high redshift the velocity power then goes back to nearly linear for `k > k_pt/4`: at `z = 10` and `k = 2 h/Mpc` the ratio is 1.007, compared to 1.054 at one-loop.
+(mostly for `sigma_12 < 0.35`). This is not calibrated, and is only intended to be well behaved. At high redshift the velocity power then goes back to nearly linear for `k > k_pt/4`: at `z = 10` and `k = 2 h/Mpc` the ratio is 1.005, compared to 1.063 at one-loop.
 At `sigma_12 = 0.2` and `k = 0.55/Mpc` the simulations are between the two, so for small scales at high redshift the difference from `SecondOrderPK` is an indication of the uncertainty.
 
-Two equations in version 1 of the paper do not agree with the results in its figures. The coefficients `c_1` and `c_2` (its equation 11) should have powers 2, 4 and 6 of `sigma_12` rather than 1, 2 and 3 (agreeing with the plotted curves to 0.001). The BAO damping (equation 4) should be `exp(-k^2 sigma_v^2)`,
-without the factor of 1/2, which is also the form used in the authors' emulator code. The width of the Gaussian term is also given inconsistently (`S` or `S^2`), and the figures need `exp[-(ln k - C)^2/1.245]`. With these changes the fit for `P_tt` here agrees with the plotted one to 0.2% rms.
+Two equations in version 1 of the paper do not agree with the results in its figures (the only arXiv version; the published version has not been checked). The coefficients `c_1` and `c_2` (its equation 11) should have powers 2, 4 and 6 of `sigma_12` rather than 1, 2 and 3.
+This agrees with the curves in the paper's figure of the parameters to 0.0014 for all `sigma_12`, while the printed powers differ by up to 0.09 for `c_1` and 0.48 for `c_2`. They would also give `1 - r` proportional to `sigma_12` at low amplitude, rather than `sigma_12^2` as in perturbation theory.
+The BAO damping (equation 4) should be `exp(-k^2 sigma_v^2)`, without the factor of 1/2, which is also the form used in the authors' emulator code (`aletheiacosmo` 1.1.0). The width of the Gaussian term is also given inconsistently (`S` or `S^2`), and the figures need `exp[-(ln k - C)^2/1.245]`. With these changes the fit for `P_tt` here agrees with the plotted one to 0.2% rms.
 
 Rms percent differences from the simulations of that paper, as read from the vector graphics of its Figure 1, for `0.2 <= sigma_12 <= 0.825` (`0 <= z <= 4.2`). This is not an independent test, as the fits and the choice of `k_pt/4` and `k_pt/2` use the same simulations.
 Differences for the density-velocity spectrum at `k > 0.2/Mpc` and `z = 0` (about 2%) are mostly from the density power of HMcode.
@@ -157,6 +158,34 @@ Ratio of non-linear to linear power at `k = 0.1` and `0.2 h/Mpc`, for the cosmol
 | Density-velocity, `z = 1` | 1.02, 1.09 | 0.97, 0.97 | 0.96, 0.95 | 0.96, 0.95 |
 
 Velocities add about 0.8 ms per redshift with one thread (21 ms for 100 redshifts with 4 threads), and are only calculated if needed.
+
+### Independent tests of the velocities
+
+The velocity simulations of 2605.13948 are well suited to this: they have five box sizes, each with two resolutions, and only use wavenumbers where these agree to 1%. However the velocity results above all depend on one group's simulations and
+velocity estimator (the velocity of the nearest particle), and the paper only tests the fits against its own simulations. These are tests against other groups' results, which were not used for the fits or for choosing any parameters here.
+
+The public simulation results of [2608.16489](https://arxiv.org/abs/2608.16489) (Lepori et al.) use a different N-body code (`gevolution`) and velocity estimator. There are two cosmologies: `h = 0.676`, `omch2 = 0.120` and `h = 0.6`, `omch2 = 0.13`. They have the
+same random seed, 379 Mpc box and one particle for each 8 mesh cells, so are not independent of each other, and most cells use an approximation for the velocity where there are no particles.
+
+The density and velocity power in the simulations are both 4-8% lower than `PTHalofit` at `z = 2` for `0.06 < k < 0.56/Mpc`, where they are nearly linear, but their ratio agrees to 1%. This is therefore an overall difference of amplitude, not of the velocities (the reason is not known),
+and absolute velocity power cannot be compared to better than this. The table has two statistics which are not affected: the ratio of the power to that at `z = 2` in the same simulation, and the ratio of velocity to density power. The second does not use another redshift, but
+includes errors of HMcode for the density. Values are percent differences of the power averaged over each range of `k`, as rms and then largest over nine redshifts with `0 <= z <= 1.6` (`0.35 < sigma_12 < 0.84`):
+
+| | k = 0.06-0.1 | 0.1-0.2 | 0.2-0.3 | 0.3-0.4 | 0.4-0.56 | 0.56-0.8 | 0.8-1 1/Mpc |
+|---|---|---|---|---|---|---|---|
+| `omch2 = 0.120`: velocity relative to `z = 2` | 0.2, 0.2 | 0.2, 0.3 | 1.7, 3.1 | 1.5, 2.4 | 2.3, 3.5 | 1.6, 1.8 | 9.5, 12 |
+| velocity/density | 2.8, 3.3 | 2.8, 4.1 | 4.0, 5.7 | 2.5, 4.5 | 2.5, 3.5 | 1.9, 3.0 | 12, 16 |
+| `omch2 = 0.13`: velocity relative to `z = 2` | 0.3, 0.6 | 0.8, 1.6 | 0.2, 0.3 | 0.8, 1.9 | 0.8, 2.2 | 5.1, 8.2 | 14, 17 |
+| velocity/density | 2.4, 2.8 | 2.0, 3.1 | 2.9, 3.7 | 0.6, 1.0 | 2.0, 4.3 | 7.9, 12 | 20, 26 |
+| Fit of 1809.09338, `omch2 = 0.120`: velocity relative to `z = 2` (rms) | 0.6 | 2.2 | 6.6 | 10 | 19 | 41 | 72 |
+
+- For `k < 0.56/Mpc` and `z < 1.6` the velocities are supported to about 2-4%, with differences of up to 6% in the velocity to density ratio at `z = 0`. This is not precise enough to confirm the 1% accuracy of the paper. The older fits, which 2605.13948 says are
+  affected by limited resolution for `k > 0.15/Mpc`, are also much too low compared to these simulations.
+- Above `0.56/Mpc`, where the fits are only extrapolated, `PTHalofit` is systematically too high, by 4-26% for `0.8 < k < 1/Mpc` depending on the redshift, cosmology and statistic. This has not been used to change the extrapolation, as there is only one
+  realization, and no test of the convergence of the velocity power (rather than of ratios) on these scales.
+
+There is no density-velocity spectrum in those results. The fits of [1404.2280](https://arxiv.org/abs/1404.2280) (Hahn et al.) at `z = 0`, using interpolation of the phase-space sheet, are stated to be accurate to about 5%. Multiplying these by the `PTHalofit` density power,
+`PTHalofit` agrees to 5% for `k <= 0.2 h/Mpc` for both velocity spectra, and 8% for `k <= 0.5 h/Mpc`. For the correlation coefficient `r` it is within 0.007 for `k <= 0.3 h/Mpc`, and 0.02 lower at `0.5 h/Mpc` (0.84 rather than 0.86).
 
 ## CMB lensing
 
@@ -224,5 +253,5 @@ about 0.02% there.
 - The emulators have errors of around 1%, and were used for the fit, so these differences are not absolute accuracies.
 - At `z = 0` there is little improvement for `k > 0.2 h/Mpc`, where the base model dominates, and it is slightly worse for `0.1 < k < 0.15`. The one-loop correction is no longer small there, and errors in `c_s^2` for each model matter more: with `c_s^2` fitted separately for each model the BACCO errors for `0.1 < k < 0.15` would halve, to 0.4-0.5%. The improvement for `k > 0.3` is small for `z < 1`.
 - The parameters are only tested for `z <= 10`, using only EuclidEmulator2 for `z > 5` (which is less accurate for `z > 3`), and for `sigma_8` between about 0.65 and 1. Differences from HMcode can be larger outside this range (e.g. 3-4% at `k = 0.05` and `z = 0` for `sigma_8 = 1.1`).
-- Velocities are only compared with simulations of one spectrum shape (the published fits agree with other shapes to about 2%), are for the volume-weighted velocity divergence, and assume it is not affected by baryonic feedback. For `sigma_12 > 0.85` the density-velocity errors are larger (6% at `k = 0.4/Mpc` for `sigma_12 = 1`), from HMcode.
+- Velocities are for the volume-weighted velocity divergence, and assume it is not affected by baryonic feedback. The fits are calibrated with one spectrum shape (they agree with other shapes to about 2% according to the paper), and independent tests only support them to about 2-4%, for `z < 1.6` and `k < 0.56/Mpc`. For `k` around `1/Mpc` the velocity power is probably 5-20% too high. For `sigma_12 > 0.85` the density-velocity errors are larger (6% at `k = 0.4/Mpc` for `sigma_12 = 1`), from HMcode.
 - The integrals use the total matter power, and Einstein-de Sitter kernels with growth from the linear power spectrum.

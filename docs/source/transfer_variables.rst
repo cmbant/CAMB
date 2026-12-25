@@ -52,7 +52,8 @@ a velocity. Thus, for example, nonlinear ``delta_cdm`` :math:`\times` ``delta_cd
 nonlinear CDM model.
 
 Nonlinear spectra of velocities are only realistic for ``v_newtonian_cdm`` and ``v_newtonian_baryon`` using the
-:class:`~camb.nonlinear.PTHalofit` model, or :class:`~camb.nonlinear.SecondOrderPK` at high redshift. All other models
+:class:`~camb.nonlinear.PTHalofit` model, or :class:`~camb.nonlinear.SecondOrderPK` at high redshift (or
+:class:`~camb.nonlinear.SPkNonLinear` with one of these as the base model). All other models
 (including the default) use the matter density correction for velocities. This is usually wrong, as nonlinear
 evolution reduces the velocity power on quasi-linear scales: for example at :math:`k=0.2\,h/{\rm Mpc}` and redshift zero
 the velocity power is then about 60% too large compared to the simulations of

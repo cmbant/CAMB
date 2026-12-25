@@ -188,6 +188,13 @@ class SPkNonLinear(NonLinearModel):
             return None
         return f"{super().get_settings_key()}:{base_key}"
 
+    def _base_halofit(self) -> Halofit | None:
+        """Halofit model used as the base model, or by a PTHalofit base model"""
+        model = self.BaseModel
+        if isinstance(model, PTHalofit):
+            model = model.BaseModel
+        return model if isinstance(model, Halofit) else None
+
     def _validate(self):
         if self.SPk_SO not in (200, 500):
             raise CAMBValueError("SPk_SO must be 200 or 500")
@@ -200,11 +207,12 @@ class SPkNonLinear(NonLinearModel):
         if self.SPk_relation_kind == 3 and self.SPk_m_pivot <= 0:
             raise CAMBValueError("SPk_m_pivot must be > 0 for double_power_law relation")
 
-        if self.SPk_feedback and isinstance(self.BaseModel, Halofit):
-            if isinstance(self.BaseModel.halofit_version, str):
-                halofit_version_int = halofit_version_names[self.BaseModel.halofit_version]
+        halofit = self._base_halofit()
+        if self.SPk_feedback and halofit is not None:
+            if isinstance(halofit.halofit_version, str):
+                halofit_version_int = halofit_version_names[halofit.halofit_version]
             else:
-                halofit_version_int = int(self.BaseModel.halofit_version)
+                halofit_version_int = int(halofit.halofit_version)
             if halofit_version_int == halofit_version_names[halofit_mead2020_feedback]:
                 raise CAMBValueError(
                     "SP(k) is not compatible with halofit_version='mead2020_feedback'. "
@@ -217,8 +225,8 @@ class SPkNonLinear(NonLinearModel):
                 halofit_version_names[halofit_mead2016],
             }
             if halofit_version_int in hmcode_2015_2016_versions and (
-                (not math.isclose(self.BaseModel.HMCode_A_baryon, 3.13, rel_tol=0.0, abs_tol=1e-12))
-                or (not math.isclose(self.BaseModel.HMCode_eta_baryon, 0.603, rel_tol=0.0, abs_tol=1e-12))
+                (not math.isclose(halofit.HMCode_A_baryon, 3.13, rel_tol=0.0, abs_tol=1e-12))
+                or (not math.isclose(halofit.HMCode_eta_baryon, 0.603, rel_tol=0.0, abs_tol=1e-12))
             ):
                 raise CAMBValueError(
                     "SP(k) cannot be combined with HMCode_A_baryon/HMCode_eta_baryon baryonic corrections in HMCode 2015/2016"
@@ -277,7 +285,8 @@ class SPkNonLinear(NonLinearModel):
         :param SPk_gamma: Gamma parameter (kinds 2, 3).
         :param SPk_epsilon: Epsilon parameter (kind=3).
         :param SPk_m_pivot: Pivot mass in M_sun (kind=3).
-        :param halofit_version: Base Halofit version for the wrapped non-linear model.
+        :param halofit_version: Base Halofit version for the wrapped non-linear model (or in its PTHalofit model).
+                                This and the HMCode parameters replace any previous settings of the base model.
         :param HMCode_A_baryon: HMcode A_baryon parameter (mead2015/2016 only). Default 3.13.
         :param HMCode_eta_baryon: HMcode eta_baryon parameter (mead2015/2016 only). Default 0.603.
         :param HMCode_logT_AGN: HMcode log10(T_AGN/K) parameter (mead2020_feedback only). Default 7.8.
@@ -343,8 +352,9 @@ class SPkNonLinear(NonLinearModel):
         """
         if self.BaseModel is None:
             self.BaseModel = Halofit()
-        if isinstance(self.BaseModel, Halofit):
-            self.BaseModel.set_params(
+        halofit = self._base_halofit()
+        if halofit is not None:
+            halofit.set_params(
                 halofit_version=halofit_version,
                 HMCode_A_baryon=HMCode_A_baryon,
                 HMCode_eta_baryon=HMCode_eta_baryon,
@@ -436,12 +446,16 @@ class PTHalofit(NonLinearModel):
     :ref:`transfer-variables`) are combined in the same way, but with one-loop results used for
     :math:`k \lesssim k_{\rm pt}/4` (:math:`k_{\rm pt}/2` for the density-velocity correlation coefficient) and the fits
     to simulations of `arXiv:2605.13948 <https://arxiv.org/abs/2605.13948>`_ on smaller scales. They agree with the
-    simulations of that paper to 1-2% for :math:`k < 0.45/{\rm Mpc}`, :math:`z<4` and :math:`\sigma_{12}<0.85`.
-    For :math:`k > 0.56/{\rm Mpc}` they are only an extrapolation, including at high redshift. Results are for
+    simulations of that paper to 1-2% for :math:`k < 0.45/{\rm Mpc}`, :math:`z<4` and :math:`\sigma_{12}<0.85`, and
+    independent simulations (`arXiv:2608.16489 <https://arxiv.org/abs/2608.16489>`_) support the velocity power to about
+    2-4% for :math:`k < 0.56/{\rm Mpc}` and :math:`z<1.6`, from its evolution and ratio to the density power.
+    For :math:`k > 0.56/{\rm Mpc}` they are only an extrapolation, including at high redshift, and the velocity power is
+    probably 5-20% too high for :math:`k` around :math:`1/{\rm Mpc}`. Results are for
     the volume-weighted velocity divergence, gravity only (baryonic feedback only affects the density).
 
-    ``BaseModel`` is a :class:`Halofit` model. Use ``BaseModel=None`` to only use perturbation theory, which is not useful
-    on small scales at low redshift. To include SP(k) baryonic feedback, use this model as the ``BaseModel`` of
+    ``BaseModel`` is a :class:`Halofit` model. Use ``BaseModel=None`` to only use perturbation theory for the density, which
+    is not useful on small scales at low redshift (velocities still use the fits to simulations).
+    To include SP(k) baryonic feedback, use this model as the ``BaseModel`` of
     :class:`SPkNonLinear` (from Python only, not supported in .ini files).
     """
 

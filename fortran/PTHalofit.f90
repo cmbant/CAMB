@@ -322,6 +322,7 @@
     ! Two equations differ from those in v1 of the paper, to agree with the results in their figures: c(1) and c(2) have
     ! powers 2, 4, 6 of sigma_12 (not 1, 2, 3), and the BAO damping is exp(-k^2 sigma_v^2) (not exp(-k^2 sigma_v^2/2)).
     ! The width of the Gaussian also has inconsistent notation: the figures need exp(-(ln k - C)^2/1.245).
+    ! For k < 0.56/Mpc and z < 1.6, independent simulations (arXiv:2608.16489) support the velocity power to about 2-4%.
     ! The fits are for 0.2 < sigma_12 < 1. They do not become linear for small sigma_12, so for sigma_12 < 0.2 the
     ! correction to P_tt at 0.2 is scaled by sigma_12^2, as for one-loop corrections (c already has this limit).
     ! For sigma_12 > 1 the result for 1 is used.
@@ -360,7 +361,8 @@
 
     pure real(dl) function LogDamping(k, a1, a2, a3)
     ! -k (a1 + a2 k + a3 k^2), continued as a power law (or constant, rather than increasing) in k above the largest k
-    ! of the fits. This is only to give reasonable behaviour, there it is not calibrated.
+    ! of the fits. This is only to give reasonable behaviour, there it is not calibrated: compared to the simulations of
+    ! arXiv:2608.16489, P_tt is about 5-20% too high for k of 0.8-1/Mpc.
     real(dl), intent(in) :: k, a1, a2, a3
     real(dl), parameter :: k_max = 0.56_dl ! 1/Mpc
     real(dl) kc

@@ -31,7 +31,10 @@
         real(dl), allocatable :: W(:, :, :), V(:, :)
     end type TOneLoopWeights
 
-    type(TOneLoopWeights), save, target :: loop_weights
+    ! Largest table calculated so far. Tables do not change once set here, and are not deallocated when replaced by a
+    ! larger one, as they could still be in use by another thread (sizes are rounded up so that there are only a few)
+    type(TOneLoopWeights), save, pointer :: loop_weights => null()
+    integer, parameter :: table_size_step = 256
 
     type, extends(TNonLinearModel) :: TSecondOrderPK
     contains
@@ -51,6 +54,7 @@
         integer, allocatable :: ix(:) ! j index for interpolation
         real(dl), allocatable :: w(:, :) ! cubic interpolation weights
         real(dl), allocatable :: k(:) ! k/h at j = 1..n
+        type(TOneLoopWeights), pointer :: weights => null()
     contains
     procedure :: Init => TOneLoopGrid_Init
     procedure :: GetPower => TOneLoopGrid_GetPower
@@ -122,19 +126,24 @@
 
     end function Kernel_13
 
-    subroutine OneLoop_Init(n)
-    ! Set up weights for spectra on grids with up to n points (P_22 kernels from Appendix F of astro-ph/0702600)
-    integer, intent(in) :: n
+    subroutine OneLoop_Init(num_points, weights)
+    ! Get weights for spectra on grids with num_points points (P_22 kernels from Appendix F of astro-ph/0702600)
+    integer, intent(in) :: num_points
+    type(TOneLoopWeights), pointer, intent(out) :: weights
+    type(TOneLoopWeights), pointer :: new_weights
     integer, parameter :: ng = 4
     real(dl) xg(ng), wg(ng), edges(3), r, r_lo, r_hi, wr, v, v1, v2, va, vb, wv, x, y2, dens, vel
     real(dl) K(num_terms), li(stencil_lo:stencil_hi), lj(stencil_lo:stencil_hi)
-    integer i, i_edge, n_edge, ig, jg, m, m_first, m_last, si, sm, term
+    integer n, i, i_edge, n_edge, ig, jg, m, m_first, m_last, si, sm, term
     real(dl), parameter :: dx = loop_dlnk, log_half = log(0.5_dl)
 
     !$OMP CRITICAL (OneLoopInit)
-    if (loop_weights%imax < n) then
-        associate(T => loop_weights, lo => stencil_lo, hi => stencil_hi)
-            if (allocated(T%W)) deallocate(T%W, T%V, T%m1, T%m2)
+    n = 0
+    if (associated(loop_weights)) n = loop_weights%imax
+    if (n < num_points) then
+        n = table_size_step*((num_points - 1)/table_size_step + 1)
+        allocate(new_weights)
+        associate(T => new_weights, lo => stencil_lo, hi => stencil_hi)
             allocate(T%m1(-n:n), T%m2(-n:n))
             do i = -n, n
                 ! range of log |k-q|/k, max(q,k-q) < |k-q| < k+q, for q in intervals that use point i
@@ -200,14 +209,17 @@
             end do
             T%imax = n
         end associate
+        loop_weights => new_weights
     end if
+    weights => loop_weights
     !$OMP END CRITICAL (OneLoopInit)
 
     end subroutine OneLoop_Init
 
-    subroutine OneLoop_Power(term, n, log_k1, P, j1, j2, loop)
+    subroutine OneLoop_Power(T, term, n, log_k1, P, j1, j2, loop)
     ! Get one-loop correction P_22 + P_13 at points j1..j2 of the grid log(k) = log_k1 + (j-1)*loop_dlnk, j=1..n,
-    ! from linear power P (which is taken to be zero outside the grid). Must have called OneLoop_Init(n) first.
+    ! from linear power P (which is taken to be zero outside the grid), using weights T from OneLoop_Init
+    type(TOneLoopWeights), intent(in) :: T
     integer, intent(in) :: term, n, j1, j2
     real(dl), intent(in) :: log_k1, P(n)
     real(dl), intent(out) :: loop(j1:j2)
@@ -216,36 +228,34 @@
     real(dl), allocatable :: Pad(:)
     integer i, j, m, ja, jb, first, last
 
-    associate(T => loop_weights)
-        ! |k-q| can be outside the grid even if q is not
-        first = minval(T%m1(1 - j2:n - j1))
-        last = n + T%m2(0) + block
-        allocate(Pad(first:last), source=0._dl)
-        Pad(1:n) = P
-        loop = 0
-        do i = 1 - j2, n - j1
-            ja = max(j1, 1 - i)
-            jb = min(j2, n - i)
-            tmp(ja:jb) = T%V(i, term)*Pad(ja:jb)
-            do m = T%m1(i), T%m2(i), block
-                w1 = T%W(m - T%m1(i) + 1, i, term)
-                w2 = 0
-                w3 = 0
-                w4 = 0
-                if (m + 1 <= T%m2(i)) w2 = T%W(m - T%m1(i) + 2, i, term)
-                if (m + 2 <= T%m2(i)) w3 = T%W(m - T%m1(i) + 3, i, term)
-                if (m + 3 <= T%m2(i)) w4 = T%W(m - T%m1(i) + 4, i, term)
-                !$OMP SIMD
-                do j = ja, jb
-                    tmp(j) = tmp(j) + w1*Pad(j + m) + w2*Pad(j + m + 1) + w3*Pad(j + m + 2) + w4*Pad(j + m + 3)
-                end do
-            end do
+    ! |k-q| can be outside the grid even if q is not
+    first = minval(T%m1(1 - j2:n - j1))
+    last = n + T%m2(0) + block
+    allocate(Pad(first:last), source=0._dl)
+    Pad(1:n) = P
+    loop = 0
+    do i = 1 - j2, n - j1
+        ja = max(j1, 1 - i)
+        jb = min(j2, n - i)
+        tmp(ja:jb) = T%V(i, term)*Pad(ja:jb)
+        do m = T%m1(i), T%m2(i), block
+            w1 = T%W(m - T%m1(i) + 1, i, term)
+            w2 = 0
+            w3 = 0
+            w4 = 0
+            if (m + 1 <= T%m2(i)) w2 = T%W(m - T%m1(i) + 2, i, term)
+            if (m + 2 <= T%m2(i)) w3 = T%W(m - T%m1(i) + 3, i, term)
+            if (m + 3 <= T%m2(i)) w4 = T%W(m - T%m1(i) + 4, i, term)
             !$OMP SIMD
             do j = ja, jb
-                loop(j) = loop(j) + Pad(j + i)*tmp(j)
+                tmp(j) = tmp(j) + w1*Pad(j + m) + w2*Pad(j + m + 1) + w3*Pad(j + m + 2) + w4*Pad(j + m + 3)
             end do
         end do
-    end associate
+        !$OMP SIMD
+        do j = ja, jb
+            loop(j) = loop(j) + Pad(j + i)*tmp(j)
+        end do
+    end do
     do j = j1, j2
         loop(j) = loop(j)*exp(3*(log_k1 + (j - 1)*loop_dlnk))/(4*const_pi**2)
     end do
@@ -282,7 +292,7 @@
     end do
     this%j1 = this%ix(this%ik1) + stencil_lo
     this%j2 = this%ix(this%ik2) + stencil_hi
-    call OneLoop_Init(this%n)
+    call OneLoop_Init(this%n, this%weights)
 
     end subroutine TOneLoopGrid_Init
 
@@ -322,7 +332,7 @@
     real(dl), intent(in) :: P(this%n)
     real(dl), intent(out) :: loop(this%j1:this%j2)
 
-    call OneLoop_Power(term, this%n, this%log_k1, P, this%j1, j_max, loop)
+    call OneLoop_Power(this%weights, term, this%n, this%log_k1, P, this%j1, j_max, loop)
 
     end subroutine TOneLoopGrid_GetLoop
 
