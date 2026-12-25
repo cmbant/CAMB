@@ -89,14 +89,14 @@ class CambTest(unittest.TestCase):
 
         pars = new_def_params()
         pars.set_for_lmax(2500)
-        self.assertEqual(pars.max_eta_k, 72000)
+        self.assertEqual(pars.max_eta_k, 180000)
         self.assertEqual(pars.NonLinear, model.NonLinear_lens)
         pars = new_def_params()
         pars.set_for_lmax(2500, lens_potential_accuracy=0)
         self.assertEqual(pars.max_eta_k, (2500 + 200) * 2.5)
         self.assertEqual(pars.NonLinear, model.NonLinear_none)
-        pars = def_set_params(lmax=4000)
-        self.assertEqual(pars.max_eta_k, 90000)
+        pars = def_set_params(lmax=5000)
+        self.assertEqual(pars.max_eta_k, 225000)
         pars = def_set_params(lmax=4000, lens_potential_accuracy=0)
         self.assertEqual(pars.max_eta_k, (4000 + 200) * 2.5)
         cosmomc_params = {
@@ -110,7 +110,7 @@ class CambTest(unittest.TestCase):
         pars = camb.set_params_cosmomc(cosmomc_params)
         self.assertEqual(pars.max_eta_k, 18000)
         pars = camb.set_params_cosmomc(cosmomc_params, lens_potential_accuracy=None)
-        self.assertEqual(pars.max_eta_k, 72000)
+        self.assertEqual(pars.max_eta_k, 180000)
 
         from camb import check_accuracy
 
@@ -2667,7 +2667,7 @@ class CambTest(unittest.TestCase):
                 self.assertLess(np.max(diff), 1e-2 * np.std(lens2[ell_range, 1]))
             else:
                 # The correlation is < 0.002, and not converged to 1% with either choice of time steps or range
-                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 1e-4)
+                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 2e-4)
 
         # The range of time integrated is long enough for the lowest multipoles
         for omk in (0, 0.05, -0.05):
@@ -3154,7 +3154,7 @@ class CambTest(unittest.TestCase):
             lensing.append(camb.get_results(pars).get_lens_potential_cls(2000)[:, 0])
         np.testing.assert_allclose(
             lensing[0][[50, 300, 1000, 2000]] / lensing[1][[50, 300, 1000, 2000]],
-            [0.9986, 0.9971, 1.0003, 1.0094],
+            [0.9986, 0.9970, 1.0001, 1.0089],
             atol=2e-4,
         )
         # changing parameters of the existing model

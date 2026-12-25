@@ -1,6 +1,7 @@
 # Automatic lens-potential accuracy default
 
-- Date: 2026-06-19
+- Date: 2026-06-19 (the automatic value was increased to `max(10, lmax / 400)` in
+  [2026-12-25-lensing-kmax.md](2026-12-25-lensing-kmax.md))
 - Change: `CAMBparams.set_for_lmax(..., lens_potential_accuracy=None)` now selects
   `max(4, (lmax - 1500) / 500)` internally and uses the corresponding
   `lens_k_eta_reference * lens_potential_accuracy` floor for `max_eta_k`.

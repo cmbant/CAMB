@@ -61,7 +61,10 @@ The main reasons are:
 With default settings, for standard models compared to 2.0.5:
 
 - CMB temperature spectra change by up to 9e-4, and E polarization by up to 1e-3 at `l < 30` and 6e-4 above. The
-  lensing potential changes by up to 5e-4.
+  lensing potential changes by up to 5e-4, apart from the larger `kmax` below.
+- **Lensing `kmax`:** the automatic `lens_potential_accuracy` is now `max(10, lmax / 400)`. For `lmax = 4000` this increases the
+  lensing potential by 0.1% at `L = 2000` and 0.4% at `L = 4000`, giving values within 7e-4 and 1.5e-3 of converged results
+  ([note](docs/changelog/2026-12-25-lensing-kmax.md)).
 - Linear matter power changes by up to 8e-4, and is now within 2e-4 of high-accuracy results. Non-linear matter power
   also changes by up to 6e-4, and by up to 2e-3 at `k > 30 h/Mpc`.
 
@@ -243,7 +246,7 @@ Also:
   plots, and can search for minimal accuracy boosts.
 - `CAMBparams.set_for_lmax(..., lens_potential_accuracy=None)` is now the public
   default. `None` selects an automatic high-accuracy lensing-potential/kmax
-  setting, `max(4, (lmax - 1500) / 500)`.
+  setting, now `max(10, lmax / 400)` (`max(4, (lmax - 1500) / 500)` before 2.0.6).
 - Explicit `lens_potential_accuracy` values keep their old meaning. In
   particular, use `lens_potential_accuracy=0` to reproduce the old low-k default
   behavior. `set_params_cosmomc` keeps its historical default

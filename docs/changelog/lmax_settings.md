@@ -168,7 +168,7 @@ Behaviour:
 - `max_eta_k` is set to `max_eta_k` if given, otherwise
   `k_eta_fac * max_l` (default `k_eta_fac = 2.5`).
 - If `lens_potential_accuracy is None`, CAMB uses the automatic high-accuracy
-  default `max(4, (lmax - 1500) / 500)`, or 0 if `DoLensing` is false. Set
+  default `max(10, lmax / 400)`, or 0 if `DoLensing` is false. Set
   `lens_potential_accuracy=0` to reproduce the previous low-accuracy default.
 - The automatic rule is calibrated for target accuracy in the lensed CMB
   spectra. The lensing potential spectrum may not be equally converged at every
