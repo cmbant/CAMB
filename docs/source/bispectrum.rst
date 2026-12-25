@@ -34,7 +34,9 @@ where :math:`(a,b,c)` is
 
 * (1, 0, 0) for the local shape, ``do_primordial_bispectrum`` ("fnl" in the results)
 * (-3, 3, -6) for the equilateral shape, ``do_equilateral_bispectrum`` ("fnl_equil")
-* (-9, 9, -24) for the orthogonal shape, ``do_orthogonal_bispectrum`` ("fnl_ortho")
+* (-9, 9, -24) for the orthogonal shape, ``do_orthogonal_bispectrum`` ("fnl_ortho"). This is the simple template of
+  `arXiv:0905.3746 <https://arxiv.org/abs/0905.3746>`_ used for WMAP and Planck results, which is not accurate in the
+  squeezed limit
 
 These are the same for :math:`k_1=k_2=k_3`. Other combinations follow from these, for example the folded (or enfolded) template
 :math:`(3,-3,9)` is half of the equilateral minus the orthogonal bispectrum. Its Fisher matrix element is then

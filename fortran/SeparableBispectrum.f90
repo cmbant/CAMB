@@ -436,7 +436,8 @@
             k_weights(radial_alpha, q_ix) = k**3*dlnk*2/const_pi
             k_weights(radial_beta, q_ix) = P*dlnk*const_fourpi
             if (num_func > num_radial_local) then
-                P = 2*const_pi**2*P/k**3
+                ! (splines of tabulated power spectra can be slightly negative)
+                P = max(0._dl, 2*const_pi**2*P/k**3)
                 k_weights(radial_gamma, q_ix) = k_weights(radial_alpha, q_ix)*P**(1._dl/3)
                 k_weights(radial_delta, q_ix) = k_weights(radial_alpha, q_ix)*P**(2._dl/3)
             end if

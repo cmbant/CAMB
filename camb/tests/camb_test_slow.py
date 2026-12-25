@@ -384,6 +384,15 @@ class CambSlowTest(unittest.TestCase):
         for name, ref in {"fnl": -2.6923, "fnl_equil": -1.3774, "fnl_ortho": -0.5258}.items():
             self.assertAlmostEqual(low[name][0, 2, 0, 0, 0], ref, delta=0.05)
 
+        # Tabulated power spectra can be slightly negative where the spline follows a step
+        table_pars = camb.set_params(**cosmo, NonLinear="NonLinear_none")
+        k = np.geomspace(1e-6, 20, 1000)
+        power = np.where(k < 2e-4, 0, 2e-9 * (k / 0.05) ** -0.035)
+        table_pars.set_initial_power_table(k, power, effective_ns_for_nonlinear=0.965)
+        table_result = get(table_pars, DoFisher=True, **dict.fromkeys(shapes.values(), True))
+        self.assertTrue(np.all(np.isfinite(table_result.optimal_sigma)))
+        np.testing.assert_allclose(table_result.sigma[:3], together.sigma, rtol=0.1)
+
         # All fields in the full output are consistent with slices
         with tempfile.TemporaryDirectory() as tmp:
             full_options = {**shape_options, "DoFisher": False, "full_output_file": "full", "SparseFullOutput": True}

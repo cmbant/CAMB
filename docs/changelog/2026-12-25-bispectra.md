@@ -54,7 +54,7 @@ much smaller than the local one (`l1 << l2, l3`), fractional errors are much lar
 `l = 2`, and usually below 0.1% for `l > 40`).
 
 An independent Python integral of the transfer functions agrees with the slices for all T and E combinations mostly to 1e-3 for
-`l` of 40 to 100 (up to 2e-2 where the orthogonal bispectrum nearly cancels). With `AccuracyBoost = 2` the errors on each `f_NL`
+`l` of 40 to 100 (but around 0.1 where the orthogonal bispectrum nearly cancels, as for three equal `l` of 2 or 40). With `AccuracyBoost = 2` the errors on each `f_NL`
 change by less than 1e-3 for `lmax` of 600 and 1000.
 
 Forecast errors for a noise-free full sky with `lmax = 3000` agree with table 17 of [1612.08270](https://arxiv.org/abs/1612.08270),
