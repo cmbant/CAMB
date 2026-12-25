@@ -104,6 +104,8 @@ Some models and options change by more:
 - **Sign change:** the `PP_perp` and `TP_perp` columns (3 and 5, zero based) of `get_lensed_gradient_cls` have the opposite sign to
   before. They now follow the definitions in appendix C of [1101.2234](https://arxiv.org/abs/1101.2234), where the printed
   Eq. (C20) has a sign error.
+- Equilateral and orthogonal primordial bispectra, with `do_equilateral_bispectrum` and `do_orthogonal_bispectrum`, and
+  marginalized errors and correlations of the amplitudes in the Python results ([note](docs/changelog/2026-12-25-bispectra.md)).
 - `camb.bispectrum` can calculate Fisher matrices in any build (the `FISHER` make option and LAPACK are not needed). Slices are
   returned as arrays as well as written to files, or only returned if `output_root=None`. Full output files are sampled more
   finely, so that they can be interpolated accurately in all three multipoles, but are larger.

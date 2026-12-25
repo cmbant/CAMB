@@ -381,6 +381,55 @@ class CambSlowTest(unittest.TestCase):
         np.testing.assert_allclose(b_low_k, b, rtol=1e-3)
         np.testing.assert_allclose(b_hot / b, 1.001**3, atol=1.5e-3)
 
+        # Calculating primordial shapes together makes no difference; correlations are from AccuracyBoost=2
+        shapes = {"fnl": "do_primordial_bispectrum", "fnl_equil": "do_equilateral_bispectrum"}
+        shapes["fnl_ortho"] = "do_orthogonal_bispectrum"
+        shape_options = {"do_lensing_bispectrum": False, "Slice_Base_L": 20, "deltas": [0, 100], "DoFisher": True}
+        together = get(**shape_options, **dict.fromkeys(shapes.values(), True))
+        self.assertEqual(list(together.slices), list(shapes))
+        for i, (name, option) in enumerate(shapes.items()):
+            alone = get(**shape_options, **{option: True})
+            scale = np.max(np.abs(alone.slices[name]), axis=(0, 1))
+            self.assertLess(np.max(np.abs(together.slices[name] - alone.slices[name]) / scale), 1e-6)
+            np.testing.assert_allclose(alone.fisher[0, 0], together.fisher[i, i], rtol=1e-4)
+        self.assertEqual(together.names, list(shapes))
+        correlation = together.optimal_correlation
+        np.testing.assert_allclose(correlation[[0, 0, 1], [1, 2, 2]], [0.4513, -0.6282, -0.0327], atol=1e-3)
+        covariance = np.linalg.inv(together.optimal_fisher)
+        np.testing.assert_allclose(together.optimal_sigma_marginalized, np.diag(covariance) ** 0.5, rtol=1e-6)
+
+        zero_lensing = get(camb.set_params(**cosmo, Alens=0), DoFisher=True, do_primordial_bispectrum=True)
+        np.testing.assert_allclose(zero_lensing.optimal_sigma_marginalized, [zero_lensing.sigma[0], np.inf])
+
+        # At very low L the integral has to include r well beyond the big bang. Values are from a
+        # separate direct integration. Terms of about the size of the local bispectrum nearly cancel, so
+        # the tolerance is relative to that.
+        low_options = {**shape_options, **dict.fromkeys(shapes.values(), True), "Slice_Base_L": 2, "DoFisher": False}
+        low = get(**low_options).slices
+        for name, ref in {"fnl": -2.6923, "fnl_equil": -1.3774, "fnl_ortho": -0.5258}.items():
+            self.assertAlmostEqual(low[name][0, 2, 0, 0, 0], ref, delta=0.05)
+
+        # Tabulated power spectra can be slightly negative where the spline follows a step
+        table_pars = camb.set_params(**cosmo, NonLinear="NonLinear_none")
+        k = np.geomspace(1e-6, 20, 1000)
+        power = np.where(k < 2e-4, 0, 2e-9 * (k / 0.05) ** -0.035)
+        table_pars.set_initial_power_table(k, power, effective_ns_for_nonlinear=0.965)
+        table_result = get(table_pars, DoFisher=True, **dict.fromkeys(shapes.values(), True))
+        self.assertTrue(np.all(np.isfinite(table_result.optimal_sigma)))
+        np.testing.assert_allclose(table_result.sigma[:3], together.sigma, rtol=0.1)
+
+        # All fields in the full output are consistent with slices
+        with tempfile.TemporaryDirectory() as tmp:
+            full_options = {**shape_options, "DoFisher": False, "full_output_file": "full", "SparseFullOutput": True}
+            result = bispectrum.get_bispectrum(
+                pars, {**full_options, "do_orthogonal_bispectrum": True}, output_root=os.path.join(tmp, "")
+            )
+            full = np.loadtxt(os.path.join(tmp, "full_fnl_ortho.dat"))
+        rows = full[(full[:, 0] == 20) & (full[:, 2] == full[:, 1])]
+        self.assertGreater(len(rows), 10)
+        expected = result.slices["fnl_ortho"][0][rows[:, 1].astype(int)].reshape(-1, 8)
+        np.testing.assert_allclose(rows[:, 3:], expected, rtol=1e-4)
+
         # Noise only affects the Fisher matrix, and source windows (which add samples in l) are not used
         options.update(Slice_Base_L=10, deltas=[2], DoFisher=True)
         result = get(**options)

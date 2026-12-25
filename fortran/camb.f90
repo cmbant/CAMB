@@ -133,7 +133,7 @@
         if (.not. P%DoLensing) P%Max_eta_k = max(P%Max_l + unlensed_etak_margin, P%Max_eta_k)
         P%WantTensors = .false.
         P%WantVectors = .false.
-        if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = BispectrumConfig%do_primordial_bispectrum
+        if (present(BispectrumConfig)) OutData%resolve_all_transfer_k = HasPrimordial(BispectrumConfig)
         ! Integrals for primordial bispectra need higher k than the power spectra, especially at low l
         if (OutData%resolve_all_transfer_k) P%Max_eta_k = max(P%Max_eta_k, &
             max(850, min(P%Max_l, 2000))*3*1.2_dl*P%Accuracy%AccuracyBoost*P%Accuracy%BessIntBoost)
@@ -962,7 +962,7 @@
     end if
 
     if (global_error_flag == 0) then
-        if (BispectrumConfig%do_lensing_bispectrum .or. BispectrumConfig%do_primordial_bispectrum) then
+        if (BispectrumConfig%do_lensing_bispectrum .or. HasPrimordial(BispectrumConfig)) then
             call CAMB_GetResults(State, P, BispectrumConfig=BispectrumConfig, bispectrum_output_root=outroot)
         else
             call CAMB_GetResults(State, P)

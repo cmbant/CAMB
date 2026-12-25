@@ -17,18 +17,19 @@ from .results import CAMBdata
 
 ini_max_string_len = 1024
 max_bispectrum_deltas = 5
-max_bispectra = 2
+max_bispectra = 4
 
 
 class BispectrumParams(CAMB_Structure):
     """
-    Settings for calculating local primordial and CMB lensing bispectra.
+    Settings for calculating primordial and CMB lensing bispectra.
 
-    The default settings calculate the CMB lensing bispectrum using temperature and polarization fields. To calculate
-    the local primordial bispectrum instead, set ``do_lensing_bispectrum=False`` and
-    ``do_primordial_bispectrum=True``. The primordial bispectrum is normalized to ``f_NL=1``. The lensing bispectrum is
-    assumed to be zero when the smallest multipole is larger than 300, and the correlation of E with the lensing
-    potential is neglected above 40.
+    The default settings calculate the CMB lensing bispectrum using temperature and polarization fields. For
+    primordial bispectra set ``do_primordial_bispectrum=True`` for the local shape, ``do_equilateral_bispectrum=True``
+    or ``do_orthogonal_bispectrum=True`` (with ``do_lensing_bispectrum=False`` if lensing is not wanted). They are
+    normalized to ``f_NL=1``, and are the same for three equal wavenumbers. The lensing bispectrum is assumed to be zero
+    when the smallest multipole is larger than 300, and the correlation of E with the lensing potential is neglected
+    above 40.
 
     Set :attr:`Slice_Base_L` and :attr:`deltas` to get slices with fixed ``L1=Slice_Base_L`` (the smallest of the three
     multipoles) and given values of ``L3-L2``. Full bispectra can be too large to return to Python, so are only written
@@ -37,8 +38,8 @@ class BispectrumParams(CAMB_Structure):
     300). Lensing bispectra should be interpolated separately on each side of 40 (with polarization) and 300, where they
     are not continuous. Every ``L2`` is included unless :attr:`SparseFullOutput` is set, which gives much smaller files.
 
-    For large ``lmax`` memory use increases with the number of OpenMP threads, by up to about 170MB per thread for
-    ``lmax=4000``.
+    For large ``lmax`` memory use increases with the number of OpenMP threads, by up to about 90MB per thread for
+    each type of bispectrum with ``lmax=4000``.
 
     Set ``DoFisher=True`` to also calculate Fisher matrices for the amplitudes of the bispectra.
     """
@@ -46,6 +47,8 @@ class BispectrumParams(CAMB_Structure):
     _fields_ = (
         ("do_lensing_bispectrum", c_bool, "Calculate the CMB lensing bispectrum"),
         ("do_primordial_bispectrum", c_bool, "Calculate the local primordial bispectrum, normalized to f_NL=1"),
+        ("do_equilateral_bispectrum", c_bool, "Calculate the equilateral primordial bispectrum, normalized to f_NL=1"),
+        ("do_orthogonal_bispectrum", c_bool, "Calculate the orthogonal primordial bispectrum, normalized to f_NL=1"),
         ("nfields", c_int, "1 for T only, 2 for T and E"),
         ("Slice_Base_L", c_int, "Base L for slice output; zero disables slice output"),
         ("ndelta", c_int, "Number of L3-L2 offsets for slice output"),
@@ -57,7 +60,7 @@ class BispectrumParams(CAMB_Structure):
         ),
         ("do_parity_odd", c_bool, "Calculate parity-odd lensing slices"),
         ("DoFisher", c_bool, "Calculate Fisher matrix outputs"),
-        ("export_alpha_beta", c_bool, "Export primordial radial alpha/beta functions"),
+        ("export_alpha_beta", c_bool, "Export primordial radial functions alpha, beta (and gamma, delta if used)"),
         ("FisherNoise", c_double, "Temperature white noise power in micro-Kelvin^2 steradians"),
         ("FisherNoisePol", c_double, "Polarization white noise power in micro-Kelvin^2 steradians"),
         ("FisherNoiseFwhmArcmin", c_double, "Gaussian beam FWHM in arcmin for Fisher noise"),
@@ -74,6 +77,8 @@ class BispectrumParams(CAMB_Structure):
         super().__init__()
         self.do_lensing_bispectrum = True
         self.do_primordial_bispectrum = False
+        self.do_equilateral_bispectrum = False
+        self.do_orthogonal_bispectrum = False
         self.nfields = 2
         self.Slice_Base_L = 0
         self.deltas = []
@@ -112,7 +117,7 @@ class BispectrumParams(CAMB_Structure):
     def validate(self) -> None:
         if self.nfields not in (1, 2):
             raise CAMBValueError("BispectrumParams.nfields must be 1 for T only or 2 for T and E")
-        if not (self.do_lensing_bispectrum or self.do_primordial_bispectrum):
+        if not self.bispectrum_names():
             raise CAMBValueError("At least one bispectrum type must be enabled")
         if self.ndelta > max_bispectrum_deltas:
             raise CAMBParamRangeError(f"At most {max_bispectrum_deltas} bispectrum deltas are supported")
@@ -137,6 +142,10 @@ class BispectrumParams(CAMB_Structure):
         names = []
         if self.do_primordial_bispectrum:
             names.append("fnl")
+        if self.do_equilateral_bispectrum:
+            names.append("fnl_equil")
+        if self.do_orthogonal_bispectrum:
+            names.append("fnl_ortho")
         if self.do_lensing_bispectrum:
             names.append("lensing")
         return names
@@ -167,14 +176,17 @@ class BispectrumResult(CAMB_Structure):
 
     :ivar lmax: largest multipole used
     :ivar slices: dictionary of slices requested by :attr:`BispectrumParams.Slice_Base_L`, with a key for each type of
-        bispectrum ("fnl" or "lensing"). Each is an array of reduced bispectra in :math:`\mu{\rm K}^3`, with element
-        ``[i, L2, f1, f2, f3]`` for ``L1=Slice_Base_L`` and ``L3=L2+deltas[i]``, where the ``f`` are the fields at each
-        L: 0 for T, 1 for E (and 2 for B if using ``do_parity_odd``). Elements that are not calculated are zero. For odd
-        ``L1+L2+L3`` the lensing slices are of the bispectrum, not the reduced bispectrum, without a factor of i.
+        bispectrum ("fnl", "fnl_equil", "fnl_ortho" or "lensing"). Each is an array of reduced bispectra in
+        :math:`\mu{\rm K}^3`, with element ``[i, L2, f1, f2, f3]`` for ``L1=Slice_Base_L`` and ``L3=L2+deltas[i]``,
+        where the ``f`` are the fields at each L: 0 for T, 1 for E (and 2 for B if using ``do_parity_odd``). Elements
+        that are not calculated are zero. For odd ``L1+L2+L3`` the lensing slices are of the bispectrum, not the
+        reduced bispectrum, without a factor of i.
 
-    If the Fisher calculation was requested, there are also Fisher matrices for the amplitudes of the bispectra (in the
-    order given by :meth:`BispectrumParams.bispectrum_names`), and the corresponding errors ignoring the other
-    bispectra. The "optimal" results include the lensing cosmic variance; the others assume no signal variance.
+    :ivar names: names of the types of bispectrum calculated, in the order used in the Fisher results
+
+    If the Fisher calculation was requested, there are also Fisher matrices for the amplitudes of the bispectra, and the
+    corresponding errors. The "optimal" results include the lensing cosmic variance; the others assume no signal
+    variance.
     For lensing, the Fisher matrices only include terms where the smallest multipole is the one correlated with the
     lensing potential, which dominate at high ``lmax``.
     """
@@ -195,6 +207,7 @@ class BispectrumResult(CAMB_Structure):
 
     def __init__(self):
         super().__init__()
+        self.names = []
         self.slices = {}
 
     def _check_fisher(self) -> None:
@@ -211,21 +224,42 @@ class BispectrumResult(CAMB_Structure):
 
     @property
     def fisher(self) -> np.ndarray:
+        """Fisher matrix neglecting signal variance"""
         return self._matrix(self.Fisher)
 
     @property
     def optimal_fisher(self) -> np.ndarray:
+        """Fisher matrix including the lensing cosmic variance"""
         return self._matrix(self.OptimalFisher)
 
     @property
     def sigma(self) -> np.ndarray:
+        """Errors from :attr:`fisher`, for each amplitude with the others fixed"""
         self._check_fisher()
         return np.ctypeslib.as_array(self.Sigma)[: self.nbispectra].copy()
 
     @property
     def optimal_sigma(self) -> np.ndarray:
+        """Errors from :attr:`optimal_fisher`, for each amplitude with the others fixed"""
         self._check_fisher()
         return np.ctypeslib.as_array(self.OptimalSigma)[: self.nbispectra].copy()
+
+    @property
+    def optimal_sigma_marginalized(self) -> np.ndarray:
+        """Errors from :attr:`optimal_fisher`, for each amplitude marginalized over the others"""
+        return self.optimal_sigma * np.sqrt(np.diag(np.linalg.inv(self.optimal_correlation)))
+
+    @property
+    def optimal_correlation(self) -> np.ndarray:
+        """
+        Correlation of the bispectra, ``F_ij/sqrt(F_ii F_jj)`` where F is :attr:`optimal_fisher`.
+        This is how similar the shapes are, not the correlation of the marginalized amplitudes.
+        """
+        # (errors are infinite for a bispectrum that is zero, which is then not correlated with the others)
+        sigma = np.where(np.isfinite(self.optimal_sigma), self.optimal_sigma, 0)
+        correlation = self.optimal_fisher * np.outer(sigma, sigma)
+        np.fill_diagonal(correlation, 1)
+        return correlation
 
 
 CAMBdata_getbispectrum = camblib.__handles_MOD_cambdata_getbispectrum
@@ -247,7 +281,7 @@ CAMBdata_getbispectrum.restype = c_int
 
 def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params=False) -> BispectrumResult:
     """
-    Calculate local primordial and/or CMB lensing bispectrum outputs.
+    Calculate primordial and/or CMB lensing bispectrum outputs.
 
     The default :class:`BispectrumParams` calculates the CMB lensing bispectrum, so ``params.DoLensing`` must be true.
     For example::
@@ -285,7 +319,7 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
         raise CAMBValueError("Slice_Base_L is larger than params.max_l")
     if bispectrum_params.do_lensing_bispectrum and not params.DoLensing:
         raise CAMBValueError("do_lensing_bispectrum requires params.DoLensing = True")
-    if bispectrum_params.do_primordial_bispectrum and abs(params.omk) > 5e-7:
+    if set(bispectrum_params.bispectrum_names()) != {"lensing"} and abs(params.omk) > 5e-7:
         raise CAMBValueError("Primordial bispectra are only implemented for flat models")
     if _debug_params:
         print(params)
@@ -322,6 +356,7 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
     )
     if error or config.global_error_flag:
         config.check_global_error("get_bispectrum")
+    result.names = names
     if len(deltas):
         result.slices = {name: slices[i, :, : result.lmax + 1] for i, name in enumerate(names)}
     return result
