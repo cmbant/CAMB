@@ -246,3 +246,41 @@ class CambSlowTest(unittest.TestCase):
 
         Bom = postborn.get_field_rotation_BB(pars, lmax=2000)
         self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.65e-11, delta=1e-12)  # type: ignore
+
+    def test_extra_field_rotation_power(self):
+        from camb import postborn
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2.1e-9, ns=0.965, tau=0.055, mnu=0.06)
+        Ls = np.array([2, 10, 100, 1000])
+        lsamp, full = postborn.get_field_rotation_power(pars, lsamp=Ls, lmax=5000)
+        self.assertTrue(np.array_equal(lsamp, Ls))
+        # full-sky values from direct sums over all pairs of lenses, with fine sampling in distance. The coupling
+        # for the curl of the deflection was checked with ray tracing.
+        np.testing.assert_allclose(full, [4.642e-14, 6.291e-13, 8.100e-12, 5.001e-12], rtol=3e-3)
+        magnification = postborn.get_field_rotation_power(pars, lsamp=Ls, lmax=5000, definition="magnification")[1]
+        np.testing.assert_allclose(magnification, [4.496e-14, 6.238e-13, 8.097e-12, 5.001e-12], rtol=3e-3)
+        # flat-sky values from the angular integrals used up to v2.0.5, with acc=3
+        flat = postborn.get_field_rotation_power(pars, lsamp=Ls, flat=True)[1]
+        np.testing.assert_allclose(flat, [2.828e-14, 5.462e-13, 7.912e-12, 4.980e-12], rtol=3e-3)
+        # matter power cut below lmax; very nearby source, against direct sums
+        low_k = postborn.get_field_rotation_power(pars, lsamp=Ls, kmax=1)[1]
+        np.testing.assert_allclose(low_k[:3], full[:3], rtol=0.02)
+        near = postborn.get_field_rotation_power(pars, lsamp=Ls[2:], lmax=5000, z_source=0.01)[1]
+        np.testing.assert_allclose(near, [3.213e-23, 3.953e-25], rtol=3e-3)
+        for definition, expected in [("curl", 2.6663e-21), ("magnification", 1.0971e-22)]:
+            power = postborn.get_field_rotation_power(pars, lsamp=[2], lmax=5000, z_source=0.01, definition=definition)
+            np.testing.assert_allclose(power[1], expected, rtol=3e-3)
+        # no power (rather than negative) if there is none at l > L / 2
+        near = postborn.get_field_rotation_power(pars, lsamp=Ls[2:], z_source=0.001)[1]
+        self.assertTrue(near[0] > 0 and near[1] == 0)
+        with self.assertRaises(ValueError):
+            postborn.get_field_rotation_power(pars, lsamp=[-1])
+        with self.assertRaises(ValueError):
+            postborn.get_field_rotation_power(pars, lsamp=Ls, definition="other")
+        # any order and non-integer L
+        mixed = postborn.get_field_rotation_power(pars, lsamp=np.array([100.5, 101, 100]))[1]
+        np.testing.assert_allclose(mixed[0], (mixed[1] + mixed[2]) / 2)
+        # non-flat models, from direct integrals over the comoving angular diameter distance
+        for omk, expected in [(-0.05, [6.250e-14, 1.0982e-11]), (0.05, [3.512e-14, 6.087e-12])]:
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2.1e-9, ns=0.965, tau=0.055, mnu=0.06, omk=omk)
+            np.testing.assert_allclose(postborn.get_field_rotation_power(pars, lsamp=[2, 100])[1], expected, rtol=3e-3)

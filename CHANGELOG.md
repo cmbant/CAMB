@@ -83,6 +83,11 @@ Some models and options change by more:
 - **Early quintessence:** EE changes by up to 5e-3.
 - **`ExpReionization`:** TT had errors of 4% at `L = 2` and 1% at `L = 10`. The start and end of reionization are now smoother, with a
   default `reion_exp_smooth_width` of 0.1 rather than 0.02 ([note](docs/changelog/2026-12-24-exp-reionization.md)).
+- **Post-Born field rotation:** `camb.postborn` now uses the full-sky mode coupling for the rotation spectrum. The flat-sky result was
+  too low by 39% at `L = 2`, 13% at `L = 10`, 2% at `L = 100` and 0.6% at `L = 1000`, and is still available with `flat=True`. B modes from
+  rotation increase by 1-2%. The rotation is half the curl of the deflection angle by default, as in lenspyx, or the rotation in the
+  magnification matrix with `definition="magnification"` (3% lower at `L = 2`). Non-flat models used flat distances, giving a rotation spectrum 14% too low for `omk = -0.05` and 15% too
+  high for `omk = 0.05`.
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times. This has little effect on
   the total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include self-absorption.
