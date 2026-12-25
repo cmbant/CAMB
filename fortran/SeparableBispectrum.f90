@@ -1154,17 +1154,23 @@
     integer, intent(in) :: l1
     logical, intent(in) :: has_lensing
     real(dl), allocatable, intent(out) :: b(:, :, :, :, :), kernel(:, :, :)
-    integer i, n
+    real(dl) factor
+    integer i, n, ref
 
     n = ShellSize(Calc, l1, .false.)
     allocate(b(n, Calc%nfields, Calc%nfields, Calc%nfields, Calc%nbispectra))
     allocate(kernel(merge(n, 0, has_lensing), Calc%nfields, Calc%nfields))
     do i = 1, Calc%nbispectra
         if (i == Calc%lens_ix) cycle
-        if (i == Calc%ortho_ix .and. Calc%equil_ix > 0) then
-            ! Only the last term is not proportional to the equilateral one
-            call GetPrimordialShell(Calc, l1, shape_orthogonal - 3*shape_equilateral, b(:, :, :, :, i))
-            b(:, :, :, :, i) = b(:, :, :, :, i) + 3*b(:, :, :, :, Calc%equil_ix)
+        ! Faster to get only the difference from a multiple of a previous shape, chosen to cancel the local terms
+        ! (and for orthogonal minus equilateral, all but the last term)
+        ref = 0
+        if (i /= Calc%local_ix) ref = Calc%local_ix
+        if (i == Calc%ortho_ix .and. Calc%equil_ix > 0) ref = Calc%equil_ix
+        if (ref > 0) then
+            factor = Calc%shape(1, i)/Calc%shape(1, ref)
+            call GetPrimordialShell(Calc, l1, Calc%shape(:, i) - factor*Calc%shape(:, ref), b(:, :, :, :, i))
+            b(:, :, :, :, i) = b(:, :, :, :, i) + factor*b(:, :, :, :, ref)
         else
             call GetPrimordialShell(Calc, l1, Calc%shape(:, i), b(:, :, :, :, i))
         end if

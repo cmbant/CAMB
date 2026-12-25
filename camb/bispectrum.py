@@ -38,8 +38,8 @@ class BispectrumParams(CAMB_Structure):
     300). Lensing bispectra should be interpolated separately on each side of 40 (with polarization) and 300, where they
     are not continuous. Every ``L2`` is included unless :attr:`SparseFullOutput` is set, which gives much smaller files.
 
-    For large ``lmax`` memory use increases with the number of OpenMP threads, by up to about 170MB per thread for
-    ``lmax=4000``.
+    For large ``lmax`` memory use increases with the number of OpenMP threads, by up to about 90MB per thread for
+    each type of bispectrum with ``lmax=4000``.
 
     Set ``DoFisher=True`` to also calculate Fisher matrices for the amplitudes of the bispectra.
     """
@@ -177,9 +177,11 @@ class BispectrumResult(CAMB_Structure):
         that are not calculated are zero. For odd ``L1+L2+L3`` the lensing slices are of the bispectrum, not the
         reduced bispectrum, without a factor of i.
 
-    If the Fisher calculation was requested, there are also Fisher matrices for the amplitudes of the bispectra (in the
-    order given by :meth:`BispectrumParams.bispectrum_names`), and the corresponding errors ignoring the other
-    bispectra. The "optimal" results include the lensing cosmic variance; the others assume no signal variance.
+    :ivar names: names of the types of bispectrum calculated, in the order used in the Fisher results
+
+    If the Fisher calculation was requested, there are also Fisher matrices for the amplitudes of the bispectra, and the
+    corresponding errors. The "optimal" results include the lensing cosmic variance; the others assume no signal
+    variance.
     For lensing, the Fisher matrices only include terms where the smallest multipole is the one correlated with the
     lensing potential, which dominate at high ``lmax``.
     """
@@ -200,6 +202,7 @@ class BispectrumResult(CAMB_Structure):
 
     def __init__(self):
         super().__init__()
+        self.names = []
         self.slices = {}
 
     def _check_fisher(self) -> None:
@@ -216,21 +219,38 @@ class BispectrumResult(CAMB_Structure):
 
     @property
     def fisher(self) -> np.ndarray:
+        """Fisher matrix neglecting signal variance"""
         return self._matrix(self.Fisher)
 
     @property
     def optimal_fisher(self) -> np.ndarray:
+        """Fisher matrix including the lensing cosmic variance"""
         return self._matrix(self.OptimalFisher)
 
     @property
     def sigma(self) -> np.ndarray:
+        """Errors from :attr:`fisher`, for each amplitude with the others fixed"""
         self._check_fisher()
         return np.ctypeslib.as_array(self.Sigma)[: self.nbispectra].copy()
 
     @property
     def optimal_sigma(self) -> np.ndarray:
+        """Errors from :attr:`optimal_fisher`, for each amplitude with the others fixed"""
         self._check_fisher()
         return np.ctypeslib.as_array(self.OptimalSigma)[: self.nbispectra].copy()
+
+    @property
+    def optimal_sigma_marginalized(self) -> np.ndarray:
+        """Errors from :attr:`optimal_fisher`, for each amplitude marginalized over the others"""
+        return self.optimal_sigma * np.sqrt(np.diag(np.linalg.inv(self.optimal_correlation)))
+
+    @property
+    def optimal_correlation(self) -> np.ndarray:
+        """
+        Correlation of the bispectra, ``F_ij/sqrt(F_ii F_jj)`` where F is :attr:`optimal_fisher`.
+        This is how similar the shapes are, not the correlation of the marginalized amplitudes.
+        """
+        return self.optimal_fisher * np.outer(self.optimal_sigma, self.optimal_sigma)
 
 
 CAMBdata_getbispectrum = camblib.__handles_MOD_cambdata_getbispectrum
@@ -327,6 +347,7 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
     )
     if error or config.global_error_flag:
         config.check_global_error("get_bispectrum")
+    result.names = names
     if len(deltas):
         result.slices = {name: slices[i, :, : result.lmax + 1] for i, name in enumerate(names)}
     return result

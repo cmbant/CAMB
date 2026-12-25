@@ -66,6 +66,10 @@ using unlensed power spectra for the variance (lensed spectra, as used if the mo
 | T+E, published | 1.4 | 15 | 6.7 |
 | T+E, here | 1.36 | 15.3 | 6.75 |
 
+The shapes are correlated, so errors marginalized over the other amplitudes (`optimal_sigma_marginalized`) can be larger. For
+noise-free T and E with `lmax = 600`, including lensing, the errors on local, equilateral and orthogonal `f_NL` are 7.0, 46 and
+27 separately, and 9.7, 52 and 35 marginalized.
+
 On 4 cores, all three shapes and lensing with T and E Fisher matrices take 1.4 s for `lmax = 600`, 4.6 s for `lmax = 2000` and
 63 s for `lmax = 4000`. Local and lensing only take 0.4 s, 1.3 s and 14 s.
 

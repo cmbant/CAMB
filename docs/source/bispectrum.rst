@@ -19,7 +19,7 @@ their amplitudes. It is not imported by default with ``import camb``, so import 
 
    b_TTT = result.slices["lensing"][0, :, 0, 0, 0]  # b_{10 L L}, in muK^3
    b_TEE = result.slices["fnl"][1, :, 0, 1, 1]  # b_{10 L L+2}, for f_NL = 1
-   sigma_fnl = result.optimal_sigma[0]
+   sigma_fnl = result.optimal_sigma[0]  # in the order of result.names
 
 The default :class:`~camb.bispectrum.BispectrumParams` calculates the CMB lensing bispectrum, so the CAMB parameters
 must have lensing enabled. Primordial bispectra are for ``f_NL=1``, neglect lensing, and are only available for flat models.
@@ -37,7 +37,12 @@ where :math:`(a,b,c)` is
 * (-9, 9, -24) for the orthogonal shape, ``do_orthogonal_bispectrum`` ("fnl_ortho")
 
 These are the same for :math:`k_1=k_2=k_3`. Other combinations follow from these, for example the folded (or enfolded) template
-:math:`(3,-3,9)` is half of the equilateral minus the orthogonal bispectrum.
+:math:`(3,-3,9)` is half of the equilateral minus the orthogonal bispectrum. Its Fisher matrix element is then
+:math:`(F_{\rm ee} + F_{\rm oo} - 2F_{\rm eo})/4`.
+
+The shapes are correlated, so with several of them ``result.optimal_sigma_marginalized`` (marginalized over the other
+amplitudes) can be significantly larger than ``result.optimal_sigma`` (with the other amplitudes fixed). See
+``result.optimal_correlation`` for how similar they are.
 
 With an ``output_root`` string (which can be empty) the slices are also written to files, with names given by
 :meth:`~camb.bispectrum.BispectrumParams.expected_output_files`. Use ``full_output_file`` to write the full bispectra.
