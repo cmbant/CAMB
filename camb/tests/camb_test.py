@@ -3140,6 +3140,118 @@ class CambTest(unittest.TestCase):
         with self.assertRaises(CAMBError):
             results.get_unlensed_scalar_cls(lmax=300)
 
+    def testLensingBispectrum(self):
+        from camb import bispectrum
+        from camb.mathutils import threej_pt
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=300)
+        results = camb.get_results(pars)
+        cls = results.get_lensed_scalar_cls(CMB_unit="muK", raw_cl=True)
+        CMB = np.array([[cls[:, 0], cls[:, 3]], [cls[:, 3], cls[:, 1]]])
+        cross = results.get_lens_potential_cls(CMB_unit="muK", raw_cl=True)[:, 1:3].T
+
+        def reduced_bispectrum(ls, fields):
+            # arXiv:1101.2234; the correlation of E with the lensing potential is neglected at l > 40
+            total = 0
+            for i, j, k in itertools.permutations(range(3)):
+                if fields[j] == 1 and ls[j] > 40:
+                    continue
+                spin = [0, 0, 0]
+                if fields[i] == 1:
+                    spin[i], spin[k] = 2, -2
+                total += (
+                    (ls[j] * (ls[j] + 1) + ls[k] * (ls[k] + 1) - ls[i] * (ls[i] + 1))
+                    * threej_pt(*ls, *spin)
+                    / threej_pt(*ls, 0, 0, 0)
+                    / 2
+                    * cross[fields[j], ls[j]]
+                    * CMB[fields[i], fields[k], ls[k]]
+                )
+            return total
+
+        deltas = [0, 2, 6]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "test_")
+            bpars = bispectrum.BispectrumParams(Slice_Base_L=12, deltas=deltas)
+            result = bispectrum.get_bispectrum(pars, bpars, output_root=root)
+            files = bpars.expected_output_files(root)
+            self.assertEqual(sorted(str(f) for f in files), sorted(os.path.join(tmp, f) for f in os.listdir(tmp)))
+            from_file = np.loadtxt(files[1])
+        b = result.slices["lensing"]
+        self.assertEqual(b.shape, (3, result.lmax + 1, 2, 2, 2))
+        L2 = from_file[:, 0].astype(int)
+        self.assertEqual((L2[0], L2[-1]), (12, result.lmax - 2))
+        np.testing.assert_allclose(from_file[:, 1:], b[1, L2].reshape(-1, 8), rtol=6e-5)
+        for (i, delta), l2 in itertools.product(enumerate(deltas), (12, 30, 41, 200)):
+            for fields in itertools.product(range(2), repeat=3):
+                expected = reduced_bispectrum((12, l2, l2 + delta), fields)
+                scale = np.max(np.abs(b[i, max(l2 - 5, 12) : l2 + 6][(slice(None), *fields)]))
+                self.assertAlmostEqual(b[i, l2][fields] / scale, expected / scale, delta=1e-5)
+
+        # Terms with one B are for odd l1 + l2 + l3; reference values from CAMB 2.0.5
+        result = bispectrum.get_bispectrum(
+            pars, {"Slice_Base_L": 12, "deltas": [1, 2], "do_parity_odd": True}, output_root=None
+        )
+        odd, even = result.slices["lensing"]
+        np.testing.assert_allclose(even[..., :2, :2, :2], b[1], rtol=1e-8)
+        self.assertTrue(np.all(odd[..., :2, :2, :2] == 0) and np.all(even[..., 2, :, :] == 0))
+        for fields, ref in {
+            (0, 0, 2): -2.2689e-6,
+            (0, 1, 2): 7.6612e-8,
+            (0, 2, 0): 1.7825e-5,
+            (0, 2, 1): -5.9562e-7,
+            (2, 0, 0): 3.3171e-7,
+            (2, 1, 0): 1.6842e-9,
+        }.items():
+            self.assertAlmostEqual(odd[100][fields] / ref, 1, delta=4e-3)
+
+        with self.assertRaises(CAMBValueError):
+            bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [1]})
+        with self.assertRaises(CAMBValueError):
+            bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, "deltas": [-2]})
+
+    def testPrimordialBispectrum(self):
+        from camb import bispectrum
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=600)
+        bpars = bispectrum.BispectrumParams(
+            Slice_Base_L=10, deltas=[2], do_primordial_bispectrum=True, DoFisher=True, FisherNoise=0
+        )
+        result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
+        # Reference values are from CAMB 2.0.5, which used much finer sampling
+        self.assertEqual(result.lmax, 650)
+        np.testing.assert_allclose(result.fisher, [[2.04359e-2, -6.83e-3], [-6.83e-3, 19.489]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1407e-3, 15.393], rtol=2e-3)
+        np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
+        np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
+        self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)
+        b = result.slices["fnl"][0]
+        reference = {
+            20: [-2.2890e-3, -4.1532e-6, -3.5575e-6, -1.2122e-8, -3.0828e-6, -5.8155e-9, -4.6746e-9, -2.3114e-11],
+            200: [-1.2325e-4, 2.5268e-7, 3.2445e-7, -1.5103e-8, -2.3097e-7, 4.9638e-10, 6.3193e-10, -2.7344e-11],
+            500: [-9.1486e-6, 1.9732e-7, 2.1660e-7, -2.8305e-8, -1.6390e-8, 3.6661e-10, 4.0190e-10, -5.2122e-11],
+        }
+        for L, ref in reference.items():
+            np.testing.assert_allclose(b[L].ravel(), ref, rtol=5e-3)
+
+        # Results should not depend on earlier calculations, noise only affects the Fisher matrix, and source windows
+        # (which add samples in l) are not used
+        params = {
+            "Slice_Base_L": 10,
+            "deltas": [2],
+            "do_lensing_bispectrum": False,
+            "do_primordial_bispectrum": True,
+        }
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", bias=1.2, sigma=0.05)]
+        result2 = bispectrum.get_bispectrum(pars, {**params, "DoFisher": True, "FisherNoise": 1e-3}, output_root=None)
+        np.testing.assert_allclose(result2.slices["fnl"][0], b, rtol=1e-6)
+        self.assertLess(result2.fisher[0, 0], result.fisher[0, 0])
+        self.assertEqual(len(pars.SourceWindows), 1)
+
+        with self.assertRaises(CAMBError):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.01, lmax=300)
+            bispectrum.get_bispectrum(pars, params, output_root=None)
+
     def test_memory(self):
         if platform.system() != "Windows":
             import gc

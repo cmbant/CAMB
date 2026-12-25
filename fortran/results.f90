@@ -2660,7 +2660,6 @@
         State%dtaurec = min(State%dtaurec, State%taurst/160)/CP%Accuracy%AccuracyBoost
     else
         State%dtaurec = min(State%dtaurec, State%taurst/40)/CP%Accuracy%AccuracyBoost
-        if (do_bispectrum .and. hard_bispectrum) State%dtaurec = State%dtaurec/4
     end if
 
     if (CP%Reion%Reionization) State%taurend = min(State%taurend, State%reion_tau_start)
@@ -2905,7 +2904,7 @@
     class(CAMBdata), intent(in) :: State
 
     SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
-        .not. do_bispectrum .and. State%num_redshiftwindows == 0 .and. &
+        State%num_redshiftwindows == 0 .and. &
         State%CP%CustomSources%num_custom_sources == 0 .and. State%CP%DarkEnergy%SmoothEvolution()
 
     end function SmoothLateSources
@@ -2947,7 +2946,6 @@
         dtau0 = max(State%taurst/40, State%tau0/2000._dl/TimeSampleBoost)
     else
         dtau0 = State%tau0/500._dl/TimeSampleBoost
-        if (do_bispectrum) dtau0 = dtau0/3
         ! Don't need this since adding in Limber on small scales
         !  if (CP%DoLensing) dtau0=dtau0/2
         !  if (CP%AccurateBB) dtau0=dtau0/3 !Need to get C_Phi accurate on small scales

@@ -10,6 +10,7 @@ from .baseconfig import (
     camblib,
     filepath_to_fortran,
     np,
+    numpy_1d,
 )
 from .model import CAMBparams
 from .results import CAMBdata
@@ -25,15 +26,14 @@ class BispectrumParams(CAMB_Structure):
 
     The default settings calculate the CMB lensing bispectrum using temperature and polarization fields. To calculate
     the local primordial bispectrum instead, set ``do_lensing_bispectrum=False`` and
-    ``do_primordial_bispectrum=True``. The primordial bispectrum is normalized to ``f_NL=1``.
+    ``do_primordial_bispectrum=True``. The primordial bispectrum is normalized to ``f_NL=1``. The lensing bispectrum is
+    assumed to be zero when the smallest multipole is larger than 300.
 
-    Full and sparse bispectrum outputs can be too large to return directly to Python, so set
-    :attr:`full_output_file` and/or :attr:`Slice_Base_L` to write them from the Fortran calculation. Slice outputs
-    write rows for fixed ``L1=Slice_Base_L`` and ``L3-L2`` values from :attr:`deltas`.
+    Set :attr:`Slice_Base_L` and :attr:`deltas` to get slices with fixed ``L1=Slice_Base_L`` (the smallest of the three
+    multipoles) and given values of ``L3-L2``. Full bispectra can be too large to return to Python, so are only written
+    to a file, if :attr:`full_output_file` is set.
 
-    The Fisher matrix calculation is optional and requires building CAMB from source with ``FISHER=Y`` and LAPACK
-    linked. On a normal binary or source build without this flag, requesting ``DoFisher=True`` raises
-    ``CAMBValueError`` rather than aborting the Python process.
+    Set ``DoFisher=True`` to also calculate Fisher matrices for the amplitudes of the bispectra.
     """
 
     _fields_ = (
@@ -44,13 +44,18 @@ class BispectrumParams(CAMB_Structure):
         ("ndelta", c_int, "Number of L3-L2 offsets for slice output"),
         ("deltas", c_int * max_bispectrum_deltas, {"size": "ndelta"}, "L3-L2 offsets for slice output"),
         ("do_parity_odd", c_bool, "Calculate parity-odd lensing slices"),
-        ("DoFisher", c_bool, "Calculate Fisher matrix outputs; requires a FISHER build"),
+        ("DoFisher", c_bool, "Calculate Fisher matrix outputs"),
         ("export_alpha_beta", c_bool, "Export primordial radial alpha/beta functions"),
-        ("FisherNoise", c_double, "Temperature white noise level in micro-Kelvin^2 radians"),
-        ("FisherNoisePol", c_double, "Polarization white noise level in micro-Kelvin^2 radians"),
+        ("FisherNoise", c_double, "Temperature white noise power in micro-Kelvin^2 steradians"),
+        ("FisherNoisePol", c_double, "Polarization white noise power in micro-Kelvin^2 steradians"),
         ("FisherNoiseFwhmArcmin", c_double, "Gaussian beam FWHM in arcmin for Fisher noise"),
         ("_FullOutputFile", c_char * ini_max_string_len, "Base filename for full reduced-bispectrum output"),
-        ("SparseFullOutput", c_bool, "Write only sampled/sparse full-bispectrum rows"),
+        (
+            "SparseFullOutput",
+            c_bool,
+            "Only write full bispectra for sampled L2 (L1, and L3 for L1 > 30, are always sampled)",
+        ),
+        ("_write_slices", c_bool),
     )
 
     def __init__(self, **kwargs):
@@ -68,6 +73,7 @@ class BispectrumParams(CAMB_Structure):
         self.FisherNoiseFwhmArcmin = 7
         self.full_output_file = ""
         self.SparseFullOutput = False
+        self._write_slices = True
         for name, value in kwargs.items():
             if name in {"full_output_file", "FullOutputFile"}:
                 self.full_output_file = value
@@ -98,8 +104,12 @@ class BispectrumParams(CAMB_Structure):
             raise CAMBValueError("At least one bispectrum type must be enabled")
         if self.ndelta > max_bispectrum_deltas:
             raise CAMBParamRangeError(f"At most {max_bispectrum_deltas} bispectrum deltas are supported")
+        if self.Slice_Base_L < 0 or self.Slice_Base_L == 1:
+            raise CAMBValueError("Slice_Base_L must be at least 2, or zero for no slice output")
         if self.Slice_Base_L > 0 and self.ndelta == 0:
             raise CAMBValueError("Slice_Base_L requires at least one delta")
+        if any(delta < 0 for delta in self.deltas):
+            raise CAMBValueError("BispectrumParams.deltas are L3-L2 for L3 >= L2, so cannot be negative")
         if (
             self.Slice_Base_L > 0
             and not self.do_parity_odd
@@ -139,17 +149,25 @@ class BispectrumParams(CAMB_Structure):
 
 
 class BispectrumResult(CAMB_Structure):
-    """
-    Small in-memory summary returned by :func:`get_bispectrum`.
+    r"""
+    Results returned by :func:`get_bispectrum`.
 
-    Large bispectrum tables are written directly to files requested by :class:`BispectrumParams`. This object contains
-    Fisher matrices and corresponding one-sigma errors when the Fisher calculation was requested and the library was
-    built with ``FISHER=Y``. Use ``has_fisher`` and ``has_optimal_fisher`` to check which arrays were filled.
+    :ivar lmax: largest multipole used
+    :ivar slices: dictionary of slices requested by :attr:`BispectrumParams.Slice_Base_L`, with a key for each type of
+        bispectrum ("fnl" or "lensing"). Each is an array of reduced bispectra in :math:`\mu{\rm K}^3`, with element
+        ``[i, L2, f1, f2, f3]`` for ``L1=Slice_Base_L`` and ``L3=L2+deltas[i]``, where the ``f`` are the fields at each L:
+        0 for T, 1 for E (and 2 for B if using ``do_parity_odd``). Elements that are not calculated are zero. For odd
+        ``L1+L2+L3`` the lensing slices are of the bispectrum, not the reduced bispectrum, without a factor of i.
+
+    If the Fisher calculation was requested, there are also Fisher matrices for the amplitudes of the bispectra (in the
+    order given by :meth:`BispectrumParams.bispectrum_names`), and the corresponding errors ignoring the other
+    bispectra. The "optimal" results include the lensing cosmic variance; the others assume no signal variance.
     """
 
     _fields_ = (
         ("nbispectra", c_int),
         ("nfields", c_int),
+        ("lmax", c_int),
         ("has_fisher", c_bool),
         ("has_optimal_fisher", c_bool),
         ("has_lensing_variance", c_bool),
@@ -159,6 +177,10 @@ class BispectrumResult(CAMB_Structure):
         ("OptimalSigma", c_double * max_bispectra),
         ("LensingFisherWithVariance", c_double),
     )
+
+    def __init__(self):
+        super().__init__()
+        self.slices = {}
 
     def _matrix(self, values) -> np.ndarray:
         return (
@@ -191,37 +213,33 @@ CAMBdata_getbispectrum.argtypes = [
     POINTER(BispectrumParams),
     POINTER(BispectrumResult),
     ctypes.c_char_p,
+    numpy_1d,
+    POINTER(c_int),
+    POINTER(c_int),
+    POINTER(c_int),
+    POINTER(c_int),
     ctypes.c_long,
 ]
 CAMBdata_getbispectrum.restype = c_int
-CAMB_bispectrumfishercompiled = camblib.__handles_MOD_camb_bispectrumfishercompiled
-CAMB_bispectrumfishercompiled.restype = c_int
 
 
 def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params=False) -> BispectrumResult:
     """
     Calculate local primordial and/or CMB lensing bispectrum outputs.
 
-    The wrapper runs the Fortran bispectrum calculation using a normal :class:`.model.CAMBparams` instance, without
-    going through ``.ini`` files. The default :class:`BispectrumParams` calculates the CMB lensing bispectrum, so
-    ``params.DoLensing`` must be true. For requested large outputs, pass an ``output_root`` prefix and set
-    ``bispectrum_params.full_output_file`` or ``bispectrum_params.Slice_Base_L``.
-
+    The default :class:`BispectrumParams` calculates the CMB lensing bispectrum, so ``params.DoLensing`` must be true.
     For example::
 
         from camb import bispectrum
 
-        pars = camb.set_params(lmax=600, lens_potential_accuracy=1)
-        bpars = bispectrum.BispectrumParams(Slice_Base_L=10, deltas=[0, 2])
-        result = bispectrum.get_bispectrum(pars, bpars, output_root="run1_")
-        print(bpars.expected_output_files("run1_"))
-
-    Fisher outputs require a source build with the make variable ``FISHER=Y`` and LAPACK available, for example
-    ``cd fortran && make python FISHER=Y`` for gfortran builds using the default ``-lblas -llapack`` link flags.
+        pars = camb.set_params(lmax=600)
+        result = bispectrum.get_bispectrum(pars, {"Slice_Base_L": 10, "deltas": [0, 2]}, output_root=None)
+        b_TTT = result.slices["lensing"][0, :, 0, 0, 0]  # for L1=10, L2=L3
 
     :param params: :class:`.model.CAMBparams` instance, or a dict passed to :func:`camb.set_params`
     :param bispectrum_params: optional :class:`.BispectrumParams` instance or dict
-    :param output_root: filename prefix for requested large file outputs
+    :param output_root: filename prefix for file outputs. Use None if slices should only be returned, not also written
+        to files.
     :return: :class:`.BispectrumResult`
     """
     if isinstance(params, dict):
@@ -241,25 +259,41 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
     bispectrum_params.validate()
     if not (params.WantCls and params.WantScalars):
         raise CAMBValueError("get_bispectrum requires params.WantCls and params.WantScalars")
+    if bispectrum_params.Slice_Base_L > params.max_l:
+        raise CAMBValueError("Slice_Base_L is larger than params.max_l")
     if bispectrum_params.do_lensing_bispectrum and not params.DoLensing:
         raise CAMBValueError("do_lensing_bispectrum requires params.DoLensing = True")
-    if bispectrum_params.DoFisher and not CAMB_bispectrumfishercompiled():
-        raise CAMBValueError("Bispectrum Fisher output requires CAMB to be built with FISHER=Y")
     if _debug_params:
         print(params)
+    if params.SourceWindows:
+        # Not used here, but the lensing cross-correlations are not calculated at l >= limber_phi_lmin with windows
+        params = params.copy()
+        params.SourceWindows = []
     res = CAMBdata()
     result = BispectrumResult()
+    bispectrum_params._write_slices = output_root is not None
     output_root_buffer, output_root_len = filepath_to_fortran(output_root or "")
+    names = bispectrum_params.bispectrum_names()
+    deltas = bispectrum_params.deltas if bispectrum_params.Slice_Base_L > 0 else []
+    slice_fields = 3 if bispectrum_params.do_parity_odd else bispectrum_params.nfields
+    slices = np.zeros((len(names), len(deltas), params.max_l + 1) + (slice_fields,) * 3)
     error = CAMBdata_getbispectrum(
         byref(res),
         byref(params),
         byref(bispectrum_params),
         byref(result),
         output_root_buffer,
+        slices,
+        byref(c_int(slice_fields)),
+        byref(c_int(params.max_l)),
+        byref(c_int(len(deltas))),
+        byref(c_int(len(names))),
         output_root_len,
     )
     if error or config.global_error_flag:
         config.check_global_error("get_bispectrum")
+    if len(deltas):
+        result.slices = {name: slices[i, :, : result.lmax + 1] for i, name in enumerate(names)}
     return result
 
 

@@ -1,0 +1,67 @@
+# Faster bispectra
+
+The lensing and local primordial bispectra in `SeparableBispectrum.f90` were calculated from transfer functions at every `l` and
+at up to 140,000 wavenumbers, and all bispectra were stored before output. Now they use the same sampling as the power spectra,
+and one value of `l1` is calculated at a time, so only the output requested is stored.
+
+## Primordial bispectra
+
+The bispectrum is an integral over comoving distance `r` of products of
+
+    alpha_l(r) = 2/pi int k^2 dk Delta_l(k) j_l(kr)
+    beta_l(r)  = 2/pi int k^2 dk P(k) Delta_l(k) j_l(kr)
+
+The very fine sampling did not help `alpha`. It has no power spectrum to make it converge, and the CMB transfer functions are
+only calculated for `k*tau0 < 3.6*max(850, l)`. This sharp cut-off made `alpha` oscillate at all `r`, at about 1% of its peak.
+Now the integrand goes smoothly to zero over the last 20% of the range. `alpha` is then small except near recombination and at
+late times (for the ISW effect and reionization), and it is zero for `r > tau0`, as required by causality.
+
+A good test is that `int r^2 dr alpha_l(r) beta_l(r) = C_l`. With standard sampling of `k` and `l` and about 570 steps in `r`:
+
+| | l <= 10 | 30 <= l <= 1450 | l = 1800 | l = 2030 |
+|---|---|---|---|---|
+| TT, sharp cut-off | 2.0e-3 | 9e-4 | 1.6e-3 | 2.3e-3 |
+| TT, smooth cut-off | 1.0e-3 | 4e-4 | 1.6e-3 | 2.2e-3 |
+| EE, either | 4e-4 | 7e-4 | 4e-5 | 5e-4 |
+
+(maximum fractional error at 12 values of `l`, for `lmax = 2000`). With a sharp cut-off the steps in `r` also have to resolve the
+oscillations: using the time steps of the power spectrum calculation, errors were 2% at low `l`, rather than 7e-4.
+
+The `r` steps are 8 Mpc from one recombination time before the big bang to just after recombination (smaller for
+`lmax > 2100`, since the functions vary on scale `r/l`), and `tau0/500` later. Late times only contribute at low `l`, so are not
+included where negligible.
+
+For fixed `l1` and `l2`, the sum over `r` is done for all `l3` at once in blocks of `r`, so that it vectorizes.
+
+## Lensing bispectra
+
+These only depend on the power spectra. For even `l1+l2+l3` the ratios of 3j symbols needed for polarization are simple functions
+of the `l`, from acting twice with `J1.J2` on the state with zero `m`, so no recursions are needed:
+
+    (l1 l2 l3; 2 -2 0) / (l1 l2 l3; 0 0 0) = [D (D+2)/(2 s) - s] / sqrt((L1-2)(L2-2))
+
+with `Li = li(li+1)`, `D = L3-L1-L2` and `s = sqrt(L1 L2)`.
+
+## Fisher matrices
+
+With lensing variance, the Fisher matrix at each `l1` is `(F^-1 + S)^-1`, where `S` is the covariance of the lensing
+modes. `F` can have a condition number above 1e16, since the bispectra have very different sizes, and inverting it lost
+the small elements (an error of 0.5% for `f_NL` with `lmax = 600`). This is now calculated as `F (1 + S F)^-1`, which agrees with 60-digit arithmetic. Only small
+matrices are inverted, so LAPACK is not needed.
+
+The lensing variance uses the same expression for lensing on its own. Before, E was dropped for `l1 > 40`, where the
+correlation of E with the lensing potential is neglected, so the Fisher element changes by 0.3% for `lmax = 600`. The squeezed
+kernel is also calculated at one sample of `l1` above the maximum of 300, where before it was interpolated to zero, which
+changes the lensing Fisher element by 0.3% for `lmax = 2000`, and by 1.5% for `lmax = 4000`.
+
+## Validation
+
+At `lmax = 600`, using the old sampling with the new code reproduces the old output (lensing to all digits, primordial to
+1e-5). With the new sampling:
+
+- Slices with `l1 = 10` change by up to 1e-3 of the local maximum. The lensing slices change by up to 1e-2 for polarization where
+  the bispectrum is close to zero, similar to the change with higher accuracy settings before.
+- Fisher elements change by 1.6e-4 for `f_NL`, 7e-4 for its correlation with lensing, and 2e-4 for lensing.
+- With `AccuracyBoost = 2`, primordial slices change by up to 2e-3 of the local maximum. The `f_NL` Fisher element changes by
+  4e-4, and that for lensing by 1e-3. For `lmax = 2000` these are 6e-4 and 3e-4, and for `lmax = 4000` they are 3e-4 and 5e-3
+  with `AccuracyBoost = 1.6`.
