@@ -299,6 +299,23 @@ class CambSlowTest(unittest.TestCase):
         with self.assertRaises(camb.CAMBValueError):
             get(DoFisher=True, FisherNoise=np.inf)
 
+        # Invalid options in .ini files give errors rather than ending the process
+        with tempfile.TemporaryDirectory() as tmp:
+            ini_file = os.path.join(tmp, "test.ini")
+            pars.write_ini(ini_file)
+            with open(ini_file, encoding="utf-8") as f:
+                ini = f.read()
+            slice_ini = "do_lensing_bispectrum = T\nbispectrum_nfields = 2\nbispectrum_ndelta = 1\n"
+            for options, message in {
+                "bispectrum_slice_base_L = 10\nbispectrum_delta(1) = 1": "even parity",
+                "bispectrum_slice_base_L = 10\nbispectrum_delta(1) = -2": "negative",
+                "bispectrum_do_fisher = T\nbispectrum_fisher_noise = -1": "negative",
+            }.items():
+                with open(ini_file, "w", encoding="utf-8") as f:
+                    f.write(f"{ini}\noutput_root = {os.path.join(tmp, 'test')}\n{slice_ini}{options}\n")
+                with self.assertRaisesRegex(camb.CAMBError, message):
+                    camb.run_ini(ini_file, no_validate=True)
+
         with self.assertRaises(camb.CAMBValueError):
             _ = get(Slice_Base_L=10, deltas=[0]).sigma  # no Fisher results without DoFisher
 
@@ -318,6 +335,11 @@ class CambSlowTest(unittest.TestCase):
             only_slice = get(Slice_Base_L=base, deltas=[base % 2]).slices["lensing"]
             np.testing.assert_allclose(result.slices["lensing"], only_slice, rtol=1e-8)
             self.assertEqual(bool(np.any(only_slice)), base <= 300)
+        # Reference values are from an exact sum over l1, l2 and l3 in Python, with noise also in the lensing variance
+        noisy = get(DoFisher=True, FisherNoise=1e-4, FisherNoisePol=3e-4, params=pars.copy().set_for_lmax(600))
+        self.assertEqual(noisy.lmax, 650)
+        np.testing.assert_allclose([noisy.fisher[0, 0], noisy.optimal_fisher[0, 0]], [5.09380, 4.68226], rtol=1e-3)
+
         pars.min_l = 1
         np.testing.assert_allclose(get(**fisher).fisher, no_slice.fisher, rtol=1e-3)
         pars.min_l = 2

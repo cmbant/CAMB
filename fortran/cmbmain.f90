@@ -2427,6 +2427,8 @@
         x_start(j) = max(0._dl, ls(j) - BJL_pre_peak_start_factor*ls(j)**(1._dl/3._dl))
         ! (a range proportional to l is not enough at low l)
         x_end(j) = 80*max(ls(j), 32)*BessIntBoost
+        ! Primordial bispectra integrate up to 850*3.6*BessIntBoost/tau0: avoid cutting off recombination at l <= 38
+        if (State%resolve_all_transfer_k) x_end(j) = max(x_end(j), 850*3*1.2_dl*BessIntBoost)
         qmax_int(j) = huge(1._dl)
         qmax_lens(j) = huge(1._dl)
         if (scalar_lens) then
