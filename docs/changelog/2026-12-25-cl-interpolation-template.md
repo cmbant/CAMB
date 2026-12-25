@@ -8,6 +8,8 @@ acoustic scale the difference still oscillates, and this was one of the largest 
 The template is now multiplied by `a + b l`, from a weighted least squares fit to the calculated values at `100 <= l <= 4000` (extrapolated outside
 this range, and only `a` if the calculated range ends below `l = 1000`), separately for each spectrum. It is always shifted by the ratio of `theta_*`,
 as for the lensing template (`CAMBdata.lensing_template_l_scale()`), which fits better than the drag scale. This has negligible cost.
+The shifted template is read with cubic rather than linear interpolation, which was about 0.5% out for EE around `l = 15` (this matters most
+for models with very different `theta_*`: for `omk = 0.15` the maximum EE interpolation error at `l < 600` is 7e-4 rather than 2.7e-3).
 
 Error of lensed TT, TE, EE from interpolation, compared to calculating all `l` (`lSampleBoost = 50`), as the number of sigma
 `sqrt(dC Cov^-1 dC)` for a Simons Observatory-like experiment with `f_sky = 0.4` and `lmax = 4500`:

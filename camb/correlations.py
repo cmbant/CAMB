@@ -84,6 +84,25 @@ def _lensing_template():
     return _lensing_template_cache
 
 
+def _template_at(ell, template, ix):
+    """
+    Template at non-integer L using four-point cubic interpolation, clamped to its maximum (as Fortran HighLTemplateAt)
+    """
+    ell = np.minimum(ell, len(template) - 1)
+    cl = template[:, ix]
+    lo = np.clip(ell.astype(int), 1, len(cl) - 2)
+    x = np.maximum(ell - lo, 0.0)
+    result = (1 - x) * cl[lo] + x * cl[lo + 1]
+    cubic = (lo >= 3) & (lo + 2 < len(cl))
+    lo, x = lo[cubic], x[cubic]
+    result[cubic] = (
+        (x + 1) * (1 - x) * (1 - x / 2) * cl[lo]
+        + x * (x + 1) * (2 - x) / 2 * cl[lo + 1]
+        - x * (1 - x) * ((2 - x) * cl[lo - 1] + (x + 1) * cl[lo + 2]) / 6
+    )
+    return result
+
+
 def _fit_template_tail(
     cls, lcut, lmax, s, template, fit_window=600, min_fit_l=200, max_shift=40, blend_l=150.0, max_slope=3e-3
 ):
@@ -100,14 +119,13 @@ def _fit_template_tail(
     tt, ee, te = cls[l0 : lcut + 1, 0], cls[l0 : lcut + 1, 1], cls[l0 : lcut + 1, 3]
     if np.any(tt <= 0) or np.any(ee <= 0):
         return None
-    template_ell = np.arange(template.shape[0])
     lt_hi = min(template.shape[0] - 1, int((lcut + max_shift + 1) / s) + 1)
     lt_lo = max(2, min(lt_hi, int((l0 - max_shift - 1) / s)))
     if np.any(template[lt_lo : lt_hi + 1, :2] <= 0):
         return None
 
     def tmpl(lt, ix):
-        return np.interp(np.minimum(lt, template_ell[-1]), template_ell, template[:, ix])
+        return _template_at(lt, template, ix)
 
     x = ls - lcut
     n = len(x)
@@ -215,8 +233,7 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0, lmax_phi=
             # too few multipoles to fit, or template not usable for a fit: rescale to match the supplied cls at
             # cls_lmax (as Fortran, using the TT template shape for EE where the template EE is inconsistent)
             ell = np.arange(cls_lmax, lmax + 1) / template_l_scale
-            template_ell = np.arange(template.shape[0])
-            tail = np.stack([np.interp(ell, template_ell, template[:, ix]) for ix in (0, 1, 3)], axis=1)
+            tail = np.stack([_template_at(ell, template, ix) for ix in (0, 1, 3)], axis=1)
             tt, ee, te = cls_out[cls_lmax, 0], cls_out[cls_lmax, 1], cls_out[cls_lmax, 3]
             tt_scale = tt / tail[0, 0]
             if not tail[0, 1] / tail[0, 0] > 0.2 * ee / tt:

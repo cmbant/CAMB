@@ -1904,6 +1904,17 @@
 
     end subroutine CorrectIntegrationWeights
 
+    pure real(dl) function CurvedCMBMaxq(l) result(qmax_int)
+    ! Wavenumber above which non-flat Bessel integrals are neglected at multipole l when lensing (which can need higher
+    ! k, using the Limber approximation) is included. At low l the CMB sources are only small at the wavenumbers of the
+    ! damping tail: that is a physical scale, so do not reduce it with the larger angular diameter distance of open models
+    integer, intent(in) :: l
+
+    qmax_int = 3.6_dl*CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost* &
+        max(850/min(State%tau0, State%DMt0), l/State%DMt0)
+
+    end function CurvedCMBMaxq
+
     real(dl) function LensingOnlyWindowsMinq(qmin_cmb) result(q_lens_only)
     ! Wavenumber above which only lensing window and magnification sources are integrated: above the CMB sources'
     ! range (see FlatSourceTransfers, including the extended range at low L with narrow windows) and the window_qmax
@@ -3078,7 +3089,7 @@
     end if
 
     sums = 0._dl
-    qmax_int = max(850, l)*3*BessIntBoost/State%DMt0*1.2_dl
+    qmax_int = CurvedCMBMaxq(l)
     DoInt = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
 
     if (DoInt) then
@@ -3213,7 +3224,7 @@
     if (ThisSources%SourceNum > 3) call MpiStop('Non-flat not implemented for extra sources')
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     ! Scalar lensing at high q only uses the Limber approximation below
-    qmax_int = max(850, l)*3*BessIntBoost/State%DMt0*1.2
+    qmax_int = CurvedCMBMaxq(l)
     DoInt = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
     sums = 0
 

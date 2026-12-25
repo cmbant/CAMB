@@ -2015,6 +2015,16 @@ class CambTest(unittest.TestCase):
             for err, tol in zip(errors(mode, H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9), (1e-3, 3e-3, 1e-3)):
                 self.assertLess(err, tol)
 
+    def testCurvedUnlensedIndependentOfLensing(self):
+        # Including lensing limits the wavenumbers integrated at each L, which must still cover the CMB damping tail.
+        # In open models this is at larger k*D_M.
+        spectra = []
+        for lensing in (True, False):
+            pars = def_set_params(H0=67, ombh2=0.0226, omch2=0.112, omk=0.15, As=2.1e-9, ns=0.96, tau=0.055, lmax=1000)
+            pars.DoLensing = lensing
+            spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(1000)[300:, :2])
+        self.assertLess(np.max(np.abs(spectra[0] / spectra[1] - 1)), 2.5e-4)
+
     def testLensingPotentialTailAboveTemplate(self):
         # Lensed C_L at L ~ 5000-6500 depend on the lensing potential well above L = 8000 (where the template data
         # ends; truncating it there gives errors of a few percent), so the template is continued above that
