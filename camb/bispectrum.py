@@ -255,7 +255,11 @@ class BispectrumResult(CAMB_Structure):
         Correlation of the bispectra, ``F_ij/sqrt(F_ii F_jj)`` where F is :attr:`optimal_fisher`.
         This is how similar the shapes are, not the correlation of the marginalized amplitudes.
         """
-        return self.optimal_fisher * np.outer(self.optimal_sigma, self.optimal_sigma)
+        # (errors are infinite for a bispectrum that is zero, which is then not correlated with the others)
+        sigma = np.where(np.isfinite(self.optimal_sigma), self.optimal_sigma, 0)
+        correlation = self.optimal_fisher * np.outer(sigma, sigma)
+        np.fill_diagonal(correlation, 1)
+        return correlation
 
 
 CAMBdata_getbispectrum = camblib.__handles_MOD_cambdata_getbispectrum

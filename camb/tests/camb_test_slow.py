@@ -398,6 +398,9 @@ class CambSlowTest(unittest.TestCase):
         covariance = np.linalg.inv(together.optimal_fisher)
         np.testing.assert_allclose(together.optimal_sigma_marginalized, np.diag(covariance) ** 0.5, rtol=1e-6)
 
+        zero_lensing = get(camb.set_params(**cosmo, Alens=0), DoFisher=True, do_primordial_bispectrum=True)
+        np.testing.assert_allclose(zero_lensing.optimal_sigma_marginalized, [zero_lensing.sigma[0], np.inf])
+
         # At very low L the integral has to include r well beyond the big bang. Values are from a
         # separate direct integration. Terms of about the size of the local bispectrum nearly cancel, so
         # the tolerance is relative to that.
