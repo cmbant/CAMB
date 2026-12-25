@@ -2,7 +2,8 @@
 ! Wrapper non-linear model: apply SP(k) suppression on top of a base non-linear model.
     use precision
     use results
-    use NonLinear, only: THalofit, halofit_mead, halofit_mead2015, halofit_mead2016, halofit_mead2020_feedback
+    use NonLinear, only: THalofit, halofit_mead2020_feedback
+    use PTHalofit, only: TPTHalofit
     use config
     use ieee_arithmetic, only: ieee_value, ieee_quiet_nan
     implicit none
@@ -68,6 +69,8 @@
     procedure :: Init => TSPkNonLinear_Init
     procedure :: ReadParams => TSPkNonLinear_ReadParams
     procedure :: GetNonLinRatios => TSPkNonLinear_GetNonLinRatios
+    procedure :: GetNonLinRatios_All => TSPkNonLinear_GetNonLinRatios_All
+    procedure :: HasVelocities => TSPkNonLinear_HasVelocities
     procedure, nopass :: PythonClass => TSPkNonLinear_PythonClass
     procedure, nopass :: SelfPointer => TSPkNonLinear_SelfPointer
     procedure, private :: ValidateConfig => TSPkNonLinear_ValidateConfig
@@ -287,8 +290,8 @@
     class(TCAMBdata), target :: State
 
     if (.not. allocated(this%BaseModel)) allocate(THalofit :: this%BaseModel)
+    call this%BaseModel%Init(State) ! can change Min_kh_nonlinear
     this%Min_kh_nonlinear = this%BaseModel%Min_kh_nonlinear
-    call this%BaseModel%Init(State)
 
     end subroutine TSPkNonLinear_Init
 
@@ -331,24 +334,31 @@
         if (this%SPk_m_pivot <= 0.0_dl) call MpiStop('SP(k): SPk_m_pivot must be > 0 for double_power_law relation')
     end if
 
-    select type (base => this%BaseModel)
+    if (this%SPk_feedback) call SPk_CheckBaseModel(this%BaseModel)
+
+    end subroutine TSPkNonLinear_ValidateConfig
+
+    recursive subroutine SPk_CheckBaseModel(model)
+    ! Check that baryonic feedback is not already included in the base model
+    class(TNonLinearModel), intent(in) :: model
+
+    select type (model)
     type is (THalofit)
-        if (this%SPk_feedback .and. base%halofit_version == halofit_mead2020_feedback) then
-            call MpiStop('SP(k) is not compatible with halofit_version=mead2020_feedback')
+        if (model%HasBaryonicFeedback()) then
+            if (model%halofit_version == halofit_mead2020_feedback) then
+                call GlobalError('SP(k) is not compatible with halofit_version=mead2020_feedback', error_nonlinear)
+            else
+                call GlobalError('SP(k) cannot be combined with HMCode_A_baryon/' &
+                    // 'HMCode_eta_baryon baryonic corrections in HMCode 2015/2016', error_nonlinear)
+            end if
         end if
-        if (this%SPk_feedback .and. &
-            (base%halofit_version == halofit_mead .or. base%halofit_version == halofit_mead2015 &
-            .or. base%halofit_version == halofit_mead2016) .and. &
-            (abs(base%HMcode_A_baryon - 3.13_dl) > 1e-12_dl .or. abs(base%HMcode_eta_baryon - 0.603_dl) > 1e-12_dl)) &
-            then
-            call MpiStop('SP(k) cannot be combined with HMCode_A_baryon/' &
-                // 'HMCode_eta_baryon baryonic corrections in HMCode 2015/2016')
-        end if
+    type is (TPTHalofit)
+        if (allocated(model%BaseModel)) call SPk_CheckBaseModel(model%BaseModel)
     class default
         continue
     end select
 
-    end subroutine TSPkNonLinear_ValidateConfig
+    end subroutine SPk_CheckBaseModel
 
     subroutine TSPkNonLinear_GetNonLinRatios(this, State, CAMB_Pk)
     class(TSPkNonLinear) :: this
@@ -367,7 +377,9 @@
     if (.not. allocated(this%BaseModel)) allocate(THalofit :: this%BaseModel)
 
     call this%ValidateConfig()
+    if (global_error_flag /= 0) return
     call this%BaseModel%GetNonLinRatios(State, CAMB_Pk)
+    if (global_error_flag /= 0) return
 
     if (.not. this%SPk_feedback) return
 
@@ -442,5 +454,24 @@
     end do
 
     end subroutine TSPkNonLinear_GetNonLinRatios
+
+    logical function TSPkNonLinear_HasVelocities(this)
+    class(TSPkNonLinear), intent(in) :: this
+
+    TSPkNonLinear_HasVelocities = .false.
+    if (allocated(this%BaseModel)) TSPkNonLinear_HasVelocities = this%BaseModel%HasVelocities()
+
+    end function TSPkNonLinear_HasVelocities
+
+    subroutine TSPkNonLinear_GetNonLinRatios_All(this, State, CAMB_Pk)
+    ! Velocities are from the base model (with no effect of feedback on the velocity). It may use the density result,
+    ! including the suppression, for the cross-spectrum.
+    class(TSPkNonLinear) :: this
+    class(TCAMBdata) :: State
+    type(MatterPowerData), target :: CAMB_Pk
+
+    call this%BaseModel%GetNonLinRatios_All(State, CAMB_Pk)
+
+    end subroutine TSPkNonLinear_GetNonLinRatios_All
 
     end module SPkNonLinear

@@ -27,13 +27,17 @@ Errors for models close to the Planck fiducial are similar to before. Rms errors
 in TT (4.0e-4 before) and 2.6e-3 in EE (2.1e-3 before). As the fit uses all `l`, unlensed `C_l` can also depend slightly on `lmax`
 (EE by 1e-4 for LCDM). Extrapolating the fit avoids kinks at `l = 100` and 4000, which would increase the errors there (to 1e-3 or more at `l = 4000`). Cubic polynomials, or interpolating the ratio to the template, are not better.
 
+For models with much more damping than the template (e.g. `ombh2 = 0.008`) a linear function would become negative at high `l`, so it is limited to be at least about 2% of its
+value at `l = 100`, with a smooth transition. Template multipoles above 6000 are not used for the fit, as its EE is not accurate there (this affects closed models with
+a large acoustic scale, for example the maximum error in EE for `omk = -0.296`, `H0 = 80` is 8e-4 rather than 1.5e-3).
+Low `lmax`, or very small amplitudes, are also fitted: for `As = 1e-12` and `lmax = 120` EE was wrong by a factor of 5.
+
 ## Isocurvature modes
 
 The template is adiabatic, and reading a `.ini` file with isocurvature initial conditions sets `use_cl_spline_template = False`. This was not done when
 setting `scalar_initial_condition` from Python, giving large errors (also in 2.0.0). For `ns = 0.965` and `30 <= l <= 2500` the maximum errors of TT were 65% for `initial_iso_CDM`,
 a factor of 20 for `initial_iso_baryon`, 1.5% for `initial_iso_neutrino` and 0.7% for `initial_iso_neutrino_vel`. The template is now not used for
-pure isocurvature modes, and the errors are less than 1e-3 in TT and 7e-3 in EE. It is also not used for an `initial_vector` if any isocurvature amplitude is larger
-than the adiabatic one. For smaller amplitudes it is still used from Python, as TT is then more accurate, though maximum EE errors can be larger than before
-(up to about 1e-2 rather than 7e-3 for equal amplitudes). As before, `.ini` files do not use it for any `initial_vector`.
+pure isocurvature modes, and the errors are less than 1e-3 in TT and 7e-3 in EE. For an `initial_vector` the
+fitted template is still used from Python, which is accurate for small isocurvature fractions. As before, `.ini` files do not use the template for any `initial_vector`.
 
 `testClInterpolation` fails without these changes.

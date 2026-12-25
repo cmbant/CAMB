@@ -117,6 +117,8 @@
     contains
     procedure :: ReadParams => THalofit_ReadParams
     procedure :: GetNonLinRatios => THalofit_GetNonLinRatios
+    procedure :: HasBaryonicFeedback => THalofit_HasBaryonicFeedback
+    procedure :: DarkMatterOnly => THalofit_DarkMatterOnly
     procedure :: halofit
     procedure :: HMcode
     procedure, nopass :: PythonClass => THalofit_PythonClass
@@ -283,6 +285,35 @@
     this%HMcode_wiggle_max_fnu = Ini%Read_Double('HMcode_wiggle_max_fnu', this%HMcode_wiggle_max_fnu)
 
     end subroutine THalofit_ReadParams
+
+    logical function THalofit_HasBaryonicFeedback(this)
+    ! Whether the model includes suppression of small-scale power by baryonic feedback
+    class(THalofit), intent(in) :: this
+    type(THalofit) :: default_model
+
+    select case (this%halofit_version)
+    case (halofit_mead2020_feedback)
+        THalofit_HasBaryonicFeedback = .true.
+    case (halofit_mead2015, halofit_mead2016)
+        THalofit_HasBaryonicFeedback = abs(this%HMcode_A_baryon - default_model%HMcode_A_baryon) > 1e-12_dl &
+            .or. abs(this%HMcode_eta_baryon - default_model%HMcode_eta_baryon) > 1e-12_dl
+    case default
+        THalofit_HasBaryonicFeedback = .false.
+    end select
+
+    end function THalofit_HasBaryonicFeedback
+
+    function THalofit_DarkMatterOnly(this) result(model)
+    ! Get corresponding model without baryonic feedback
+    class(THalofit), intent(in) :: this
+    type(THalofit) :: model
+
+    model%Min_kh_nonlinear = this%Min_kh_nonlinear
+    model%HMcode_wiggle_max_fnu = this%HMcode_wiggle_max_fnu
+    model%halofit_version = this%halofit_version
+    if (this%halofit_version == halofit_mead2020_feedback) model%halofit_version = halofit_mead2020
+
+    end function THalofit_DarkMatterOnly
 
     subroutine THalofit_GetNonLinRatios(this, State, CAMB_Pk)
     ! Fill the CAMB_Pk%nonlin_scaling array with sqrt(non-linear power/linear power)

@@ -8,6 +8,10 @@ Non-linear models
    :show-inheritance:
    :members:
 
+.. autoclass:: camb.nonlinear.PTHalofit
+   :show-inheritance:
+   :members:
+
 .. autoclass:: camb.nonlinear.ExternalNonLinearRatio
    :show-inheritance:
    :members:

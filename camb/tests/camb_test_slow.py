@@ -124,6 +124,20 @@ class CambSlowTest(unittest.TestCase):
             te_delta = check_accuracy.normalized_te_delta(near_flat_cls, flat_cls)
             np.testing.assert_allclose(te_delta[ell >= min_ell], 0, atol=1e-3)
 
+    def test_cl_interpolation_high_damping(self):
+        # Damping much larger than the template used to interpolate C_L (see testClInterpolation), so that a linear fit to
+        # its amplitude becomes negative
+        spectra = []
+        for l_sample_boost in (1, 50):
+            pars = camb.set_params(
+                H0=67, ombh2=0.008, omch2=0.12, As=2.1e-9, ns=0.96, tau=0.06, lmax=5500, DoLensing=False
+            )
+            pars.Accuracy.lSampleBoost = l_sample_boost
+            spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(5500)[4000:, :2])
+        rms = np.sqrt(np.mean((spectra[0] / spectra[1] - 1) ** 2, axis=0))
+        self.assertLess(rms[0], 2e-3)
+        self.assertLess(rms[1], 1e-3)
+
     def test_early_quintessence_zc(self):
         lmax = 3000
         ells = np.array([2, 30, 200, 800, 1500, 2200, 3000])

@@ -3,6 +3,7 @@
     use MpiUtils
     use Interpolation, only: TSpline1D, TCubicSpline, TLogRegularCubicSpline
     use IniObjects
+    use config, only: GlobalError, error_nonlinear
     implicit none
 
     type MatterTransferData
@@ -20,6 +21,7 @@
     type MatterPowerData
         ! everything is a function of k/h
         integer :: num_k, num_z
+        integer :: var = 0 ! transfer function variable used for matpower, if set
         real(dl), dimension(:), allocatable :: log_kh, redshifts
         ! matpower is log(P_k)
         real(dl), dimension(:, :), allocatable :: matpower, ddmat
@@ -82,6 +84,7 @@
     procedure :: Init => TNonLinearModel_Init
     procedure :: GetNonLinRatios => TNonLinearModel_GetNonLinRatios
     procedure :: GetNonLinRatios_All => TNonLinearModel_GetNonLinRatios_All
+    procedure :: HasVelocities => TNonLinearModel_HasVelocities
     end type TNonLinearModel
 
     type, extends(TCambComponent) :: TInitialPower
@@ -172,12 +175,24 @@
     end subroutine TNonLinearModel_GetNonLinRatios
 
     subroutine TNonLinearModel_GetNonLinRatios_All(this, State, CAMB_Pk)
+    ! For models with HasVelocities, allocate and fill CAMB_Pk%nonlin_ratio_vv and CAMB_Pk%nonlin_ratio_vd.
+    ! This is called after GetNonLinRatios, so CAMB_Pk%nonlin_ratio is already set.
     class(TNonLinearModel) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
-    error stop 'GetNonLinRatios_all  not supported (no non-linear velocities)'
+
+    call GlobalError('NonLinearModel does not include non-linear velocities: ' // &
+        'use linear velocity power spectra, or PTHalofit', error_nonlinear)
 
     end subroutine TNonLinearModel_GetNonLinRatios_All
+
+    logical function TNonLinearModel_HasVelocities(this)
+    ! Whether GetNonLinRatios_All is supported
+    class(TNonLinearModel), intent(in) :: this
+
+    TNonLinearModel_HasVelocities = .false.
+
+    end function TNonLinearModel_HasVelocities
 
     function TInitialPower_ScalarPower(this, k)
     class(TInitialPower) :: this

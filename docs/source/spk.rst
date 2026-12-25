@@ -6,7 +6,7 @@ SP(k) baryon suppression model
 The SP(k) model applies a multiplicative suppression to the non-linear matter
 power spectrum to account for baryonic feedback effects.  It is calibrated
 against hydrodynamical simulations and wrapped around a base non-linear
-prescription (Halofit/HMCode by default).
+prescription (Halofit/HMCode by default, or :class:`~camb.nonlinear.PTHalofit`).
 
 Reference: `Salcido et al., MNRAS 523, 2247 (2023) <https://doi.org/10.1093/mnras/stad1474>`_
 
@@ -101,7 +101,8 @@ rejection mechanism.
 Base non-linear model configuration
 -------------------------------------
 
-``SPkNonLinear`` wraps a ``Halofit`` instance as its base non-linear model.
+``SPkNonLinear`` wraps a ``Halofit`` instance as its base non-linear model by default. To use one-loop perturbation theory on
+quasi-linear scales, set ``BaseModel`` to a :class:`~camb.nonlinear.PTHalofit` instance instead (from Python only).
 The full set of Halofit/HMCode parameters — ``halofit_version``,
 ``HMCode_A_baryon``, ``HMCode_eta_baryon``, and ``HMCode_logT_AGN`` — can be
 passed directly to :meth:`~camb.nonlinear.SPkNonLinear.set_params` and are

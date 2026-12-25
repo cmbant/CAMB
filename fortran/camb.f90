@@ -363,6 +363,8 @@
     logical function CAMB_ReadParams(P, Ini, ErrMsg)
     use NonLinear
     use SPkNonLinear, only: TSPkNonLinear
+    use PTHalofit, only: TPTHalofit
+    use SecondOrderPK, only: TSecondOrderPK
     use DarkEnergyFluid
     use DarkEnergyPPF
     use Quintessence
@@ -686,14 +688,23 @@
     ! Read this even if do_nonlinear=0, so that the settings survive a write/read round trip
     S = UpperCase(Ini%Read_String_Default('nonlinear_model', 'Halofit'))
     if (allocated(P%NonLinearModel)) deallocate(P%NonLinearModel)
-    if (S == 'SPKNONLINEAR') then
-        allocate(TSPkNonLinear :: P%NonLinearModel)
-    else if (S == 'HALOFIT') then
+    select case (S)
+    case ('HALOFIT')
         allocate(THalofit :: P%NonLinearModel)
-    else
-        ErrMsg = 'Unknown non-linear model: ' // trim(S)
+    case ('PTHALOFIT')
+        allocate(TPTHalofit :: P%NonLinearModel)
+    case ('SPKNONLINEAR')
+        allocate(TSPkNonLinear :: P%NonLinearModel)
+    case ('SECONDORDERPK')
+        allocate(TSecondOrderPK :: P%NonLinearModel)
+    case ('EXTERNALNONLINEARRATIO')
+        ErrMsg = 'nonlinear_model = ExternalNonLinearRatio can only be used from python (to set the ratio)'
         return
-    end if
+    case default
+        ErrMsg = 'Unknown nonlinear_model: ' // trim(S) // &
+            ' (can be Halofit, PTHalofit, SPkNonLinear or SecondOrderPK)'
+        return
+    end select
     call P%NonLinearModel%ReadParams(Ini)
 
     if (PK_WantTransfer) then
@@ -976,8 +987,13 @@
     if (PK_WantTransfer) then
         call Transfer_SaveToFiles(State%MT, State, TransferFileNames)
         call Transfer_SaveMatterPower(State%MT, State, MatterPowerFileNames)
-        call Transfer_output_Sig8(State%MT, State)
-        if (P%Do21cm .and. P%transfer_21cm_cl) call Transfer_Get21cmCls(State%MT, State, TransferClFileNames)
+        if (global_error_flag == 0) call Transfer_output_Sig8(State%MT, State)
+        if (global_error_flag == 0 .and. P%Do21cm .and. P%transfer_21cm_cl) &
+            call Transfer_Get21cmCls(State%MT, State, TransferClFileNames)
+        if (global_error_flag /= 0) then
+            ErrMsg = trim(global_error_message)
+            return
+        end if
     end if
 
     if (P%WantCls) then

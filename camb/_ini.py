@@ -10,6 +10,7 @@ from ._config import config
 from .baseconfig import CAMB_Structure, CAMBValueError
 from .inifile import IniFile
 from .initialpower import InitialPowerLaw
+from .nonlinear import PTHalofit, SecondOrderPK
 
 _initial_condition_names = [
     "initial_vector",
@@ -212,6 +213,9 @@ def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
         expected.InitPower.r = 0
         expected.InitPower.nt = 0
         expected.InitPower.ntrun = 0
+    if isinstance(expected.NonLinearModel, (PTHalofit, SecondOrderPK)):
+        # always set by the model when initialized for a calculation
+        expected.NonLinearModel.Min_kh_nonlinear = type(expected.NonLinearModel)().Min_kh_nonlinear
     return expected
 
 
