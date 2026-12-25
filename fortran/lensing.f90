@@ -190,6 +190,19 @@
 
     end function LensingExtrapLmax
 
+    integer function LensingPhiLmax(lmax_sum) result(lmax_phi)
+    ! Largest L of the lensing potential for the deflection correlations sigma^2 and C_gl,2 in the curved-sky
+    ! correlation-function methods. This is larger than the lmax_sum of the unlensed spectra, as the deflection
+    ! variance sigma_>^2 from smaller-scale lenses reduces the lensed C_l by a fraction l(l+1) sigma_>^2/2, which
+    ! decreases slowly with lmax_phi (as about 1/lmax_phi^1.6, 1e-3 at l = 3500 for lmax_phi = 7000).
+    ! LensedSpinCorrelationTransforms only uses the total variance from the highest L.
+    integer, intent(in) :: lmax_sum
+
+    lmax_phi = lmax_sum
+    if (AccuracyTarget > 0) lmax_phi = max(lmax_sum, lmax_extrap_lensing)
+
+    end function LensingPhiLmax
+
     subroutine SetLensingPotentialSpectrum(State, CPP)
     class(CAMBdata), intent(in) :: State
     real(dl), intent(out) :: CPP(0:State%CP%Max_l)
@@ -299,21 +312,23 @@
 
     end function LensingPhiWeight
 
-    subroutine PrepareLensedCLSpectra(State, CL, lmin, lmax, ee_taper, flat_sky, CPP, Cphil3, CTT, CEE, CTE)
+    subroutine PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, ee_taper, flat_sky, CPP, Cphil3, CTT, &
+        CEE, CTE)
     ! Weighted unlensed spectra and lensing potential entering the correlation function
-    ! integrands, extended above CP%Max_l using the (rescaled) high-L template.
+    ! integrands, extended above CP%Max_l using the (rescaled) high-L template. The unlensed spectra are for l <= lmax,
+    ! the lensing potential for l <= lmax_phi, where lmax_phi >= lmax (see LensingPhiLmax).
     ! Sets global error (via AmplitudeError) if the lensing spectrum is unrealistically large.
     class(CAMBdata), target :: State
     type(TCLdata), intent(in) :: CL
-    integer, intent(in) :: lmin, lmax
+    integer, intent(in) :: lmin, lmax, lmax_phi
     logical, intent(in) :: ee_taper
     logical, intent(in) :: flat_sky ! use the flat-sky rather than curved-sky l weights
     real(dl), intent(in) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
-    real(dl), intent(out) :: Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax)
+    real(dl), intent(out) :: Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax)
     integer :: l
     real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale, template_tt, template_ee, r_cut
     real(dl) :: tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1), 3)
-    real(dl) :: phi_tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1))
+    real(dl) :: phi_tail(State%CP%Max_l + 1:max(lmax_phi, State%CP%Max_l + 1))
     logical :: fitted, phi_fitted, ee_from_tt
     real(dl), parameter :: te_decay_l = 150._dl
 
@@ -332,22 +347,37 @@
             call AmplitudeError()
             return
         end if
+        if (lmax_phi > CP%Max_l) then
+            ! The lensing potential has no acoustic phase, but its high-L slope depends on the model (e.g.
+            ! linear vs non-linear lensing), so its amplitude and slope are fitted (FitPhiTail).
+            call FitPhiTail(CPP, CP%Max_l, lmax_phi, phi_tail, phi_fitted)
+            if (highL_CL_template(CP%Max_l, C_Phi) > 0) then
+                fac = Cphil3(CP%Max_l)/(LensingPhiWeight(CP%Max_l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
+            else
+                fac = 0 ! (custom) template with no lensing potential at Max_l: no tail
+            end if
+            do l = CP%Max_l + 1, lmax_phi
+                if (phi_fitted) then
+                    Cphil3(l) = phi_tail(l)*LensingPhiWeight(l, flat_sky)
+                else
+                    Cphil3(l) = highL_CL_template(l, C_Phi)*fac*LensingPhiWeight(l, flat_sky)
+                end if
+            end do
+            if (.not. (Cphil3(CP%Max_l + 1) <= 1e-7_dl)) then
+                ! (the fitted tail follows the model, so this can also be an unstable model rather than the template)
+                call GlobalError('Lensing potential above max_l is unrealistically large (or the high-L template ' &
+                    // 'is not dimensionless)', error_unsupported_params)
+                return
+            end if
+        end if
         if (lmax > CP%Max_l) then
             ! The template is the Planck 2018 fiducial model, with acoustic peaks at about l/template_l_scale
             ! in this model. A tail matched only at CP%Max_l is biased by the local peak phase, and the
             ! short-range correlation-function lensing rings from any mismatch into the top few hundred
             ! output L. So fit the template to the model over the last few acoustic peaks (FitTemplateTail).
-            ! The lensing potential has no acoustic phase, but its high-L slope depends on the model (e.g.
-            ! linear vs non-linear lensing), so its amplitude and slope are fitted (FitPhiTail).
             template_l_scale = State%lensing_template_l_scale()
             call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, fitted)
-            call FitPhiTail(CPP, CP%Max_l, lmax, phi_tail, phi_fitted)
             l = CP%Max_l
-            if (highL_CL_template(CP%Max_l, C_Phi) > 0) then
-                fac = Cphil3(CP%Max_l)/(LensingPhiWeight(l, flat_sky)*highL_CL_template(CP%Max_l, C_Phi))
-            else
-                fac = 0 ! (custom) template with no lensing potential at Max_l: no tail
-            end if
             if (.not. fitted) then
                 ! too few multipoles to fit, or the template is not usable for a fit: match amplitudes at CP%Max_l.
                 ! Where the template EE is not consistent with the model (it is inaccurate above L ~ 6000, and goes
@@ -371,11 +401,6 @@
             do l = CP%Max_l + 1, lmax
                 ! Fill in tail from template
                 sc = LensingClWeight(l, flat_sky)
-                if (phi_fitted) then
-                    Cphil3(l) = phi_tail(l)*LensingPhiWeight(l, flat_sky)
-                else
-                    Cphil3(l) = highL_CL_template(l, C_Phi)*fac*LensingPhiWeight(l, flat_sky)
-                end if
                 if (.not. fitted) then
                     tail(l, 1) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac2
                     if (ee_from_tt) then
@@ -390,15 +415,9 @@
                 CEE(l) = tail(l, 2)*sc
                 CTE(l) = tail(l, 3)*sc
             end do
-            if (.not. (Cphil3(CP%Max_l + 1) <= 1e-7_dl)) then
-                ! (the fitted tail follows the model, so this can also be an unstable model rather than the template)
-                call GlobalError('Lensing potential above max_l is unrealistically large (or the high-L template ' &
-                    // 'is not dimensionless)', error_unsupported_params)
-                return
-            end if
         end if
         if (ALens_Fiducial > 0) then
-            do l = 2, min(lmax, lmax_extrap_lensing)
+            do l = 2, min(lmax_phi, lmax_extrap_lensing)
                 Cphil3(l) = LensingPhiWeight(l, flat_sky)*highL_CL_template(l, C_Phi)*ALens_Fiducial
             end do
         end if
@@ -411,7 +430,9 @@
     ! line in log(l) (a power law in l; index clipped) over the last (up to) 600 multipoles below lcut, and the
     ! residual at lcut decaying over blend_l so the tail is continuous. A power law rather than exponential
     ! correction extrapolates well over the thousands of L above lcut (e.g. for linear lensing, which falls more
-    ! steeply than the non-linear template).
+    ! steeply than the non-linear template). The index is usually below 0.2, but can be large for a supplied spectrum
+    ! that is rising relative to the template at lcut (e.g. a residual after delensing), which would then be
+    ! unrealistically large at L >> lcut, so the index is at most max_far_index above far_fac*lcut.
     ! fitted is false (tail not set) if lcut is too low to fit or beyond the (extended) template, or the spectra
     ! are not positive.
     ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
@@ -420,7 +441,7 @@
     real(dl), intent(inout) :: tail(lcut + 1:)
     logical, intent(out) :: fitted
     integer, parameter :: fit_window = 600, min_fit_l = 200
-    real(dl), parameter :: blend_l = 150._dl, max_index = 3._dl
+    real(dl), parameter :: blend_l = 150._dl, max_index = 3._dl, far_fac = 1.2_dl, max_far_index = 0.25_dl
     integer :: l0, l
     real(dl) :: x, y, sx, sxx, sy, sxy, n, b, c0, jump
 
@@ -448,7 +469,8 @@
     b = max(-max_index, min(max_index, b))
     do l = lcut + 1, ubound(tail, 1)
         tail(l) = highL_CL_template(min(l, lmax_extrap_lensing), C_Phi)* &
-            exp(c0 + b*log(real(l, dl)/lcut) + jump*exp(-(l - lcut)/blend_l))
+            exp(c0 + b*log(min(real(l, dl)/lcut, far_fac)) &
+            + min(b, max_far_index)*log(max(real(l, dl)/lcut, far_fac)/far_fac) + jump*exp(-(l - lcut)/blend_l))
     end do
 
     end subroutine FitPhiTail
@@ -740,7 +762,7 @@
         !$ thread_ix = OMP_GET_MAX_THREADS()
         allocate(lens_contrib(4, CLout%lmax_lensed, thread_ix))
 
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax, .true., .false., CPP, Cphil3, CTT, CEE, CTE)
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax, .true., .false., CPP, Cphil3, CTT, CEE, CTE)
         if (global_error_flag /= 0) return
 
         lens_contrib = 0
@@ -992,19 +1014,20 @@
     integer, intent(in) :: lmin, lmax
     integer, parameter :: nchannels = 4
     integer, parameter :: channel_u(nchannels) = [0, 2, 2, 2], channel_v(nchannels) = [0, 2, -2, 0]
-    integer :: l
+    integer :: l, lmax_phi
     real(dl) :: fac
     real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:), source(:, :), transforms(:, :)
 
     if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
-    allocate(Cphil3(lmin:lmax), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax))
+    lmax_phi = LensingPhiLmax(lmax)
+    allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax))
     call InitLensedClArrays(State, CLout, lmin)
 
     ! Taper the reionization-bump EE out of the kernel in the truncated mode: its
     ! low-L lensed BB contribution is otherwise window-sensitive (does not converge
     ! with the integration range for high tau). The full-range AccurateBB=T mode
     ! keeps it. Matches python lensed_cls with low_l_ee_taper=True.
-    call PrepareLensedCLSpectra(State, CL, lmin, lmax, .not. State%CP%Accuracy%AccurateBB, .false., &
+    call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, .not. State%CP%Accuracy%AccurateBB, .false., &
         CPP, Cphil3, CTT, CEE, CTE)
     if (global_error_flag /= 0) return
 
@@ -1016,7 +1039,7 @@
     end do
     allocate(transforms(0:CLout%lmax_lensed, nchannels))
     call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, lmax, &
-        CLout%lmax_lensed, transforms)
+        lmax_phi, CLout%lmax_lensed, transforms)
 
     if (lmin <= 1 .and. CLout%lmax_lensed >= 1) then
         CLout%Cl_lensed(1, CT_Temp) = transforms(1, 1)*2._dl*const_twopi/OutputDenominator &
@@ -1087,7 +1110,7 @@
         allocate(lens_contrib(4, CL%lmax_lensed, thread_ix), source=0._dl)
 
         call SetLensingPotentialSpectrum(State, CPP)
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
         if (global_error_flag /= 0) return
 
         do l = lmin, lmax
@@ -1268,7 +1291,7 @@
         !$  thread_ix = OMP_GET_MAX_THREADS()
         allocate(lens_contrib(ncorr, CL%lmax_lensed, thread_ix), source=0._dl)
 
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_sum, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
         if (global_error_flag /= 0) return
 
         do l = lmin, lmax_sum
@@ -1448,7 +1471,7 @@
     end subroutine CanonicalWignerIndices
 
     subroutine LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, &
-        lmax_sum, lmax_out, transforms)
+        lmax_sum, lmax_phi, lmax_out, transforms)
     ! Shared kernel of the curved-sky correlation-function lensing (CorrFuncFullSky, GetFullSkyCGrads,
     ! GetFullSkyCGradGrads).
     ! For each channel c with spins (u, v) = (channel_u(c), channel_v(c)) the lensed-minus-unlensed correlation
@@ -1458,25 +1481,28 @@
     !                                           + A^2/8 (d^l_{u+2,v-2} + d^l_{u-2,v+2})) ]
     ! with A = l(l+1) C_gl,2(beta)/2, i.e. the deflection variance sigma^2 = C_gl(0) - C_gl(beta) kept
     ! non-perturbatively and C_gl,2 to second order; source(c, l) is (2l+1)/4pi times the unlensed spectrum and
-    ! any l-dependent weights. Returns transforms(L, c) = sum_i w_i chi_c(beta_i) d^L_{uv}(beta_i) over the
+    ! any l-dependent weights, for l <= lmax_sum. The deflection correlations are summed to lmax_phi >= lmax_sum.
+    ! Returns transforms(L, c) = sum_i w_i chi_c(beta_i) d^L_{uv}(beta_i) over the
     ! Gauss-Legendre points (with weights w_i), for beta < pi/32 with a taper unless AccurateBB.
     ! The Wigner d^l_{ab} are generated by three-term recurrences in l, for blocks of points at once.
     type(CAMBdata), target :: State
-    integer, intent(in) :: nchannels, lmin, lmax_sum, lmax_out
+    integer, intent(in) :: nchannels, lmin, lmax_sum, lmax_phi, lmax_out
     integer, intent(in) :: channel_u(nchannels), channel_v(nchannels)
-    real(dl), intent(in) :: source(nchannels, 0:lmax_sum), Cphil3(lmin:lmax_sum)
+    real(dl), intent(in) :: source(nchannels, 0:lmax_sum), Cphil3(lmin:lmax_phi)
     real(dl), intent(out) :: transforms(0:lmax_out, nchannels)
     integer, parameter :: nblock = 32 ! integration points processed together (vectorized)
     integer :: l, i, j, c, n, p, k, s, ib, nblocks, npairs, npoints, imin, thread_ix
-    integer :: a, b, amax, nout, p11, pm11, max_pairs
+    integer :: a, b, amax, nout, max_pairs, lmax_defl
     integer :: ix(-2:2), pair_ix(nchannels, -2:2), out_pair(nchannels)
     integer, allocatable :: pair_a(:), pair_b(:)
     real(dl) :: pair_phase(nchannels, -2:2), phase, w(-2:2)
     real(dl) :: LensAccuracyBoost, sampling_factor, range_fac, theta_max, xmin, xtaper_start, apodize_theta_width
-    real(dl) :: theta, taper, fac
+    real(dl) :: theta, taper, fac, sigma2_highl
     real(dl), dimension(nblock) :: x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2
     real(dl), pointer :: xvals(:), weights(:)
     real(dl), allocatable :: lfacs(:), pair_norm(:), rec_x(:, :), rec_c(:, :), rec_b(:, :), d(:, :, :), chi(:, :)
+    real(dl), allocatable :: defl_x(:), defl_c(:), defl_b(:)
+    real(dl), dimension(nblock, 0:1) :: d11, dm11
     real(dl), allocatable :: lens_contrib(:, :, :)
     type(TTimer) :: Timer
 
@@ -1514,13 +1540,11 @@
         lfacs(l) = real(l, dl)*(l + 1)
     end do
 
-    ! The kernel needs d^l_{u+n,v-n}, |n| <= 2, for each channel, and d^l_{11}, d^l_{1,-1} for sigma^2 and
-    ! C_gl,2; map these to distinct canonical d^l_{ab}, a >= |b|, each computed by the recurrence in l.
-    max_pairs = 5*nchannels + 2
+    ! The kernel needs d^l_{u+n,v-n}, |n| <= 2, for each channel; map these to distinct canonical d^l_{ab}, a >= |b|,
+    ! each computed by the recurrence in l.
+    max_pairs = 5*nchannels
     allocate(pair_a(max_pairs), pair_b(max_pairs), pair_norm(max_pairs))
     npairs = 0
-    call AddPair(1, 1, p11)
-    call AddPair(1, -1, pm11)
     do c = 1, nchannels
         do n = -2, 2
             call CanonicalWignerIndices(channel_u(c) + n, channel_v(c) - n, a, b, phase)
@@ -1548,6 +1572,21 @@
         end do
     end do
 
+    ! The integration (exact up to degree 2*npoints - 1) would alias power scattered to high l by lenses at higher L
+    ! than about npoints onto the output L. These lenses do not scatter significant power directly to L <= lmax_out,
+    ! and are uncorrelated between integration points, so only include their total deflection variance.
+    lmax_defl = min(lmax_phi, npoints)
+    sigma2_highl = sum(Cphil3(lmax_defl + 1:lmax_phi))
+
+    ! The same recurrence for d^l_{11} (and d^l_{1,-1}, with defl_c -> -defl_c), for sigma^2 and C_gl,2
+    allocate(defl_x(1:lmax_defl), defl_c(1:lmax_defl), defl_b(1:lmax_defl))
+    do l = 1, lmax_defl
+        fac = real(l, dl)*(l + 2)
+        defl_x(l) = (2*l + 1)*(l + 1)/fac
+        defl_c(l) = -(2*l + 1)/(l*fac)
+        defl_b(l) = -(l + 1)*(real(l, dl)**2 - 1)/(l*fac)
+    end do
+
     ! Distinct pairs needed for the back-transform with d^L_{uv} (the n = 0 terms)
     nout = 0
     do c = 1, nchannels
@@ -1567,11 +1606,12 @@
     ! Integration points are processed in blocks of nblock so that the recurrences vectorize over points;
     ! padding points at the end of the last block have zero weight.
     !$OMP PARALLEL DEFAULT(NONE), &
-    !$OMP PRIVATE(l, i, j, c, p, k, s, ib, thread_ix, w, ix, theta, taper, fac, d, chi), &
+    !$OMP PRIVATE(l, i, j, c, p, k, s, ib, thread_ix, w, ix, theta, taper, fac, d, chi, d11, dm11), &
     !$OMP PRIVATE(x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2), &
-    !$OMP SHARED(nchannels, lmin, lmax_sum, lmax_out, imin, npoints, nblocks, xvals, weights, Cphil3, lfacs, source), &
+    !$OMP SHARED(nchannels, lmin, lmax_sum, lmax_defl, lmax_out, imin, npoints, nblocks, xvals, weights), &
+    !$OMP SHARED(Cphil3, sigma2_highl, lfacs, source, defl_x, defl_c, defl_b), &
     !$OMP SHARED(npairs, amax, pair_a, pair_b, pair_ix, pair_phase, pair_norm, rec_x, rec_c, rec_b), &
-    !$OMP SHARED(nout, out_pair, p11, pm11, lens_contrib, theta_max, apodize_theta_width, xtaper_start)
+    !$OMP SHARED(nout, out_pair, lens_contrib, theta_max, apodize_theta_width, xtaper_start)
     thread_ix = 1
     !$ thread_ix = OMP_GET_THREAD_NUM() + 1
     ! d(:, p, mod(l, 2)) holds d^l_{ab}(x) for pair p, the other slot d^{l-1}_{ab}
@@ -1593,25 +1633,24 @@
         sin_half = sqrt((1._dl - x)/2)
 
         ! sigma^2 = C_gl(0) - C_gl(beta) and C_gl,2, from d^l_{11} and d^l_{1,-1} (seeded at l = 1)
-        d = 0._dl
-        d(:, p11, 1) = (1._dl + x)/2
-        d(:, pm11, 1) = (1._dl - x)/2
-        sigma2 = 0._dl
+        d11(:, 0) = 0._dl
+        d11(:, 1) = (1._dl + x)/2
+        dm11(:, 0) = 0._dl
+        dm11(:, 1) = (1._dl - x)/2
+        sigma2 = sigma2_highl
         Cg2 = 0._dl
-        do l = 1, lmax_sum
+        do l = 1, lmax_defl
             s = mod(l, 2)
             if (l > 1) then
                 do j = 1, nblock
-                    d(j, p11, s) = (rec_x(p11, l - 1)*x(j) + rec_c(p11, l - 1))*d(j, p11, 1 - s) &
-                        + rec_b(p11, l - 1)*d(j, p11, s)
-                    d(j, pm11, s) = (rec_x(pm11, l - 1)*x(j) + rec_c(pm11, l - 1))*d(j, pm11, 1 - s) &
-                        + rec_b(pm11, l - 1)*d(j, pm11, s)
+                    d11(j, s) = (defl_x(l - 1)*x(j) + defl_c(l - 1))*d11(j, 1 - s) + defl_b(l - 1)*d11(j, s)
+                    dm11(j, s) = (defl_x(l - 1)*x(j) - defl_c(l - 1))*dm11(j, 1 - s) + defl_b(l - 1)*dm11(j, s)
                 end do
             end if
             if (l >= lmin) then
                 do j = 1, nblock
-                    sigma2(j) = sigma2(j) + (1._dl - d(j, p11, s))*Cphil3(l)
-                    Cg2(j) = Cg2(j) + d(j, pm11, s)*Cphil3(l)
+                    sigma2(j) = sigma2(j) + (1._dl - d11(j, s))*Cphil3(l)
+                    Cg2(j) = Cg2(j) + dm11(j, s)*Cphil3(l)
                 end do
             end if
         end do
@@ -1742,7 +1781,7 @@
     integer, parameter :: channel_u(nchannels) = [1, -1, -3, -1, -3, -1, -3, 1, 1]
     integer, parameter :: channel_v(nchannels) = [0, 2, 2, -2, -2, 0, 0, 1, -1]
     real(dl) :: CGrads(ncorr, 0:lmax)
-    integer :: lmin, l, lmax_sum, lmax_out
+    integer :: lmin, l, lmax_sum, lmax_phi, lmax_out
     real(dl) :: fac, corr(nchannels)
     real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CTE(:), lfacs(:), source(:, :), kappa_out(:, :)
     real(dl), allocatable :: transforms(:, :)
@@ -1754,9 +1793,10 @@
         lmin = CP%Min_l
         CGrads = 0
         lmax_sum = LensingExtrapLmax(State)
+        lmax_phi = LensingPhiLmax(lmax_sum)
         lmax_out = min(CL%lmax_lensed, lmax)
-        allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, .not. CP%Accuracy%AccurateBB, .false., &
+        allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_phi, .not. CP%Accuracy%AccurateBB, .false., &
             CPP, Cphil3, CTT, CEE, CTE)
         if (global_error_flag /= 0) return
 
@@ -1786,7 +1826,7 @@
 
         allocate(transforms(0:lmax_out, nchannels))
         call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, &
-            lmax_sum, lmax_out, transforms)
+            lmax_sum, lmax_phi, lmax_out, transforms)
 
         do l = max(1, lmin), lmax_out
             corr = transforms(l, :)
@@ -1878,7 +1918,7 @@
     real(dl), intent(in) :: CPP(0:State%CP%Max_l)
     integer, intent(in) :: lmax
     real(dl) :: CGG(n_gradgrad, 0:lmax)
-    integer :: lmin, l, c, lmax_sum, lmax_out
+    integer :: lmin, l, c, lmax_sum, lmax_phi, lmax_out
     real(dl) :: fac, spec(4), corr(n_gradgrad), weight(n_gradgrad)
     real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CTE(:), source(:, :), transforms(:, :)
 
@@ -1889,9 +1929,10 @@
         lmin = CP%Min_l
         CGG = 0
         lmax_sum = LensingExtrapLmax(State)
+        lmax_phi = LensingPhiLmax(lmax_sum)
         lmax_out = min(CL%lmax_lensed, lmax)
-        allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, .not. CP%Accuracy%AccurateBB, .false., &
+        allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_phi, .not. CP%Accuracy%AccurateBB, .false., &
             CPP, Cphil3, CTT, CEE, CTE)
         if (global_error_flag /= 0) return
 
@@ -1904,7 +1945,7 @@
             end do
         end do
         call LensedSpinCorrelationTransforms(State, n_gradgrad, gradgrad_u, gradgrad_v, source, Cphil3, lmin, &
-            lmax_sum, lmax_out, transforms)
+            lmax_sum, lmax_phi, lmax_out, transforms)
 
         do l = max(1, lmin), lmax_out
             fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
@@ -1965,7 +2006,7 @@
         lmax_sum = LensingExtrapLmax(State)
         lmax_out = min(CL%lmax_lensed, lmax)
         allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_sum, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
         if (global_error_flag /= 0) return
 
         ! orders |M - 2n| and signs of J_{M-2n} = (-1)^(M-2n) J_{|M-2n|} for negative order

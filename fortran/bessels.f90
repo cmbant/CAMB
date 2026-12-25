@@ -93,7 +93,6 @@
     logical :: same_lsamp_and_acc
 
     new_kmaxfile = int(max_bessels_etak) + 1
-    if (do_bispectrum) new_kmaxfile = 2*new_kmaxfile
     requested_xmax = real(new_kmaxfile, dl)
 
 ! See if already loaded with enough and correct lSamp%l values, accuracy,

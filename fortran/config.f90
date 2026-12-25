@@ -37,9 +37,6 @@
     integer :: ThreadNum = 0
     ! If zero assigned automatically, obviously only used if parallelised
 
-    logical :: do_bispectrum = .false.
-    logical, parameter :: hard_bispectrum = .false. ! e.g. warm inflation where delicate cancellations
-
     logical, parameter :: full_bessel_integration = .false. ! (go into the tails when calculating the sources)
 
     real(dl), parameter :: OutputDenominator = const_twopi
@@ -154,19 +151,26 @@
     end subroutine CheckLoadedHighLTemplate
 
     pure real(dl) function HighLTemplateAt(l, ix)
-    ! High-L template at a (non-integer) multipole, linearly interpolated and clamped
-    ! to the (extended) tabulated range. Exact template values at integer l.
+    ! High-L template at a (non-integer) multipole, using four-point cubic interpolation (linear is about 0.5% out
+    ! for EE around l=15) and clamped to the (extended) tabulated range. Exact template values at integer l.
     real(dl), intent(in) :: l
     integer, intent(in) :: ix
     integer :: lo
-    real(dl) :: frac
+    real(dl) :: x
 
     if (l >= lmax_extrap_lensing) then
         HighLTemplateAt = highL_CL_template(lmax_extrap_lensing, ix)
     else
         lo = max(1, int(l))
-        frac = max(0._dl, l - lo)
-        HighLTemplateAt = (1._dl - frac)*highL_CL_template(lo, ix) + frac*highL_CL_template(lo + 1, ix)
+        x = max(0._dl, l - lo)
+        if (lo < 3 .or. lo + 2 > lmax_extrap_lensing) then
+            HighLTemplateAt = (1._dl - x)*highL_CL_template(lo, ix) + x*highL_CL_template(lo + 1, ix)
+        else
+            HighLTemplateAt = (x + 1._dl)*(1._dl - x)*(1._dl - x/2)*highL_CL_template(lo, ix) &
+                + x*(x + 1._dl)*(2._dl - x)/2*highL_CL_template(lo + 1, ix) &
+                - x*(1._dl - x)*((2._dl - x)*highL_CL_template(lo - 1, ix) &
+                + (x + 1._dl)*highL_CL_template(lo + 2, ix))/6
+        end if
     end if
 
     end function HighLTemplateAt

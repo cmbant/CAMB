@@ -188,6 +188,13 @@ class SPkNonLinear(NonLinearModel):
             return None
         return f"{super().get_settings_key()}:{base_key}"
 
+    def _base_halofit(self) -> Halofit | None:
+        """Halofit model used as the base model, or by a PTHalofit base model"""
+        model = self.BaseModel
+        if isinstance(model, PTHalofit):
+            model = model.BaseModel
+        return model if isinstance(model, Halofit) else None
+
     def _validate(self):
         if self.SPk_SO not in (200, 500):
             raise CAMBValueError("SPk_SO must be 200 or 500")
@@ -200,11 +207,12 @@ class SPkNonLinear(NonLinearModel):
         if self.SPk_relation_kind == 3 and self.SPk_m_pivot <= 0:
             raise CAMBValueError("SPk_m_pivot must be > 0 for double_power_law relation")
 
-        if self.SPk_feedback and isinstance(self.BaseModel, Halofit):
-            if isinstance(self.BaseModel.halofit_version, str):
-                halofit_version_int = halofit_version_names[self.BaseModel.halofit_version]
+        halofit = self._base_halofit()
+        if self.SPk_feedback and halofit is not None:
+            if isinstance(halofit.halofit_version, str):
+                halofit_version_int = halofit_version_names[halofit.halofit_version]
             else:
-                halofit_version_int = int(self.BaseModel.halofit_version)
+                halofit_version_int = int(halofit.halofit_version)
             if halofit_version_int == halofit_version_names[halofit_mead2020_feedback]:
                 raise CAMBValueError(
                     "SP(k) is not compatible with halofit_version='mead2020_feedback'. "
@@ -217,8 +225,8 @@ class SPkNonLinear(NonLinearModel):
                 halofit_version_names[halofit_mead2016],
             }
             if halofit_version_int in hmcode_2015_2016_versions and (
-                (not math.isclose(self.BaseModel.HMCode_A_baryon, 3.13, rel_tol=0.0, abs_tol=1e-12))
-                or (not math.isclose(self.BaseModel.HMCode_eta_baryon, 0.603, rel_tol=0.0, abs_tol=1e-12))
+                (not math.isclose(halofit.HMCode_A_baryon, 3.13, rel_tol=0.0, abs_tol=1e-12))
+                or (not math.isclose(halofit.HMCode_eta_baryon, 0.603, rel_tol=0.0, abs_tol=1e-12))
             ):
                 raise CAMBValueError(
                     "SP(k) cannot be combined with HMCode_A_baryon/HMCode_eta_baryon baryonic corrections in HMCode 2015/2016"
@@ -277,7 +285,8 @@ class SPkNonLinear(NonLinearModel):
         :param SPk_gamma: Gamma parameter (kinds 2, 3).
         :param SPk_epsilon: Epsilon parameter (kind=3).
         :param SPk_m_pivot: Pivot mass in M_sun (kind=3).
-        :param halofit_version: Base Halofit version for the wrapped non-linear model.
+        :param halofit_version: Base Halofit version for the wrapped non-linear model (or in its PTHalofit model).
+                                This and the HMCode parameters replace any previous settings of the base model.
         :param HMCode_A_baryon: HMcode A_baryon parameter (mead2015/2016 only). Default 3.13.
         :param HMCode_eta_baryon: HMcode eta_baryon parameter (mead2015/2016 only). Default 0.603.
         :param HMCode_logT_AGN: HMcode log10(T_AGN/K) parameter (mead2020_feedback only). Default 7.8.
@@ -343,8 +352,9 @@ class SPkNonLinear(NonLinearModel):
         """
         if self.BaseModel is None:
             self.BaseModel = Halofit()
-        if isinstance(self.BaseModel, Halofit):
-            self.BaseModel.set_params(
+        halofit = self._base_halofit()
+        if halofit is not None:
+            halofit.set_params(
                 halofit_version=halofit_version,
                 HMCode_A_baryon=HMCode_A_baryon,
                 HMCode_eta_baryon=HMCode_eta_baryon,
@@ -394,15 +404,143 @@ class SPkNonLinear(NonLinearModel):
 
 
 @fortran_class
+class PTHalofit(NonLinearModel):
+    r"""
+    One-loop perturbation theory on quasi-linear scales, combined with a :class:`Halofit` base model
+    (by default HMcode-2020) for smaller scales.
+
+    The perturbation theory power spectrum :math:`P_{\rm PT}` uses the one-loop integrals with infrared resummation
+    of the BAO wiggles (`arXiv:1605.02149 <https://arxiv.org/abs/1605.02149>`_,
+    `arXiv:2004.10607 <https://arxiv.org/abs/2004.10607>`_) and a counterterm
+    :math:`\exp[-2 c_s^2 k^2 e^{-(k/k_{\rm cut})^4}]`, where :math:`k_{\rm cut}` is ``PT_cs2_kcut``. The counterterm has the
+    form used in effective field theory (EFT), but its coefficient is a calibrated function of the linear power
+    spectrum, rather than a free parameter.
+    The combined result is
+
+    .. math::
+
+       P = P_{\rm base} \left(\frac{P_{\rm PT}}{P_{\rm base,dm}}\right)^{W(k)}, \qquad
+       W(k) = e^{-(k/k_{\rm pt})^4},
+
+    where :math:`P_{\rm base,dm}` is the base model without baryonic feedback (so feedback is kept if the base model
+    includes it). The counterterm and transition scale are set at each redshift by
+    :math:`\sigma_g(z)`, the rms linear density contrast smoothed with a Gaussian of width :math:`5\,{\rm Mpc}/h`:
+
+    .. math::
+
+       c_s^2 = {\tt PT\_cs2\_amp}\, \sigma_g^{\tt PT\_cs2\_pow}\, ({\rm Mpc}/h)^2, \qquad
+       k_{\rm pt} = {\tt PT\_kpt\_amp}\, \sigma_g^{\tt PT\_kpt\_pow}\, h/{\rm Mpc}.
+
+    The default parameters are an empirical fit to EuclidEmulator1 (`arXiv:1809.04695 <https://arxiv.org/abs/1809.04695>`_),
+    EuclidEmulator2 (`arXiv:2010.11288 <https://arxiv.org/abs/2010.11288>`_) and
+    BACCO (`arXiv:2004.06245 <https://arxiv.org/abs/2004.06245>`_) (for :math:`z\le 2`, 10 and 1.45 respectively), and
+    also agree with the last two for massive neutrinos and :math:`w_0,w_a` dark energy. These are all for gravity only,
+    so baryonic feedback is only from the base model. EuclidEmulator2 is less accurate for :math:`z>3`.
+    For CMB lensing the largest improvement is from :math:`z>2`, where HMcode is several percent too low on
+    quasi-linear scales.
+    They have not been tested for models with a very different amplitude or shape of the power spectrum. At higher
+    redshift the model tends to standard perturbation theory. Total matter power is used for the
+    integrals, which is a good approximation for light neutrinos.
+
+    Velocity and density-velocity power spectra (for ``v_newtonian_cdm`` and ``v_newtonian_baryon``, see
+    :ref:`transfer-variables`) are combined in the same way, but with one-loop results used for
+    :math:`k \lesssim k_{\rm pt}/4` (:math:`k_{\rm pt}/2` for the density-velocity correlation coefficient) and the fits
+    to simulations of `arXiv:2605.13948 <https://arxiv.org/abs/2605.13948>`_ on smaller scales. They agree with the
+    simulations of that paper to 1-2% for :math:`k < 0.45/{\rm Mpc}`, :math:`z<4` and :math:`\sigma_{12}<0.85`, and
+    independent simulations (`arXiv:2608.16489 <https://arxiv.org/abs/2608.16489>`_) support the velocity power to about
+    2-4% for :math:`k < 0.56/{\rm Mpc}` and :math:`z<1.6`, from its evolution and ratio to the density power.
+    For :math:`k > 0.56/{\rm Mpc}` they are only an extrapolation, including at high redshift, and the velocity power is
+    probably 5-20% too high for :math:`k` around :math:`1/{\rm Mpc}`. Results are for
+    the volume-weighted velocity divergence, gravity only (baryonic feedback only affects the density).
+
+    ``BaseModel`` is a :class:`Halofit` model. Use ``BaseModel=None`` to only use perturbation theory for the density, which
+    is not useful on small scales at low redshift (velocities still use the fits to simulations).
+    To include SP(k) baryonic feedback, use this model as the ``BaseModel`` of
+    :class:`SPkNonLinear` (from Python only, not supported in .ini files).
+    """
+
+    _fields_ = (
+        ("BaseModel", AllocatableObject(Halofit)),
+        ("PT_cs2_amp", c_double, "counterterm for sigma_g=1, in (Mpc/h)^2"),
+        ("PT_cs2_pow", c_double, "power of sigma_g for the counterterm"),
+        ("PT_cs2_kcut", c_double, "wavenumber above which the counterterm is removed, in h/Mpc"),
+        ("PT_kpt_amp", c_double, "transition scale for sigma_g=1, in h/Mpc"),
+        ("PT_kpt_pow", c_double, "power of sigma_g for the transition scale"),
+    )
+
+    _fortran_class_module_ = "PTHalofit"
+    _fortran_class_name_ = "TPTHalofit"
+
+    def __init__(self, **kwargs):
+        # use the default base model unless a model (or None) is given
+        kwargs.setdefault("BaseModel", Halofit())
+        super().__init__(**kwargs)
+
+    def set_params(
+        self,
+        halofit_version=halofit_default,
+        HMCode_A_baryon=3.13,
+        HMCode_eta_baryon=0.603,
+        HMCode_logT_AGN=7.8,
+        HMCode_wiggle_max_fnu=0.01,
+        PT_cs2_amp=4.0,
+        PT_cs2_pow=2.6,
+        PT_cs2_kcut=0.55,
+        PT_kpt_amp=0.12,
+        PT_kpt_pow=-1.5,
+    ):
+        """
+        Set model parameters. The first parameters are for the base model (if it is not None).
+
+        :param halofit_version: Halofit version for the base model, see :meth:`Halofit.set_params`
+        :param HMCode_A_baryon: HMcode A_baryon parameter (mead2015/2016 only). Default 3.13.
+        :param HMCode_eta_baryon: HMcode eta_baryon parameter (mead2015/2016 only). Default 0.603.
+        :param HMCode_logT_AGN: HMcode log10(T_AGN/K) parameter (mead2020_feedback only). Default 7.8.
+        :param HMCode_wiggle_max_fnu: Largest neutrino mass fraction for reusing the HMcode-2020 BAO wiggle.
+                                     Default 0.01.
+        :param PT_cs2_amp: counterterm for sigma_g=1, in (Mpc/h)^2
+        :param PT_cs2_pow: power of sigma_g for the counterterm
+        :param PT_cs2_kcut: wavenumber above which the counterterm is removed, in h/Mpc
+        :param PT_kpt_amp: transition scale for sigma_g=1, in h/Mpc
+        :param PT_kpt_pow: power of sigma_g for the transition scale
+        """
+        if PT_kpt_amp <= 0 or PT_cs2_kcut <= 0:
+            raise CAMBValueError("PT_kpt_amp and PT_cs2_kcut must be positive")
+        if self.BaseModel is not None:
+            self.BaseModel.set_params(
+                halofit_version=halofit_version,
+                HMCode_A_baryon=HMCode_A_baryon,
+                HMCode_eta_baryon=HMCode_eta_baryon,
+                HMCode_logT_AGN=HMCode_logT_AGN,
+                HMCode_wiggle_max_fnu=HMCode_wiggle_max_fnu,
+            )
+        self.PT_cs2_amp = PT_cs2_amp
+        self.PT_cs2_pow = PT_cs2_pow
+        self.PT_cs2_kcut = PT_cs2_kcut
+        self.PT_kpt_amp = PT_kpt_amp
+        self.PT_kpt_pow = PT_kpt_pow
+        return self
+
+    def write_ini(self, state) -> None:
+        base_model = self.BaseModel
+        if base_model is not None:
+            base_model.write_ini(state, write_model_name=False)
+        state.set("nonlinear_model", "PTHalofit")
+        state.set("PT_use_base_model", base_model is not None)
+        state.write_fields(self, names=("PT_cs2_amp", "PT_cs2_pow", "PT_cs2_kcut", "PT_kpt_amp", "PT_kpt_pow"))
+
+
+@fortran_class
 class SecondOrderPK(NonLinearModel):
     """
-    Third-order Newtonian perturbation theory results for the non-linear correction.
-    Only intended for use at very high redshift (z>10) where corrections are perturbative, it will not give
-    sensible results at low redshift.
+    Third-order (one-loop) standard Newtonian perturbation theory results for the non-linear correction.
+    Only intended for use at high redshift where corrections are perturbative, it will not give
+    sensible results at low redshift. See :class:`PTHalofit` for a perturbation theory model for use at low redshift.
 
     See Appendix F of `astro-ph/0702600 <https://arxiv.org/abs/astro-ph/0702600>`_ for equations and references.
 
-    Not intended for production use, it's mainly to serve as an example alternative non-linear model implementation.
+    This includes the velocity and density-velocity power spectra for ``v_newtonian_cdm`` and ``v_newtonian_baryon``
+    (see :ref:`transfer-variables`), and for 21cm power spectra.
     """
 
     _fortran_class_module_ = "SecondOrderPK"
@@ -410,6 +548,9 @@ class SecondOrderPK(NonLinearModel):
 
     def set_params(self):
         pass
+
+    def write_ini(self, state) -> None:
+        state.set("nonlinear_model", "SecondOrderPK")
 
 
 @fortran_class

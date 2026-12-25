@@ -151,6 +151,10 @@ class ClTransferData:
     for these crosses. :attr:`cmb_ix` gives the indices into :attr:`L` of the samples used for the CMB (all of them
     when no samples were added), and :meth:`get_transfer` returns only these for CMB and custom sources.
 
+    With redshift windows and limber_windows=True, the lensing potential transfer function uses the Limber approximation
+    from L = limber_phi_lmin. This is not accurate for the correlations with the CMB at L < 400, which are
+    calculated separately, so cannot be reproduced from these transfer functions.
+
     :ivar NumSources:  number of sources calculated (size of p index)
     :ivar q: array of q values calculated (=k in flat universe)
     :ivar L: int array of :math:`\ell` values calculated
@@ -965,8 +969,12 @@ class CAMBdata(F2003Class):
         .. note::
 
            The nonlinear correction is the same default matter-spectrum
-           correction for every requested ``var1``/``var2`` pair; arbitrary
-           cross-spectra are not separately calibrated nonlinear models.
+           correction for every requested ``var1``/``var2`` pair that does not
+           include a velocity; arbitrary cross-spectra are not separately
+           calibrated nonlinear models. Velocities are only realistic using
+           :class:`~.nonlinear.PTHalofit`, or :class:`~.nonlinear.SecondOrderPK`
+           at high redshift (also if used as a base model). Other models (including the default) also use the
+           matter-spectrum correction for velocities.
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
@@ -1192,7 +1200,9 @@ class CAMBdata(F2003Class):
         Use :meth:`~camb.model.CAMBparams.set_matter_power` to set the requested redshift and k ranges before
         calculating results.
 
-        :param nonlinear: include non-linear correction from halo model
+        :param nonlinear: include non-linear correction from params.NonLinearModel. This is not realistic for velocities
+                          (use False), except with :class:`~.nonlinear.PTHalofit`, or
+                          :class:`~.nonlinear.SecondOrderPK` at high redshift
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
         :param hubble_units: if true, output power spectrum in :math:`({\rm Mpc}/h)^{3}` units,
@@ -2073,7 +2083,8 @@ class CAMBdata(F2003Class):
         Get the ratio of the acoustic angular scale :math:`\theta_*` of the Planck 2018 fiducial model used for the
         high-L template that extends TT, EE and TE above max_l for lensing, to that of this model: multipole
         :math:`L` in this model has the acoustic phase of about :math:`L/{\rm scale}` in the template. Pass this as
-        ``template_l_scale`` to :func:`~.correlations.lensed_cls` to match the Fortran lensing. Requires the thermal
+        ``template_l_scale`` to :func:`~.correlations.lensed_cls` (with ``lmax_phi=20000``)
+        to match the Fortran lensing. Requires the thermal
         history (as calculated for C_L); otherwise returns the drag-epoch ratio :attr:`scale`.
 
         :return: acoustic scale ratio

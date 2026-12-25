@@ -5,7 +5,7 @@
 POWERSPECTRUM_FILES ?= InitialPower
 REIONIZATION_FILES ?= reionization
 RECOMBINATION_FILES ?= recfast
-NONLINEAR_FILES     ?= halofit SPkNonLinear SecondOrderPK ExternalNonLinearRatio
+NONLINEAR_FILES     ?= halofit SecondOrderPK PTHalofit SPkNonLinear ExternalNonLinearRatio
 DARKENERGY_FILES  ?= DarkEnergyFluid DarkEnergyPPF PowellMinimize DarkEnergyQuintessence
 
 BISPECTRUM ?= SeparableBispectrum
@@ -70,10 +70,6 @@ FORUTILS_DIR ?= $(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/forutils/$(notdir $(OUT
 python: FORUTILS_DIR=$(if $(CAMB_BUILD_DIR),$(CAMB_BUILD_DIR)/forutils/$(notdir $(DLL_DIR))/,$(FORUTILSPATH)/$(DLL_DIR)/)
 
 LIBLINK = -L"$(FORUTILS_DIR)" -lforutils
-
-ifneq ($(FISHER),)
-LIBLINK += $(FISHER_LINK)
-endif
 
 
 ## CosmoRec

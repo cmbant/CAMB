@@ -1398,6 +1398,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=3000,
+            lmax_phi=20000,
             delta_cls=False,
             use_lensing_template=True,
             low_l_ee_taper=True,  # the Fortran short-range (AccurateBB=F) path tapers the kernel
@@ -1440,10 +1441,12 @@ class CambTest(unittest.TestCase):
         )
         cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
         cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
-        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1 agrees to ~1e-4
+        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1
+        # neglects smaller-scale lenses, so is up to about 7e-4 higher in TT and EE
         np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
         np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1e-2)
+        # method 1 neglects smaller-scale lenses, so BB is about 1% too low near lmax
+        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1.5e-2)
         te_scale = np.sqrt(cls_lensed_curv[2:, 0] * cls_lensed_curv[2:, 1])
         self.assertLess(np.max(np.abs(cls_lensed_optimized[2:, 3] - cls_lensed_curv[2:, 3]) / te_scale), 1e-3)
         self.assertEqual(camb.config.lensing_method, original_method)
@@ -1788,6 +1791,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=1800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1811,6 +1815,7 @@ class CambTest(unittest.TestCase):
             data1.get_lens_potential_cls(data1.Params.max_l)[:, 0],
             lmax=min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400)))),
             lmax_lensed=800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1881,6 +1886,7 @@ class CambTest(unittest.TestCase):
             clpp,
             lmax=lens_lmax,
             lmax_lensed=1800,
+            lmax_phi=20000,
             theta_max=np.pi / 32,
             low_l_ee_taper=True,
             use_lensing_template=True,
@@ -1968,6 +1974,61 @@ class CambTest(unittest.TestCase):
         for scale in (0.98, data.lensing_template_l_scale()):
             tail = correlations._fit_template_tail(unlensed, lcut, 7999, scale, correlations._lensing_template())
             self.assertTrue(np.all(np.isfinite(tail)))
+
+    def testLensingSmallScaleDeflections(self):
+        # The deflection variance from lenses at L above the range of the lensed C_L sums reduces lensed C_L by about
+        # L(L+1)<alpha^2>/4 (8e-4 at L ~ 2400 for lmax = 2500, if neglected). LensingBoost increases the sum ranges.
+        # (the lensing method is a global setting, which other tests can change by reading .ini files)
+        self.addCleanup(setattr, camb.config, "lensing_method", camb.config.lensing_method)
+        camb.config.lensing_method = camb.lensing_method_optimized
+        for lmax in (2500, 4000):
+            pars = def_set_params(H0=67, ombh2=0.022, omch2=0.12, As=2.1e-9, ns=0.96, lmax=lmax)
+            cls = camb.get_results(pars).get_lensed_scalar_cls(lmax)
+            pars.Accuracy.LensingBoost = 4
+            reference = camb.get_results(pars).get_lensed_scalar_cls(lmax)
+            ell = np.arange(500, lmax + 1)
+            for i, tol in enumerate((8e-5, 8e-5, 1.5e-3)):
+                self.assertLess(np.max(np.abs(cls[ell, i] / reference[ell, i] - 1)), tol)
+
+    def testClInterpolation(self):
+        # C_L are calculated at a subset of L and interpolated, using the difference from a Planck template with fitted
+        # amplitude. Check against calculating all L, for models far from the template.
+        def errors(initial_condition="initial_adiabatic", lmin=30, lmax=1500, **params):
+            spectra = []
+            for l_sample_boost in (1, 50):
+                pars = def_set_params(tau=0.06, lmax=lmax, DoLensing=False, **params)
+                pars.scalar_initial_condition = initial_condition
+                pars.Accuracy.lSampleBoost = l_sample_boost
+                spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(lmax)[lmin:].T)
+            cls, ref = spectra
+            te_err = (cls[3] - ref[3]) / np.sqrt(ref[0] * ref[1])
+            return [np.sqrt(np.mean(err**2)) for err in (cls[0] / ref[0] - 1, cls[1] / ref[1] - 1, te_err)]
+
+        standard = {"H0": 67, "ombh2": 0.022, "omch2": 0.12, "As": 2.1e-9, "ns": 0.96}
+        for params, tols in (
+            (standard | {"As": 6e-9, "ns": 0.8}, (2e-4, 1e-3, 3e-4)),
+            (standard | {"ombh2": 0.015}, (1e-4, 3e-4, 1.5e-4)),
+            # too few L to fit a slope
+            (standard | {"As": 1e-12, "lmin": 2, "lmax": 120}, (2e-4, 5e-4, 2e-4)),
+        ):
+            for err, tol in zip(errors(**params), tols):
+                self.assertLess(err, tol, params)
+        # the adiabatic template should not be used at all here
+        for err, tol in zip(errors("initial_iso_CDM", **standard), (1e-3, 3e-3, 1e-3)):
+            self.assertLess(err, tol)
+
+    def testUnlensedIndependentOfLensing(self):
+        # Including lensing limits the wavenumbers integrated at each L, which must still cover the CMB damping tail.
+        # In open models this is at larger k*D_M.
+        for omk in (0.15, 0):
+            spectra = []
+            for lensing in (True, False):
+                pars = def_set_params(
+                    H0=67, ombh2=0.0226, omch2=0.112, omk=omk, As=2.1e-9, ns=0.96, tau=0.055, lmax=1000
+                )
+                pars.DoLensing = lensing
+                spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(1000)[100:900, :2])
+            self.assertLess(np.max(np.abs(spectra[0] / spectra[1] - 1)), 1.2e-4)
 
     def testLensingPotentialTailAboveTemplate(self):
         # Lensed C_L at L ~ 5000-6500 depend on the lensing potential well above L = 8000 (where the template data
@@ -2158,6 +2219,8 @@ class CambTest(unittest.TestCase):
         pars = new_def_params()
         pars.set_cosmology(H0=71)
         pars.InitPower.set_params(ns=0.965, r=0)
+        # finer time steps, as errors in the lensing potential at L = 2 otherwise differ by about 1e-4
+        pars.Accuracy.TimeStepBoost = 2
         for m in ["fluid", "ppf"]:
             pars.set_dark_energy(w=-0.7, wa=0.2, dark_energy_model=m)
             C1 = camb.get_results(pars).get_cmb_power_spectra()
@@ -2588,6 +2651,8 @@ class CambTest(unittest.TestCase):
         results = []
         for custom in (False, True):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.12, lmax=2000)
+            # The default range of wavenumbers depends on whether there are custom sources
+            pars.Accuracy.BessIntBoost = 2
             if custom:
                 pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
             data = camb.get_results(pars)
@@ -2601,8 +2666,8 @@ class CambTest(unittest.TestCase):
             if ell_range.start < 900:
                 self.assertLess(np.max(diff), 1e-2 * np.std(lens2[ell_range, 1]))
             else:
-                # The correlation is < 0.002, and not converged to 1% with either choice of time steps
-                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 5e-5)
+                # The correlation is < 0.002, and not converged to 1% with either choice of time steps or range
+                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 1e-4)
 
         # The range of time integrated is long enough for the lowest multipoles
         for omk in (0, 0.05, -0.05):
@@ -2668,6 +2733,35 @@ class CambTest(unittest.TestCase):
             a, b = name.split("x")
             norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
             np.testing.assert_array_less(np.abs(cls[1][name] - cls[0][name])[2:], 5e-3 * norm, err_msg=name)
+
+    def testWindowLensingCorrelation(self):
+        # Correlations of the lensing potential with T, E and custom sources do not depend on whether there are source windows
+        from camb import symbolic
+
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, lmax=400, NonLinear="NonLinear_none")
+        pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
+        results = camb.get_results(pars)
+        cls = results.get_lens_potential_cls(300)[2:]
+        isw_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)["ISWxP"][2:]
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)]
+        results = camb.get_results(pars)
+        window_cls = results.get_lens_potential_cls(300)[2:]
+        np.testing.assert_allclose(window_cls[:, :2], cls[:, :2], rtol=1e-2)
+        np.testing.assert_allclose(window_cls[50:, 2], cls[50:, 2], atol=5e-3 * np.max(np.abs(cls[50:, 2])), rtol=0)
+        array_cls = results.get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["TxP"][2:], window_cls[:, 1], rtol=2e-3)
+        np.testing.assert_allclose(array_cls["ISWxP"][2:], isw_cls, rtol=1e-2)
+        # Limber is never used below limber_phi_lmin, also if that is larger than the L where it is used for the CMB
+        pars.Accuracy.LimberBoost = 0.1
+        pars.SourceTerms.limber_phi_lmin = 250
+        limber_cls = camb.get_results(pars).get_lens_potential_cls(300)[2:]
+        np.testing.assert_allclose(limber_cls[:180, 1], cls[:180, 1], rtol=1e-2)
+        pars.Accuracy.LimberBoost = 1
+        pars.SourceTerms.limber_phi_lmin = 100
+        # The correlation with a narrow window does use Limber; reference values are using TimeStepBoost=10
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", bias=1.5, sigma=0.001)]
+        array_cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=300)
+        np.testing.assert_allclose(array_cls["PxW1"][[120, 200, 300]], [8.2995e-6, 8.1630e-6, 6.9872e-6], rtol=1e-2)
 
     def testCustomSourceWithWindow(self):
         # Custom sources are integrated over all times, also if only wanting the redshift windows
@@ -2788,6 +2882,331 @@ class CambTest(unittest.TestCase):
         results.Params.NonLinearModel = None
         power = results.get_matter_power_spectrum(maxkh=1, npoints=20, have_power_spectra=True)[2]
         self.assertTrue(np.all(power > 0))
+
+    def testPerturbationTheory(self):
+        nonlinear = camb.nonlinear
+        redshifts = [0, 1, 2]
+
+        def get_ratio(non_linear_model, kh, kmax=10, redshifts=redshifts, **kwargs):
+            # non-linear/linear power at redshifts
+            args = {"H0": 67, "ombh2": 0.0219961, "omch2": 0.121203, "mnu": 0, "ns": 0.96, "As": 2.1109e-9} | kwargs
+            pars = camb.set_params(**args)
+            pars.set_matter_power(redshifts=redshifts, kmax=kmax, silent=True)
+            pars.NonLinearModel = non_linear_model
+            pars.NonLinear = model.NonLinear_pk
+            data = camb.get_results(pars)
+            self.sigma8 = data.get_sigma8_0()
+            power = [
+                data.get_matter_power_interpolator(nonlinear=nonlinear, extrap_kmax=500, silent=True)
+                for nonlinear in (False, True)
+            ]
+            self.linear_power = power[0]
+            self.data = data
+            return power[1].P(redshifts, kh) / power[0].P(redshifts, kh)
+
+        # Standard one-loop power spectra against direct integration, using r = q/k and x for the angle.
+        # Spectra are for the density and velocity, with P_13 kernel polynomials and small and large r limits
+        spectra = {
+            ("delta_tot", "delta_tot"): ((12, -158, 100, -42), (7, 2), 252, 232 / 315, -122 / 315),
+            ("v_newtonian_cdm", "v_newtonian_baryon"): ((12, -82, 4, -6), (1, 2), 84, -8 / 105, -6 / 5),
+            ("delta_cdm", "v_newtonian_cdm"): ((24, -202, 56, -30), (5, 4), 252, 104 / 315, -50 / 63),
+        }
+
+        def one_loop(k, z, variables):
+            def power(q):
+                return self.linear_power.P(z, q, grid=False)
+
+            def panels(edges):
+                x, w = np.polynomial.legendre.leggauss(12)
+                mid, half = (edges[1:] + edges[:-1]) / 2, np.diff(edges) / 2
+                return (mid[:, None] + half[:, None] * x).ravel(), (half[:, None] * w).ravel()
+
+            # q < |k-q|, and double for P_22
+            edges = [np.linspace(np.log(q1 / k), np.log(q2 / k), 40) for q1, q2 in [(2e-4, k / 2), (k, 500)]]
+            log_r, w_r = panels(np.concatenate(edges))
+            r = np.exp(log_r)
+            loop_22 = []
+            for r_i in r:
+                x, w_x = panels(np.linspace(-1, min(1, 1 / (2 * r_i)), 12))
+                y2 = 1 + r_i**2 - 2 * r_i * x
+                kernel = 1 / y2**2
+                for variable in variables:
+                    if variable.startswith("v_"):
+                        kernel = kernel * (-r_i + x * (7 - 6 * r_i * x))
+                    else:
+                        kernel = kernel * (3 * r_i + x * (7 - 10 * r_i * x))
+                loop_22.append(np.dot(w_x, kernel * power(k * np.sqrt(y2))) / 49)
+            p, p_log, norm, small_r, large_r = spectra[variables]
+            log_term = 3 / r**3 * (r**2 - 1) ** 3 * (p_log[0] * r**2 + p_log[1]) * np.log((1 + r) / np.abs(1 - r))
+            kernel_13 = (p[0] / r**2 + p[1] + p[2] * r**2 + p[3] * r**4 + log_term) / norm
+            kernel_13[r < 0.01] = -2 / 3 + small_r * r[r < 0.01] ** 2
+            kernel_13[r > 100] = large_r
+            integrand = r * power(k * r) * (loop_22 + kernel_13 * power(k))
+            return k**3 / (4 * np.pi**2) * np.dot(w_r, integrand)
+
+        ks = np.array([0.03, 0.1, 0.25])
+        get_ratio(nonlinear.SecondOrderPK(), ks, kmax=20)
+        for var1, var2 in spectra:
+            linear, full = (
+                self.data.get_matter_power_interpolator(nonlinear=nonlinear, var1=var1, var2=var2).P(redshifts, ks)
+                for nonlinear in (False, True)
+            )
+            for z_ix, z in enumerate(redshifts):
+                for k_ix, k in enumerate(ks):
+                    expected = 1 + one_loop(k, z, (var1, var2)) / self.linear_power.P(z, k)
+                    self.assertAlmostEqual(full[z_ix, k_ix] / linear[z_ix, k_ix], expected, delta=2e-5)
+            # also when interpolated in fortran
+            kh, _, interpolated = self.data.get_matter_power_spectrum(0.05, 0.2, 5, var1, var2, have_power_spectra=True)
+            PK = self.data.get_matter_power_interpolator(var1=var1, var2=var2)
+            np.testing.assert_allclose(interpolated, PK.P(redshifts, kh), rtol=1e-3)
+        # Correction should still use the density if a velocity is the default variable, also in files
+        velocity_power = self.data.get_nonlinear_matter_power_spectrum("v_newtonian_cdm", "v_newtonian_cdm")[2]
+        old_var = camb.config.transfer_power_var
+        try:
+            camb.config.transfer_power_var = model.Transfer_Newt_vel_cdm
+            data = camb.get_results(self.data.Params)
+            np.testing.assert_allclose(data.get_nonlinear_matter_power_spectrum()[2], velocity_power, rtol=1e-5)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                filename = os.path.join(tmpdir, "velocity.ini")
+                camb.write_ini(self.data.Params, filename)
+                with open(filename, "a", encoding="utf-8") as f:
+                    f.write(f"\noutput_root = {os.path.join(tmpdir, 'velocity')}\n")
+                    f.write("transfer_interp_matterpower = F\ntransfer_power_var = 11\n")
+                    f.writelines(
+                        f"transfer_filename({i}) =\ntransfer_matterpower({i}) = matterpower{i}.dat\n" for i in (1, 2, 3)
+                    )
+                camb.run_ini(filename)
+                for i in (1, 2, 3):
+                    power = np.loadtxt(os.path.join(tmpdir, f"velocity_matterpower{i}.dat"))[:, 1]
+                    np.testing.assert_allclose(power, velocity_power[-i], rtol=1e-4)
+            # Spectra should not be for the previous variable if changed after a calculation
+            data.get_nonlinear_matter_power_spectrum()
+            camb.config.transfer_power_var = model.Transfer_b
+            for get_spectrum in (data.get_linear_matter_power_spectrum, data.get_nonlinear_matter_power_spectrum):
+                np.testing.assert_allclose(
+                    get_spectrum()[2], get_spectrum("delta_baryon", "delta_baryon")[2], rtol=1e-6
+                )
+            self.assertGreater(np.max(np.abs(get_spectrum()[2] / get_spectrum("delta_tot", "delta_tot")[2] - 1)), 1e-3)
+        finally:
+            camb.config.transfer_power_var = old_var
+
+        # Infrared resummed one-loop result without counterterm, against reference values
+        ks = np.array([0.05, 0.1, 0.15, 0.2, 0.25])
+        resummed = get_ratio(nonlinear.PTHalofit(BaseModel=None, PT_cs2_amp=0), ks)
+        np.testing.assert_allclose(resummed[0], [0.9856, 1.0340, 1.1319, 1.2968, 1.5684], rtol=1e-3)
+        np.testing.assert_allclose(resummed[2], [0.9975, 1.0061, 1.0228, 1.0494, 1.0984], rtol=1e-3)
+        # Counterterm, set by the linear density smoothed with a Gaussian of width 5 Mpc/h
+        counterterm = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks) / resummed
+        q = np.geomspace(1e-4, 5, 2000)
+        for z, ratio_z in zip(redshifts, counterterm):
+            integrand = q**3 * self.linear_power.P(z, q) * np.exp(-((5 * q) ** 2)) / (2 * np.pi**2)
+            variance = np.sum(integrand) * np.log(q[1] / q[0])
+            cs2 = 4 * variance**1.3 * np.exp(-((ks / 0.55) ** 4))
+            np.testing.assert_allclose(ratio_z, np.exp(-2 * cs2 * ks**2), rtol=1e-4)
+
+        # Combined with HMcode, against reference values
+        ratio = get_ratio(nonlinear.PTHalofit(), ks)
+        self.assertAlmostEqual(self.sigma8, 0.83, 3)
+        reference = [
+            [0.9784, 1.0046, 1.0614, 1.1605, 1.3352],
+            [0.9928, 1.0048, 1.0301, 1.0726, 1.1541],
+            [0.9968, 1.0031, 1.0160, 1.0372, 1.0791],
+        ]
+        np.testing.assert_allclose(ratio, reference, rtol=1e-3)
+
+        def get_velocity_ratios(non_linear_model=None, redshifts=redshifts, kh=ks):
+            # for the velocity and density-velocity power, by default for the last calculation
+            if non_linear_model is not None:
+                get_ratio(non_linear_model, kh, redshifts=redshifts)
+            ratios = []
+            for var in ("v_newtonian_cdm", "delta_tot"):
+                power = [
+                    self.data.get_matter_power_interpolator(nonlinear, var, "v_newtonian_cdm").P(redshifts, kh)
+                    for nonlinear in (False, True)
+                ]
+                ratios.append(power[1] / power[0])
+            return ratios
+
+        # Velocities, combined with fits to simulations on smaller scales, against reference values
+        velocity_ratios = get_velocity_ratios()
+        reference = [
+            [
+                [0.9158, 0.8382, 0.7740, 0.7266, 0.7170],
+                [0.9677, 0.9262, 0.8930, 0.8704, 0.8716],
+                [0.9846, 0.9651, 0.9473, 0.9343, 0.9358],
+            ],
+            [
+                [0.9440, 0.9044, 0.8797, 0.8781, 0.9201],
+                [0.9792, 0.9606, 0.9502, 0.9500, 0.9768],
+                [0.9902, 0.9821, 0.9773, 0.9782, 0.9953],
+            ],
+        ]
+        np.testing.assert_allclose(velocity_ratios, reference, rtol=1e-3)
+        # On smaller scales, against the fits of arXiv:2605.13948 at redshift zero, where BAO are not important
+        k_fit = np.array([0.4, 0.5])  # 1/Mpc
+        s = self.data.get_sigmaR(12, hubble_units=False)[-1]
+        damping = np.exp(
+            -k_fit * (0.2895 * s + 3.448 * s**2 - 2.925 * s**3)
+            - k_fit**2 * (1.176 - 11.4 * s + 14.76 * s**2 - 2.134 * s**3)
+            - k_fit**3 * (-0.8032 + 6.697 * s - 5.915 * s**2 - 1.712 * s**3)
+        )
+        gaussian = (11.39 - 338.4 * s**2 - 4751 * s**4) * np.exp(-((np.log(k_fit) + 3.156) ** 2) / 1.245)
+        expected = damping + gaussian / (self.linear_power.P(0, k_fit / 0.67) / 0.67**3)
+        fit_ratios = [velocity_ratio[0] for velocity_ratio in get_velocity_ratios(kh=k_fit / 0.67)]
+        np.testing.assert_allclose(fit_ratios[0], expected, rtol=4e-3)
+        density = [self.data.get_matter_power_interpolator(nonlinear).P(0, k_fit / 0.67) for nonlinear in (False, True)]
+        c1 = 0.851 * s**2 - 1.328 * s**4 + 0.7462 * s**6
+        c2 = -0.1596 * s**2 + 4.262 * s**4 - 2.769 * s**6
+        expected = np.sqrt(fit_ratios[0] * density[1] / density[0]) * np.exp(-c1 * k_fit - c2 * k_fit**2)
+        np.testing.assert_allclose(fit_ratios[1], expected, rtol=1e-3)  # not exact due to interpolation
+        # Against independent simulations (arXiv:2608.16489), averaged over bins in k, using ratios to about z=2 in the
+        # same simulation to reduce sample variance
+        k_sims = np.array([0.125, 0.176, 0.258, 0.357, 0.49])  # 1/Mpc
+        for h, omch2, z_sims, sims in [
+            (0.67556, 0.12038, [0, 1, 2], [[0.790, 0.764, 0.719, 0.638, 0.539], [0.936, 0.932, 0.916, 0.895, 0.867]]),
+            (
+                0.6,
+                0.13,
+                [0, 0.1619, 1.1073, 2.117],
+                [[0.781, 0.749, 0.698, 0.614, 0.511], [0.933, 0.927, 0.909, 0.886, 0.857]],
+            ),
+        ]:
+            args = {"H0": h * 100, "ombh2": 0.022032, "omch2": omch2, "As": 2.215e-9, "ns": 0.9619}
+            get_ratio(nonlinear.PTHalofit(), k_sims / h, redshifts=z_sims, **args)
+            ratio_vv = get_velocity_ratios(redshifts=z_sims, kh=k_sims / h)[0]
+            np.testing.assert_allclose(ratio_vv[-3:-1] / ratio_vv[-1], sims, rtol=0.04)
+        # Tends to one-loop result at high redshift, and is well behaved outside the range of the fits
+        k_highz = np.array([0.05, 0.1, 0.2, 0.4])
+        np.testing.assert_allclose(
+            get_velocity_ratios(nonlinear.PTHalofit(), [0, 15], k_highz)[0][1],
+            get_velocity_ratios(nonlinear.SecondOrderPK(), [0, 15], k_highz)[0][1],
+            atol=2e-5,
+        )
+        k_all = np.geomspace(0.001, 9, 200)
+        for velocity_ratio in get_velocity_ratios(nonlinear.PTHalofit(), [0, 1, 4, 15], k_all):
+            self.assertTrue(np.all((velocity_ratio > 0.01) & (velocity_ratio < 10)))
+            self.assertLess(np.max(np.abs(np.diff(np.log(velocity_ratio), axis=1))), 0.05)
+        # Other models use the density correction for velocities
+        ratio_halofit = get_ratio(nonlinear.Halofit(), ks)
+        np.testing.assert_allclose(get_velocity_ratios(), [ratio_halofit] * 2, rtol=1e-4)
+
+        # High redshift, important for CMB lensing
+        ratio_highz = get_ratio(nonlinear.PTHalofit(), [0.1, 0.2, 0.3, 0.5, 0.7], redshifts=[0, 4])[1]
+        np.testing.assert_allclose(ratio_highz, [1.0014, 1.0148, 1.0494, 1.1284, 1.2304], rtol=1e-3)
+
+        # Only perturbation theory on large scales, only HMcode on small scales
+        pt_ratio = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks)
+        np.testing.assert_allclose(pt_ratio[:, :2], ratio[:, :2], rtol=1e-3)
+        # Integrals should not be sensitive to maximum wavenumber calculated
+        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(BaseModel=None), ks, kmax=1), pt_ratio, rtol=1e-4)
+        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-5)
+        # Baryonic feedback should be the same as in the base model
+        feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)
+        spk = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
+        spk_pt = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
+        spk_pt.BaseModel = nonlinear.PTHalofit()
+        no_feedback = get_ratio(nonlinear.Halofit(), ks)
+        for pt_model, base_model in [(nonlinear.PTHalofit(BaseModel=feedback), feedback), (spk_pt, spk)]:
+            suppression = get_ratio(base_model, ks) / no_feedback
+            self.assertLess(suppression[0, -1], 0.995)
+            np.testing.assert_allclose(get_ratio(pt_model, ks) / ratio, suppression, rtol=1e-6)
+            self.assertEqual(self.data.Params.NonLinearModel.Min_kh_nonlinear, 0.001)
+            # only affects the density for the cross-spectrum
+            expected = [velocity_ratios[0], velocity_ratios[1] * np.sqrt(suppression)]
+            np.testing.assert_allclose(get_velocity_ratios(), expected, rtol=1e-6)
+
+        # Halofit parameters are for the base model of PTHalofit
+        spk_pt.set_params(halofit_version="takahashi")
+        self.assertEqual(spk_pt.BaseModel.BaseModel.halofit_version, "takahashi")
+        with self.assertRaises(CAMBValueError):
+            spk_pt.set_params(SPk_feedback=True, halofit_version="mead2020_feedback")
+        spk_pt.set_params(SPk_feedback=True)
+        # Feedback cannot be included twice
+        spk_pt.BaseModel = nonlinear.PTHalofit(BaseModel=feedback)
+        for invalid_model in (spk_pt, nonlinear.PTHalofit(PT_kpt_amp=0)):
+            with self.assertRaises(CAMBError):
+                get_ratio(invalid_model, ks)
+        with self.assertRaises(TypeError):
+            nonlinear.PTHalofit(BaseModel=spk)
+
+        # Setting parameters and .ini files
+        pars = camb.set_params(H0=67, non_linear_model="PTHalofit", halofit_version="takahashi", PT_cs2_amp=5)
+        models = [
+            pars.NonLinearModel,
+            nonlinear.PTHalofit(BaseModel=None),
+            nonlinear.Halofit(halofit_version="mead2016"),
+            spk,
+            nonlinear.SecondOrderPK(),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "model.ini")
+            for non_linear_model in models:
+                pars.NonLinearModel = non_linear_model
+                camb.write_ini(pars, filename)
+                self.assertEqual(repr(camb.read_ini(filename).NonLinearModel), repr(non_linear_model))
+
+        # CMB lensing, for a model with massive neutrinos, curvature and dark energy: ratio to HMcode reference values
+        pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0.3, omk=0.01, As=2.1e-9, ns=0.965, lmax=2000)
+        pars.set_dark_energy(w=-0.9, wa=-0.2, dark_energy_model="ppf")
+        lensing = []
+        for non_linear_model in (nonlinear.PTHalofit(), nonlinear.Halofit(), nonlinear.PTHalofit(PT_cs2_amp=8)):
+            pars.NonLinearModel = non_linear_model
+            lensing.append(camb.get_results(pars).get_lens_potential_cls(2000)[:, 0])
+        np.testing.assert_allclose(
+            lensing[0][[50, 300, 1000, 2000]] / lensing[1][[50, 300, 1000, 2000]],
+            [0.9986, 0.9971, 1.0003, 1.0094],
+            atol=2e-4,
+        )
+        # changing parameters of the existing model
+        pars.NonLinearModel.PT_cs2_amp = 4
+        np.testing.assert_allclose(
+            camb.get_results(pars).get_lens_potential_cls(2000)[2:, 0], lensing[0][2:], rtol=1e-8
+        )
+        self.assertGreater(np.max(np.abs(lensing[2][2:] / lensing[0][2:] - 1)), 1e-3)
+
+    def testNonLinear21cmPower(self):
+        # Density and velocity power at k = l/chi output with 21cm C_l from .ini file
+        redshifts = [12, 8]
+        pars = camb.set_params(H0=67.5, mnu=0, As=2e-9, ns=0.965, WantCls=False, Do21cm=True, transfer_21cm_cl=True)
+        pars.set_matter_power(redshifts=redshifts, kmax=2, silent=True)
+        pars.NonLinearModel = camb.nonlinear.PTHalofit()
+        data = camb.get_results(pars)
+        with tempfile.TemporaryDirectory() as tmpdir:
+
+            def run(name, **settings):
+                settings |= {"output_root": os.path.join(tmpdir, name), "feedback_level": 0}
+                for i in (1, 2):
+                    settings[f"transfer_filename({i})"] = settings[f"transfer_matterpower({i})"] = ""
+                    settings[f"transfer_cl_filename({i})"] = f"cl{i}.dat"
+                filename = os.path.join(tmpdir, name + ".ini")
+                camb.write_ini(pars, filename)
+                with open(filename, encoding="utf-8") as f:
+                    lines = [line for line in f if line.split("=")[0].strip() not in settings]
+                with open(filename, "w", encoding="utf-8") as f:
+                    f.write("".join(lines).rstrip() + "\n")
+                    f.writelines(f"{key} = {value}\n" for key, value in settings.items())
+                camb.run_ini(filename)
+                return [np.loadtxt(os.path.join(tmpdir, f"{name}_cl{i}.dat")) for i in (1, 2)]
+
+            linear = run("linear", do_nonlinear=0)
+            full = run("nonlinear", do_nonlinear=1)
+            for z, linear_z, full_z in zip(redshifts, linear, full):
+                kh = linear_z[:, 0] / data.comoving_radial_distance(z) / 0.675
+                use = (kh > 0.02) & (kh < 2)
+                self.assertGreater(np.sum(use), 20)
+                for column, variable in [(2, "delta_tot"), (3, "v_newtonian_baryon")]:
+                    power = [
+                        data.get_matter_power_interpolator(nonlinear=nonlinear, var1=variable, var2=variable)
+                        for nonlinear in (False, True)
+                    ]
+                    expected = power[1].P(z, kh[use]) / power[0].P(z, kh[use])
+                    np.testing.assert_allclose(full_z[use, column] / linear_z[use, column], expected, rtol=1e-3)
+
+            with self.assertRaisesRegex(CAMBError, "does not include non-linear velocities"):
+                run("halofit", do_nonlinear=1, nonlinear_model="Halofit")
+            for name, message in [("ExternalNonLinearRatio", "only be used from python"), ("Bad", "can be Halofit")]:
+                with self.assertRaisesRegex(CAMBValueError, message):
+                    run("bad", do_nonlinear=1, nonlinear_model=name)
 
     def testLateTimeSources(self):
         # Longer steps at late times, where the sources are smooth, against short steps. Most sensitive for early or
@@ -3241,6 +3660,118 @@ class CambTest(unittest.TestCase):
             results.get_sigma8()
         with self.assertRaises(CAMBError):
             results.get_unlensed_scalar_cls(lmax=300)
+
+    def testLensingBispectrum(self):
+        from camb import bispectrum
+        from camb.mathutils import threej_pt
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=300)
+        results = camb.get_results(pars)
+        cls = results.get_lensed_scalar_cls(CMB_unit="muK", raw_cl=True)
+        CMB = np.array([[cls[:, 0], cls[:, 3]], [cls[:, 3], cls[:, 1]]])
+        cross = results.get_lens_potential_cls(CMB_unit="muK", raw_cl=True)[:, 1:3].T
+
+        def reduced_bispectrum(ls, fields):
+            # arXiv:1101.2234; the correlation of E with the lensing potential is neglected at l > 40
+            total = 0
+            for i, j, k in itertools.permutations(range(3)):
+                if fields[j] == 1 and ls[j] > 40:
+                    continue
+                spin = [0, 0, 0]
+                if fields[i] == 1:
+                    spin[i], spin[k] = 2, -2
+                total += (
+                    (ls[j] * (ls[j] + 1) + ls[k] * (ls[k] + 1) - ls[i] * (ls[i] + 1))
+                    * threej_pt(*ls, *spin)
+                    / threej_pt(*ls, 0, 0, 0)
+                    / 2
+                    * cross[fields[j], ls[j]]
+                    * CMB[fields[i], fields[k], ls[k]]
+                )
+            return total
+
+        # Terms with one B are for odd l1 + l2 + l3
+        options = {"Slice_Base_L": 12, "deltas": [1, 2], "do_parity_odd": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "test_")
+            bpars = bispectrum.BispectrumParams(**options)
+            result = bispectrum.get_bispectrum(pars, bpars, output_root=root)
+            files = bpars.expected_output_files(root)
+            self.assertEqual(sorted(str(f) for f in files), sorted(os.path.join(tmp, f) for f in os.listdir(tmp)))
+            from_file = np.loadtxt(files[1])
+        odd, even = result.slices["lensing"]
+        self.assertEqual(even.shape, (result.lmax + 1, 3, 3, 3))
+        self.assertTrue(np.all(odd[..., :2, :2, :2] == 0) and np.all(even[..., 2, :, :] == 0))
+        even = even[..., :2, :2, :2]
+        L2 = from_file[:, 0].astype(int)
+        self.assertEqual((L2[0], L2[-1]), (12, result.lmax - 2))
+        np.testing.assert_allclose(from_file[:, 1:], even[L2].reshape(-1, 8), rtol=6e-5)
+        for l2 in (12, 30, 41, 200):
+            for fields in itertools.product(range(2), repeat=3):
+                expected = reduced_bispectrum((12, l2, l2 + 2), fields)
+                scale = np.max(np.abs(even[(slice(max(l2 - 5, 12), l2 + 6), *fields)]))
+                self.assertAlmostEqual(even[l2][fields] / scale, expected / scale, delta=1e-5)
+        # Eq. 23 of arXiv:1101.2234 with B first, and i, j the other two; odd under permutations of (l, field)
+        ls = (12, 100, 101)
+        for p, i, j, sign in ((0, 1, 2, 1), (1, 0, 2, -1), (2, 0, 1, 1)):
+            for f_i, f_j in itertools.product(range(2), repeat=2):
+                expected = 0
+                for a, f_a, b, f_b, spin in ((i, f_i, j, f_j, (2, 0, -2)), (j, f_j, i, f_i, (2, -2, 0))):
+                    if f_a == 0 or ls[a] <= 40:
+                        expected += threej_pt(ls[p], ls[i], ls[j], *spin) * cross[f_a, ls[a]] * CMB[1, f_b, ls[b]]
+                expected *= sign * np.sqrt(np.prod(2 * np.array(ls) + 1) / (4 * np.pi)) / 2
+                expected *= ls[i] * (ls[i] + 1) + ls[j] * (ls[j] + 1) - ls[p] * (ls[p] + 1)
+                fields = [2, 2, 2]
+                fields[i], fields[j] = f_i, f_j
+                np.testing.assert_allclose(
+                    odd[100][tuple(fields)], expected, rtol=1e-5, atol=1e-14, err_msg=str(fields)
+                )
+
+        for invalid in ({"deltas": [1]}, {"deltas": [-2]}, {"deltas": [0], "output_root": "/no_such_folder/x"}):
+            root = invalid.pop("output_root", None)
+            with self.assertRaises(CAMBValueError):
+                bispectrum.get_bispectrum(pars, {"Slice_Base_L": 12, **invalid}, output_root=root)
+
+    def testPrimordialBispectrum(self):
+        from camb import bispectrum
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=600)
+        bpars = bispectrum.BispectrumParams(
+            Slice_Base_L=10, deltas=[2], do_primordial_bispectrum=True, DoFisher=True, FisherNoise=0
+        )
+        result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
+        # Reference values are from summing over every l1, rather than interpolating
+        self.assertEqual(result.lmax, 650)
+        np.testing.assert_allclose(result.fisher, [[2.04364e-2, -6.8547e-3], [-6.8547e-3, 19.4822]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1674e-3, 15.3881], rtol=2e-3)
+        np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
+        np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
+        self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)
+        b = result.slices["fnl"][0]
+        reference = {
+            20: [-2.2890e-3, -4.1532e-6, -3.5575e-6, -1.2122e-8, -3.0828e-6, -5.8155e-9, -4.6746e-9, -2.3114e-11],
+            200: [-1.2325e-4, 2.5268e-7, 3.2445e-7, -1.5103e-8, -2.3097e-7, 4.9638e-10, 6.3193e-10, -2.7344e-11],
+            500: [-9.1486e-6, 1.9732e-7, 2.1660e-7, -2.8305e-8, -1.6390e-8, 3.6661e-10, 4.0190e-10, -5.2122e-11],
+        }
+        for L, ref in reference.items():
+            np.testing.assert_allclose(b[L].ravel(), ref, rtol=5e-3)
+
+        # Equilateral and orthogonal shapes; reference values are from a separate direct integration in Python
+        pars.set_for_lmax(150)
+        bpars = bispectrum.BispectrumParams(
+            Slice_Base_L=60,
+            deltas=[40],
+            do_lensing_bispectrum=False,
+            do_equilateral_bispectrum=True,
+            do_orthogonal_bispectrum=True,
+        )
+        slices = bispectrum.get_bispectrum(pars, bpars, output_root=None).slices
+        self.assertEqual(list(slices), ["fnl_equil", "fnl_ortho"])
+        for name, ref in {
+            "fnl_equil": [1.1847e-6, -1.1098e-7, -4.5271e-8, 2.7147e-10, -4.5271e-8, 2.7147e-10],
+            "fnl_ortho": [5.1022e-6, -1.0181e-7, 3.4037e-8, 1.4180e-10, 3.4037e-8, 1.4180e-10],
+        }.items():
+            np.testing.assert_allclose(slices[name][0, 60].ravel()[:6], ref, rtol=5e-3)
 
     def test_memory(self):
         if platform.system() != "Windows":

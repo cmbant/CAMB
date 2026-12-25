@@ -46,7 +46,6 @@
         derived_zEQ = 10, derived_keq = 11, derived_thetaEQ = 12, derived_theta_rs_EQ = 13
     integer, parameter :: nthermo_derived = 13
     real(dl), parameter :: lsample_scale_tol = 0.03_dl
-    real(dl), parameter :: template_shift_scale_tol = 0.01_dl
     ! Limber switch for number counts with the next-order Limber approximation, in units of chi0/sigma_chi
     ! (first-order Limber uses 12; next order is 2-4 times more accurate at 6-8 than first order at 12)
     real(dl), parameter :: limber_next_order_switch = 7._dl
@@ -151,6 +150,8 @@
 
         type(TRanges) :: q
         real(dl), dimension(:, :, :), allocatable :: Delta_p_l_k
+        ! Lensing potential to use for correlations with T, E and custom sources, if not the same as Delta_p_l_k(3, :, :)
+        real(dl), dimension(:, :), allocatable :: Delta_lens_cmb
 
         ! The L index of the lowest L to use for Limber
         integer, dimension(:), allocatable :: Limber_l_min
@@ -243,6 +244,9 @@
 
         logical :: call_again = .false.
         ! if being called again with same parameters to get different thing
+
+        logical :: resolve_all_transfer_k = .false.
+        ! CMB transfer functions finely sampled at all k where they are calculated, not just those needed for the C_l
 
         real(dl) :: reion_tau_start, reion_tau_complete
         integer :: reion_n_steps
@@ -1773,9 +1777,10 @@
     if (allocated(this%cmb_ix)) deallocate(this%cmb_ix)
     this%lmin = lmin
     this%use_spline_template = State%CP%use_cl_spline_template
+    ! The template is adiabatic, so not used for pure isocurvature modes (it is for initial_vector, which is 0)
+    if (State%CP%Scalar_initial_condition > 1) this%use_spline_template = .false.
     this%template_l_scale = 1._dl
-    if (this%use_spline_template .and. abs(State%scale - 1._dl) > template_shift_scale_tol) &
-        this%template_l_scale = State%scale
+    if (this%use_spline_template) this%template_l_scale = State%lensing_template_l_scale()
     lmin_log = State%CP%min_l_logl_sampling
     associate(Accuracy => State%CP%Accuracy)
         if (State%scale < 1._dl - lsample_scale_tol) then
@@ -2028,9 +2033,9 @@
         if (template_index <= 3) then
             ! interpolate only the difference between the C_l and an accurately interpolated template.
             ! Using unlensed for template, seems to be good enough
+            ! The template is shifted in l by the acoustic peak-scale ratio, with fitted amplitude.
             maxdelta = max_ind
             template_scale = lSet%template_l_scale
-            ! Template shifted in l by the acoustic peak-scale ratio (unshifted if template_scale = 1)
             do while (maxdelta > 1 .and. lSet%l(maxdelta)/template_scale > lmax_extrap_highl)
                 maxdelta = maxdelta - 1
             end do
@@ -2043,6 +2048,7 @@
             do il = lSet%lmin, lSet%l(maxdelta)
                 template_cl(il) = HighLTemplateAt(il/template_scale, template_index)
             end do
+            call FitTemplateAmplitude
             do il = 1, maxdelta
                 DeltaCL(il) = iCl(il) - template_cl(lSet%l(il))
             end do
@@ -2057,7 +2063,8 @@
                 allocate(tmpall(lSet%lmin:lSet%l(max_ind)))
                 call lSet%InterpolateClArr(iCl, tmpall, max_ind)
                 ! overlap to reduce interpolation artefacts
-                all_Cl(lSet%l(maxdelta - 2):lSet%l(max_ind)) = tmpall(lSet%l(maxdelta - 2):lSet%l(max_ind))
+                all_Cl(lSet%l(max(1, maxdelta - 2)):lSet%l(max_ind)) = &
+                    tmpall(lSet%l(max(1, maxdelta - 2)):lSet%l(max_ind))
                 deallocate(tmpall)
             end if
             return
@@ -2065,6 +2072,67 @@
     end if
 
     call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
+
+    contains
+
+    subroutine FitTemplateAmplitude
+    ! Multiply template_cl by the linear function of l that best fits the sampled C_l (weighted least squares).
+    ! Models differ from the template in amplitude and damping, and the oscillations left in the difference would
+    ! otherwise dominate the interpolation error. The same linear function is used outside the fitted range, as a kink
+    ! in the difference would give interpolation errors.
+    integer, parameter :: fit_lmin = 100, fit_lmax = 4000, slope_min_lmax = 1000
+    ! The template EE is not accurate above this, and crosses zero at about 7000
+    integer, parameter :: template_fit_lmax = 6000
+    ! Smallest factor relative to that at fit_lmin, as linear functions for models with more damping can become negative
+    real(dl), parameter :: min_factor = 0.02_dl
+    integer :: i, l_bottom, l_top
+    real(dl) :: x, w, t, y, det, amp, slope, s0, s1, s2, r0, r1, factor
+
+    l_bottom = min(fit_lmin, lSet%l(maxdelta)/2)
+    l_top = 0
+    s0 = 0
+    s1 = 0
+    s2 = 0
+    r0 = 0
+    r1 = 0
+    do i = 1, maxdelta
+        associate(l => lSet%l(i))
+            if (l < l_bottom .or. l > fit_lmax .or. l > template_fit_lmax*template_scale) cycle
+            if (template_index == C_Cross) then
+                w = HighLTemplateAt(l/template_scale, C_Temp)*HighLTemplateAt(l/template_scale, C_E)
+            else
+                w = template_cl(l)**2
+            end if
+            if (w <= 0) cycle
+            l_top = l
+            x = real(l - fit_lmin, dl)/fit_lmax
+            t = template_cl(l)
+            y = iCl(i)
+            s0 = s0 + t**2/w
+            s1 = s1 + x*t**2/w
+            s2 = s2 + x**2*t**2/w
+            r0 = r0 + t*y/w
+            r1 = r1 + x*t*y/w
+        end associate
+    end do
+    if (s0 <= 0) return
+    det = s0*s2 - s1**2
+    if (l_top >= slope_min_lmax .and. det > 0) then
+        amp = (s2*r0 - s1*r1)/det
+        slope = (s0*r1 - s1*r0)/det
+    else
+        ! too short a range to constrain the slope
+        amp = r0/s0
+        slope = 0
+    end if
+    do i = lSet%lmin, lSet%l(maxdelta)
+        factor = amp + slope*(i - fit_lmin)/fit_lmax
+        ! (smooth, and changes factors that are not small very little)
+        if (amp > 0) factor = (factor + sqrt(factor**2 + 4*(min_factor*amp)**2))/2
+        template_cl(i) = template_cl(i)*factor
+    end do
+
+    end subroutine FitTemplateAmplitude
 
     end subroutine InterpolateClArrTemplated
 
@@ -2705,7 +2773,6 @@
         State%dtaurec = min(State%dtaurec, State%taurst/160)/CP%Accuracy%AccuracyBoost
     else
         State%dtaurec = min(State%dtaurec, State%taurst/40)/CP%Accuracy%AccuracyBoost
-        if (do_bispectrum .and. hard_bispectrum) State%dtaurec = State%dtaurec/4
     end if
 
     if (CP%Reion%Reionization) State%taurend = min(State%taurend, State%reion_tau_start)
@@ -2951,8 +3018,8 @@
     real(dl), parameter :: min_dark_energy_step = 100._dl
 
     SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
-        .not. do_bispectrum .and. State%num_redshiftwindows == 0 .and. &
-        State%CP%CustomSources%num_custom_sources == 0 .and. State%dark_energy_time_step > min_dark_energy_step
+        State%num_redshiftwindows == 0 .and. State%CP%CustomSources%num_custom_sources == 0 .and. &
+        State%dark_energy_time_step > min_dark_energy_step
 
     end function SmoothLateSources
 
@@ -2993,7 +3060,6 @@
         dtau0 = max(State%taurst/40, State%tau0/2000._dl/TimeSampleBoost)
     else
         dtau0 = State%tau0/500._dl/TimeSampleBoost
-        if (do_bispectrum) dtau0 = dtau0/3
         ! Don't need this since adding in Limber on small scales
         !  if (CP%DoLensing) dtau0=dtau0/2
         !  if (CP%AccurateBB) dtau0=dtau0/3 !Need to get C_Phi accurate on small scales
@@ -3451,6 +3517,7 @@
     integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     call CTrans%q%GetArray(.true.)
 
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
@@ -3482,6 +3549,7 @@
     type(ClTransferData) :: CTrans
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     if (allocated(CTrans%ls%l)) deallocate(CTrans%ls%l)
     if (allocated(CTrans%ls%cmb_ix)) deallocate(CTrans%ls%cmb_ix)
     call CTrans%q%Free()
@@ -3870,7 +3938,7 @@
     if (nk /= size(PK, 1) .or. nz /= size(PK, 2)) call MpiStop('Trasfer_GetUnsplinedPower wrong size')
     h = State%CP%H0/100
 
-    if (s1 == transfer_power_var .and. s2 == transfer_power_var .and. allocated(State%CAMB_PK)) then
+    if (Transfer_HasCachedPower(State, s1, s2)) then
         ! Already computed
         do zix = 1, nz
             PK(:, zix) = exp(State%CAMB_PK%matpower(:, State%PK_redshifts_index(nz - zix + 1)))
@@ -3892,7 +3960,28 @@
 
     end subroutine Transfer_GetUnsplinedPower
 
-    subroutine Transfer_CacheNonLinRatios(State)
+    integer function Transfer_nonlinear_var()
+    ! Variable used for the linear power in State%CAMB_PK, which non-linear models need to be a density
+
+    if (any(transfer_power_var == [Transfer_cdm, Transfer_b, Transfer_tot, Transfer_nonu, Transfer_tot_de])) then
+        Transfer_nonlinear_var = transfer_power_var
+    else
+        Transfer_nonlinear_var = Transfer_tot
+    end if
+
+    end function Transfer_nonlinear_var
+
+    pure logical function Transfer_HasCachedPower(State, s1, s2)
+    ! Whether the linear power spectrum of transfer function variables s1 and s2 is in State%CAMB_PK
+    class(CAMBdata), intent(in) :: State
+    integer, intent(in) :: s1, s2
+
+    Transfer_HasCachedPower = .false.
+    if (allocated(State%CAMB_PK)) Transfer_HasCachedPower = s1 == s2 .and. s1 == State%CAMB_PK%var
+
+    end function Transfer_HasCachedPower
+
+    subroutine Transfer_CacheNonLinRatios(State, velocities)
     ! Calculate the non-linear ratios for all of the transfer redshifts at once, and cache them in
     ! State%CAMB_PK (indexed by transfer redshift, so use State%PK_redshifts_index to get the power
     ! spectrum redshifts). Non-linear models can share redshift-independent set-up between redshifts
@@ -3901,44 +3990,87 @@
     ! With non-linear lensing there are extra transfer redshifts for interpolating the non-linear
     ! scaling of the sources; MakeNonlinearSources has then usually filled the cache already, and this
     ! only does something if it was dropped (e.g. by CAMB_TransfersToPowers on changing the initial power).
-    type(CAMBdata) :: State
+    ! If velocities, also get the velocity ratios (an error if not supported by the non-linear model).
+    class(CAMBdata) :: State
+    logical, intent(in), optional :: velocities
 
     if (.not. allocated(State%CP%NonLinearModel)) then
         ! (can be changed after a linear calculation)
         call GlobalError('NonLinearModel not set', error_nonlinear)
         return
     end if
+    if (allocated(State%CAMB_PK)) then
+        ! transfer_power_var can be changed after a calculation
+        if (State%CAMB_PK%var /= Transfer_nonlinear_var()) deallocate(State%CAMB_PK)
+    end if
     if (.not. allocated(State%CAMB_PK)) then
         allocate(State%CAMB_PK)
-        call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK)
+        State%CAMB_PK%var = Transfer_nonlinear_var()
+        call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK, &
+            var1=State%CAMB_PK%var, var2=State%CAMB_PK%var)
         if (global_error_flag /= 0) then
             deallocate(State%CAMB_PK)
             return
         end if
         call State%CP%NonLinearModel%GetNonLinRatios(State, State%CAMB_PK)
-        ! do not keep invalid ratios for later calls
-        if (global_error_flag /= 0) deallocate(State%CAMB_PK)
+        if (global_error_flag /= 0) then
+            ! do not keep invalid ratios for later calls
+            deallocate(State%CAMB_PK)
+            return
+        end if
     end if
+    if (DefaultFalse(velocities) .and. .not. allocated(State%CAMB_PK%nonlin_ratio_vv)) &
+        call State%CP%NonLinearModel%GetNonLinRatios_All(State, State%CAMB_PK)
 
     end subroutine Transfer_CacheNonLinRatios
+
+    function Transfer_GetNonLinRatios(State, s1, s2) result(ratio)
+    ! Cached sqrt(non-linear/linear power) to use for transfer function variables s1 and s2, for each wavenumber and
+    ! transfer redshift. The matter density result is used for everything other than Newtonian velocities, and also for
+    ! those if the non-linear model does not include velocities.
+    class(CAMBdata), target :: State
+    integer, intent(in) :: s1, s2
+    real(dl), pointer :: ratio(:, :)
+    integer :: num_v
+
+    nullify(ratio)
+    call Transfer_CacheNonLinRatios(State)
+    if (global_error_flag /= 0) return
+    num_v = count([s1, s2] == Transfer_Newt_vel_cdm .or. [s1, s2] == Transfer_Newt_vel_baryon .or. &
+        (State%CP%Do21cm .and. [s1, s2] == Transfer_vnewt))
+    if (num_v > 0 .and. State%CP%NonLinearModel%HasVelocities()) then
+        call Transfer_CacheNonLinRatios(State, velocities=.true.)
+        if (global_error_flag /= 0) return
+        if (num_v == 2) then
+            ratio => State%CAMB_PK%nonlin_ratio_vv
+        else
+            ratio => State%CAMB_PK%nonlin_ratio_vd
+        end if
+    else
+        ratio => State%CAMB_PK%nonlin_ratio
+    end if
+
+    end function Transfer_GetNonLinRatios
 
     subroutine Transfer_GetUnsplinedNonlinearPower(State, M, PK, var1, var2, hubble_units)
     ! Get 2pi^2/k^3 T_1 T_2 P_R(k) after re-scaling for non-linear evolution (if turned on)
     type(MatterTransferData), intent(in) :: M
-    type(CAMBdata) :: State
+    type(CAMBdata), target :: State
     real(dl), intent(inout) :: PK(:, :)
     integer, intent(in), optional :: var1
     integer, intent(in), optional :: var2
     logical, intent(in), optional :: hubble_units
+    real(dl), pointer :: ratio(:, :)
     integer zix, nz
 
-    call Transfer_CacheNonLinRatios(State)
+    ratio => Transfer_GetNonLinRatios(State, PresentDefault(transfer_power_var, var1), &
+        PresentDefault(transfer_power_var, var2))
     if (global_error_flag /= 0) return
 
     call Transfer_GetUnsplinedPower(State, M, PK, var1, var2, hubble_units)
     nz = State%CP%Transfer%PK_num_redshifts
     do zix = 1, nz
-        PK(:, zix) = PK(:, zix)*State%CAMB_PK%nonlin_ratio(:, State%PK_redshifts_index(nz - zix + 1))**2
+        PK(:, zix) = PK(:, zix)*ratio(:, State%PK_redshifts_index(nz - zix + 1))**2
     end do
 
     end subroutine Transfer_GetUnsplinedNonlinearPower
@@ -4241,7 +4373,7 @@
     ! Here there definition is < Delta^2(x) > = 1/(2 pi)^3 int d^3k P_k(k)
     ! We are assuming that Cls are generated so any baryonic wiggles are well sampled and that matter power
     ! sepctrum is generated to beyond the CMB k_max
-    class(CAMBdata) :: state
+    class(CAMBdata), target :: state
     type(MatterTransferData), intent(in) :: MTrans
 
     integer, intent(in) :: itf_PK, npoints
@@ -4253,6 +4385,7 @@
     real(dl) matpower(MTrans%num_q_trans), kh, kvals(MTrans%num_q_trans), ddmat(MTrans%num_q_trans)
     real(dl) atransfer, xi, a0, b0, ho, logmink, k, h
     integer itf
+    real(dl), pointer :: ratio(:, :)
     integer :: s1, s2, sign
     logical log_interp, nonlinear
 
@@ -4270,7 +4403,7 @@
     nonlinear = state%CP%NonLinear /= NonLinear_none .and. state%CP%NonLinear /= NonLinear_Lens
     if (nonlinear) then
         ! Cached for all redshifts, so this only does the calculation on the first call
-        call Transfer_CacheNonLinRatios(state)
+        ratio => Transfer_GetNonLinRatios(state, s1, s2)
         if (global_error_flag /= 0) return
     end if
 
@@ -4281,7 +4414,7 @@
         k = kh*h
         kvals(ik) = log(kh)
         atransfer = MTrans%TransferData(s1, ik, itf)*MTrans%TransferData(s2, ik, itf)
-        if (nonlinear) atransfer = atransfer*state%CAMB_PK%nonlin_ratio(ik, itf)**2
+        if (nonlinear) atransfer = atransfer*ratio(ik, itf)**2
         matpower(ik) = atransfer*k*const_pi*const_twopi*h**3
         ! Put in power spectrum later: transfer functions should be smooth, initial power may not be
     end do
@@ -4446,7 +4579,7 @@
     s1 = PresentDefault(transfer_power_var, var1)
     s2 = PresentDefault(transfer_power_var, var2)
 
-    if (allocated(State%CAMB_PK) .and. s1 == transfer_power_var .and. s2 == transfer_power_var) then
+    if (Transfer_HasCachedPower(State, s1, s2)) then
         PK => State%CAMB_PK
         PK_ix = red_ix
     else
@@ -4659,9 +4792,10 @@
     use constants
     ! Export files of total  matter power spectra in h^{-1} Mpc units, against k/h.
     type(MatterTransferData), intent(in) :: MTrans
-    type(CAMBdata) :: State
+    type(CAMBdata), target :: State
     character(len=Ini_max_string_len), intent(in) :: FileNames(*)
     character(len=name_tag_len) :: columns(3)
+    real(dl), pointer :: ratio(:, :)
     integer itf, i, unit
     integer points
     real, dimension(:, :), allocatable :: outpower
@@ -4691,16 +4825,16 @@
                 ! Sources
                 if (all21) then
                     call Transfer_Get21cmPowerData(MTrans, State, PK_data, itf_PK)
+                    if (global_error_flag /= 0) return
                 else
                     call Transfer_GetMatterPowerData(State, MTrans, PK_data, itf_PK)
                     ! JD 08/13 for nonlinear lensing of CMB + LSS compatibility
                     ! Changed (CP%NonLinear/=NonLinear_None) to CP%NonLinear/=NonLinear_none
                     ! .and. CP%NonLinear/=NonLinear_Lens)
                     if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
-                        call Transfer_CacheNonLinRatios(State)
+                        ratio => Transfer_GetNonLinRatios(State, transfer_power_var, transfer_power_var)
                         if (global_error_flag /= 0) return
-                        PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + &
-                            2*log(State%CAMB_PK%nonlin_ratio(:, itf_PK))
+                        PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + 2*log(ratio(:, itf_PK))
                         call MatterPowerdata_getsplines(PK_data)
                     end if
                 end if
@@ -4731,6 +4865,7 @@
                 ! dlnkh = log(MTrans%TransferData(Transfer_kh,MTrans%num_q_trans,itf)/minkh)/(points-0.999)
                 allocate(outpower(points, 1))
                 call Transfer_GetMatterPowerS(State, MTrans, outpower(1, 1), itf, minkh, dlnkh, points)
+                if (global_error_flag /= 0) return
 
                 columns(1) = 'P'
                 unit = open_file_header(FileNames(itf), 'k/h', columns(:1), 15)
@@ -4751,11 +4886,17 @@
     ! In terms of k, not k/h, and k^3 P_k /2pi rather than P_k
     type(MatterTransferData), intent(in) :: MTrans
     type(CAMBdata) :: State
-    type(MatterPowerData) :: PK_data, PK_cdm
+    type(MatterPowerData) :: PK_data
     real(dl) h, k, pow
     integer ik
     integer z_ix, nz
     logical nonlinear
+
+    nonlinear = State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens
+    if (nonlinear) then
+        call Transfer_CacheNonLinRatios(State, velocities=.true.)
+        if (global_error_flag /= 0) return
+    end if
 
     nz = 1
     PK_data%num_k = MTrans%num_q_trans
@@ -4774,13 +4915,6 @@
 
     h = State%CP%H0/100
 
-    nonlinear = State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens
-    if (nonlinear) then
-        if (z_ix > 1) stop 'not tested more than one redshift with Nonlinear 21cm'
-        call Transfer_GetMatterPowerData(State, MTrans, PK_cdm, z_ix)
-        call State%CP%NonLinearModel%GetNonLinRatios_All(State, PK_cdm)
-    end if
-
     do ik = 1, MTrans%num_q_trans
         k = MTrans%TransferData(Transfer_kh, ik, z_ix)*h
         PK_data%log_k(ik) = log(k)
@@ -4795,14 +4929,12 @@
             (MTrans%TransferData(Transfer_monopole, ik, z_ix)*k**2))*pow)
 
         if (nonlinear) then
-            PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio(ik, z_ix))
-            PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vv(ik, z_ix))
-            PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(PK_cdm%nonlin_ratio_vd(ik, z_ix))
+            PK_data%matpower(ik, 1) = PK_data%matpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio(ik, z_ix))
+            PK_data%vvpower(ik, 1) = PK_data%vvpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio_vv(ik, z_ix))
+            PK_data%vdpower(ik, 1) = PK_data%vdpower(ik, 1) + 2*log(State%CAMB_PK%nonlin_ratio_vd(ik, z_ix))
         end if
 
     end do
-
-    if (nonlinear) call MatterPowerdata_Free(PK_cdm)
 
     call MatterPowerdata_getsplines21cm(PK_data)
 
@@ -4907,6 +5039,7 @@
             lastl = 0
 
             call Transfer_Get21cmPowerData(MTrans, State, PK_data, itf)
+            if (global_error_flag /= 0) return
 
             unit = open_file_header(FileNames(itf_PK), 'L', Transfer_21cm_name_tags, 8)
 
