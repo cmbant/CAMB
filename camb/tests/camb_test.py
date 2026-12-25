@@ -1444,7 +1444,8 @@ class CambTest(unittest.TestCase):
         # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1 agrees to ~1e-4
         np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
         np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1e-2)
+        # method 1 neglects smaller-scale lenses, so BB is about 1% too low near lmax
+        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1.5e-2)
         te_scale = np.sqrt(cls_lensed_curv[2:, 0] * cls_lensed_curv[2:, 1])
         self.assertLess(np.max(np.abs(cls_lensed_optimized[2:, 3] - cls_lensed_curv[2:, 3]) / te_scale), 1e-3)
         self.assertEqual(camb.config.lensing_method, original_method)

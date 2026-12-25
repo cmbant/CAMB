@@ -152,10 +152,22 @@ def _fit_template_tail(
     return tail
 
 
-def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, blend_l=150.0, max_index=3.0):
+def _fit_phi_tail(
+    clpp,
+    lcut,
+    lmax,
+    template,
+    fit_window=600,
+    min_fit_l=200,
+    blend_l=150.0,
+    max_index=3.0,
+    far_fac=1.2,
+    max_far_index=0.25,
+):
     """
     Lensing potential for lcut < L <= lmax from the high-L template, with log(clpp/template) fitted by a straight
-    line in log(L) over the last (up to) fit_window multipoles below lcut, as Fortran FitPhiTail.
+    line in log(L) over the last (up to) fit_window multipoles below lcut (with slope at most max_far_index above
+    far_fac*lcut), as Fortran FitPhiTail.
     Returns None if lcut is too low to fit or beyond the (extended) template, or the spectra are not positive.
     """
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
@@ -171,7 +183,9 @@ def _fit_phi_tail(clpp, lcut, lmax, template, fit_window=600, min_fit_l=200, ble
     jump = y[-1] - c0
     b = min(max_index, max(-max_index, b))
     xe = np.arange(1, lmax - lcut + 1, dtype=np.float64)
-    return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + b * np.log1p(xe / lcut) + jump * np.exp(-xe / blend_l))
+    ratio = 1 + xe / lcut
+    log_fit = b * np.log(np.minimum(ratio, far_fac)) + min(b, max_far_index) * np.log(np.maximum(ratio / far_fac, 1))
+    return template[lcut + 1 : lmax + 1, 4] * np.exp(c0 + log_fit + jump * np.exp(-xe / blend_l))
 
 
 def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0, lmax_phi=None):
@@ -523,8 +537,8 @@ def lensed_correlations(
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param low_l_ee_taper: smoothly taper the reionization-bump EE (l<20) out of the lensing kernel, matching
         the Fortran short-range convention; otherwise its low-L lensed BB is window-sensitive when theta_max is set
-    :param lmax_phi: optional maximum L to use from clpp, if larger than lmax. For L > len(xvals), only the total
-        deflection variance is included.
+    :param lmax_phi: optional maximum L to use from clpp, if larger than lmax. If weights is set, only
+        the total deflection variance is included for L > len(xvals), as the integration would alias these.
     :return: 2D array of corrs[i, ix], where ix=0,1,2,3 are T, Q+U, Q-U and cross;
         if weights is not None, then return corrs, lensed_cls
     """
@@ -577,7 +591,9 @@ def lensed_correlations(
     if use_highl_phi:
         if lmax_phi >= clpp.shape[0]:
             raise ValueError("lmax_phi must be less than the length of clpp")
-        sigma2_all, Cg2_all = _deflection_correlations(clpp, xvals[imin:], lmax_phi, len(xvals))
+        # only need to truncate if integrating
+        npoints = lmax_phi if weights is None else len(xvals)
+        sigma2_all, Cg2_all = _deflection_correlations(clpp, xvals[imin:], lmax_phi, npoints)
 
     for i, x in enumerate(xvals[imin:]):
         (P, dP), (d11, dm11), (d20, d22, d2m2) = legendre_funcs(lmax, x, [0, 1, 2], lfacs, lfacs2, lrootfacs)
@@ -687,7 +703,7 @@ def lensed_cls(
     By default this function does not pad high :math:`\ell` with a smooth fit; for accurate results it should be
     called with lmax high enough that input cls are effectively band limited (lmax >= 2500, or higher for accurate
     BB to small scales). Set ``use_lensing_template=True`` to extend inputs above their supplied maximum using
-    CAMB's high-L lensing template, matching the Fortran lensing convention.
+    CAMB's high-L lensing template, matching the Fortran lensing convention if ``lmax_phi=20000``.
     Usually lmax truncation errors are far larger than other numerical errors for lmax<4000.
     For a faster result use get_lensed_cls_with_spectrum.
 

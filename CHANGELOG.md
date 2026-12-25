@@ -68,8 +68,8 @@ Some models and options change by more:
   multipoles change by up to several 1e-3, and lensed BB by a few percent
   ([note](docs/changelog/2026-12-16-lensing-template-tail-fit.md),
   [note](docs/changelog/2026-12-16-lensing-potential-above-template.md)).
-- **Lensed TT and EE at high `l`:** these decrease by up to 8e-4 (at `l` of 2000 to 4000, depending on `lmax`), from including the
-  deflection variance from lenses at higher `L` than the range of the lensed `C_l` sums. Lensed BB near `lmax` increases by up to 0.6%
+- **Lensed TT and EE at high `l`:** these decrease by up to 1e-3 for standard models (2e-3 for `ns = 1.05`), from including the
+  deflection variance from lenses at higher `L` than the range of the lensed `C_l` sums. Lensed BB near `lmax` increases by 1-2%
   ([note](docs/changelog/2026-12-25-lensing-small-scale-deflections.md)).
 - **`lmax` above 5000:** lensed spectra had errors of 1% at `lmax = 6000` and 20-30% at 8000, which are now about 1e-3.
 - **Source windows:** errors fall from about 1% to 0.1-0.4%. Number counts use a next-order Limber approximation

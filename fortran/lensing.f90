@@ -430,7 +430,9 @@
     ! line in log(l) (a power law in l; index clipped) over the last (up to) 600 multipoles below lcut, and the
     ! residual at lcut decaying over blend_l so the tail is continuous. A power law rather than exponential
     ! correction extrapolates well over the thousands of L above lcut (e.g. for linear lensing, which falls more
-    ! steeply than the non-linear template).
+    ! steeply than the non-linear template). The index is usually below 0.2, but can be large for a supplied spectrum
+    ! that is rising relative to the template at lcut (e.g. a residual after delensing), which would then be
+    ! unrealistically large at L >> lcut, so the index is at most max_far_index above far_fac*lcut.
     ! fitted is false (tail not set) if lcut is too low to fit or beyond the (extended) template, or the spectra
     ! are not positive.
     ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
@@ -439,7 +441,7 @@
     real(dl), intent(inout) :: tail(lcut + 1:)
     logical, intent(out) :: fitted
     integer, parameter :: fit_window = 600, min_fit_l = 200
-    real(dl), parameter :: blend_l = 150._dl, max_index = 3._dl
+    real(dl), parameter :: blend_l = 150._dl, max_index = 3._dl, far_fac = 1.2_dl, max_far_index = 0.25_dl
     integer :: l0, l
     real(dl) :: x, y, sx, sxx, sy, sxy, n, b, c0, jump
 
@@ -467,7 +469,8 @@
     b = max(-max_index, min(max_index, b))
     do l = lcut + 1, ubound(tail, 1)
         tail(l) = highL_CL_template(min(l, lmax_extrap_lensing), C_Phi)* &
-            exp(c0 + b*log(real(l, dl)/lcut) + jump*exp(-(l - lcut)/blend_l))
+            exp(c0 + b*log(min(real(l, dl)/lcut, far_fac)) &
+            + min(b, max_far_index)*log(max(real(l, dl)/lcut, far_fac)/far_fac) + jump*exp(-(l - lcut)/blend_l))
     end do
 
     end subroutine FitPhiTail

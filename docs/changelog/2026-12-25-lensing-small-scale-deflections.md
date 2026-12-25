@@ -3,7 +3,7 @@
 The lensed `C_l` were calculated from the unlensed spectra and lensing potential up to the same maximum multipole, about `1.45 lmax + 450`. This is
 enough for the unlensed spectra, but the lensing potential at higher `L` still contributes to the deflection variance. A variance `<alpha^2>_>` from
 smaller-scale lenses reduces the lensed spectra by a fraction `l(l+1) <alpha^2>_>/4`, and decreases slowly with the maximum `L`: lensed TT and EE
-were too large by 5e-4 at `l = 2000` for `lmax = 2500` (8e-4 near `lmax`), and 7e-4 at `l = 3500` for `lmax = 4500`. This is not new: it is
+were too large by 5e-4 at `l = 2000` for `lmax = 2500` (1e-3 near `lmax`), and 7e-4 at `l = 3500` for `lmax = 4500`. This is not new: it is
 similar in 2.0.0. `LensingBoost` or `AccuracyBoost` reduced the error by increasing the range.
 
 `sigma^2` and `C_gl,2` are now calculated from the lensing potential up to `L = 20000` (`lmax_extrap_lensing`, using the high-`L` template fitted to
@@ -22,8 +22,13 @@ Mean fractional differences (1e-5) from `LensingBoost = 8` with the same lensing
 | 4500 | 3500-4000 | 68 | -0.3 | 80 | 0 | -17 | -0.6 |
 | 4500 | 4000-4500 | 23 | -1.2 | 51 | -0.2 | -176 | -1.4 |
 
-The time for lensing is unchanged within noise. Lensing at `L > 20000` would reduce TT at `l = 3500` by about a further 2e-4 with the same extrapolation, and the
+Lensing takes 1-3 ms longer with one thread for `lmax` of 2500 to 4500 (20-50% of the lensing time, but 1-2% of a full calculation). Lensing at `L > 20000` would reduce TT at `l = 3500` by about a further 2e-4 with the same extrapolation, and the
 non-linear lensing potential at `L > 7000` is itself uncertain by much more than numerical errors.
+
+The lensing potential above `max_l` is the template with a power-law correction fitted to the model. For a spectrum supplied to `get_partially_lensed_cls` or
+`get_lensed_cls_with_spectrum` that is rising quickly at `max_l` relative to the template (e.g. a delensing residual), this would be unrealistically large at `L >> max_l`,
+so the index is now limited to 0.25 above `1.2 max_l` (it is below 0.15 for standard models with `ns` up to 1.05). For `Alens = L^4/(L^4 + 3000^4)` and `lmax = 2500`, TT and EE
+errors are then 5 or more times smaller than before. BB for residuals this steep can still have errors of several percent or more, so needs a larger `lmax`.
 
 `correlations.lensed_cls`, `lensed_correlations`, `lensed_gradient_cls` and `lensed_gradient_gradient_cls` have a new `lmax_phi` option for the maximum `L` of the
 lensing potential. By default this is still `lmax`; use `lmax_phi=20000` with `use_lensing_template=True` to match the Fortran results.

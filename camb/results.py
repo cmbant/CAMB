@@ -2073,7 +2073,7 @@ class CAMBdata(F2003Class):
         Get the ratio of the acoustic angular scale :math:`\theta_*` of the Planck 2018 fiducial model used for the
         high-L template that extends TT, EE and TE above max_l for lensing, to that of this model: multipole
         :math:`L` in this model has the acoustic phase of about :math:`L/{\rm scale}` in the template. Pass this as
-        ``template_l_scale`` to :func:`~.correlations.lensed_cls` to match the Fortran lensing. Requires the thermal
+        ``template_l_scale`` to :func:`~.correlations.lensed_cls` (with ``lmax_phi=20000``) to match the Fortran lensing. Requires the thermal
         history (as calculated for C_L); otherwise returns the drag-epoch ratio :attr:`scale`.
 
         :return: acoustic scale ratio
