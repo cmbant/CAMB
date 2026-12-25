@@ -151,6 +151,8 @@
 
         type(TRanges) :: q
         real(dl), dimension(:, :, :), allocatable :: Delta_p_l_k
+        ! Lensing potential to use for correlations with T, E and custom sources, if not the same as Delta_p_l_k(3, :, :)
+        real(dl), dimension(:, :), allocatable :: Delta_lens_cmb
 
         ! The L index of the lowest L to use for Limber
         integer, dimension(:), allocatable :: Limber_l_min
@@ -3406,6 +3408,7 @@
     integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     call CTrans%q%GetArray(.true.)
 
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
@@ -3437,6 +3440,7 @@
     type(ClTransferData) :: CTrans
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
+    if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
     if (allocated(CTrans%ls%l)) deallocate(CTrans%ls%l)
     if (allocated(CTrans%ls%cmb_ix)) deallocate(CTrans%ls%cmb_ix)
     call CTrans%q%Free()
