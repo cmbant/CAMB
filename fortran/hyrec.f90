@@ -143,7 +143,7 @@
 
         h2 = (State%CP%H0/100)**2
         OmegaB = State%CP%ombh2/h2
-        OmegaC = State%CP%omch2/h2
+        OmegaC = State%grhom_early/State%grhocrit - OmegaB ! (including any warm dark matter)
 
         Calc%Tnow = State%CP%tcmb
 

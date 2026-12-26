@@ -770,12 +770,11 @@ class CAMBparams(F2003Class):
         :param omwdmh2: physical density in warm dark matter, for a thermal relic of mass m_wdm. This is in addition to omch2,
                  so set omch2=0 if all the dark matter is warm. It is included as an additional massive neutrino eigenstate
                  (with lower temperature), so it is part of omnuh2, and not of omch2 or the delta_nonu transfer function.
-                 The small contribution to N_eff is in addition to nnu. The zeq, keq and thetaeq derived parameters are
-                 not meaningful, as they are defined with all neutrinos relativistic, and the HyRec recombination model
-                 is not supported. For accurate results where the matter power is suppressed by more than a factor of
-                 about ten increase Accuracy.neutrino_q_boost (e.g. to 4). Non-linear models are not calibrated for
-                 warm dark matter, and Halofit and HMcode give too much power at high redshift. The PTHalofit non-linear
-                 model is better for CMB lensing, and SecondOrderPK for the matter power at high redshift.
+                 The small contribution to N_eff is in addition to nnu. For accurate results where the matter power is
+                 suppressed by more than a factor of about ten increase Accuracy.neutrino_q_boost (e.g. to 4). Non-linear
+                 models are not calibrated for warm dark matter, and Halofit and HMcode give too much power at high
+                 redshift. The PTHalofit non-linear model is better for CMB lensing, and SecondOrderPK for the matter
+                 power at high redshift.
         :param m_wdm: thermal relic mass of the warm dark matter in keV (not eV, as for neutrinos)
         :param standard_neutrino_neff:  default value for N_eff in standard cosmology (non-integer to allow for partial
                 heating of neutrinos at electron-positron annihilation and QED effects)

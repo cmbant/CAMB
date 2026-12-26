@@ -3716,7 +3716,7 @@ class CambTest(unittest.TestCase):
             n = len(expected)
             np.testing.assert_array_less(np.abs(wdm[:n] / cdm[:n] / expected - 1), rtol, err_msg=f"{m_wdm} keV")
             np.testing.assert_allclose(results.get_sigma8_0(), cdm_results.get_sigma8_0(), rtol=2e-4)
-            for par in ("rdrag", "thetastar"):
+            for par in ("rdrag", "thetastar", "zeq", "keq", "thetaeq"):
                 np.testing.assert_allclose(
                     results.get_derived_params()[par], cdm_results.get_derived_params()[par], rtol=2e-4
                 )

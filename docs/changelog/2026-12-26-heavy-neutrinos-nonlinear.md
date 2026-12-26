@@ -56,7 +56,11 @@ $\Omega_{\rm wdm}h^2 \propto m T^3$ is
 
 $$\Delta N_{\rm eff} = (T/T_\nu)^4 = (94.07\,{\rm eV}\;\Omega_{\rm wdm}h^2/m)^{4/3},$$
 
-e.g. 5.9e-4 for 3 keV. The suppression of the linear power relative to CDM, compared to CLASS without its fluid approximation:
+e.g. 5.9e-4 for 3 keV. Species that are cold well before matter-radiation equality (`nu_masses` above 1e5, or 17 eV at the neutrino
+temperature) are counted as matter for `zeq`, `keq` and `thetaeq`, for the time after which massless neutrinos can be neglected, and
+for the matter density used by HyRec.
+
+The suppression of the linear power relative to CDM, compared to CLASS without its fluid approximation:
 
 | $P_{\rm WDM}/P_{\rm CDM}$ | default | `neutrino_q_boost = 4` |
 |---|---|---|

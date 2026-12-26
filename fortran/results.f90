@@ -222,7 +222,9 @@
         real(dl) akthom ! sigma_T * (number density of protons now)
         real(dl) fHe ! n_He_tot / n_H_tot
         real(dl) Nnow
-        real(dl) z_eq ! defined assuming all neutrinos massless
+        real(dl) z_eq ! defined assuming all neutrinos massless, except for any included in grhom_early
+        ! as grhob + grhoc, plus massive species that are cold well before matter-radiation equality
+        real(dl) grhom_early
         ! Neutrinos
         real(dl) grhormass(max_nu)
         ! nu_masses = m_nu*c**2/(k_B*T_nu0)
@@ -375,6 +377,8 @@
     real(dl) nu_massless_degeneracy, neff_i, eta_k, h2, nu_perturb_accuracy, max_nu_mass
     real(dl), parameter :: massive_nu_transfer_q_boost_mass = 600._dl
     real(dl), parameter :: massive_nu_transfer_q_5point_mass = 4300._dl
+    ! Species with larger mass (17 eV at the neutrino temperature) are matter by equality (grhom_early): warm dark matter
+    real(dl), parameter :: nu_mass_early_matter = 1.e5_dl
     real(dl) zpeak, sigma_z, zpeakstart, zpeakend
     type(TRedWin), pointer :: Win
     logical back_only
@@ -530,9 +534,7 @@
 
         this%fHe = this%CP%Yhe/(mass_ratio_He_H*(1.d0 - this%CP%Yhe)) ! n_He_tot / n_H_tot
 
-        this%z_eq = (this%grhob + this%grhoc) &
-            /(this%grhog + this%grhornomass + sum(this%grhormass(1:this%CP%Nu_mass_eigenstates))) - 1
-
+        this%grhom_early = this%grhob + this%grhoc
         if (this%CP%omnuh2 /= 0) then
             ! nu_masses = m_nu(i)*c**2/(k_B*T_nu0)
             do nu_i = 1, this%CP%Nu_mass_eigenstates
@@ -547,6 +549,10 @@
             end if
             ! Just prevent divide by zero
             this%nu_masses(1:this%CP%Nu_mass_eigenstates) = max(this%nu_masses(1:this%CP%Nu_mass_eigenstates), 1e-3_dl)
+            do nu_i = 1, this%CP%Nu_mass_eigenstates
+                if (this%nu_masses(nu_i) > nu_mass_early_matter) this%grhom_early = this%grhom_early &
+                    + this%CP%omnuh2/h2*this%CP%Nu_mass_fractions(nu_i)*this%grhocrit
+            end do
             nu_perturb_accuracy = P%Accuracy%AccuracyBoost*P%Accuracy%neutrino_q_boost
             if (AccuracyTarget > 0) then
                 ! Use 4 q points once massive neutrinos are nonrelativistic through the transfer range.
@@ -562,6 +568,9 @@
         else
             this%nu_masses = 0
         end if
+        this%z_eq = this%grhom_early/(this%grhog + this%grhornomass &
+            + sum(this%grhormass(1:this%CP%Nu_mass_eigenstates), mask=this%nu_masses(1:this%CP%Nu_mass_eigenstates) &
+            <= nu_mass_early_matter)) - 1
         call this%CP%DarkEnergy%Init(this)
         if (global_error_flag == 0) this%dark_energy_time_step = DarkEnergyTimeStep(this)
         if (global_error_flag == 0) this%tau0 = this%TimeOfz(0._dl)
@@ -2413,7 +2422,7 @@
 
     this%matter_verydom_tau = 0
     a_verydom = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost &
-        *5*(State%grhog + State%grhornomass)/(State%grhoc + State%grhob)
+        *5*(State%grhog + State%grhornomass)/State%grhom_early
     if (CP%Reion%Reionization) then
         call CP%Reion%get_timesteps(State%reion_n_steps, reion_z_start, reion_z_complete)
         State%reion_tau_start = max(0.05_dl, State%TimeOfz(reion_z_start, 1d-3))
