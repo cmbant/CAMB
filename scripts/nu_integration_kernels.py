@@ -892,6 +892,7 @@ def run_compiled_camb_comparison(
             f"AccuracyBoost={accuracy_boost:g}, lSampleBoost={l_sample_boost:g}, lmax={lmax}, pk_kmax={pk_kmax:g}"
         )
         print()
+        last_pk = None
         for case in cases:
             if case.name == reference_name:
                 continue
@@ -901,6 +902,9 @@ def run_compiled_camb_comparison(
             cls_summary = summarize_relative_error(cls[2:, :3], reference_cls[2:, :3])
             pk_summary = summarize_relative_error(pk, reference_pk)
             print(case.name)
+            if last_pk is not None and np.allclose(pk, last_pk, rtol=1e-9, atol=0):
+                print("  (as above, since CAMB uses at least this many points for this neutrino mass)")
+            last_pk = pk
             print(f"  lensed Cl max |relative error| = {cls_summary.max_abs_relative_error:.3e}")
             print(f"  lensed Cl rms relative error   = {cls_summary.rms_relative_error:.3e}")
             print(f"  matter P(k) max |relative error| = {pk_summary.max_abs_relative_error:.3e}")
@@ -943,6 +947,9 @@ nqmax=80 as reference indicate:
     spectra; the current hard-coded 4- and 5-point rules remain preferred.
 
 Notes:
+  - CAMB uses at least the 4-point rule for eigenstates heavier than about
+    0.1 eV, and 5 points above about 0.72 eV, so --case camb-compare cannot test
+    the 3-point rule for the 0.12 eV model.
   - The script fits the non-relativistic matching part using representative
     am values (0.3, 1, 3, 10).
   - The dense minimax proxy is useful as a diagnostic, but the evolved
