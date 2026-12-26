@@ -2026,7 +2026,8 @@
 
     function TensorVectorTightSwitchoffTime(EV) result(tau)
     ! Time to end tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau). This is always before
-    ! the sources are needed (from taurst), as the expansion here assumes opacity is proportional to 1/a**2
+    ! the sources are needed (from taurst), as the expansion for vectors assumes opacity is proportional to 1/a**2, and the
+    ! leading-order quadrupole is not accurate enough for the sources
     type(EvolutionVars), intent(in) :: EV
     real(dl) tau, ep
 

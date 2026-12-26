@@ -74,7 +74,8 @@ rates.
 \item There are 1.4 times fewer variables. The hierarchies are shorter, except for the photon intensity on small scales, and
 components are dropped or become fluids earlier.
 \item Each variable takes 3.9 times less time. A factor of 2.3 of this is from evolving four wavenumbers together with vector
-instructions, and the rest from faster code.
+instructions, and the rest from simpler equations (for example, no integrals over neutrino momenta once they are a fluid), less than half as many
+calculations of the CMB sources, and faster code.
 \end{itemize}
 The product is a factor of 29 in the evolution. Figure~\ref{fig:cost} shows how the first two depend on $k$. In 2.0.0 the
 number of evaluations increased in proportion to $k$ on small scales, because the free streaming of the massive neutrinos was
@@ -169,9 +170,10 @@ Table~\ref{tab:stages} gives the times for each part of the calculation, and Tab
 approximations are switched off one at a time in the current code. The gains do not simply multiply. Each
 approximation removes one limit on the time step, and the step is then set by the next one. For $k_{\rm max}=100\,\Mpc^{-1}$,
 going back to any one of the old treatments of the neutrinos, slip, or damped radiation would be three or more times as much
-work. With all of them switched off the work is close to that of 2.0.0: for the CMB the approximations account for a factor of
-4.3 of the reduction in $N_{\rm eval}N_{\rm var}$. The remaining 1.7 is mainly from the integrator, its step limits and interpolated outputs
-(Sec.~\ref{sec:numerics}). For the matter power the approximations account for all of it.
+work. With the first five switched off there are still 1.6 to 2 times fewer evaluations than in 2.0.0, from the integrator, its step limits and
+interpolated outputs (Sec.~\ref{sec:numerics}). For the CMB the approximations account for a factor of 4.3 of the reduction by 7.4 in
+$N_{\rm eval}N_{\rm var}$. For the matter power the work is then similar to 2.0.0, as the truncated hierarchies used in
+their place are longer than those 2.0.0 used when only calculating transfer functions.
 
 \begin{table}
 \caption{Time in ms with one thread, after the first call, for the flat $\Lambda$CDM model used throughout ($H_0=67.4$,
@@ -413,8 +415,7 @@ upper panel of Fig.~\ref{fig:response} shows an example.
 \subsection{Closure by damped modes}
 
 For $l>3$ there are no sources. In a flat model the multipoles above the octupole are therefore driven only by $J_3$, and only affect
-the lower ones through the coupling to $J_4$ in $J_3'$. The equations for them are linear with constant coefficients (in units of $1/k$),
-so eliminating them gives exactly
+the lower ones through the coupling to $J_4$ in $J_3'$. The equations for them are linear with constant coefficients (in units of $1/k$), so if they are initially zero, eliminating them gives exactly
 \be
 J_4(\tau)=k\int^\tau \ud\tau'\,{\cal K}(k(\tau-\tau'))\,e^{-\int_{\tau'}^{\tau}\opacity\ud\tau''}J_3(\tau'),
 \label{memory}
@@ -429,7 +430,8 @@ J_4={\rm Re}\sum_j u_j,\qquad u_j'=k\left(p_ju_j+r_jJ_3\right)-\opacity u_j .
 \ee
 Each mode is two real variables. The code evolves $l\le3$ with Eq.~\eqref{hierarchy} and the $u_j$ in place of
 all the multipoles with $l>3$. The polarization equations have a different coupling, $(l+3)(l-1)/[(l+1)(2l+1)]$ in place of
-$(l+1)/(2l+1)$, and a second set of constants. For massive neutrinos, $k$ is multiplied by $v$ for each momentum.
+$(l+1)/(2l+1)$, and a second set of constants. For massive neutrinos, $k$ is multiplied by $v$ for each momentum. This is also exact in form although
+$v$ changes, as the coefficients are constant if the time variable is $\int v\,\ud\tau$.
 
 The constants are fitted by \code{scripts/fit\_hierarchy\_modes.py}. They minimize approximately the largest error of the response of $l\le3$ to
 sources at $l\le2$, for all $k\Delta\tau$ up to 500 (100 for the sets with two or three modes for the intensity, which are mainly for
@@ -624,7 +626,7 @@ the non-oscillating part of the solution is used,
 \Delta_\gamma=\Delta_\nu-\frac{4\opacity}{k}\left(v_b+\clz\right),\qquad q_\gamma=q_\nu,
 \label{rsa}
 \ee
-and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'$ are calculated without the radiation perturbations. This is by far the most important approximation at high $k$ (Table~\ref{tab:ablation}).
+and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'$ are calculated from the matter perturbations only. This is by far the most important approximation at high $k$ (Table~\ref{tab:ablation}).
 
 The changes make it more accurate. The fluid is now used from $k\tau=41$ rather than 20, as this was the
 main error left in the lensing potential. It takes over before reflections would return in the hierarchy, or before the accuracy of the
@@ -644,7 +646,8 @@ Eq.~\eqref{rsa} with its opacity term. The initial perturbations of the massless
 massless neutrino equations are therefore no longer evolved, if this is while the photons are still diffusing ($k\tau_c<1$), before the end of
 recombination, and $k\tau>100$. For the parameters used here this applies for $k>1.3\,\Mpc^{-1}$. At $k=10\,\Mpc^{-1}$ the
 radiation is dropped at $\tau=53\,\Mpc$. Previously this was at $\tau=356\,\Mpc$ for the neutrinos and 599\,\Mpc\ for the photons. It is used even though the radiation is not yet a negligible part
-of the background, as $\Delta_\gamma$ and $\Delta_\nu$ are by then negligible compared to $\Delta_c$ for modes this far inside the horizon.
+of the background, as $\rho_\gamma\Delta_\gamma$ and $\rho_\nu\Delta_\nu$ are by then negligible compared to $\rho_c\Delta_c$: from Eq.~\eqref{rsa} they are smaller by a factor of order $(k\tau)^{-2}$, and
+the remaining oscillations of the neutrinos average out.
 
 Without the photon perturbations the equation for $v_b$ is
 \be
@@ -722,7 +725,7 @@ $p_\nu'/\rho_\nu'$, which is 2.8 times larger in the non-relativistic limit: slo
 \subsection{Closure of the moment equations}
 
 Consider first non-relativistic neutrinos in a slowly expanding background. Let primes be derivatives in units of $k/m$ in $s$, and
-velocities be in units of $1/(am)$. The moments of the Boltzmann equation are then a continuity equation, an Euler
+velocities be in units of $1/(am)$, so that stresses and $\Psi$ are in units of $1/(am)^2$. The moments of the Boltzmann equation are then a continuity equation, an Euler
 equation with the stress $\chi=\delta p/\rho-\frac23\pi$, and an equation for $\chi$ that contains the third velocity moment. We take
 the third moment to be $c$ times that of a bulk flow with velocity $u$, and let the stress relax to its static value at a rate $a_2$:
 \be
@@ -780,7 +783,7 @@ $\pi_\nu$, all relative to the mean density $\rho_\nu$. The density and heat flu
 q_\nu'&=(3w-1)\H q_\nu+k\left(\Delta_P-\tfrac23\kf_2\pi_\nu\right).
 \end{align}
 For the stresses, define $\Pdot\equiv-p_\nu'/(\H\rho_\nu)=w(5-w_2/w)$, with
-$w_2=\int\ud q\,q^6\epsilon^{-3}f/(3\rho_\nu a^4)$, and the Newtonian-gauge flux of the pressure
+$w_2=\int\ud q\,q^6\epsilon^{-3}f/(3\int\ud q\,q^2\epsilon f)$, and the Newtonian-gauge flux of the pressure
 \be
 g=c\,\frac{\Pdot}{1+w}\left[q_\nu+(1+w)\sigma\right].
 \ee
@@ -856,7 +859,7 @@ The delay $x_m$ is for eigenstates heavier than about $0.1\,\eV$ ($m=600$). Thes
 number of wavelengths, and are a larger part of the matter density. Their hierarchy has few oscillations, so it is accurate and costs little. Without the
 delay the total matter was wrong by 5\% for an $11\,\eV$ eigenstate with $\Omega_ch^2=0.02$.
 
-For eigenstates below $0.36\,\eV$ the first two conditions are only met after recombination, so the neutrinos that matter for the primary CMB are
+For eigenstates below $0.36\,\eV$ the first two conditions are only met after last scattering, so the neutrinos that matter for the primary CMB are
 still evolved with the hierarchy.
 
 The fluid is also used with \code{accurate\_massive\_neutrinos}, which only changes the hierarchy before it. Setting \code{MassiveNuMethod} to \code{Nu\_int} instead evolves the hierarchy until today. There are no restrictions on the dark energy model or
@@ -869,13 +872,14 @@ The reference is a direct solution: the Boltzmann equation for each $q$ is integ
 $\eta'$ and $\sigma$ from CAMB, with several hundred or more momenta, converged to better than $10^{-3}$.
 Table~\ref{tab:nufluid} has the largest errors in the current code. The errors of a few percent are at times before the change to the fluid, or soon after
 it, and come from the few momenta of the hierarchy. They have a negligible effect on the total matter.
+On smaller scales, errors are up to about 1\% where the limit on the relaxation rate starts to apply ($k\approx7\,\Mpc^{-1}$ for $0.06\,\eV$ today, or
+$1\,\Mpc^{-1}$ for $0.01\,\eV$), but the neutrinos are then so smooth that the total matter changes by less than $10^{-5}$.
 
 \begin{table}
-\caption{Largest error (\%) of $\Delta_\nu/\Delta_c$ with the fluid, for $0.001\le k\,\Mpc\le0.5$ (0.3 for the normal
-hierarchy).\label{tab:nufluid}}
+\caption{Largest error (\%) of $\Delta_\nu/\Delta_c$ with the fluid, for $k$ from 0.001 to $0.5\,\Mpc^{-1}$ ($0.3\,\Mpc^{-1}$ for the normal hierarchy).\label{tab:nufluid}}
 \begin{ruledtabular}
 \begin{tabular}{llccccc}
-$\sum m_\nu$ & $k\,\Mpc$ & $z=0$ & 1 & 5 & 10 & 30\\
+$\sum m_\nu$ & $k$ [$\Mpc^{-1}$] & $z=0$ & 1 & 5 & 10 & 30\\
 \colrule
 $0.06\,\eV$, one massive & $\le0.01$ & 0.1 & 0.2 & 0.8 & 1.7 & 2.8\\
  & 0.01--0.05 & 0.1 & 0.2 & 0.3 & 0.3 & 2.6\\
@@ -929,7 +933,8 @@ fewer wavenumbers in the final integral (3078 rather than 4982) from a more accu
 \item \textbf{Non-linear corrections.} The HMcode integrals share more work between wavenumbers and redshifts.
 \item \textbf{Lensing.} The correlation function integral is vectorized.
 \item \textbf{Tensors and vectors.} These use the new integrator, but the same approximations as before (apart from an earlier end of
-tight coupling, which was used too late for vectors and in models with a large opacity).
+tight coupling, which was used too late for vectors and in models with a large opacity, and different lengths of the neutrino
+hierarchies). Tight coupling is to leading order, as the results do not depend on the quadrupole at such early times.
 \end{itemize}
 
 \section{Accuracy of the results}

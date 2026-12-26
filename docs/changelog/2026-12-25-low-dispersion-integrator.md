@@ -245,7 +245,7 @@ change within a step, and it ended too late: at `1/(opacity*tau) = 0.01` for all
 for `k < 1e-4*opacity`. It now ends at a time calculated in advance, as for scalars and tensors.
 
 For both tensors and vectors, tight coupling now also ends before the start of recombination, where the sources are first needed. The
-expansion assumes that the opacity varies as `1/a**2`, which stops being true then. This makes no difference for standard models, but errors in E
+expansion for vectors and the tensor sources assumed that the opacity varies as `1/a**2`, which stops being true then. This makes no difference for standard models, but errors in E
 and B of 1e-3 to 7e-3 for `ombh2 = 0.08` or `TCMB = 1.5` are now below 4e-5 (for `TCMB = 1.5` the tensor E spectrum still changes by 1e-2 with the
 tolerance of the recombination calculation). The errors also now decrease with `AccuracyBoost`.
 
