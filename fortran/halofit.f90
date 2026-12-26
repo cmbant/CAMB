@@ -118,7 +118,7 @@
     procedure :: ReadParams => THalofit_ReadParams
     procedure :: GetNonLinRatios => THalofit_GetNonLinRatios
     procedure :: HasBaryonicFeedback => THalofit_HasBaryonicFeedback
-    procedure :: DarkMatterOnly => THalofit_DarkMatterOnly
+    procedure :: GetRatiosWithAndWithoutFeedback => THalofit_GetRatiosWithAndWithoutFeedback
     procedure :: halofit
     procedure :: HMcode
     procedure, nopass :: PythonClass => THalofit_PythonClass
@@ -303,17 +303,41 @@
 
     end function THalofit_HasBaryonicFeedback
 
-    function THalofit_DarkMatterOnly(this) result(model)
-    ! Get corresponding model without baryonic feedback
-    class(THalofit), intent(in) :: this
-    type(THalofit) :: model
+    subroutine THalofit_GetRatiosWithAndWithoutFeedback(this, State, CAMB_Pk, ratio)
+    ! Set ratio to the model's non-linear ratios, and CAMB_Pk%nonlin_ratio to those without baryonic feedback
+    !$ use omp_lib, only: omp_set_num_threads
+    class(THalofit) :: this
+    class(TCAMBdata) :: State
+    type(MatterPowerData), target :: CAMB_Pk
+    real(dl), allocatable, intent(out) :: ratio(:, :)
+    type(THalofit) :: dark_matter_model
+    real(dl), allocatable :: dark_matter_ratio(:, :)
 
-    model%Min_kh_nonlinear = this%Min_kh_nonlinear
-    model%HMcode_wiggle_max_fnu = this%HMcode_wiggle_max_fnu
-    model%halofit_version = this%halofit_version
-    if (this%halofit_version == halofit_mead2020_feedback) model%halofit_version = halofit_mead2020
+    if (this%halofit_version == halofit_mead2020_feedback) then
+        ! The feedback is a response relative to HMcode 2020, so both are calculated together
+        !$ if (ThreadNum /= 0) call OMP_SET_NUM_THREADS(ThreadNum)
+        allocate(dark_matter_ratio, mold=CAMB_Pk%nonlin_ratio)
+        select type (State)
+        class is (CAMBdata)
+            call this%HMcode(State, CAMB_Pk, dark_matter_ratio)
+        end select
+        if (global_error_flag /= 0) return
+        ratio = CAMB_Pk%nonlin_ratio
+        CAMB_Pk%nonlin_ratio = dark_matter_ratio
+    else
+        call this%GetNonLinRatios(State, CAMB_Pk)
+        if (global_error_flag /= 0) return
+        ratio = CAMB_Pk%nonlin_ratio
+        if (this%HasBaryonicFeedback()) then
+            ! HMcode 2015/2016: the same model with the default (no feedback) halo parameters
+            dark_matter_model%Min_kh_nonlinear = this%Min_kh_nonlinear
+            dark_matter_model%HMcode_wiggle_max_fnu = this%HMcode_wiggle_max_fnu
+            dark_matter_model%halofit_version = this%halofit_version
+            call dark_matter_model%GetNonLinRatios(State, CAMB_Pk)
+        end if
+    end if
 
-    end function THalofit_DarkMatterOnly
+    end subroutine THalofit_GetRatiosWithAndWithoutFeedback
 
     subroutine THalofit_GetNonLinRatios(this, State, CAMB_Pk)
     ! Fill the CAMB_Pk%nonlin_scaling array with sqrt(non-linear power/linear power)
@@ -638,11 +662,13 @@
     end function HM_par_inner
 
     !!AM Below is for HMcode
-    subroutine HMcode(this, State, CAMB_Pk)
+    subroutine HMcode(this, State, CAMB_Pk, dark_matter_ratio)
     !!AM - A CAMB derived type that I need
     class(THalofit) :: this
     class(CAMBdata) :: State
     type(MatterPowerData) :: CAMB_Pk
+    ! For the 2020 feedback model, also return the ratios of HMcode 2020 without feedback
+    real(dl), intent(out), optional :: dark_matter_ratio(:, :)
     integer :: j, nz, iz_wiggle, npass, imead_base
     integer :: imead_pass(3)
     real(dl), allocatable :: kh(:)
@@ -714,14 +740,14 @@
         cosm = cosi
         !$OMP DO SCHEDULE(DYNAMIC)
         do j = 1, nz
-            call HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut)
+            call HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
         end do
         !$OMP END DO
         !$OMP END PARALLEL
     else
         cosm = cosi
         do j = 1, nz
-            call HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut)
+            call HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
             ! Only report the halo-model set-up for the first redshift
             HM_verbose = .false.
         end do
@@ -729,7 +755,7 @@
 
     end subroutine HMcode
 
-    subroutine HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut)
+    subroutine HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
     ! Everything HMcode does for one redshift; cosm and lut are the caller's working space, so
     ! this can be called either serially or from a thread with its own private copies of them
     class(THalofit) :: this
@@ -738,6 +764,7 @@
     real(dl), intent(in) :: kh(:)
     type(HM_cosmology) :: cosm
     type(HM_tables) :: lut
+    real(dl), intent(inout), optional :: dark_matter_ratio(:, :)
     real(dl), allocatable :: p_den(:), plin_k(:), one_halo(:)
     real(dl) :: z, k, p1h, p2h, pfull, plin
     integer :: i, ii, imead
@@ -793,6 +820,7 @@
             end if
         end do
         !$OMP END PARALLEL DO
+        if (imead == 3 .and. present(dark_matter_ratio)) dark_matter_ratio(:, j) = CAMB_Pk%nonlin_ratio(:, j)
     end do
 
     end subroutine HMcode_redshift

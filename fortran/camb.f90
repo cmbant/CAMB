@@ -212,7 +212,7 @@
             call GetBispectrum(OutData, OutData%CLdata%CTransScal, BispectrumConfig, BispectrumResult, &
             bispectrum_output_root, bispectrum_slices)
     end if
-    if (global_error_flag /= 0 .and. present(error)) error = global_error_flag
+    if (present(error)) error = global_error_flag
 
     end subroutine CAMB_GetResults
 

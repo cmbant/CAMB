@@ -239,6 +239,7 @@ Also:
 - Crashes with very small `lmax`, low or high `lAccuracyBoost`, non-linear source windows without CMB lensing, and saved
   tensor or vector transfer functions.
 - Python views of parameters, such as `camb.set_params(...).InitPower`, could use freed memory.
+- The optional `error` argument of the Fortran `CAMB_GetResults` is set to zero if there is no error.
 - `max_zrei` is read from `.ini` files, `write_ini` works with `Reionization = False`, and ini file validation fails if the
   process crashes.
 - `write_ini` works with isocurvature initial conditions, and `get_tensor_cls` does not warn about non-zero values being zero.

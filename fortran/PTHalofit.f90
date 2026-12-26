@@ -153,7 +153,6 @@
     type(MatterPowerData), target :: CAMB_Pk
     type(TOneLoopGrid) grid
     type(TResummedPower) lin
-    type(THalofit) dark_matter_model
     real(dl), allocatable :: base_ratio(:, :), loop(:)
     real(dl) cs2, k_pt, k, ratio2, W
     integer itf, ik, j_max
@@ -163,15 +162,9 @@
 
     CAMB_Pk%nonlin_ratio = 1
     if (allocated(this%BaseModel)) then
-        call this%BaseModel%GetNonLinRatios(State, CAMB_Pk)
+        ! nonlin_ratio is set to that without feedback, which the perturbative result is matched to
+        call this%BaseModel%GetRatiosWithAndWithoutFeedback(State, CAMB_Pk, base_ratio)
         if (global_error_flag /= 0) return
-        base_ratio = CAMB_Pk%nonlin_ratio
-        if (this%BaseModel%HasBaryonicFeedback()) then
-            dark_matter_model = this%BaseModel%DarkMatterOnly()
-            call dark_matter_model%GetNonLinRatios(State, CAMB_Pk)
-            if (global_error_flag /= 0) return
-        end if
-        ! nonlin_ratio is now for the model without feedback
     end if
 
     !$ if (ThreadNum /= 0) call OMP_SET_NUM_THREADS(ThreadNum)

@@ -21,21 +21,20 @@ jobs:
         # see https://github.com/actions/runner-images/tree/main
         os:
           [
-            macos-14,
-            macos-14-large,
+            macos-15,
+            macos-15-intel,
             macos-26,
             ubuntu-latest,
             ubuntu-24.04-arm,
             windows-latest,
           ]
     steps:
-      - run: ln -s $(which gfortran-12) /usr/local/bin/gfortran
-        if: startsWith(matrix.os, 'ubuntu')
-
+      # (Linux wheels are built with the compiler of the manylinux container)
       - run: ln -s $(which gfortran-14) /usr/local/bin/gfortran
         if: startsWith(matrix.os, 'macos')
 
       - run: gfortran --version
+        if: ${{ !startsWith(matrix.os, 'ubuntu') }}
 
       - uses: actions/checkout@v5
         with:
@@ -58,7 +57,7 @@ jobs:
         run: python -m cibuildwheel --output-dir wheelhouse
 
       - name: Build wheels
-        if: startsWith(matrix.os, 'macos-14') || startsWith(matrix.os, 'ubuntu') || matrix.os == 'windows-latest'
+        if: startsWith(matrix.os, 'macos-15') || startsWith(matrix.os, 'ubuntu') || matrix.os == 'windows-latest'
         env:
           MACOSX_DEPLOYMENT_TARGET: 14
           CIBW_BUILD: cp311-*
@@ -156,13 +155,24 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [macos-14, ubuntu-20.04, ubuntu-24.04-arm, windows-latest]
+        os: [macos-latest, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
 
     steps:
+      # for the tests, as some need other source files
+      - uses: actions/checkout@v5
+
       - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
 
       - name: install
-        run: python -m pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ camb
+        shell: bash
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' camb/__init__.py)
+          python -m pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ --only-binary=camb "camb==$version"
 
+      # not run from the source directory, so that the installed package is used
       - name: test
-        run: python -m unittest camb.tests.camb_test camb.tests.mathutils_test camb.tests.batched_evolution_test
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: python -m unittest discover -s "$GITHUB_WORKSPACE/camb/tests" -p "[!h]*_test*.py"
