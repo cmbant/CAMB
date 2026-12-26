@@ -138,7 +138,8 @@ Some models and options change by more:
   returned as arrays as well as written to files, or only returned if `output_root=None`. Full output files are sampled more
   finely, so that they can be interpolated accurately in all three multipoles, but are larger.
 - The default lensing method uses Gauss-Legendre integration for all runs, and is 2-3 times faster. The previous default
-  is `lensing_method_curv_corr` ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)).
+  is `lensing_method_curv_corr`. Reading an `.ini` file without `lensing_method` sets the default method, rather than keeping
+  that of any file read before, and `write_ini` saves the current method ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)).
 - `camb.set_params(..., DoLensing=False)`, and `set_for_lmax` if `DoLensing` is already false, now only calculate what is needed for the
   unlensed spectra. These are accurate to about 1e-3 up to `lmax`, for `lmax` up to 5000.
 - Runs calculating only matter transfer functions now include reionization. This changes the total matter power by less than 1e-4, but the

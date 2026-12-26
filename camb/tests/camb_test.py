@@ -329,12 +329,20 @@ class CambTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             ini_file = os.path.join(temp_dir, "python_params.ini")
+            self.addCleanup(setattr, camb.config, "lensing_method", camb.config.lensing_method)
+            camb.config.lensing_method = camb.lensing_method_curv_corr
             pars.write_ini(ini_file)
             self.assertTrue(os.path.exists(ini_file))
-            lensing_method = camb.config.lensing_method
+            # the global lensing method is saved, and the default if not in the file
+            camb.config.lensing_method = camb.lensing_method_optimized
             round_tripped = camb.read_ini(ini_file)
-            # an ini file without lensing_method must not change the global setting
-            self.assertEqual(camb.config.lensing_method, lensing_method)
+            self.assertEqual(camb.config.lensing_method, camb.lensing_method_curv_corr)
+            with open(ini_file) as f:
+                lines = [line for line in f if not line.startswith("lensing_method")]
+            with open(ini_file, "w") as f:
+                f.writelines(lines)
+            camb.read_ini(ini_file)
+            self.assertEqual(camb.config.lensing_method, camb.lensing_method_optimized)
             self.assertAlmostEqual(round_tripped.NonLinearModel.HMCode_wiggle_max_fnu, 0.02)
             self.assertAlmostEqual(round_tripped.Accuracy.TimeStepBoost, 1.5)
             self.assertAlmostEqual(round_tripped.Accuracy.LensingBoost, 1.2)
