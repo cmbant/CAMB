@@ -166,7 +166,7 @@
         OmegaB = State%CP%ombh2/h2
         ! These parameters are now redundant since using Hz array, just set to something
         OmegaK = State%CP%omk
-        OmegaC = State%CP%omch2/h2
+        OmegaC = State%grhom_early/State%grhocrit - OmegaB ! (including any warm dark matter)
 
         if (.not. allocated(this%xrec)) allocate(TRegularCubicSpline :: this%xrec)
         if (.not. allocated(this%tmrec)) allocate(TRegularCubicSpline :: this%tmrec)

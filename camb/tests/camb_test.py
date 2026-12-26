@@ -3748,7 +3748,14 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(read.nu_mass_degeneracies, pars.nu_mass_degeneracies, rtol=1e-8)
         np.testing.assert_allclose(read.nu_mass_fractions, pars.nu_mass_fractions, rtol=1e-8)
 
-        for kwargs in [{}, {"m_wdm": 0}, {"m_wdm": 0.01}, {"m_wdm": 3, "omwdmh2": -0.1}]:
+        # baryon isocurvature modes with no CDM, for which the CDM mode is not defined
+        iso_args = {"scalar_initial_condition": "initial_iso_baryon", "omch2": 0, "omwdmh2": 0.12, "m_wdm": 10}
+        iso_cdm, _ = linear_power(omch2=0.12, scalar_initial_condition="initial_iso_baryon")
+        np.testing.assert_allclose(linear_power(**iso_args)[0][:3], iso_cdm[:3], rtol=2e-3)
+        with self.assertRaises(camb.CAMBError):
+            linear_power(**{**iso_args, "scalar_initial_condition": "initial_iso_CDM"})
+
+        for kwargs in [{}, {"m_wdm": 0}, {"m_wdm": 0.01}, {"m_wdm": np.inf}, {"m_wdm": 3, "omwdmh2": -0.1}]:
             with self.assertRaises(camb.CAMBValueError):
                 camb.CAMBparams().set_cosmology(**{"H0": 67, "omwdmh2": 0.12, **kwargs})
 

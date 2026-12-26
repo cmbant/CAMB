@@ -679,7 +679,7 @@
             do nu_i = 1, this%CP%Nu_mass_eigenstates
                 conv = k_B*(8*this%grhor/this%grhog/7)**0.25*this%CP%TCMB/eV* &
                     (this%CP%Nu_mass_degeneracies(nu_i)/this%CP%Nu_mass_numbers(nu_i))**0.25 ! approx 1.68e-4
-                write(*, '(I2, " nu, g=",f7.4," m_nu*c^2/k_B/T_nu0= ",f9.2," (m_nu= ",f6.3," eV)")') &
+                write(*, '(I2, " nu, g=",f9.6," m_nu*c^2/k_B/T_nu0= ",f0.2," (m_nu= ",f9.3," eV)")') &
                     this%CP%Nu_mass_numbers(nu_i), this%CP%Nu_mass_degeneracies(nu_i), &
                     this%nu_masses(nu_i), conv*this%nu_masses(nu_i)
             end do
@@ -746,6 +746,8 @@
         if (i < 5) call GlobalError('initial_vector needs InitialConditionVector with 5 amplitudes', &
             error_unsupported_params)
     end if
+    if (P%Scalar_initial_condition == 2 .and. P%omch2 == 0 .and. (P%WantScalars .or. P%WantTransfer)) &
+        call GlobalError('initial_iso_CDM needs non-zero omch2', error_unsupported_params)
     if (P%SourceTerms%line_reionization .and. P%WantScalars) then
         num_windows = 0
         if (P%WantCls .and. allocated(P%SourceWindows)) num_windows = size(P%SourceWindows)

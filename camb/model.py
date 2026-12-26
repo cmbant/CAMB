@@ -800,8 +800,10 @@ class CAMBparams(F2003Class):
                 raise CAMBValueError("Set m_wdm (in keV) to a positive value when using omwdmh2")
             # Density is proportional to m T^3, and N_eff to T^4, for relic temperature T
             delta_neff_wdm = (omwdmh2 * neutrino_mass_fac / (m_wdm * 1000)) ** (4 / 3)
-            if delta_neff_wdm > 1:
-                raise CAMBValueError("m_wdm (in keV) is too low: the relic would be hotter than the neutrinos")
+            if not 0 < delta_neff_wdm <= 1:
+                raise CAMBValueError(
+                    "m_wdm (in keV) must be finite, and large enough that the relic is colder than neutrinos"
+                )
 
         if YHe is None:
             # use BBN prediction

@@ -44,6 +44,8 @@ Changes for standard neutrinos ($k < 20\,h$/Mpc, $z = 0, 1, 3$) are zero without
 | 0.6 eV | 5e-3 | |
 | 0.9 eV | 1.2e-2 | 5.5e-3 |
 
+(except 1.7e-2 for `bird` with one 0.9 eV neutrino, at $k = 20\,h$/Mpc and $z=3$)
+
 Most of this for the larger masses is because the actual ratio of transfer functions is 0.1-0.4% larger than the fit at
 $k = 0.05$-$0.3\,h$/Mpc. The HMcode benchmark spectra use the fit, so for the 0.9 eV
 benchmark cosmology the largest difference increases from 0.4% to 0.8%, and the tolerance in `hmcode_test.py` is 1% for this case.
@@ -58,7 +60,9 @@ $$\Delta N_{\rm eff} = (T/T_\nu)^4 = (94.07\,{\rm eV}\;\Omega_{\rm wdm}h^2/m)^{4
 
 e.g. 5.9e-4 for 3 keV. Species that are cold well before matter-radiation equality (`nu_masses` above 1e5, or 17 eV at the neutrino
 temperature) are counted as matter for `zeq`, `keq` and `thetaeq`, for the time after which massless neutrinos can be neglected, and
-for the matter density used by HyRec.
+for the matter density used by HyRec and CosmoRec.
+
+Baryon isocurvature modes can also be used without any CDM. The CDM isocurvature mode is then not defined, and gives an error.
 
 The suppression of the linear power relative to CDM, compared to CLASS without its fluid approximation:
 
