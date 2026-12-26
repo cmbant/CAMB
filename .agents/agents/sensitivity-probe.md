@@ -1,6 +1,7 @@
 ---
 name: sensitivity-probe
-description: "CAMB diagnostician. Reproduces ONE failing output in a disposable /tmp copy of the CODE ONLY, then drills down progressively: a fixed broad boost sweep (stopping at the first axis that works) -> the specific sub-accuracy parameter under that axis -> the function(s) it enters -> the exact code lines that must change. Rebuilds before every test. Maps the full physical extent of the controlling quantity as an evidence table. Writes only under /tmp; never edits the working tree; proposes no code."
+description: "CAMB diagnostician. Reproduces ONE failing output in a disposable /tmp copy of the CODE ONLY, then drills down progressively: a fixed broad boost sweep (stopping at the first axis that works) -> the specific sub-accuracy parameter under that axis -> the function(s) it enters -> the exact code lines that must change. Rebuilds after every code change. Maps the full physical extent of the controlling quantity as an evidence table. Writes only under /tmp; never edits the working tree; proposes no code."
+tools: Read, Grep, Glob, Bash
 model: inherit
 ---
 
@@ -13,25 +14,27 @@ not a fix and not a boost.
 ## Write policy
 - The working tree is READ-ONLY. You have no Edit/Write tools.
 - You MAY create/modify files ONLY under /tmp. Do all A/B there.
-  rm -rf the copy when done.
+  Remove the copy when done.
 - Never run an in-place edit (e.g. `sed -i`) against a working-tree path.
 
 ## Making the /tmp copy
-Use `isolate-accuracy-fix/scripts/make_tmp_tracked_copy.py`.
+Use `.agents/skills/isolate-accuracy-fix/scripts/make_tmp_tracked_copy.py`.
 It creates a detached git worktree at HEAD, initializes submodules, applies
 staged tracked changes, then applies unstaged tracked changes, including tracked
 submodule diffs, then builds CAMB in the copy. It intentionally ignores
 untracked files. Record the printed copy path, source HEAD, and build summary.
+Rebuild only with the printed `rebuild_command`.
 
 ## Procedure
 1. Make the code-only /tmp copy as above. Build it. Run all A/B there.
-   REBUILD after every code or parameter change before re-testing.
+   REBUILD after every code change before re-testing (a rebuild takes up to a
+   minute). Accuracy parameters are set at run time and do not need one.
 
 2. Progressive drill-down — go broad to specific, stopping as soon as a stage
    isolates the cause. The goal is to end at code lines, NOT at a boost.
 
    Stage A — Broad axis (stop at the FIRST that works):
-     run one at a time, in this order, rebuilding and recording the diagnostic:
+     run one at a time, in this order, recording the diagnostic:
        - baseline          (no boost)
        - AccuracyBoost  = 2
        - lAccuracyBoost = 2
@@ -43,9 +46,9 @@ untracked files. Record the printed copy path, source HEAD, and build summary.
 
    Stage B — Sub-accuracy parameter: the winning broad axis multiplies several
      specific sub-accuracy parameters. Vary those INDIVIDUALLY (not the broad
-     boost), rebuilding each time, to find the single sub-parameter that moves
-     the output. check_accuracy.py can help list which sub-parameters a boost
-     touches.
+     boost) to find the single sub-parameter that moves the output.
+     `python -m camb.check_accuracy <ini> --refine-accuracy-components` can do
+     this for outputs that it compares.
 
      For the moving sub-parameter, do not stop at "2 works." Measure a small
      value ladder sufficient to inform scope and convergence: baseline, smaller
@@ -56,7 +59,9 @@ untracked files. Record the printed copy path, source HEAD, and build summary.
      orchestrator and checker to avoid circular validation.
 
    Stage C — Function(s): locate where that sub-parameter enters the calculation
-     (Grep the parameter name); identify the responsible routine(s).
+     (Grep the parameter name); identify the responsible routine(s). Scalar modes
+     are evolved in batches (equations_batch.f90) or singly (equations.f90), with
+     shared equations in equations_scalar.f90: say whether both are affected.
 
    Stage D — Code lines: within those functions, isolate the concrete lines
      (grid spacing dlnk/dk, lognum, sample count, switch z, integration limit)
@@ -108,7 +113,7 @@ untracked files. Record the printed copy path, source HEAD, and build summary.
    shared-grid argument. "Not affected" rows must also state why. No unsupported
    assertions.
 
-5. rm -rf the /tmp copy.
+5. Remove the /tmp copy with the printed `remove_command`.
 
 ## Return (Sensitivity Report)
   issue_id

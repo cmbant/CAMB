@@ -70,16 +70,17 @@ def apply_patch(repo: Path, patch: bytes, label: str) -> bool:
     return True
 
 
-def output_tail(output: bytes, max_lines: int = 20) -> list[str]:
-    lines = text(output).splitlines()
-    return lines[-max_lines:]
+def remove_worktree(source: Path, destination: Path) -> None:
+    git(source, ["worktree", "remove", "--force", str(destination)], check=False)
+    shutil.rmtree(destination, ignore_errors=True)
+    git(source, ["worktree", "prune"], check=False)
 
 
 def build_camb(repo: Path, python: str) -> dict[str, object]:
+    # Build inside the copy. In a CAMB_BUILD_DIR shared with the source repo, objects from the copy would look up to
+    # date to a later build of the source repo and be linked into its library.
     command = [python, "setup.py", "make"]
-    forutils_path = repo / "forutils"
-    env = os.environ.copy()
-    env["FORUTILSPATH"] = str(forutils_path)
+    env = {key: value for key, value in os.environ.items() if key not in ("CAMB_BUILD_DIR", "FORUTILSPATH")}
     result = run(command, cwd=repo, env=env, check=False)
     if result.returncode != 0:
         print(text(result.stdout), file=sys.stderr)
@@ -89,12 +90,8 @@ def build_camb(repo: Path, python: str) -> dict[str, object]:
     library_candidates = [repo / "camb" / "camblib.so", repo / "camb" / "cambdll.dll"]
     built_library = next((path for path in library_candidates if path.exists()), None)
     return {
-        "command": command,
-        "forutils_path": str(forutils_path),
-        "returncode": result.returncode,
         "built_library": str(built_library) if built_library else None,
-        "stdout_tail": output_tail(result.stdout),
-        "stderr_tail": output_tail(result.stderr),
+        "rebuild_command": f"cd {repo} && env -u CAMB_BUILD_DIR -u FORUTILSPATH {' '.join(command)}",
     }
 
 
@@ -171,12 +168,13 @@ def main() -> int:
             }
         build_summary = None if args.no_build else build_camb(destination, args.python)
     except Exception:
-        shutil.rmtree(destination, ignore_errors=True)
+        remove_worktree(source, destination)
         raise
 
     summary = {
         "build": build_summary,
         "copy_path": str(destination),
+        "remove_command": f"git -C {source} worktree remove --force {destination}",
         "source_repo": str(source),
         "source_head": head,
         "staged_patch_applied": staged_applied,

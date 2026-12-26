@@ -34,6 +34,7 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 
 ## Testing
 - **Default test:** `python -m unittest camb.tests.camb_test`. This takes about a minute with four cores, allow enough timeout.
+  - After changing the perturbation equations or their evolution also run `camb.tests.batched_evolution_test`.
   - Do **not** run `camb.tests.hmcode_test` unless specifically relevant.
 - **Long test** against precomputed results: `python fortran/tests/run_tests.py`, which calls `CAMB_test_files.py`. Only run this if explicitly asked.
 - For (hyper-)spherical Bessel functions and other mathutils run `python -m unittest camb.tests.mathutils_test`.
@@ -43,8 +44,10 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 
 ## Temporary Worktrees
 - if a temp worktree is needed can use this script: .agents/skills/isolate-accuracy-fix/scripts/make_tmp_tracked_copy.py
-  (isolate-accuracy-fix fill should not usually be read unless specifically requested; script can be used separately)
-- For temp worktree builds, temporarily set env var CAMB_BUILD_DIR to a new temp location to avoid conflicts (default: /tmp/camb-build in container)
+  (isolate-accuracy-fix skill should not usually be read unless specifically requested; script can be used separately)
+  It prints the commands to rebuild and to remove the copy.
+- Never build two worktrees with the same CAMB_BUILD_DIR (set to /tmp/camb-build in the devcontainer): objects from one
+  are silently linked into the other. For other temp worktree builds unset it, or set it to a new temp location.
 ---
 
 # Maintenance & Versioning
@@ -57,7 +60,11 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 
 # Physics & Numerical Guidance
 - When plotting fractional differences for cross-spectra, use e.g. $\Delta TE / \sqrt{TT \cdot EE}$.
-- High-accuracy lensing spectra at high ell requires `lens_potential_accuracy = 8` or so (this mainly increases `kmax`).
-- In this latest version lens_potential_accuracy=None is normally the default (automatic accuracy for good enough)
+- The default `lens_potential_accuracy=None` sets it automatically from lmax, which is normally accurate enough. Set it to
+  8 or so for high-accuracy lensing spectra at high ell (this mainly increases `kmax`).
+- Changes to the scalar equations must work for both single modes and batches of modes, see
+  `/docs/source/modifying_code.rst`.
+- Approximations used for the perturbations are described in `/docs/perturbation_approximations.tex`; numerical changes
+  have a short note in `/docs/changelog`.
 - Use `python -m camb.check_accuracy` to assess numerical stability by comparing a default run to a high-accuracy run.
 - When testing timing, always discard first camb call (which precompute Bessels etc.)

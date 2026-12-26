@@ -1,6 +1,6 @@
 ---
 name: classy-comparisons
-description: "Use when comparing CAMB outputs against a local CLASS/classy install on Unix-like systems. Documents how to install the latest released CLASS version, report that version, and run the CLASS binary or Python wrapper."
+description: "Use when comparing CAMB outputs against a local CLASS/classy install on Unix-like systems. Documents how to install the latest released CLASS version, and match parameters, conventions and accuracy settings."
 argument-hint: "Describe what to compare, such as background quantities, CMB Cls, transfer functions, or matter power, and include the parameter set if known."
 user-invocable: true
 ---
@@ -8,106 +8,44 @@ user-invocable: true
 # CLASSy Comparisons
 
 Use this skill when you need to compare CAMB against a local install of the
-latest released CLASS/classy version available from the upstream `vX.Y.Z` tags.
+latest released CLASS/classy version.
 CLASS/classy does not run on Windows, so these commands assume a Unix-like
 shell.
 
-## Installed Location
+## Install
 
-- Work directory: `${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}`
-- Tarball: `${CLASS_WORKDIR}/class_public-${CLASS_VERSION}.tar.gz`
-- Source tree: `${CLASS_WORKDIR}/class_public-${CLASS_VERSION}`
-- CLASS binary: `${CLASS_WORKDIR}/class_public-${CLASS_VERSION}/class`
-- Python wrapper target: `${CLASS_WORKDIR}/classy-local`
-
-This install is local to the current machine. Reinstall with the latest
-released CLASS tag and report the version:
+The `classy` package on PyPI includes CLASS itself. Install the latest release
+outside the CAMB environment (it is compiled, which takes about a minute):
 
 ```bash
-CLASS_WORKDIR=${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}
-export CLASS_WORKDIR
-mkdir -p "${CLASS_WORKDIR}"
-cd "${CLASS_WORKDIR}"
-CLASS_TAG=$(
-  python -c 'import re, subprocess
-tags = subprocess.check_output(
-    ["git", "ls-remote", "--tags", "--refs", "https://github.com/lesgourg/class_public.git", "v*"],
-    text=True,
-)
-versions = []
-for line in tags.splitlines():
-    tag = line.rsplit("/", 1)[-1]
-    if re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        versions.append((tuple(map(int, tag[1:].split("."))), tag))
-print(max(versions)[1])'
-)
-CLASS_VERSION=${CLASS_TAG#v}
-CLASS_ROOT=${CLASS_WORKDIR}/class_public-${CLASS_VERSION}
-CLASS_TARBALL=${CLASS_WORKDIR}/class_public-${CLASS_VERSION}.tar.gz
-CLASS_URL=https://github.com/lesgourg/class_public/archive/refs/tags/${CLASS_TAG}.tar.gz
-echo "Installing CLASS ${CLASS_VERSION} from ${CLASS_URL}"
-rm -rf "${CLASS_ROOT}"
-curl -L -o "${CLASS_TARBALL}" "${CLASS_URL}"
-mkdir -p "${CLASS_ROOT}"
-tar -xzf "${CLASS_TARBALL}" -C "${CLASS_ROOT}" --strip-components=1
-cd "${CLASS_ROOT}"
-make -j"$(python -c 'import os; print(os.cpu_count() or 1)')"
-rm -rf "${CLASS_WORKDIR}/classy-local"
-python -m pip install --target "${CLASS_WORKDIR}/classy-local" .
-echo "Installed CLASS ${CLASS_VERSION} in ${CLASS_ROOT}"
+export CLASS_WORKDIR=${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}
+python -m pip install --upgrade --target "${CLASS_WORKDIR}/classy-local" classy
+python -m pip list --path "${CLASS_WORKDIR}/classy-local" | grep classy
 ```
 
-## Quick Checks
-
-Run the CLASS binary with the reference ini file:
-
-```bash
-CLASS_WORKDIR=${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}
-export CLASS_WORKDIR
-CLASS_ROOT=$(
-  python -c 'import os, pathlib
-roots = sorted(pathlib.Path(os.environ["CLASS_WORKDIR"]).glob("class_public-[0-9]*"))
-print(roots[-1])'
-)
-echo "Using CLASS ${CLASS_ROOT##*/class_public-} from ${CLASS_ROOT}"
-cd "${CLASS_ROOT}"
-./class explanatory.ini
-```
-
-Check that the Python wrapper imports:
-
-```bash
-CLASS_WORKDIR=${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}
-export CLASS_WORKDIR
-PYTHONPATH="${CLASS_WORKDIR}/classy-local${PYTHONPATH:+:$PYTHONPATH}" python -c "from classy import Class; import os, pathlib; root = sorted(pathlib.Path(os.environ['CLASS_WORKDIR']).glob('class_public-[0-9]*'))[-1]; print(f'Using CLASS {root.name.removeprefix(\"class_public-\")}'); print(Class)"
-```
+Report the version printed. The CLASS source, `class` binary, `explanatory.ini`
+and `CPU.py` are only needed to run CLASS from the command line: get them from
+the matching `vX.Y.Z` tag of <https://github.com/lesgourg/class_public>.
 
 ## How to Run Comparisons
 
-There is no dedicated CAMB-vs-CLASS driver in CAMB at the moment, so
-comparisons should be run from the root of the CAMB checkout with the local
-`classy` module on `PYTHONPATH`.
+There is no CAMB-vs-CLASS driver in CAMB. Run your comparison script from the
+root of the CAMB checkout. Append the install to the path, so that its copies of
+numpy and scipy are not used instead of the ones CAMB uses:
 
-1. Start from the root of the CAMB checkout:
+```python
+import os
+import sys
 
-```bash
-cd /path/to/camb
+import camb
+
+sys.path.append(os.path.join(os.environ["CLASS_WORKDIR"], "classy-local"))
+from classy import Class
 ```
 
-2. Make the local `classy` install visible to Python:
-
-```bash
-CLASS_WORKDIR=${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}
-export CLASS_WORKDIR
-export PYTHONPATH="${CLASS_WORKDIR}/classy-local${PYTHONPATH:+:$PYTHONPATH}"
-```
-
-3. Run a comparison driver from the repo root so `import camb` resolves to the
-CAMB checkout:
-
-```bash
-python your_comparison_driver.py
-```
+As a check that parameters are matched: with default accuracy settings, RECFAST
+and the conventions below, lensed CMB spectra at 30 < l < 2500 agree to about
+0.1% in TT and 0.2% in EE, and `rs_d` agrees with CAMB's `rdrag` to about 3e-5.
 
 ## Matched Conventions
 
@@ -239,28 +177,8 @@ class_params["k_max_limber_over_l_max_scalars"] = camb_kmax_1Mpc / class_l_max_s
   CAMB lensed-CMB source reach unless the comparison is explicitly about
   exported matter power.
 
-
 ## Timing Hygiene
 
-- Set thread-control environment variable OMP_NUM_THREADS before importing CLASS if specific thread number is needed. Disgard first run which may be doing
-one off cached calculations (esp. for non-flat).
-
-
-## CLASS-native Commands
-
-Useful CLASS commands from the extracted source tree:
-
-```bash
-CLASS_WORKDIR=${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}
-export CLASS_WORKDIR
-CLASS_ROOT=$(
-  python -c 'import os, pathlib
-roots = sorted(pathlib.Path(os.environ["CLASS_WORKDIR"]).glob("class_public-[0-9]*"))
-print(roots[-1])'
-)
-echo "Using CLASS ${CLASS_ROOT##*/class_public-} from ${CLASS_ROOT}"
-cd "${CLASS_ROOT}"
-./class default.ini
-./class explanatory.ini cl_permille.pre
-python CPU.py -h
-```
+- Set the environment variable OMP_NUM_THREADS before importing CLASS if a
+  specific thread number is needed. Discard the first run, which may be doing
+  one-off cached calculations (esp. for non-flat).

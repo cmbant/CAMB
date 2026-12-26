@@ -19,11 +19,14 @@ diff plus its own changelog entry. Never combine fixes for different issues.
 ## Disposable tracked copy
 
 For every `/tmp` reproduction or A/B copy, use this skill's
-`isolate-accuracy-fix/scripts/make_tmp_tracked_copy.py`. It creates a detached git worktree at HEAD,
+`scripts/make_tmp_tracked_copy.py`. It creates a detached git worktree at HEAD,
 initializes submodules, applies staged tracked changes, then applies unstaged
 tracked changes, including tracked submodule diffs, then builds CAMB in the
 copy. It intentionally ignores untracked files. Record the printed copy path,
 source HEAD, and build summary in the evidence bundle.
+
+Rebuild the copy only with the printed `rebuild_command` (which does not use a
+shared `CAMB_BUILD_DIR`), and delete it with the printed `remove_command`.
 
 ## Step 1 — Triage (you)
 
@@ -167,7 +170,8 @@ Act on the verdict:
 - Leave ONLY this issue's minimal fix and its changelog as unstaged changes.
   Nothing else from another issue or from exploration may remain in the tree.
 - Write docs/changelog/<YYYY-MM-DD>-<slug>.md using the template below.
-- Clean up: delete /tmp build copies, revert debug prints and temporary boosts.
+- Clean up: remove /tmp build copies (`remove_command`), revert debug prints and
+  temporary boosts.
 
 Changelog template:
 
@@ -201,7 +205,8 @@ locality / scope doctrine lives in Step 4; do not restate it here):
 
 1. Reproduce A/B only in a helper-created clean /tmp copy of the CODE (not
    output/plot/data directories); never disturb user edits.
-2. Always rebuild before running any test or timing; never test a stale binary.
+2. Always rebuild after a Fortran change before running any test or timing; never
+   test a stale binary. Accuracy parameters are set at run time: no rebuild needed.
 3. Do not infer causality from a command option just because it is present.
 4. Treat index-based regression tests as grid-fragile.
 5. Runtime is a first-class constraint; discard the first CAMB call when timing.
