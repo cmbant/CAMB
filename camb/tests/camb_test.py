@@ -1326,7 +1326,8 @@ class CambTest(unittest.TestCase):
         pars.NonLinear = model.NonLinear_both
         results = camb.get_results(pars)
         kh, z, pk = results.get_nonlinear_matter_power_spectrum()
-        pk_interp = PKnonlin.P(z, kh)
+        # (the interpolator also needs a large kmax for the halo integrals at high redshift)
+        pk_interp = camb.get_matter_power_interpolator(pars, nonlinear=True, kmax=kh[-1]).P(z, kh)
         self.assertTrue(np.sum((pk / pk_interp - 1) ** 2) < 0.005)
         # the largest scales, which the transfer-only wavenumber sampling has to include
         self.assertLess(kh[0], 1.1e-5)
@@ -2649,6 +2650,7 @@ class CambTest(unittest.TestCase):
                 H0=67.5, ombh2=ombh2, omch2=0.12, mnu=0, lmax=200, WantScalars=False, WantVectors=True
             )
             pars.Accuracy.IntTolBoost = tol_boost
+            pars.Accuracy.SourcekAccuracyBoost = 2
             transfer = camb.get_results(pars).get_cmb_transfer_data("vector")
             self.assertEqual(transfer.L[14], 17)
             return np.sum(transfer.delta_p_l_k**2 * np.gradient(np.log(transfer.q)), axis=2)
@@ -2658,10 +2660,22 @@ class CambTest(unittest.TestCase):
         # E at L = 2, and E and B at L = 17, from ending tight coupling much earlier. With a large baryon density
         # recombination starts soon after the tight coupling approximation becomes inaccurate
         for vector_cls, converged in (
-            (cls, [8.68184e-05, 2.13340e-09, 6.42779e-09]),
-            (spectra(0.08), [1.47743e-04, 4.83726e-10, 1.34661e-09]),
+            (cls, [8.68199e-05, 2.13364e-09, 6.42818e-09]),
+            (spectra(0.08), [1.47745e-04, 4.83964e-10, 1.34637e-09]),
         ):
             np.testing.assert_allclose(vector_cls[[1, 1, 2], [0, 14, 14]], converged, rtol=2e-4)
+
+    def testSourceSampling(self):
+        # The default sampling in k is accurate, both for integrating the sources and for the non-linear correction
+        cls = []
+        for source_boost, kmax in ((1, 0), (3, 0), (1, 200)):
+            pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055, As=2e-9, ns=0.965, lmax=2000)
+            pars.Accuracy.SourcekAccuracyBoost = source_boost
+            pars.Transfer.kmax = max(pars.Transfer.kmax, kmax)
+            results = camb.get_results(pars)
+            cls.append((results.get_lensed_scalar_cls(2000)[100:, :2], results.get_lens_potential_cls(2000)[100:, 0]))
+        np.testing.assert_allclose(cls[0][0], cls[1][0], rtol=1.8e-4)
+        np.testing.assert_allclose(cls[0][1], cls[2][1], rtol=1e-4)
 
     def testLowAccuracyBoosts(self):
         # Sampling must not be aliased for low accuracy settings
@@ -2731,7 +2745,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(trans[0], trans[1], rtol=1e-3)
 
     def testTabulatedDarkEnergy(self):
-        def results(boost=1, cls=False, table=None, redshifts=(0, 0.5, 2), kmax=1, **kwargs):
+        def results(boost=1, cls=False, table=None, redshifts=(0, 0.5, 2), **kwargs):
             kwargs = {"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "mnu": 0, "lmax": 1500} | kwargs
             pars = camb.set_params(**kwargs)
             if table is not None:
@@ -2739,7 +2753,8 @@ class CambTest(unittest.TestCase):
                 pars.DarkEnergy.set_w_a_table(a, table)
             if not cls:
                 pars.WantCls = False
-                pars.set_matter_power(redshifts=redshifts, kmax=kmax)
+                pars.set_matter_power(redshifts=redshifts, kmax=10)
+                pars.NonLinear = model.NonLinear_none
             pars.Accuracy.IntTolBoost = boost
             data = camb.get_results(pars)
             if cls:
@@ -2766,7 +2781,7 @@ class CambTest(unittest.TestCase):
 
         # Relaxation of the PPF perturbations should be stable at high redshift, where they are tiny
         for w0, wa in ((-0.9, 0), (-0.7, 0.6)):
-            params = {"w": w0, "wa": wa, "dark_energy_model": "ppf", "redshifts": [0, 5, 20, 50, 100], "kmax": 2}
+            params = {"w": w0, "wa": wa, "dark_energy_model": "ppf", "redshifts": [0, 5, 20, 50, 100]}
             ref = results(boost=4, **params)
             for boost in (0.4, 1):
                 np.testing.assert_allclose(results(boost=boost, **params), ref, rtol=5e-6)
@@ -3333,7 +3348,7 @@ class CambTest(unittest.TestCase):
             lensing.append(camb.get_results(pars).get_lens_potential_cls(2000)[:, 0])
         np.testing.assert_allclose(
             lensing[0][[50, 300, 1000, 2000]] / lensing[1][[50, 300, 1000, 2000]],
-            [0.9986, 0.9971, 1.0003, 1.0094],
+            [0.9986, 0.9970, 0.9999, 1.0081],
             atol=2e-4,
         )
         # changing parameters of the existing model
@@ -3795,22 +3810,24 @@ class CambTest(unittest.TestCase):
             )
             pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.001)]
             pars.Accuracy.AccurateReionization = False
+            pars.Accuracy.SourcekAccuracyBoost = 6
             pars.SourceTerms.line_reionization = True
             pars.SourceTerms.limber_windows = False
             results.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60))
         np.testing.assert_allclose(
-            results[0]["ExE"][[2, 10, 30, 60]], [2.841e-11, 3.401e-11, 7.402e-11, 5.863e-11], rtol=2e-3
+            results[0]["ExE"][[2, 10, 30, 60]], [2.8404e-11, 3.3762e-11, 7.2424e-11, 5.4819e-11], rtol=2e-3
         )
         for key in ["ExE", "W1xW1", "TxT"]:
             np.testing.assert_allclose(results[0][key][2:], results[1][key][2:], rtol=1e-3)
 
         # Default accuracy, and a window extending to when the gas and CMB temperatures are equal
         pars.Accuracy.AccurateReionization = True
+        pars.Accuracy.SourcekAccuracyBoost = 1
         pars.DoLateRadTruncation = True
         pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.03)]
         cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
         np.testing.assert_allclose(cls["ExE"][[2, 10, 30]], [2.0893e-12, 4.6590e-12, 1.2253e-12], rtol=2e-3)
-        np.testing.assert_allclose(cls["ExE"][60], 4.76e-14, rtol=0.02)
+        np.testing.assert_allclose(cls["ExE"][60], 4.844e-14, rtol=0.02)
         pars.SourceTerms.line_reionization = False
         cls_noreion = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
         np.testing.assert_allclose(cls["TxT"][2:], cls_noreion["TxT"][2:], rtol=1e-3)
