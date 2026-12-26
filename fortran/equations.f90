@@ -30,7 +30,6 @@
     use results
     use MassiveNu
     use DarkEnergyInterface
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
     use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     use Transfer
     implicit none
@@ -675,18 +674,21 @@
 
     end subroutine GaugeInterface_EvolveScal
 
-    subroutine GaugeInterface_EvolveTens(EV, tau, y, tauend, tol1, ind, rk_settings, w)
+    subroutine GaugeInterface_EvolveTens(EV, tau, y, tauend, tol1, ind, rk, w)
     type(EvolutionVars) EV, EVOut
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(EV%nvart, 9), y(EV%nvart), yout(EV%nvart), tol1, tau, tauend
+    type(TRungeKutta75), intent(inout) :: rk
+    real(dl) w(EV%nvart, rk75_nwork), y(EV%nvart), yout(EV%nvart), tol1, tau, tauend
     integer ind
     real(dl) opacity, cs2, a
 
-    rk_settings%reuse_first_derivative = .true.
+    rk%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
+    ! The large-scale polarization is small compared to the tolerance
+    rk%max_relative_step = 0.05_dl/CP%Accuracy%IntTolBoost
     if (EV%TensTightCoupling .and. tauend > EV%TightSwitchoffTime) then
         if (EV%TightSwitchoffTime > tau) then
-            call RungeKuttaDP45(EV, EV%TensEqsToPropagate, derivst, tau, y, EV%TightSwitchoffTime, tol1, ind, &
-                rk_settings, EV%nvart, w)
+            rk%dense_limit = 0
+            call RungeKutta75(EV, EV%TensEqsToPropagate, derivst, tau, y, EV%TightSwitchoffTime, tol1, ind, &
+                rk, EV%nvart, w)
             if (ind == -3) then
                 call TensorEvolutionError
                 return
@@ -701,18 +703,20 @@
         call EV%ThermoData%Values(tau, a, cs2, opacity)
         y(EV%g_ix + 2) = 32._dl/45._dl*EV%k_buf/opacity*y(ixt_shear)
         y(EV%E_ix + 2) = y(EV%g_ix + 2)/4
-        ! Equations and variable layout changed, so any saved first-stage derivative is stale
-        rk_settings%first_derivative_valid = .false.
+        call rk%Restart()
     end if
 
-    call RungeKuttaDP45(EV, EV%TensEqsToPropagate, derivst, tau, y, tauend, tol1, ind, rk_settings, EV%nvart, w)
+    ! Interpolate outputs, but do not step over changes in the equations or the start of reionization
+    rk%dense_limit = State%tau0
+    if (tau < State%reion_tau_start) rk%dense_limit = State%reion_tau_start
+    if (EV%TensTightCoupling) rk%dense_limit = min(rk%dense_limit, EV%TightSwitchoffTime)
+    call RungeKutta75(EV, EV%TensEqsToPropagate, derivst, tau, y, tauend, tol1, ind, rk, EV%nvart, w)
     if (ind == -3) call TensorEvolutionError
 
     contains
 
     subroutine TensorEvolutionError
-    ! as in GaugeInterface_ScalEv: without this the next call with ind = -3 aborts inside RungeKuttaDP45
-    call GlobalError('RungeKuttaDP45 error -3 in tensor evolution: the subroutine was unable to satisfy the ' &
+    call GlobalError('RungeKutta75 error -3 in tensor evolution: the subroutine was unable to satisfy the ' &
         // 'error requirement with a step-size less than or equal to hmin, which may mean that tol is too small', &
         error_evolution)
     end subroutine TensorEvolutionError

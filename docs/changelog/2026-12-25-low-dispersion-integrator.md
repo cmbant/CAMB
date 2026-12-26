@@ -3,8 +3,8 @@
 ## Summary
 
 The scalar perturbations are now integrated with a nine-stage 7(5) Runge-Kutta pair, `RungeKutta75`, designed for oscillating
-solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for tensors, vectors, recombination and dark energy
-backgrounds). Together with changes to the error control and step limits this more than halves the number of steps, and
+solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for vectors, recombination and dark energy
+backgrounds, see [below](#other-uses)). Together with changes to the error control and step limits this more than halves the number of steps, and
 makes integration errors in the CMB spectra at least 5 times smaller for standard models. Most of the reduction in time is from the
 error control and step limits, and most of the reduction in error from the new method. Some of the time saved is used to end tight coupling
 slightly earlier, as this was then the largest error at high `L`.
@@ -213,3 +213,21 @@ maximum error in the unlensed TT, TE and EE for `L < 2500` compared to the stiff
   recombination and 21cm, none of which are in the prototype, while the explicit integrator only needs the derivatives. So it is not
   an obvious replacement, and a general stiff option using only the derivatives would be much slower. The most
   useful application is probably as an independent check of the approximations in simple models.
+
+## Other uses
+
+Tensors also use `RungeKutta75`, with a tolerance 10 times smaller, interpolated outputs, and steps limited to 5% of the
+conformal time (the large-scale polarization is small compared to the tolerance). Maximum fractional errors from the time integration, and the
+total time for tensors only with one thread:
+
+| | Evaluations | Time (ms) | TT | EE | BB |
+|---|---|---|---|---|---|
+| before, `L <= 600` | 1.10M | 100 | 3e-4 | 5e-4 | 5e-4 |
+| now, `L <= 600` | 0.42M | 78 | 7e-6 | 2e-5 | 3e-7 |
+| before, `L <= 1500` | 1.45M | 150 | 2e-3 | 2e-3 | 2e-3 |
+| now, `L <= 1500` | 0.66M | 128 | 1e-4 | 3e-5 | 3e-5 |
+
+`RungeKuttaDP45` is kept where the longer steps cannot be used. Recombination and early dark energy backgrounds use the result
+of each step for a table, with at least one step for each row, so six evaluations a step are better than nine; recombination is also integrated
+backwards in time, which `RungeKutta75` does not support. Vector modes leave tight coupling inside the derivative routine, so the largest scales are only
+accurate to about 3e-3 with either method.

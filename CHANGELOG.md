@@ -97,6 +97,7 @@ Some models and options change by more:
   non-flat models are also 15-30% faster ([note](docs/changelog/2026-12-25-open-model-k-range.md)).
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
   1000 times too large for `omk = 0.3`). With neutrino masses of about 0.4 eV or more, tensor spectra were wrong by 2-10%.
+  Errors from the time integration are now below 1e-4 for `L < 1000` (previously up to 1e-3), and the calculation is faster.
 - **Early quintessence:** EE changes by up to 5e-3.
 - **`ExpReionization`:** TT had errors of 4% at `L = 2` and 1% at `L = 10`. The start and end of reionization are now smoother, with a
   default `reion_exp_smooth_width` of 0.1 rather than 0.02 ([note](docs/changelog/2026-12-24-exp-reionization.md)).

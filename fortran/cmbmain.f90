@@ -1357,14 +1357,14 @@
     type(EvolutionVars) EV
     real(dl) tau, tol, tauend, taustart
     integer j, ind
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) wt(EV%nvart, 9), yt(EV%nvart)
+    type(TRungeKutta75) :: rk
+    real(dl) wt(EV%nvart, rk75_nwork), yt(EV%nvart)
 
     call initialt(EV, yt, taustart)
 
     tau = taustart
     ind = 1
-    tol = base_tol/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
+    tol = base_tol/10/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
 
     ! Begin timestep loop.
     do j = 2, State%TimeSteps%npoints
@@ -1372,7 +1372,7 @@
         if (EV%q*tauend > max_etak_tensor) then
             ThisSources%LinearSrc(EV%q_ix, :, j) = 0
         else
-            call GaugeInterface_EvolveTens(EV, tau, yt, tauend, tol, ind, rk_settings, wt)
+            call GaugeInterface_EvolveTens(EV, tau, yt, tauend, tol, ind, rk, wt)
             if (global_error_flag /= 0) return
 
             call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
