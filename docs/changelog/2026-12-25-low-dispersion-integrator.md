@@ -235,11 +235,16 @@ Vectors use the same settings. Tight coupling was previously ended inside the de
 change within a step, and it ended too late: at `1/(opacity*tau) = 0.01` for all but the smallest `k`, rather than 0.005, and later still
 for `k < 1e-4*opacity`. It now ends at a time calculated in advance, as for scalars and tensors.
 
+For both tensors and vectors, tight coupling now also ends before the start of recombination, where the sources are first needed. The
+expansion assumes that the opacity varies as `1/a**2`, which stops being true then. This makes no difference for standard models, but errors in E
+and B of 1e-3 to 7e-3 for `ombh2 = 0.08` or `TCMB = 1.5` are now below 4e-5 (for `TCMB = 1.5` the tensor E spectrum still changes by 1e-2 with the
+tolerance of the recombination calculation). The errors also now decrease with `AccuracyBoost`.
+
 Comparing with ending tight coupling 5 times earlier, for which the old and new code agree, EE at `L = 2` was 2% too large at default
 accuracy (16% with accuracy boosts of 2, which include smaller `k`), and EE and BB had errors of up to 1% for `L` up to about 50. Errors in TT,
 EE and BB are now about 5e-5. Vectors-only calculations are about 15% faster.
 
 ### Recombination and dark energy backgrounds
 
-These still use `RungeKuttaDP45`. They make tables with at least one step for each row, for which six evaluations a step are
-better than nine, and the time is small (about 1 ms for recombination).
+These still use `RungeKuttaDP45`, with at least one step for each row of their tables. The time is small for recombination (about 1 ms).
+Early quintessence backgrounds (about 10 ms) would be faster with interpolated outputs from `RungeKutta75`.

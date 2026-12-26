@@ -1368,15 +1368,12 @@
     ! Begin timestep loop.
     do j = 2, State%TimeSteps%npoints
         tauend = State%TimeSteps%points(j)
-        if (EV%q*tauend > max_etak_tensor) then
-            ThisSources%LinearSrc(EV%q_ix, :, j) = 0
-        else
-            call GaugeInterface_EvolveTens(EV, tau, yt, tauend, tol, ind, rk, wt)
-            if (global_error_flag /= 0) return
+        if (EV%q*tauend > max_etak_tensor) exit ! sources are initialized to zero
+        call GaugeInterface_EvolveTens(EV, tau, yt, tauend, tol, ind, rk, wt)
+        if (global_error_flag /= 0) return
 
-            call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
-                ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
-        end if
+        call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
+            ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
     end do
 
     end subroutine CalcTensorSources
@@ -1398,16 +1395,12 @@
     ! Begin timestep loop.
     do j = 2, State%TimeSteps%npoints
         tauend = State%TimeSteps%points(j)
+        if (EV%q*tauend > max_etak_vector) exit ! sources are initialized to zero
+        call GaugeInterface_EvolveVec(EV, tau, yv, tauend, tol, ind, rk, wt)
+        if (global_error_flag /= 0) return
 
-        if (EV%q*tauend > max_etak_vector) then
-            ThisSources%LinearSrc(EV%q_ix, :, j) = 0
-        else
-            call GaugeInterface_EvolveVec(EV, tau, yv, tauend, tol, ind, rk, wt)
-            if (global_error_flag /= 0) return
-
-            call outputv(EV, yv, EV%nvarv, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
-                ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
-        end if
+        call outputv(EV, yv, EV%nvarv, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
+            ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
     end do
 
     end subroutine CalcVectorSources

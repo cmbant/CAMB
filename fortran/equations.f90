@@ -300,7 +300,6 @@
     real(dl), parameter :: massive_nu_cmb_l_extra_boost = 2.0_dl
     real(dl), parameter :: massive_nu_transfer_switch_extra_boost = 2._dl
 
-    real(dl) epsw
     real(dl), allocatable :: nu_tau_notmassless(:, :)
     real(dl) nu_tau_nonrelativistic_physical(max_nu), nu_tau_nonrelativistic(max_nu)
 
@@ -739,10 +738,11 @@
     subroutine GaugeInterface_EvolveVec(EV, tau, y, tauend, tol, ind, rk, w)
     type(EvolutionVars) EV
     integer, intent(inout) :: ind
-    real(dl) :: tau, y(EV%nvarv), yprime(EV%nvarv)
+    real(dl) :: tau, y(EV%nvarv)
     real(dl), intent(in) :: tol, tauend
     type(TRungeKutta75), intent(inout) :: rk
     real(dl) w(EV%nvarv, rk75_nwork)
+    real(dl) opacity, cs2, a
 
     if (EV%TightCoupling .and. tauend > EV%TightSwitchoffTime) then
         if (EV%TightSwitchoffTime > tau) then
@@ -750,7 +750,9 @@
             call RungeKutta75(EV, EV%nvarv, derivsv, tau, y, EV%TightSwitchoffTime, tol, ind, rk, EV%nvarv, w)
         end if
         ! Set the quadrupoles from the tight coupling expansion
-        call derivsv(EV, EV%nvarv, tau, y, yprime)
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        y(5) = 32._dl/45._dl*EV%k_buf/opacity*(y(3) + y(2))
+        y(EV%lmaxv + 4) = y(5)/4
         EV%TightCoupling = .false.
         call rk%Restart()
     end if
@@ -807,7 +809,6 @@
     integer j, nu_i
     real(dl) a_nonrel, a_mass, a_fluid, time, nu_mass
 
-    epsw = 100/State%tau0
     slip_ep_boosted = slip_ep/max(CP%Accuracy%AccuracyBoost, 1._dl)
     baryon_drag_max_rate_boosted = baryon_drag_max_rate*max(CP%Accuracy%AccuracyBoost, 1._dl)
     max_sound_k_aH = default_max_sound_k_aH*max(CP%Accuracy%AccuracyBoost, 1._dl)
@@ -1706,11 +1707,10 @@
     type(EvolutionVars) :: EV
     real(dl), target :: yt(n), ytprime(n)
     real(dl) tau, dt, dte, dtb, x, polterdot, polterddot, prefac
-    real(dl) pig, pigdot, octg, aux, polter, shear, adotoa, a
+    real(dl) pig, pigdot, octg, aux, polter, shear, a
     real(dl) sinhxr, cothxor
     real(dl) k, k2
     real(dl), dimension(:), pointer :: E, Bprime, Eprime
-    real(dl), target :: pol(3), polEprime(3), polBprime(3)
     real(dl) opacity, dopacity, ddopacity, &
         visibility, dvisibility, ddvisibility, exptau, lenswindow
 
@@ -1725,30 +1725,13 @@
     call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
         visibility, dvisibility, ddvisibility, exptau, lenswindow)
 
-    ! And the electric part of the Weyl.
-    if (.not. EV%TensTightCoupling) then
-        ! Use the full expression for pigdt
-        pig = yt(EV%g_ix + 2)
-        pigdot = ytprime(EV%g_ix + 2)
-        E => yt(EV%E_ix + 1:)
-        Eprime => ytprime(EV%E_ix + 1:)
-        Bprime => ytprime(EV%B_ix + 1:)
-        octg = ytprime(EV%g_ix + 3)
-    else
-        ! Use the tight-coupling approximation
-        adotoa = 1/(a*dtauda(State, a))
-        pigdot = 32._dl/45._dl*k/opacity*(2._dl*adotoa*shear + ytprime(ixt_shear))
-        pig = 32._dl/45._dl*k/opacity*shear
-        pol = 0
-        polEprime = 0
-        polBprime = 0
-        E => pol
-        Eprime => polEprime
-        Bprime => polBprime
-        E(2) = pig/4._dl
-        Eprime(2) = pigdot/4
-        octg = 0
-    end if
+    ! (tight coupling has always ended by the first output)
+    pig = yt(EV%g_ix + 2)
+    pigdot = ytprime(EV%g_ix + 2)
+    E => yt(EV%E_ix + 1:)
+    Eprime => ytprime(EV%E_ix + 1:)
+    Bprime => ytprime(EV%B_ix + 1:)
+    octg = ytprime(EV%g_ix + 3)
 
     sinhxr = State%rofChi(x)*State%curvature_radius
 
@@ -1814,11 +1797,6 @@
         call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
             visibility, dvisibility, ddvisibility, exptau, lenswindow)
 
-        if (yv(1) < 1e-3) then
-            dt = 1
-        else
-            dt = 0
-        end if
         dt = (4*(vb + sigma)*visibility + 15._dl/2/k*(visibility*polterdot + dvisibility*polter) &
             + 4*(exptau*yvprime(2)))/x
 
@@ -2047,16 +2025,13 @@
     end subroutine initial
 
     function TensorVectorTightSwitchoffTime(EV) result(tau)
-    ! Time to end tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau)
+    ! Time to end tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau). This is always before
+    ! the sources are needed (from taurst), as the expansion here assumes opacity is proportional to 1/a**2
     type(EvolutionVars), intent(in) :: EV
     real(dl) tau, ep
 
-    if (EV%k_buf > 0.06_dl*epsw) then
-        ep = ep0
-    else
-        ep = 0.2_dl*ep0
-    end if
-    tau = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
+    ep = ep0/max(CP%Accuracy%AccuracyBoost, 1._dl)
+    tau = min(EV%ThermoData%tight_tau, State%taurst, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
 
     end function TensorVectorTightSwitchoffTime
 
@@ -2299,8 +2274,6 @@
     neutprime => Bprime(EV%lmaxpolv + 1:)
     neut => B(EV%lmaxpolv + 1:)
 
-    a = yv(1)
-
     sigma = yv(2)
 
     ! Get sound speed and opacity
@@ -2385,8 +2358,6 @@
 
         pig = 32._dl/45._dl*k/opacity*(vb + sigma)
 
-        EV%pig = pig
-
         vbdot = (-adotoa*vb - 3._dl/8*pb43*k*Magnetic - 3._dl/8*k*pb43*pig &
             - pb43/(1 + pb43)/opacity*(0.75_dl*k*adotoa*pb43**2/(pb43 + 1)*Magnetic + vb* &
             (2*pb43*adotoa**2/(1 + pb43) + adotdota)) &
@@ -2399,8 +2370,6 @@
 
         ! Set the derivatives to zero
         yvprime(5:n) = 0._dl
-        yv(5) = pig
-        E(2) = pig/4
     end if
 
     yvprime(3) = vbdot

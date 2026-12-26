@@ -2634,20 +2634,24 @@ class CambTest(unittest.TestCase):
             np.testing.assert_allclose(spectra[0], spectra[1], rtol=5e-5)
 
     def testVectorIntegrationAccuracy(self):
-        spectra = []
-        for boost in (1, 6):
+        def spectra(ombh2, tol_boost=1):
             pars = camb.set_params(
-                H0=67.5, ombh2=0.022, omch2=0.12, mnu=0, lmax=200, WantScalars=False, WantVectors=True
+                H0=67.5, ombh2=ombh2, omch2=0.12, mnu=0, lmax=200, WantScalars=False, WantVectors=True
             )
-            pars.Accuracy.IntTolBoost = boost
+            pars.Accuracy.IntTolBoost = tol_boost
             transfer = camb.get_results(pars).get_cmb_transfer_data("vector")
-            spectra.append(np.sum(transfer.delta_p_l_k**2 * np.gradient(np.log(transfer.q)), axis=2))
-        np.testing.assert_allclose(spectra[0], spectra[1], rtol=1e-5)
-        # E at L = 2, and E and B at L = 17, from ending tight coupling 5 times earlier
-        self.assertEqual(transfer.L[14], 17)
-        np.testing.assert_allclose(
-            [spectra[0][1, 0], spectra[0][1, 14], spectra[0][2, 14]], [8.68184e-05, 2.13340e-09, 6.42779e-09], rtol=1e-3
-        )
+            self.assertEqual(transfer.L[14], 17)
+            return np.sum(transfer.delta_p_l_k**2 * np.gradient(np.log(transfer.q)), axis=2)
+
+        cls = spectra(0.022)
+        np.testing.assert_allclose(cls, spectra(0.022, tol_boost=6), rtol=1e-5)
+        # E at L = 2, and E and B at L = 17, from ending tight coupling much earlier. With a large baryon density
+        # recombination starts soon after the tight coupling approximation becomes inaccurate
+        for vector_cls, converged in (
+            (cls, [8.68184e-05, 2.13340e-09, 6.42779e-09]),
+            (spectra(0.08), [1.47743e-04, 4.83726e-10, 1.34661e-09]),
+        ):
+            np.testing.assert_allclose(vector_cls[[1, 1, 2], [0, 14, 14]], converged, rtol=2e-4)
 
     def testLowAccuracyBoosts(self):
         # Sampling must not be aliased for low accuracy settings
