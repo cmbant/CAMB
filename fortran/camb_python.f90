@@ -815,7 +815,7 @@
             outputs(Transfer_max + 5, j, EV%q_ix) = y(EV%g_ix + 1) ! v_g
             if (EV%TightCoupling) then
                 outputs(Transfer_max + 6, j, EV%q_ix) = EV%pig
-                outputs(Transfer_max + 7, j, EV%q_ix) = EV%pig/4 ! just first order result
+                outputs(Transfer_max + 7, j, EV%q_ix) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
             else
                 outputs(Transfer_max + 6, j, EV%q_ix) = y(EV%g_ix + 2) ! pi_g
                 outputs(Transfer_max + 7, j, EV%q_ix) = y(EV%polind + 2) ! E_2
@@ -865,7 +865,10 @@
 
     global_error_flag = 0
     outputs = 0
-    if (.not. RequireThermoData(this, 'CAMB_TimeEvolution')) then
+    if (this%closed .and. nint(minval(q)*this%curvature_radius) < 3) &
+        call GlobalError('Wavenumber below the lowest mode of the closed model, q = 3/curvature radius', &
+        error_unsupported_params)
+    if (global_error_flag /= 0 .or. .not. RequireThermoData(this, 'CAMB_TimeEvolution')) then
         err = global_error_flag
         return
     end if

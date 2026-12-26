@@ -2508,6 +2508,27 @@ class CambTest(unittest.TestCase):
             norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
             self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
 
+    def testEvolutionOptions(self):
+        # Evolving the spin temperature is stiff, but should not take many times longer
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12)
+        pars.set_matter_power(redshifts=[50], kmax=1)
+        pars.WantCls = False
+        power = []
+        for pars.Evolve_delta_Ts in (False, True):
+            power.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_b - 1])
+        np.testing.assert_allclose(power[0], power[1], rtol=1e-3)
+        # E polarization quadrupole near the end of tight coupling
+        E_2 = []
+        for boost in (1, 5):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12)
+            pars.Accuracy.AccuracyBoost = boost
+            E_2.append(camb.get_background(pars).get_time_evolution(0.5, np.linspace(60, 160, 40), ["E_2"])[:, 0])
+        np.testing.assert_allclose(E_2[0], E_2[1], atol=0.02 * np.max(np.abs(E_2[1])))
+        # Below the lowest wavenumber
+        data = camb.get_background(camb.set_params(H0=67.5, ombh2=0.022, omk=-0.05))
+        with self.assertRaisesRegex(CAMBError, "below the lowest mode"):
+            data.get_time_evolution(1e-4, [100, 1000])
+
     def testChangedTransferParams(self):
         # Changing the multipoles after calculating transfer functions is an error, not a crash
         pars = camb.set_params(H0=67.5, ombh2=0.022, lmax=300, r=0.1, lens_potential_accuracy=0)

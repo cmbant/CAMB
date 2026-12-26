@@ -1391,6 +1391,9 @@
 
     Get21cm_dTs = 4*a*(TSpin/Tmat*(Delta_Tm - Delta_Ts)*C10 + (1 - TSpin/Tmat)*delta_C10 + &
         (Trad*Delta_TCMB - TSpin*Delta_Ts)*A10/T_21cm)*MPC_in_sec
+    ! Relaxation is very much faster than expansion, giving a stiff equation: limit the rate, which has the same equilibrium
+    Get21cm_dTs = Get21cm_dTs*min(1._dl, 300/(a*dtauda(State, a))/ &
+        (4*a*TSpin*(C10/Tmat + A10/T_21cm)*MPC_in_sec))
 
     end function Get21cm_dTs
 

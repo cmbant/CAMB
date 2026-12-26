@@ -218,6 +218,7 @@ Clear errors rather than crashes, hangs or wrong values:
 - Primordial bispectra for non-flat models, which used the flat-model calculation.
 - Repeated or unsorted `Transfer.PK_redshifts`.
 - Reionization starting before the end of recombination.
+- `get_time_evolution` for wavenumbers below the lowest mode of a closed model.
 - Changing `max_l` or `max_l_tensor` of a results object before `power_spectra_from_transfer`, and very small `max_eta_k_tensor`.
 - Non-linear models that fail or give NaN, and `get_sigmaR` or `Transfer.kmax` with too small a range of wavenumbers.
 - Invalid dark energy parameters. Early dark energy that remains today changes `H(z=0)`, which gives a warning above 1e-4 and an
