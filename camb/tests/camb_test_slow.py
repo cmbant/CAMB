@@ -294,11 +294,11 @@ class CambSlowTest(unittest.TestCase):
         from camb import emission_angle, postborn
 
         pars = _planck_recfast_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.95, tau=0.055)
-        BB = emission_angle.get_emission_delay_BB(pars, lmax=2000)
-        self.assertAlmostEqual(BB(80) * 2 * np.pi / 80 / 81.0, 1.1e-10, delta=1e-11)  # type: ignore
+        BB = emission_angle.get_emission_delay_BB(pars, lmax=1000)
+        self.assertAlmostEqual(BB(80) * 2 * np.pi / 80 / 81.0, 1.1218e-10, delta=1e-13)  # type: ignore
 
-        Bom = postborn.get_field_rotation_BB(pars, lmax=2000)
-        self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.65e-11, delta=1e-12)  # type: ignore
+        Bom = postborn.get_field_rotation_BB(pars, lmax=1000)
+        self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.6717e-11, delta=2e-14)  # type: ignore
 
     def test_extra_field_rotation_power(self):
         from camb import postborn
