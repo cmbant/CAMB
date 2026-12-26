@@ -496,6 +496,7 @@
     integer :: l0, l, i, k
     real(dl) :: c0(2), b(2), jump(2), shift(2), rss(-1:1), best, den, w, r_jump, r_pred
     real(dl) :: A(3, 3), rhs(3), basis(3), coef(3)
+    real(dl), allocatable :: log_cl(:), log_template(:)
 
     fitted = .false.
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
@@ -510,10 +511,15 @@
 
     shift(1) = 0
     ! EE shift: best on a grid of integer shifts, refined by a parabola through the neighbouring values
+    allocate(log_cl(l0:lcut), log_template(l0 - max_shift:lcut + max_shift))
+    log_cl = log(CL%Cl_scalar(l0:lcut, C_E))
+    do l = l0 - max_shift, lcut + max_shift
+        log_template(l) = log(TemplateCl(l/s, 2))
+    end do
     best = huge(1._dl)
     shift(2) = -max_shift
     do i = -max_shift, max_shift
-        call LogRatioFit(2, real(i, dl), c0(2), b(2), rss(0))
+        call LineFit(log_cl - log_template(l0 - i:lcut - i), c0(2), b(2), rss(0))
         if (rss(0) < best) then
             best = rss(0)
             shift(2) = i
@@ -521,13 +527,18 @@
     end do
     if (abs(shift(2)) < max_shift) then
         do i = -1, 1
-            call LogRatioFit(2, shift(2) + i, c0(2), b(2), rss(i))
+            k = nint(shift(2)) + i
+            call LineFit(log_cl - log_template(l0 - k:lcut - k), c0(2), b(2), rss(i))
         end do
         den = rss(-1) - 2*rss(0) + rss(1)
         if (den > 0) shift(2) = shift(2) + (rss(-1) - rss(1))/(2*den)
     end if
     do k = 1, 2
-        call LogRatioFit(k, shift(k), c0(k), b(k), rss(0), jump(k))
+        do l = l0, lcut
+            log_cl(l) = log(CL%Cl_scalar(l, merge(C_Temp, C_E, k == 1))/TemplateCl((l - shift(k))/s, k))
+        end do
+        call LineFit(log_cl, c0(k), b(k), rss(0))
+        jump(k) = log_cl(lcut) - c0(k)
         b(k) = max(-max_slope, min(max_slope, b(k)))
     end do
     do l = lcut + 1, ubound(tail, 1)
@@ -572,23 +583,18 @@
 
     end function TemplateCl
 
-    subroutine LogRatioFit(k, delta, c0, b, rss, jump)
-    ! least-squares straight line c0 + b*(l - lcut) for log(C_l/template((l - delta)/s)), l = l0..lcut
-    integer, intent(in) :: k
-    real(dl), intent(in) :: delta
+    subroutine LineFit(y, c0, b, rss)
+    ! least-squares straight line c0 + b*(l - lcut) for y = log(C_l/template), l = l0..lcut
+    real(dl), intent(in) :: y(l0:lcut)
     real(dl), intent(out) :: c0, b, rss
-    real(dl), intent(out), optional :: jump
-    real(dl) :: y(l0:lcut), x, sx, sxx, sy, sxy, n
-    integer :: l, ix
+    real(dl) :: x, sx, sxx, sy, sxy, n
+    integer :: l
 
-    ix = C_Temp
-    if (k == 2) ix = C_E
     sx = 0
     sxx = 0
     sy = 0
     sxy = 0
     do l = l0, lcut
-        y(l) = log(CL%Cl_scalar(l, ix)/TemplateCl((l - delta)/s, k))
         x = l - lcut
         sx = sx + x
         sxx = sxx + x**2
@@ -602,9 +608,8 @@
     do l = l0, lcut
         rss = rss + (y(l) - c0 - b*(l - lcut))**2
     end do
-    if (present(jump)) jump = y(lcut) - c0
 
-    end subroutine LogRatioFit
+    end subroutine LineFit
 
     subroutine TEBasis(lt, basis)
     ! template correlation coefficient, its change over one multipole of the model, and a constant
@@ -1556,22 +1561,29 @@
     ! d^{l+1}_{ab} = (rec_x(l) x + rec_c(l)) d^l_{ab} + rec_b(l) d^{l-1}_{ab}, from l = a where
     ! d^a_{ab} = (-1)^(a-b) sqrt((2a)!/((a+b)!(a-b)!)) cos(beta/2)^(a+b) sin(beta/2)^(a-b)
     allocate(rec_x(npairs, 0:lmax_sum), rec_c(npairs, 0:lmax_sum), rec_b(npairs, 0:lmax_sum))
-    rec_x = 0._dl
-    rec_c = 0._dl
-    rec_b = 0._dl
     do p = 1, npairs
         a = pair_a(p)
         b = pair_b(p)
         pair_norm(p) = (-1)**(a - b)*exp((log_gamma(2._dl*a + 1) - log_gamma(a + b + 1._dl) &
             - log_gamma(a - b + 1._dl))/2)
-        if (a == 0) rec_x(p, 0) = 1._dl
-        do l = max(a, 1), lmax_sum - 1
+    end do
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(l, p, a, b, fac)
+    do l = 0, lmax_sum
+        rec_x(:, l) = 0
+        rec_c(:, l) = 0
+        rec_b(:, l) = 0
+        do p = 1, npairs
+            a = pair_a(p)
+            b = pair_b(p)
+            if (l == 0 .and. a == 0) rec_x(p, 0) = 1
+            if (l < max(a, 1) .or. l == lmax_sum) cycle
             fac = real(l, dl)*sqrt(real(l + 1 - a, dl)*(l + 1 + a)*real(l + 1 - b, dl)*(l + 1 + b))
             rec_x(p, l) = (2*l + 1)*lfacs(l)/fac
             rec_c(p, l) = -(2*l + 1)*a*b/fac
             rec_b(p, l) = -(l + 1)*sqrt(real(l - a, dl)*(l + a)*real(l - b, dl)*(l + b))/fac
         end do
     end do
+    !$OMP END PARALLEL DO
 
     ! The integration (exact up to degree 2*npoints - 1) would alias power scattered to high l by lenses at higher L
     ! than about npoints onto the output L. These lenses do not scatter significant power directly to L <= lmax_out,

@@ -208,6 +208,7 @@
         end if
 
         call GetSourceMem
+        if (global_error_flag /= 0) return
 
         ThisCT%NumSources = ThisSources%SourceNum
         call ThisCT%ls%Init(State, CP%Min_l, maximum_l)
@@ -389,7 +390,7 @@
             end do
             !$OMP END PARALLEL DO
         else
-            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 4)
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC, 4)
             do q_ix = 1, ThisCT%q%npoints
                 call SourceToTransfers(ThisCT, q_ix)
             end do ! q loop
@@ -533,7 +534,7 @@
     integer i, s_ix, s_ix_lens
     type(TRedWin), pointer :: W
     integer n1, n2, n, ell_limb
-    real(dl) int, k, chi
+    real(dl) k, chi
     integer klo, khi
     real(dl) a0, b0, ho2o6, a03, b03, ho, reall
     integer ell_switch(State%num_redshiftwindows)
@@ -629,6 +630,8 @@
                 call GetLimberDensityCorrection(s_dens, nd1, nd2, ddDens, LCorr, ddLCorr)
             end if
 
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), &
+            !$OMP PRIVATE(LimbRec, reall, n, chi, k, klo, khi, ho, a0, b0, ho2o6, a03, b03)
             do ell = ThisCT%Limber_l_min(s_ix), ThisCT%ls%nl
                 LimbRec => ThisCT%Limber_windows(s_ix, ell)
                 LimbRec%n1 = n1
@@ -638,7 +641,6 @@
                 allocate(LimbRec%k(n1:n2))
                 allocate(LimbRec%Source(n1:n2))
 
-                int = 0
                 do n = n1, n2
                     chi = (State%tau0 - State%TimeSteps%points(n))
                     k = (reall + 0.5_dl)/chi
@@ -687,6 +689,7 @@
                     end do
                 end if
             end do
+            !$OMP END PARALLEL DO
             if (next_order) deallocate(LCorr, ddLCorr, ddDens)
         else
             max_bessels_l_index = ThisCT%ls%nl
@@ -1092,7 +1095,7 @@
     end subroutine DoSourcek
 
     subroutine GetSourceMem
-    integer :: err, nlimb
+    integer :: err, nlimb, i
 
     nlimb = 0
     if (CP%WantScalars) then
@@ -1117,9 +1120,17 @@
     if (allocated(ThisSources%LinearSrc)) &
         deallocate(ThisSources%LinearSrc)
     allocate(ThisSources%LinearSrc(ThisSources%Evolve_q%npoints, &
-        ThisSources%SourceNum + nlimb, State%TimeSteps%npoints), source=0._dl, stat=err)
-    if (err /= 0) call GlobalError('Sources requires too much memory to allocate', &
-        error_unsupported_params)
+        ThisSources%SourceNum + nlimb, State%TimeSteps%npoints), stat=err)
+    if (err /= 0) then
+        call GlobalError('Sources requires too much memory to allocate', error_unsupported_params)
+        return
+    end if
+    ! (large, so the first use of the memory is slow)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    do i = 1, State%TimeSteps%npoints
+        ThisSources%LinearSrc(:, :, i) = 0
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine GetSourceMem
 
@@ -1681,7 +1692,12 @@
     do while (State%TimeSteps%points(first_step) < State%transfer_times(1))
         first_step = first_step + 1
     end do
-    allocate(ScaledSrc, source=ThisSources%LinearSrc)
+    allocate(ScaledSrc, mold=ThisSources%LinearSrc)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    do i = 1, State%TimeSteps%npoints
+        ScaledSrc(:, :, i) = ThisSources%LinearSrc(:, :, i)
+    end do
+    !$OMP END PARALLEL DO
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), &
     !$OMP PRIVATE(i, scaling, ddScaling, tf_lo, tf_hi, tau, ho, a0, b0, ascale)
@@ -4565,10 +4581,12 @@
             ! multipoles they would have without redshift windows, so they do not depend on the window-only samples
             ! (ResolveWindowBAO); only window x window and lensing potential x window spectra use all samples
             lCMB = lSet%CMBSamples()
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC)
             do i = C_Temp, State%Scalar_C_last
                 call lCMB%InterpolateClArrTemplated(CMBSamples(iCl_scalar(:, i)), &
                     State%CLdata%Cl_scalar(lSet%lmin, i), lCMB%nl, i)
             end do
+            !$OMP END PARALLEL DO
 
             if (State%CLdata%CTransScal%NumSources > 2 .and. State%CP%Want_cl_2D_Array) then
                 do i = 1, 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
