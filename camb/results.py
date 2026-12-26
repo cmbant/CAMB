@@ -1514,39 +1514,9 @@ class CAMBdata(F2003Class):
         :return: dictionary of power spectrum arrays, indexed by PXP, PxW1, W1xW2, ... etc.
         """
 
-        try:
-            if params is not None:
-                old_val = params.Want_cl_2D_array
-                params.Want_cl_2D_array = True
-                self.calc_power_spectra(params)
-            elif not self.Params.Want_cl_2D_array:
-                raise CAMBValueError("Want_cl_2D_array must be true to have array C_L")
-            nwindows = len(self.Params.SourceWindows)
-            lmax = lmax or self.Params.max_l
-            arr = self.get_unlensed_scalar_array_cls(lmax)
-            names = ["P"] + ["W%s" % (i + 1) for i in range(nwindows)]
-
-            result = {}
-            for i, name in enumerate(names):
-                for j, name2 in enumerate(names):
-                    tag = name + "x" + name2
-                    if j < i:
-                        result[tag] = result[name2 + "x" + name]
-                    else:
-                        cls = arr[i + 2, j + 2, :]
-                        if raw_cl:
-                            ls = np.arange(1, cls.shape[0])
-                            fac = np.float64(ls * (ls + 1))
-                            if i == 0 and j == 0:
-                                fac *= fac
-                            elif i == 0 or j == 0:
-                                fac *= np.sqrt(fac)
-                            cls[1:] /= fac / (2 * np.pi)
-                        result[tag] = cls
-        finally:
-            if params is not None:
-                params.Want_cl_2D_array = old_val
-        return result
+        cls = self.get_cmb_unlensed_scalar_array_dict(params, lmax=lmax, raw_cl=raw_cl)
+        names = ["P"] + ["W%s" % (i + 1) for i in range(len(self.Params.SourceWindows))]
+        return {tag: cls[tag] for tag in (f"{name}x{name2}" for name in names for name2 in names)}
 
     def _lensing_spectrum(self, clpp):
         # Custom lensing potential spectrum as a contiguous array for Fortran (zero based, to at least max_l)
@@ -1776,6 +1746,7 @@ class CAMBdata(F2003Class):
             if np.isscalar(z2):
                 return z1, z2  # type: ignore
             else:
+                z2 = np.ascontiguousarray(z2, dtype=np.float64)
                 z1 = np.ones(len(z2)) * z1
         else:
             z1 = np.ascontiguousarray(z1, dtype=np.float64)

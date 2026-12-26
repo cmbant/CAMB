@@ -554,18 +554,20 @@ class CAMBparams(F2003Class):
         # sample function logspace, finely enough that it interpolates accurately
         N = N_min
         ktest = np.logspace(np.log10(kmin), np.log10(kmax), N // 2)
-        PK_test = P_scalar(ktest, *args)
+        spectra = [P_scalar] if P_tensor is None else [P_scalar, P_tensor]
+        PK_test = [P(ktest, *args) for P in spectra]
         while True:
             ks = np.logspace(np.log10(kmin), np.log10(kmax), N)
-            PK_compare = InterpolatedUnivariateSpline(ktest, PK_test)(ks)
-            PK = P_scalar(ks, *args)
-            if np.allclose(PK, PK_compare, atol=np.max(PK) * 1e-6, rtol=rtol):
+            PK = [P(ks, *args) for P in spectra]
+            if all(
+                np.allclose(P, InterpolatedUnivariateSpline(ktest, P_test)(ks), atol=np.max(P) * 1e-6, rtol=rtol)
+                for P, P_test in zip(PK, PK_test)
+            ):
                 break
             N *= 2
             PK_test = PK
             ktest = ks
-        PK_t = None if P_tensor is None else P_tensor(ks, *args)
-        self.set_initial_power_table(ks, PK, PK_t, effective_ns_for_nonlinear)
+        self.set_initial_power_table(ks, *PK, effective_ns_for_nonlinear=effective_ns_for_nonlinear)
         return self
 
     def set_initial_power_table(self, k, pk=None, pk_tensor=None, effective_ns_for_nonlinear=None):

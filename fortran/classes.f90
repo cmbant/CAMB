@@ -18,6 +18,8 @@
     procedure :: Free => MatterTransferData_Free
     end type MatterTransferData
 
+    real(dl), parameter :: tail_dlogk = 0.1_dl
+
     type MatterPowerData
         ! everything is a function of k/h
         integer :: num_k, num_z
@@ -25,6 +27,8 @@
         real(dl), dimension(:), allocatable :: log_kh, redshifts
         ! matpower is log(P_k)
         real(dl), dimension(:, :), allocatable :: matpower, ddmat
+        ! extrapolation of matpower from the last log_kh, at intervals of tail_dlogk (first index from 0)
+        real(dl), dimension(:, :), allocatable :: tail
         ! if NonLinear, nonlin_ratio =  sqrt(P_nonlinear/P_linear)
         ! function of k and redshift NonLinearScaling(k_index,z_index)
         real(dl), dimension(:, :), allocatable :: nonlin_ratio
