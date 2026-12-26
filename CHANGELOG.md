@@ -99,10 +99,13 @@ Some models and options change by more:
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
   1000 times too large for `omk = 0.3`). With neutrino masses of about 0.4 eV or more, tensor spectra were wrong by 2-10%.
   Errors from the time integration are now below 1e-4 for `L < 1000` (previously up to 1e-3), and the calculation is faster.
+  A longer neutrino hierarchy changes TT by up to 3e-3 for `L` up to 600, and 1e-2 at higher `L`.
 - **Vectors:** EE at `L = 2` was 2% too large (more with accuracy boosts), with errors of up to 1% in EE and BB for `L` up to about
   50, as tight coupling ended too late. The calculation is also faster
   ([note](docs/changelog/2026-12-25-low-dispersion-integrator.md#vectors)).
-- **Early quintessence:** EE changes by up to 5e-3.
+- **Early quintessence:** EE changes by up to 5e-3. For `n` close to 1, `H` today could be wrong by 0.6% as the background was not integrated
+  accurately once the field was small. A `frac_lambda0` set to compensate for the density today needs to be recalculated
+  ([note](docs/changelog/2026-12-25-low-dispersion-integrator.md#early-quintessence-backgrounds)).
 - **`ExpReionization`:** TT had errors of 4% at `L = 2` and 1% at `L = 10`. The start and end of reionization are now smoother, with a
   default `reion_exp_smooth_width` of 0.1 rather than 0.02 ([note](docs/changelog/2026-12-24-exp-reionization.md)).
 - **Post-Born field rotation:** `camb.postborn` now uses the full-sky mode coupling for the rotation spectrum. The flat-sky result was

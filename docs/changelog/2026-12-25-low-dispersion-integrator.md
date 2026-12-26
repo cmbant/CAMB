@@ -3,8 +3,8 @@
 ## Summary
 
 The scalar perturbations are now integrated with a nine-stage 7(5) Runge-Kutta pair, `RungeKutta75`, designed for oscillating
-solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for recombination and dark energy
-backgrounds, see [below](#other-uses)). Together with changes to the error control and step limits this more than halves the number of steps, and
+solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for recombination, see
+[below](#other-uses)). Together with changes to the error control and step limits this more than halves the number of steps, and
 makes integration errors in the CMB spectra at least 5 times smaller for standard models. Most of the reduction in time is from the
 error control and step limits, and most of the reduction in error from the new method. Some of the time saved is used to end tight coupling
 slightly earlier, as this was then the largest error at high `L`.
@@ -229,6 +229,15 @@ integration, and the total time for tensors only with one thread:
 | before, `L <= 1500` | 1.45M | 150 | 2e-3 | 2e-3 | 2e-3 |
 | now, `L <= 1500` | 0.66M | 123 | 1e-4 | 3e-5 | 3e-5 |
 
+The neutrino hierarchy is now evolved to `l = 10` rather than 6 by default, which takes 3% longer. This was the main remaining error at high
+`L`: for `L <= 600` the errors from the length of the hierarchies in TT are now 3e-4 rather than 3e-3, and in EE and BB for `L > 150` below
+8e-4 rather than 3e-3. Errors from the photon hierarchies and from the sampling in `k` are up to 5e-3 at low `L` and where the spectra are
+small.
+
+Tight coupling is only to leading order in `1/opacity` for tensors and vectors. The polarization sources are only needed well after it ends, when
+the multipoles have relaxed to the solution of the full equations, so tensor spectra change by less than 4e-5 if it ends up to three times later.
+Higher orders are therefore not needed, and ending later does not save time.
+
 ### Vectors
 
 Vectors use the same settings. Tight coupling was previously ended inside the derivative routine, so that the equations could
@@ -242,9 +251,20 @@ tolerance of the recombination calculation). The errors also now decrease with `
 
 Comparing with ending tight coupling 5 times earlier, for which the old and new code agree, EE at `L = 2` was 2% too large at default
 accuracy (16% with accuracy boosts of 2, which include smaller `k`), and EE and BB had errors of up to 1% for `L` up to about 50. Errors in TT,
-EE and BB are now about 5e-5. Vectors-only calculations are about 15% faster.
+EE and BB are now about 5e-5.
 
-### Recombination and dark energy backgrounds
+The neutrino hierarchy is evolved to `l = 12` rather than 30, which changes the spectra by about 1e-5. Vectors-only calculations are about 15%
+faster from the integrator, and 14% from this.
 
-These still use `RungeKuttaDP45`, with at least one step for each row of their tables. The time is small for recombination (about 1 ms).
-Early quintessence backgrounds (about 10 ms) would be faster with interpolated outputs from `RungeKutta75`.
+### Early quintessence backgrounds
+
+These also use `RungeKutta75`, with steps that can be longer than the spacing of the background table, which is interpolated. For typical
+parameters the background takes 1.7 to 2.9 ms rather than 6 to 13 ms, and `H(z)` agrees with much smaller tolerances to about 1e-7.
+
+Errors were previously relative to one for `|phi| < 1`, which is too large when the field has decreased a lot. They are now
+relative to a tenth of the oscillation amplitude. For example, `n = 1`, `zc = 1000` and `fde_zc = 0.1` gave errors in `H` of
+6e-3 today, which are now 5e-6.
+
+### Recombination
+
+This still uses `RungeKuttaDP45`, with at least one step for each row of its table. The time is small (about 1 ms).

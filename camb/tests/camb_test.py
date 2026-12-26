@@ -4109,8 +4109,13 @@ class CambTest(unittest.TestCase):
             camb.get_background(def_set_params(**ede_args), no_thermo=True)
         # unless compensated by frac_lambda0
         pars = def_set_params(**ede_args)
-        pars.DarkEnergy.frac_lambda0 = 0.96
-        self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).hubble_parameter(0), 70, delta=0.03)
+        pars.DarkEnergy.frac_lambda0 = 0.945
+        n1_background = camb.get_background(pars, no_thermo=True)
+        self.assertAlmostEqual(n1_background.hubble_parameter(0), 70, delta=0.03)
+        # the background is accurate although the field decreases by a large factor
+        pars.DarkEnergy.integrate_tol = 1e-9
+        accurate = camb.get_background(pars, no_thermo=True)
+        self.assertAlmostEqual(n1_background.hubble_parameter(0) / accurate.hubble_parameter(0), 1, delta=1e-5)
 
         # invalid parameters give errors
         for bad in [{"theta_i": 0.0}, {"fde_zc": 0.0}, {"fde_zc": 1.0}, {"zc": -1.0}, {"n": 0.5}]:

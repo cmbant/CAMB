@@ -1266,7 +1266,7 @@
         EV%lmaxpolt = max(3, nint(4*CP%Accuracy%lAccuracyBoost))
         ! if (EV%q < 1e-3) EV%lmaxpolt=EV%lmaxpolt+1
         if (DoTensorNeutrinos) then
-            EV%lmaxnrt = max(2, nint(6*CP%Accuracy%lAccuracyBoost))
+            EV%lmaxnrt = max(2, nint(10*CP%Accuracy%lAccuracyBoost))
             EV%lmaxnut = EV%lmaxnrt
         else
             EV%lmaxnut = 0
@@ -1291,7 +1291,7 @@
 
         EV%nvarv = (EV%lmaxv) + (EV%lmaxpolv - 1)*2 + 3
 
-        EV%lmaxnrv = min(max_l_evolve, max(3, nint(30*CP%Accuracy%lAccuracyBoost)))
+        EV%lmaxnrv = min(max_l_evolve, max(3, nint(12*CP%Accuracy%lAccuracyBoost)))
 
         EV%nvarv = EV%nvarv + EV%lmaxnrv
         if (CP%Num_Nu_massive /= 0) then
