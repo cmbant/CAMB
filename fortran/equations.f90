@@ -1262,8 +1262,8 @@
 
     if (CP%WantTensors) then
         EV%TensTightCoupling = .true.
-        EV%lmaxt = max(3, nint(8*CP%Accuracy%lAccuracyBoost))
-        EV%lmaxpolt = max(3, nint(4*CP%Accuracy%lAccuracyBoost))
+        EV%lmaxt = max(3, nint(9*CP%Accuracy%lAccuracyBoost))
+        EV%lmaxpolt = max(3, nint(5*CP%Accuracy%lAccuracyBoost))
         ! if (EV%q < 1e-3) EV%lmaxpolt=EV%lmaxpolt+1
         if (DoTensorNeutrinos) then
             EV%lmaxnrt = max(2, nint(10*CP%Accuracy%lAccuracyBoost))
