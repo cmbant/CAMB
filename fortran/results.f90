@@ -1279,9 +1279,10 @@
             else
 
                 NL_Boost = Params%Accuracy%AccuracyBoost*Params%Accuracy%NonlinSourceBoost
-                ! (the power beyond this is extrapolated for the halo mass integrals, giving C_phiphi up to 0.3% low at
-                ! L = 2000 when using 5)
-                P%kmax = max(P%kmax, 10._dl*NL_Boost)
+                P%kmax = max(P%kmax, 5._dl*NL_Boost)
+                ! Non-linear models use smaller scales than this. They can be extrapolated (MatterPowerData_SetTail), but
+                ! not the cutoff from warm dark matter (here species heavier than 17 eV at the neutrino temperature)
+                if (any(this%nu_masses(1:Params%Nu_mass_eigenstates) > 1e5_dl)) P%kmax = max(P%kmax, Params%H0)
                 maxRedshift = 10._dl
 
                 ! Number of z^{3/2}-spaced nodes for non-linear lensing interpolation
@@ -4135,6 +4136,7 @@
     end do
 
     call MatterPowerdata_getsplines(PK_data)
+    call MatterPowerData_SetTail(PK_data, State%CP%InitPower, h)
 
     end subroutine Transfer_GetMatterPowerData
 
@@ -4178,6 +4180,55 @@
 
     end subroutine MatterPowerData_Load
 
+    subroutine MatterPowerData_SetTail(PK_data, InitPower, h)
+    ! Tabulate the power on smaller scales than calculated, using matter perturbations proportional to log(k) + constant
+    ! for unit primordial power (they start to grow logarithmically when entering the horizon in radiation domination)
+    type(MatterPowerData) :: PK_data
+    class(TInitialPower) :: InitPower
+    real(dl), intent(in) :: h
+    ! Extend the wavenumbers to at least tail_kh_max (as used by HMcode), and by at least a factor of tail_ratio
+    real(dl), parameter :: tail_kh_max = 100, tail_ratio = 20
+    integer i, itf, n, n1
+    real(dl) x, dx, ratio, log_kh_n, primordial_n
+
+    n = PK_data%num_k
+    log_kh_n = PK_data%log_kh(n)
+    primordial_n = InitPower%ScalarPower(exp(log_kh_n)*h)
+    ! Get the growth with k from points far enough apart not to be sensitive to numerical errors
+    n1 = max(1, count(PK_data%log_kh < log_kh_n - 0.3_dl))
+    dx = log_kh_n - PK_data%log_kh(n1)
+    allocate(PK_data%tail(0:ceiling(max(log(tail_kh_max) - log_kh_n, log(tail_ratio))/tail_dlogk), PK_data%num_z))
+    do i = 0, ubound(PK_data%tail, 1)
+        PK_data%tail(i, :) = PrimordialRatio(log_kh_n + i*tail_dlogk)
+    end do
+    do itf = 1, PK_data%num_z
+        PK_data%tail(:, itf) = PK_data%tail(:, itf) + PK_data%matpower(n, itf)
+        ! ratio of the perturbations at n1 and n
+        ratio = exp((PK_data%matpower(n1, itf) - PK_data%matpower(n, itf) - PrimordialRatio(PK_data%log_kh(n1)))/2)
+        do i = 1, ubound(PK_data%tail, 1)
+            x = i*tail_dlogk/dx
+            if (ratio < 1) then
+                PK_data%tail(i, itf) = PK_data%tail(i, itf) + 2*log(1 + (1 - ratio)*x)
+            else
+                ! small-scale perturbations are suppressed, so use a power law
+                PK_data%tail(i, itf) = PK_data%tail(i, itf) - 2*log(ratio)*x
+            end if
+        end do
+    end do
+
+    contains
+
+    real(dl) function PrimordialRatio(log_kh)
+    ! Log of the matter power relative to log_kh_n for constant matter perturbations
+    real(dl), intent(in) :: log_kh
+
+    PrimordialRatio = log(max(InitPower%ScalarPower(exp(log_kh)*h)/primordial_n, 1e-300_dl)) &
+        - 3*(log_kh - log_kh_n)
+
+    end function PrimordialRatio
+
+    end subroutine MatterPowerData_SetTail
+
     subroutine MatterPowerdata_getsplines(PK_data)
     type(MatterPowerData) :: PK_data
     integer i
@@ -4212,6 +4263,7 @@
     deallocate(PK_data%log_kh, stat=i)
     deallocate(PK_data%matpower, stat=i)
     deallocate(PK_data%ddmat, stat=i)
+    deallocate(PK_data%tail, stat=i)
     deallocate(PK_data%nonlin_ratio, stat=i)
     deallocate(PK_data%redshifts, stat=i)
     ! Sources
@@ -4244,7 +4296,7 @@
     real (dl), intent(in) :: logk
     integer llo, lhi
     real(dl) outpower, dp
-    real(dl) ho, a0, b0
+    real(dl) ho, a0, b0, x
     integer, optional :: index_cache
     integer, save :: i_last = 1
 
@@ -4253,17 +4305,23 @@
             (PK%log_kh(2) - PK%log_kh(1))
         outpower = PK%matpower(1, itf) + dp*(logk - PK%log_kh(1))
     else if (logk > PK%log_kh(PK%num_k)) then
-        if (PK%matpower(PK%num_k, itf) >= PK%matpower(PK%num_k - 1, itf)) then
+        ! (on small scales power only rises from numerical errors, if there is almost none, e.g. from warm dark matter)
+        if (PK%matpower(PK%num_k, itf) >= PK%matpower(PK%num_k - 1, itf) .and. PK%log_kh(PK%num_k) < 0) then
             call GlobalError(FormatString('MatterPowerData_k: cannot extrapolate rising high-k matter power tail' // &
                 ' from k/h=%f to requested k/h=%f', exp(PK%log_kh(PK%num_k)), exp(logk)), error_nonlinear)
             outpower = -huge(1._dl)
             return
         end if
 
-        ! Do dodgy linear extrapolation on assumption accuracy of result won't matter
-        dp = (PK%matpower(PK%num_k, itf) - PK%matpower(PK%num_k - 1, itf))/ &
-            (PK%log_kh(PK%num_k) - PK%log_kh(PK%num_k - 1))
-        outpower = PK%matpower(PK%num_k, itf) + dp*(logk - PK%log_kh(PK%num_k))
+        if (allocated(PK%tail)) then
+            x = (logk - PK%log_kh(PK%num_k))/tail_dlogk
+            llo = min(int(x), ubound(PK%tail, 1) - 1)
+            outpower = PK%tail(llo, itf) + (x - llo)*(PK%tail(llo + 1, itf) - PK%tail(llo, itf))
+        else
+            dp = (PK%matpower(PK%num_k, itf) - PK%matpower(PK%num_k - 1, itf))/ &
+                (PK%log_kh(PK%num_k) - PK%log_kh(PK%num_k - 1))
+            outpower = PK%matpower(PK%num_k, itf) + dp*(logk - PK%log_kh(PK%num_k))
+        end if
     else
         llo = min(max(1, PresentDefault(i_last, index_cache)), PK%num_k - 1)
         do while (PK%log_kh(llo) > logk)
@@ -4604,7 +4662,7 @@
     if (MTrans%TransferData(Transfer_kh, 1, 1) == 0) call MpiStop('Transfer_GetSigmaRArray kh zero')
 
     ! Steps to extrapolate beyond kmax for tail [could do analytically]
-    nextra = (4/minR - State%CP%Transfer%kmax)/h/ &
+    nextra = (10/minR - State%CP%Transfer%kmax)/h/ &
         (MTrans%TransferData(Transfer_kh, MTrans%num_q_trans, 1) - &
         MTrans%TransferData(Transfer_kh, MTrans%num_q_trans - 1, 1))
     do ik = 1, MTrans%num_q_trans + max(2, nextra)

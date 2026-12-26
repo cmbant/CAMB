@@ -1248,7 +1248,7 @@
     end if
 
     dkn1 = 0.6_dl/State%taurst/SourceAccuracyBoost
-    dkn2 = 0.9_dl/State%taurst/SourceAccuracyBoost/1.2
+    dkn2 = 0.9_dl/State%taurst/SourceAccuracyBoost
 
     if (CP%WantTensors .or. CP%WantVectors) then
         dkn1 = dkn1*0.8_dl
@@ -1724,10 +1724,14 @@
     end subroutine MakeNonlinearSources
 
     subroutine InitSourceInterpolation
-    ! Get the second derivatives of the sources needed to interpolate them to other k-values
+    ! Get the second derivatives of the sources needed to interpolate them to other k-values.
+    ! With points separated by h, interpolating splines are on average low by S''''*h^4/720. The C_l are integrals over
+    ! many points, so most of their error is removed by adding this to S (with S'''' from differences of S'').
+    ! Closed models only use integer q*curvature_radius, for which the average is smaller by 1 - 1/h**4 in these units.
     use MathUtils, only: cubic_spline_second_derivs_rows
     integer, parameter :: time_block = 64
     integer i, i1, i2, j, k, nq, nsrc, ntime
+    real(dl) hm, hp, fac, wm, wp
 
     nq = ThisSources%Evolve_q%npoints
     nsrc = ThisSources%SourceNum
@@ -1737,7 +1741,7 @@
     if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
     allocate(ScaledSrcT(ntime, nsrc, nq), ddScaledSrcT(ntime, nsrc, nq))
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, hm, hp, fac, wm, wp)
     do j = 1, nsrc
         do i1 = 1, ntime, time_block
             i2 = min(i1 + time_block - 1, ntime)
@@ -1748,6 +1752,19 @@
             end do
             call cubic_spline_second_derivs_rows(ThisSources%Evolve_q%points, nq, ntime*nsrc, i2 - i1 + 1, &
                 ScaledSrcT(i1, j, 1), ddScaledSrcT(i1, j, 1))
+            do k = 2, nq - 1
+                hm = ThisSources%Evolve_q%points(k) - ThisSources%Evolve_q%points(k - 1)
+                hp = ThisSources%Evolve_q%points(k + 1) - ThisSources%Evolve_q%points(k)
+                fac = hm**4 + hp**4
+                if (State%closed) fac = fac - 2/State%curvature_radius**4
+                fac = fac/(720*(hm + hp))
+                wm = fac/hm
+                wp = fac/hp
+                do i = i1, i2
+                    ScaledSrcT(i, j, k) = ScaledSrcT(i, j, k) + &
+                        wm*ddScaledSrcT(i, j, k - 1) - (wm + wp)*ddScaledSrcT(i, j, k) + wp*ddScaledSrcT(i, j, k + 1)
+                end do
+            end do
         end do
     end do
     !$OMP END PARALLEL DO

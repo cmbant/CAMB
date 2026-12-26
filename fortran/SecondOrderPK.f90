@@ -297,30 +297,17 @@
     end subroutine TOneLoopGrid_Init
 
     subroutine TOneLoopGrid_GetPower(this, CAMB_Pk, itf, P)
-    ! Linear power spectrum on the grid. Above the largest k calculated, extend using P proportional to
-    ! k^{-3} log^2(k/k_0), as expected on small scales for close to scale-invariant initial power, where k_0 matches
-    ! the slope (a power law would give too much power). The one-loop integrals are slightly sensitive to this.
+    ! Linear power spectrum on the grid. This includes extrapolating above the largest k calculated, which the one-loop
+    ! integrals are slightly sensitive to.
     class(TOneLoopGrid), intent(in) :: this
     type(MatterPowerData), intent(in) :: CAMB_Pk
     integer, intent(in) :: itf
     real(dl), intent(out) :: P(this%n)
-    real(dl) logk, dlogk, slope
-    integer j, nk, index_cache
+    integer j, index_cache
 
-    nk = CAMB_Pk%num_k
-    slope = (CAMB_Pk%matpower(nk, itf) - CAMB_Pk%matpower(nk - 1, itf))/ &
-        (CAMB_Pk%log_kh(nk) - CAMB_Pk%log_kh(nk - 1))
     index_cache = 1
     do j = 1, this%n
-        logk = this%log_k1 + (j - 1)*loop_dlnk
-        dlogk = logk - CAMB_Pk%log_kh(nk)
-        if (dlogk <= 0) then
-            P(j) = exp(MatterPowerData_logk(CAMB_Pk, logk, itf, index_cache))
-        else if (slope > -3) then
-            P(j) = exp(CAMB_Pk%matpower(nk, itf) - 3*dlogk)*(1 + dlogk*(slope + 3)/2)**2
-        else
-            P(j) = exp(CAMB_Pk%matpower(nk, itf) + slope*dlogk)
-        end if
+        P(j) = exp(MatterPowerData_logk(CAMB_Pk, this%log_k1 + (j - 1)*loop_dlnk, itf, index_cache))
     end do
 
     end subroutine TOneLoopGrid_GetPower

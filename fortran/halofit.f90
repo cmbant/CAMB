@@ -1111,6 +1111,12 @@
     if (HM_verbose) write(*, *) 'LINEAR POWER: Delta2_min:', exp(cosm%log_plin(1))*g2
     if (HM_verbose) write(*, *) 'LINEAR POWER: Delta2_max:', exp(cosm%log_plin(nk))*g2
     cosm%plin_iz = iz
+    ! The last two points are used for extrapolation. Limit the slope, which can only be large from numerical errors if
+    ! there is almost no power (as for warm dark matter), so that integrals converge.
+    associate(dlnk => cosm%log_k_plin(nk) - cosm%log_k_plin(nk - 1))
+        cosm%log_plin(nk) = min(cosm%log_plin(nk), cosm%log_plin(nk - 1) + dlnk)
+        cosm%log_plinc(nk) = min(cosm%log_plinc(nk), cosm%log_plinc(nk - 1) + dlnk)
+    end associate
 
     ! Check sigma_8 value
     if (HM_verbose) write(*, *) 'LINEAR POWER: sigma_8:', sigma_integral(8.d0, 0.d0, 0, cosm)
