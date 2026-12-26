@@ -66,6 +66,7 @@ for the matter density used by HyRec (the CMB spectra would otherwise be wrong b
 CosmoRec only uses the Hubble rate. With either, 3 keV and CDM agree as well as with Recfast.
 
 Baryon isocurvature modes can also be used without any CDM. The CDM isocurvature mode is then not defined, and gives an error.
+As other massive neutrinos, warm dark matter has the initial perturbation of the massless neutrinos in the neutrino density isocurvature mode.
 
 The suppression of the linear power relative to CDM, compared to CLASS without its fluid approximation:
 

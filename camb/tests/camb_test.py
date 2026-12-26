@@ -3754,6 +3754,10 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(linear_power(**iso_args)[0][:3], iso_cdm[:3], rtol=2e-3)
         with self.assertRaises(camb.CAMBError):
             linear_power(**{**iso_args, "scalar_initial_condition": "initial_iso_CDM"})
+        with self.assertRaises(camb.CAMBError):
+            linear_power(
+                **{**iso_args, "scalar_initial_condition": "initial_vector", "InitialConditionVector": [0, 1, 0, 0, 0]}
+            )
 
         for kwargs in [{}, {"m_wdm": 0}, {"m_wdm": 0.01}, {"m_wdm": np.inf}, {"m_wdm": 3, "omwdmh2": -0.1}]:
             with self.assertRaises(camb.CAMBValueError):

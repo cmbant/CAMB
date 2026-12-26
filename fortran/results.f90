@@ -743,8 +743,11 @@
         else
             i = 0
         end if
-        if (i < 5) call GlobalError('initial_vector needs InitialConditionVector with 5 amplitudes', &
-            error_unsupported_params)
+        if (i < 5) then
+            call GlobalError('initial_vector needs InitialConditionVector with 5 amplitudes', error_unsupported_params)
+        else if (P%InitialConditionVector(2) /= 0 .and. P%omch2 == 0) then
+            call GlobalError('CDM isocurvature needs non-zero omch2', error_unsupported_params)
+        end if
     end if
     if (P%Scalar_initial_condition == 2 .and. P%omch2 == 0 .and. (P%WantScalars .or. P%WantTransfer)) &
         call GlobalError('initial_iso_CDM needs non-zero omch2', error_unsupported_params)
