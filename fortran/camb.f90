@@ -28,6 +28,7 @@
     use lensing
     type(CAMBdata) :: CData
     logical :: want_tensors, want_vectors
+    integer num_sources
 
     if (CData%CP%WantCls) then
         if ((CData%CP%WantScalars .and. .not. (allocated(CData%ScalarTimeSources) .or. &
@@ -36,6 +37,25 @@
             (CData%CP%WantVectors .and. .not. allocated(CData%CLdata%CTransVec%Delta_p_l_k))) then
             call GlobalError('CMB transfer functions have not been calculated', error_unsupported_params)
             return
+        end if
+        if ((CData%CP%WantScalars .and. RangeChanged(CData%CLdata%CTransScal, CData%CP%Max_l)) .or. &
+            (CData%CP%WantTensors .and. RangeChanged(CData%CLdata%CTransTens, CData%CP%Max_l_tensor)) .or. &
+            (CData%CP%WantVectors .and. RangeChanged(CData%CLdata%CTransVec, CData%CP%Max_l))) then
+            call GlobalError('min_l or max_l has changed since the CMB transfer functions were calculated', &
+                error_unsupported_params)
+            return
+        end if
+        if (CData%CP%WantScalars .and. CData%CP%DoLensing) then
+            if (allocated(CData%ScalarTimeSources)) then
+                num_sources = CData%ScalarTimeSources%SourceNum
+            else
+                num_sources = CData%CLdata%CTransScal%NumSources
+            end if
+            if (num_sources < 3) then
+                call GlobalError('CMB transfer functions were calculated without the lensing potential', &
+                    error_unsupported_params)
+                return
+            end if
         end if
     end if
     if (CData%CP%WantTransfer .and. .not. allocated(CData%MT%TransferData)) then
@@ -67,6 +87,18 @@
     end if
 
     if (CData%CP%WantTransfer) call Transfer_Get_sigmas(CData, CData%MT)
+
+    contains
+
+    logical function RangeChanged(CTrans, max_l)
+    type(ClTransferData), intent(in) :: CTrans
+    integer, intent(in) :: max_l
+
+    RangeChanged = .true.
+    if (allocated(CTrans%ls%l)) &
+        RangeChanged = CTrans%ls%l(CTrans%ls%nl) /= max_l .or. CTrans%ls%lmin /= CData%CP%Min_l
+
+    end function RangeChanged
 
     end subroutine CAMB_TransfersToPowers
 
@@ -521,8 +553,8 @@
             P%lens_output_margin = Ini%Read_Int('lens_output_margin', P%lens_output_margin)
             if (P%WantScalars) then
                 P%DoLensing = Ini%Read_Logical('do_lensing', .false.)
-                ! keep the current (default optimized) method if not set, rather than changing global state
-                if (P%DoLensing) lensing_method = Ini%Read_Int('lensing_method', lensing_method)
+                ! global, so always set, rather than using the method from any previous .ini file
+                lensing_method = Ini%Read_Int('lensing_method', lensing_method_optimized)
             end if
             if (P%WantVectors) then
                 if (P%WantScalars .or. P%WantTensors) then

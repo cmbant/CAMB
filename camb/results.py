@@ -276,7 +276,7 @@ class CAMBdata(F2003Class):
         ("CosmomcTheta", [], c_double),
         ("DarkEnergyStressEnergy", [numpy_1d, numpy_1d, numpy_1d, int_arg]),
         ("get_lmax_lensed", [], c_int),
-        ("get_zstar", [d_arg], c_double),
+        ("get_zstar", [], c_double),
         ("lensing_template_l_scale", [], c_double),
         ("SetParams", [POINTER(CAMBparams), int_arg, int_arg, int_arg, int_arg]),
     )
@@ -318,6 +318,7 @@ class CAMBdata(F2003Class):
             )
         outputs = np.empty((n, 4))
         CAMB_GetBackgroundOutputs(byref(self), outputs, byref(c_int(n)))
+        config.check_global_error("get_background_outputs")
         return outputs
 
     def get_BAO(self, redshifts, params=None):
@@ -330,6 +331,7 @@ class CAMBdata(F2003Class):
         """
         P = (params if params is not None else self.Params).copy()
         P.z_outputs = redshifts
+        P.WantDerivedParameters = True
         data = CAMBdata()
         data.calc_background(P)
         return data.get_background_outputs()
@@ -1336,7 +1338,7 @@ class CAMBdata(F2003Class):
         r"""
         Get tensor CMB power spectra. Must have already calculated power spectra.
 
-        :param lmax: lmax to output to
+        :param lmax: lmax to output to (default ``max_l_tensor``; results are zero above that)
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE
@@ -1344,7 +1346,6 @@ class CAMBdata(F2003Class):
 
         if lmax is None:
             lmax = self.Params.max_l_tensor
-        lmax = self._lmax_setting(lmax, unlensed=True)
         res = np.empty((lmax + 1, 4))
         opt = c_int(lmax)
         CAMB_SetTensorCls(byref(self), byref(opt), res)

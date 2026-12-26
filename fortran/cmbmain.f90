@@ -94,8 +94,6 @@
 
     real(dl), parameter :: NEARFLAT_TOL = 1e-3_dl ! determines whether near-flat approximations used
 
-    real(dl) :: dtaurec_q
-
     ! qmax - CP%Max_eta_k/State%tau0, qmin = qmin0/State%tau0 for flat case
     real(dl) qmin, qmax
 
@@ -156,12 +154,18 @@
 
     TransfersWithSources = .false.
 
-    call SetModeLimits
+    if (CP%WantCls .and. CP%WantTensors .and. CP%WantScalars) &
+        call MpiStop('CMBMAIN cannot generate tensors and scalars') ! Use CAMB_GetResults instead
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%Start(starttime)
 
     call InitVars(State) ! Most of single thread time spent here (in InitRECFAST)
     if (global_error_flag /= 0) return
+    if (CP%Reion%Reionization .and. State%taurst < 10*State%ThermoData%tauminn) then
+        ! The start of recombination is only found if the later optical depth is not too large
+        call GlobalError('Reionization starts before recombination is complete', error_reionization)
+        return
+    end if
 
     if (DebugMsgs .and. FeedbackLevel > 0) then
         call Timer%WriteTime('Timing for InitVars')
@@ -258,10 +262,7 @@
     WantLateTime = CP%WantLateTimeSources()
 
     if (CP%WantCls) then
-        if (CP%WantTensors .and. CP%WantScalars) call MpiStop('CMBMAIN cannot generate tensors and scalars')
-        ! Use CAMB_GetResults instead
-
-        if (CP%WantTensors) then
+        if (CP%WantTensors .and. .not. CP%WantScalars) then
             maximum_l = CP%Max_l_tensor
             maximum_qeta = CP%Max_eta_k_tensor
         else
@@ -353,7 +354,7 @@
                     ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
                     spline_bessels_etak = min(spline_bessels_etak, &
                         CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
-                else if (allocated(window_qmax) .and. CP%CustomSources%num_custom_sources == 0) then
+                else if (allocated(window_qmax)) then
                     ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
                     spline_bessels_etak = min(spline_bessels_etak, &
                         max(LensingOnlyWindowsMinq(0._dl), maxval(window_q_resolved))*State%tau0 + 1)
@@ -539,7 +540,7 @@
     integer ell_switch(State%num_redshiftwindows)
     type(LimberRec), pointer :: LimbRec
     integer nd1, nd2, s_dens
-    logical next_order, low_switch
+    logical next_order, low_switch, need_bessels
     real(dl), allocatable :: ddDens(:, :), LCorr(:, :), ddLCorr(:, :)
 
     call Init_Limber(ThisCT, State)
@@ -554,14 +555,17 @@
 
     ! Only if there are extra source windows. Note only flat models supported for sources.
 
-    if (ThisCT%ls%l(ThisCT%ls%nl) > 5000) then
+    ! (custom sources never use Limber)
+    need_bessels = CP%Want_CMB .or. CP%CustomSources%num_custom_sources > 0
+    if (ThisCT%ls%l(ThisCT%ls%nl) > 5000 .and. .not. need_bessels) then
         max_bessels_l_index = ThisCT%ls%IndexOf(5000)
     else
         max_bessels_l_index = ThisCT%ls%nl
     end if
 
-    if (CP%Want_CMB) then
-        max_bessels_etak = min(ThisCT%ls%l(ThisCT%ls%nl), 3000)*2.5_dl*CP%Accuracy%AccuracyBoost
+    if (need_bessels) then
+        max_bessels_etak = max(min(ThisCT%ls%l(ThisCT%ls%nl), 3000)*2.5_dl*CP%Accuracy%AccuracyBoost, &
+            CMBIntegralMaxq(ThisCT%ls%l(ThisCT%ls%nl))*State%tau0 + 1)
     else
         max_bessels_etak = 5000
     end if
@@ -1131,6 +1135,7 @@
 
     initAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost
 
+    call SetModeLimits
     call SetWavenumberLimits
     !     Timesteps during recombination (tentative, the actual
     !     timestep is the minimum between this value and taurst/40,
@@ -1149,17 +1154,19 @@
         ! lensing windows have their own time steps, so the time sampling of recombination only depends on the range
         ! needed for the CMB (with windows, changing CMB C_l by up to 1e-4).
         rec_qeta = min(maximum_qeta, max(20000._dl, 5._dl*maximum_l))
+    else if (CP%CustomSources%num_custom_sources > 0 .and. State%num_redshiftwindows > 0) then
+        ! Custom sources may vary faster, but do not need the very large range for lensing by nearby windows
+        rec_qeta = min(maximum_qeta, max(100000._dl, 40._dl*maximum_l))
     else
         rec_qeta = maximum_qeta
     end if
 
     if (State%flat) then
-        dtaurec_q = 4/(rec_qeta/State%tau0)/initAccuracyBoost
+        State%dtaurec = 4/(rec_qeta/State%tau0)/initAccuracyBoost
     else
-        dtaurec_q = 4/(rec_qeta/State%DMt0)/initAccuracyBoost
+        State%dtaurec = 4/(rec_qeta/State%DMt0)/initAccuracyBoost
     end if
     ! AL:Changed Dec 2003, dtaurec feeds back into the non-flat integration via the step size
-    State%dtaurec = dtaurec_q
     ! dtau rec may be changed by Thermo_Init
 
     if (CP%WantCls) then
@@ -1252,12 +1259,14 @@
 
     q_switch = 2*6.3/State%taurst
     ! If the low-k logarithmic grid reaches the horizon-entry switch, skip the intermediate linear interval.
-    qmax_log = min(dkn1/dlnk0, q_switch)
+    qmax_log = min(dkn1/dlnk0, q_switch, qmax)
     ! Want linear spacing for wavenumbers which come inside horizon
     ! Could use sound horizon, but for tensors that is not relevant
 
     q_cmb = 2*l_smooth_sample/State%DMt0*SourceAccuracyBoost ! assume everything is smooth at l > l_smooth_sample
-    if (CP%Want_CMB .and. maximum_l > 5000 .and. CP%Accuracy%AccuratePolarization) q_cmb = q_cmb*1.4
+    ! (unlensed spectra are less smooth, and calculated only up to the output lmax)
+    if (CP%Want_CMB .and. maximum_l > merge(5000, 4000, CP%DoLensing) .and. CP%Accuracy%AccuratePolarization) &
+        q_cmb = q_cmb*1.4
     q_cmb = max(q_switch*2, q_cmb)
     ! prevent EE going wild in tail
     dksmooth = q_cmb/2/(SourceAccuracyBoost)**2
@@ -1764,7 +1773,8 @@
 
     qmax_int = min(qmax, max_bessels_etak/State%tau0)
 
-    IntSampleBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%IntkAccuracyBoost
+    ! (much longer steps are aliased, see below)
+    IntSampleBoost = max(0.9_dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%IntkAccuracyBoost)
 
     ! Fixing the # of k for the integration.
 
@@ -1933,13 +1943,13 @@
     real(dl) function LensingOnlyWindowsMinq(qmin_cmb) result(q_lens_only)
     ! Wavenumber above which only lensing window and magnification sources are integrated: above the CMB sources'
     ! range (see FlatSourceTransfers, including the extended range at low L with narrow windows) and the window_qmax
-    ! of all other windows. Huge without window_qmax (AccuracyTarget = 0) or with custom sources.
+    ! of all other windows. Huge without window_qmax (AccuracyTarget = 0).
     real(dl), intent(in) :: qmin_cmb
     real(dl) BessIntBoost
     integer w_ix
 
     q_lens_only = huge(1._dl)
-    if (.not. allocated(window_qmax) .or. CP%CustomSources%num_custom_sources > 0) return
+    if (.not. allocated(window_qmax)) return
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     q_lens_only = max(qmin_cmb, CMBIntegralMaxq(maximum_l), max(850, maximum_l)*3*BessIntBoost*1.2_dl/State%tau0)
     do w_ix = 1, State%num_redshiftwindows

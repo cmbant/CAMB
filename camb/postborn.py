@@ -145,6 +145,9 @@ def get_field_rotation_power_from_PK(
     if lmax < 3000:
         raise ValueError("field rotation assumed lmax >= 3000")
 
+    curl = definition == "curl" and not flat
+    lmax, Q_splines = _lens_pair_integrals(results, PK, chi_source, lmax, acc, radial=curl)
+
     # L sampling for output
     if lsamp is None:
         lsamp = np.hstack(
@@ -156,13 +159,12 @@ def get_field_rotation_power_from_PK(
                 np.arange(3000, lmax // 2 + 1, max(1, int(1000 // acc))),
             )
         )
+        lsamp = lsamp[lsamp <= lmax // 2]
     lsamp = np.asarray(lsamp)
     if np.any(lsamp < 0):
         raise ValueError("lsamp must not be negative")
     Ls = np.unique(np.hstack((np.floor(lsamp), np.ceil(lsamp))).astype(int))
 
-    curl = definition == "curl" and not flat
-    lmax, Q_splines = _lens_pair_integrals(results, PK, chi_source, lmax, acc, radial=curl)
     lmin = 2 if flat else 1
     ls = np.arange(lmax + 1, dtype=np.float64)
     log_ls = np.log(np.maximum(ls, 1))
@@ -249,7 +251,7 @@ def get_field_rotation_BB(
     results = camb.get_results(par_CMB)
     CE = results.get_unlensed_scalar_cls(lmax, CMB_unit=CMB_unit, raw_cl=True)[:, 1]
     CEsp = InterpolatedUnivariateSpline(np.arange(CE.shape[0]), CE)
-    lsamp, clcurl = get_field_rotation_power(params, acc=acc, flat=flat, definition=definition)
+    lsamp, clcurl = get_field_rotation_power(params, lmax=max(lmax, 20000), acc=acc, flat=flat, definition=definition)
     lsamp, BB = get_field_rotation_BB_integral(lsamp, clcurl, CEsp, lmax, acc=acc, raw_cl=raw_cl)
     if spline:
         return InterpolatedUnivariateSpline(lsamp, BB)

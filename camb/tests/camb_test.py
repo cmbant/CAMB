@@ -329,12 +329,20 @@ class CambTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             ini_file = os.path.join(temp_dir, "python_params.ini")
+            self.addCleanup(setattr, camb.config, "lensing_method", camb.config.lensing_method)
+            camb.config.lensing_method = camb.lensing_method_curv_corr
             pars.write_ini(ini_file)
             self.assertTrue(os.path.exists(ini_file))
-            lensing_method = camb.config.lensing_method
+            # the global lensing method is saved, and the default if not in the file
+            camb.config.lensing_method = camb.lensing_method_optimized
             round_tripped = camb.read_ini(ini_file)
-            # an ini file without lensing_method must not change the global setting
-            self.assertEqual(camb.config.lensing_method, lensing_method)
+            self.assertEqual(camb.config.lensing_method, camb.lensing_method_curv_corr)
+            with open(ini_file) as f:
+                lines = [line for line in f if not line.startswith("lensing_method")]
+            with open(ini_file, "w") as f:
+                f.writelines(lines)
+            camb.read_ini(ini_file)
+            self.assertEqual(camb.config.lensing_method, camb.lensing_method_optimized)
             self.assertAlmostEqual(round_tripped.NonLinearModel.HMCode_wiggle_max_fnu, 0.02)
             self.assertAlmostEqual(round_tripped.Accuracy.TimeStepBoost, 1.5)
             self.assertAlmostEqual(round_tripped.Accuracy.LensingBoost, 1.2)
@@ -358,6 +366,11 @@ class CambTest(unittest.TestCase):
             reion_pars.write_ini(reion_ini)
             round_tripped_reion = camb.read_ini(reion_ini)
             self.assertFalse(round_tripped_reion.Reion.Reionization)
+
+            iso_pars = camb.set_params(H0=67, ombh2=0.022)
+            iso_pars.scalar_initial_condition = "initial_iso_CDM"
+            iso_pars.write_ini(reion_ini)
+            self.assertEqual(camb.read_ini(reion_ini).scalar_initial_condition, "initial_iso_CDM")
 
             # original_filename should be the top-level file, not the last INCLUDEd one
             os.mkdir(os.path.join(temp_dir, "sub"))
@@ -2494,6 +2507,130 @@ class CambTest(unittest.TestCase):
             a, b = key.split("x")
             norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
             self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
+
+    def testEvolutionOptions(self):
+        # Evolving the spin temperature is stiff, but should not take many times longer
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12)
+        pars.set_matter_power(redshifts=[50], kmax=1)
+        pars.WantCls = False
+        power = []
+        for pars.Evolve_delta_Ts in (False, True):
+            power.append(camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_b - 1])
+        np.testing.assert_allclose(power[0], power[1], rtol=1e-3)
+        # E polarization quadrupole near the end of tight coupling
+        E_2 = []
+        for boost in (1, 5):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12)
+            pars.Accuracy.AccuracyBoost = boost
+            E_2.append(camb.get_background(pars).get_time_evolution(0.5, np.linspace(60, 160, 40), ["E_2"])[:, 0])
+        np.testing.assert_allclose(E_2[0], E_2[1], atol=0.02 * np.max(np.abs(E_2[1])))
+        # Below the lowest wavenumber
+        data = camb.get_background(camb.set_params(H0=67.5, ombh2=0.022, omk=-0.05))
+        with self.assertRaisesRegex(CAMBError, "below the lowest mode"):
+            data.get_time_evolution(1e-4, [100, 1000])
+
+    def testChangedTransferParams(self):
+        # Changing the multipoles after calculating transfer functions is an error, not a crash
+        pars = camb.set_params(H0=67.5, ombh2=0.022, lmax=300, r=0.1, lens_potential_accuracy=0)
+        for name in ("max_l", "max_l_tensor"):
+            for only_time_sources in (True, False):
+                results = camb.CAMBdata()
+                results.calc_transfers(pars, only_time_sources=only_time_sources)
+                setattr(results.Params, name, getattr(pars, name) + 50)
+                with self.assertRaisesRegex(CAMBError, "max_l has changed"):
+                    results.power_spectra_from_transfer()
+        for name, value in (("min_l", 1), ("DoLensing", True)):
+            results = camb.get_transfer_functions(camb.set_params(H0=67.5, ombh2=0.022, lmax=300, DoLensing=False))
+            setattr(results.Params, name, value)
+            with self.assertRaisesRegex(CAMBError, "has changed|without the lensing potential"):
+                results.power_spectra_from_transfer()
+        results = camb.get_transfer_functions(
+            camb.set_params(H0=67.5, ombh2=0.022, mnu=0, lmax=200, WantScalars=False, WantVectors=True)
+        )
+        results.Params.max_l = 300
+        with self.assertRaisesRegex(CAMBError, "max_l has changed"):
+            results.power_spectra_from_transfer()
+        # Tensor wavenumber range ending where steps are logarithmic
+        pars.max_l_tensor = 20
+        pars.max_eta_k_tensor = 40
+        self.assertTrue(np.all(camb.get_results(pars).get_tensor_cls(20)[2:, 0] > 0))
+
+    def testEarlyReionization(self):
+        # Reionization during recombination gives an error rather than ending the process
+        for args in ({"zrei": 9, "reion_exp_power": 0.4}, {"zrei": 100}):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, lmax=100, reionization_model="ExpReionization", **args)
+            for want_cls in (True, False):
+                pars.WantCls = want_cls
+                pars.WantTransfer = True
+                with self.assertRaisesRegex(CAMBError, "Reionization starts before recombination"):
+                    camb.get_results(pars)
+
+    def testNoDerivedParameters(self):
+        # Calculations that need derived background quantities when WantDerivedParameters is False
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, dark_energy_model="ppf", w=-0.8, wa=0.3, WantCls=False)
+        pars.set_matter_power(redshifts=[1, 0], kmax=2)
+        pars.NonLinear = model.NonLinear_pk
+        pars.NonLinearModel.set_params(halofit_version="casarini")
+        outputs = []
+        for want_derived in (True, False):
+            pars.WantDerivedParameters = want_derived
+            results = camb.get_results(pars)
+            outputs.append((results.get_BAO([0.3, 0.5]), results.get_matter_power_spectrum(maxkh=1)[2]))
+        np.testing.assert_allclose(outputs[1][0], outputs[0][0])
+        np.testing.assert_allclose(outputs[1][1], outputs[0][1], rtol=1e-5)
+        pars.z_outputs = [0.3]
+        with self.assertRaisesRegex(CAMBError, "Outputs have not been calculated"):
+            camb.get_background(pars).get_background_outputs()
+
+    def testExtendBesselTable(self):
+        # The table is reused for small changes of BesselBoost, also if it then needs a larger range
+        spectra = []
+        for boost, max_eta_k in ((1.1, 1500), (1.109, 4000)):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, lmax=500, DoLensing=False)
+            pars.max_eta_k = max_eta_k
+            pars.Accuracy.BesselBoost = boost
+            spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(500)[2:, :2])
+        np.testing.assert_allclose(spectra[1], spectra[0], rtol=3e-3)
+
+    def testInitialVectorIsocurvature(self):
+        spectra = []
+        for initial_condition in ("initial_vector", "initial_iso_baryon"):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, lmax=1000, DoLensing=False)
+            pars.scalar_initial_condition = initial_condition
+            pars.InitialConditionVector = [0, 0, 1, 0, 0]
+            spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(1000)[2:, :2])
+        np.testing.assert_allclose(spectra[0], spectra[1], rtol=1e-6)
+
+    def testPhantomFluidTable(self):
+        a = np.logspace(-3, 0, 50)
+        pars = camb.set_params(H0=67.5, ombh2=0.022, lmax=200, w=-1.1, dark_energy_model="fluid")
+        ref = camb.get_results(pars).get_total_cls(200)[2:, 0]
+        pars.set_dark_energy_w_a(a, np.full(len(a), -1.1), dark_energy_model="fluid")
+        np.testing.assert_allclose(camb.get_results(pars).get_total_cls(200)[2:, 0], ref, rtol=1e-5)
+        with self.assertRaises(CAMBError):
+            pars.set_dark_energy_w_a(a, -1.1 + 0.2 * a, dark_energy_model="fluid")
+
+    def testReionizationTransfers(self):
+        # The relative velocity transfer function depends on reionization, also if CMB spectra are not calculated
+        var = {"var1": "v_baryon_cdm", "var2": "v_baryon_cdm", "nonlinear": False}
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.055, lmax=300)
+        PK = camb.get_matter_power_interpolator(pars, zs=[0, 3], kmax=1, **var)
+        pars.set_matter_power(redshifts=[0, 3], kmax=1)
+        ref = camb.get_results(pars).get_matter_power_interpolator(**var)
+        k = np.array([1e-3, 0.01, 0.1, 0.5])
+        for z in (0, 3):
+            np.testing.assert_allclose(PK.P(z, k), ref.P(z, k), rtol=5e-3)
+
+    def testLowAccuracyBoosts(self):
+        # Sampling must not be aliased for low accuracy settings
+        spectra = []
+        for boosts in ({}, {"AccuracyBoost": 0.75}, {"LensingBoost": 0.5}):
+            pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055, As=2e-9, ns=0.965, lmax=2000)
+            for name, boost in boosts.items():
+                setattr(pars.Accuracy, name, boost)
+            spectra.append(camb.get_results(pars).get_lensed_scalar_cls(2000)[2:, :2])
+        for cls in spectra[1:]:
+            np.testing.assert_allclose(cls, spectra[0], rtol=5e-3)
 
     def testLowLIntegrationTolerance(self):
         # evolution steps through recombination are short enough for the large-scale temperature

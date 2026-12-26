@@ -110,6 +110,7 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
     state.set("get_tensor_cls", params.WantCls and params.WantTensors)
     state.set("want_CMB", params.Want_CMB)
     state.set("want_CMB_lensing", params.Want_CMB_lensing)
+    state.set("lensing_method", config.lensing_method)
     state.set("get_transfer", params.WantTransfer)
     state.set("do_nonlinear", _nonlinear_mode_value(params.NonLinear))
     state.set("evolve_baryon_cs", params.Evolve_baryon_cs)
@@ -216,6 +217,8 @@ def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
     if isinstance(expected.NonLinearModel, (PTHalofit, SecondOrderPK)):
         # always set by the model when initialized for a calculation
         expected.NonLinearModel.Min_kh_nonlinear = type(expected.NonLinearModel)().Min_kh_nonlinear
+    if expected.scalar_initial_condition != "initial_adiabatic":
+        expected.use_cl_spline_template = False  # always set by read_ini
     return expected
 
 

@@ -198,12 +198,12 @@
 
     call BessRanges%Init()
 
-    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/CP%Accuracy%BesselBoost)
-
     file_bessel_boost = CP%Accuracy%BesselBoost
     file_acc = file_bessel_boost*CP%Accuracy%AccuracyBoost
+
+    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/file_bessel_boost)
+    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/file_bessel_boost)
+    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/file_bessel_boost)
 
     call BessRanges%Add_delta(25._dl, 150._dl, 0.5_dl/file_acc)
     ! End at a multiple of the final spacing, so that results do not depend on the maximum x (see ExtendBessels)
@@ -318,9 +318,9 @@
 
     call BessRanges%Init()
 
-    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/CP%Accuracy%BesselBoost)
-    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/CP%Accuracy%BesselBoost)
+    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/file_bessel_boost)
+    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/file_bessel_boost)
+    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/file_bessel_boost)
     call BessRanges%Add_delta(25._dl, final_range_start, 0.5_dl/file_acc)
     call BessRanges%Add_delta(final_range_start, snapped_xmax, old_dx)
 

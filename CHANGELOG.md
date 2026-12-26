@@ -108,9 +108,9 @@ Some models and options change by more:
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times. This has little effect on
   the total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include self-absorption.
-- **Massive neutrinos with `nnu` below 3.044:** compared to 2.0.0, `set_cosmology` with the default degenerate hierarchy now has the requested `mnu`.
-  In 2.0.0 the mass was lower by `(nnu/3.044)^0.75` (e.g. 0.47 rather than 0.6 eV for `nnu = 2.2`). This was already fixed in 2.0.5.
-- **Age of the universe:** this increases by a fraction 2e-5.
+- **Age of the universe:** this increases by a fraction of 2e-5 to 4e-5.
+- **Baryon sound speed at `z > 2800`:** this was up to 25% too high while the baryon temperature follows the photon temperature, which only
+  matters at very high `k`.
 
 ### New features and changed defaults
 
@@ -138,9 +138,12 @@ Some models and options change by more:
   returned as arrays as well as written to files, or only returned if `output_root=None`. Full output files are sampled more
   finely, so that they can be interpolated accurately in all three multipoles, but are larger.
 - The default lensing method uses Gauss-Legendre integration for all runs, and is 2-3 times faster. The previous default
-  is `lensing_method_curv_corr` ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)).
+  is `lensing_method_curv_corr`. Reading an `.ini` file without `lensing_method` sets the default method, rather than keeping
+  that of any file read before, and `write_ini` saves the current method ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)).
 - `camb.set_params(..., DoLensing=False)`, and `set_for_lmax` if `DoLensing` is already false, now only calculate what is needed for the
-  unlensed spectra. These are accurate to 1e-3 up to `lmax`.
+  unlensed spectra. These are accurate to about 1e-3 up to `lmax`, for `lmax` up to 5000.
+- Runs calculating only matter transfer functions now include reionization. This changes the total matter power by less than 1e-4, but the
+  baryon-CDM relative velocity (`v_baryon_cdm`) was wrong at low redshift and low `k` without it.
 - Matter transfer functions include the Newtonian-gauge potentials `Psi_N` and `Phi_N`, scaled by `k^2`. Transfer function
   files have two extra columns.
 - `camb.get_matter_power_interpolator` no longer calculates the CMB. Set `k_per_logint` when using transfer-only runs to
@@ -166,7 +169,7 @@ Some models and options change by more:
 - Dark energy classes are evolved singly unless they define `SupportsBatchedEvolution`. The perturbation methods must then only use their
   own variables, and `PerturbedStressEnergyModes` and `PerturbationEvolveModes` can be defined to vectorize them.
 - The `dDeltaxe_dtau` method of recombination classes takes arrays over modes.
-- `ClTransferData.cmb_ix` gives the multipoles at which CMB transfer functions are calculated, as source windows use extra ones.
+- `ClTransferData.cmb_ix` gives the indices of the multipoles used for the CMB, as source windows use extra ones.
 - `do_bispectrum` and `hard_bispectrum` are removed from `config.f90`: bispectra now use similar sampling to the power spectra.
 - The tight coupling approximation is derived in the new notebook `docs/TightCoupling.ipynb`
   ([note](docs/changelog/2026-12-22-tight-coupling.md)).
@@ -199,8 +202,14 @@ Wrong results:
   windows, and the interpolated result was 40% low at `L = 100`. `TxP` and `ExP` from `get_cmb_unlensed_scalar_array_dict` were
   not zero, but for `L` of 100 to 400 `TxP` was up to 22% wrong, `ExP` typically 40%, and custom sources several per cent. They
   now agree with results without windows to 1% or better for `L < 400`.
+- CMB spectra above `L = 5000` were wrong with source windows (unlensed spectra were nearly zero, and lensed TT 10% low at `L = 6000`).
 - Custom source spectra were wrong with source windows if `Want_CMB = False`, and their cross-spectra did not include
   the lensing factors.
+- Changing `BesselBoost` by less than 0.01 between calculations could give large errors (60% in EE).
+- `lensing_method = 1` with `min_l = 1` gave 8% errors in the low-`L` lensing corrections.
+- `get_background` results could depend slightly on earlier calculations.
+- Post-Born rotation for nearby sources is only output for `L` where it is calculated accurately, and `get_field_rotation_BB`
+  supports `lmax > 10000`.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, the sharp-shell 21cm files, and the column labels
   of 21cm transfer function files.
 - Extrapolating the matter power spectrum with fewer than two points inside the calculated range.
@@ -213,6 +222,10 @@ Clear errors rather than crashes, hangs or wrong values:
 - `NonLinearModel`, `Reion` or `Recomb` set to `None`.
 - Primordial bispectra for non-flat models, which used the flat-model calculation.
 - Repeated or unsorted `Transfer.PK_redshifts`.
+- Reionization starting before the end of recombination.
+- `get_time_evolution` for wavenumbers below the lowest mode of a closed model.
+- Changing `min_l`, `max_l`, `max_l_tensor` or `DoLensing` of a results object before `power_spectra_from_transfer`, and very
+  small `max_eta_k_tensor`.
 - Non-linear models that fail or give NaN, and `get_sigmaR` or `Transfer.kmax` with too small a range of wavenumbers.
 - Invalid dark energy parameters. Early dark energy that remains today changes `H(z=0)`, which gives a warning above 1e-4 and an
   error above 1e-2.
@@ -221,11 +234,15 @@ Clear errors rather than crashes, hangs or wrong values:
 
 Also:
 
+- `get_BAO` and the `casarini` halofit work if `WantDerivedParameters = False`, and `set_dark_energy_w_a` accepts
+  a table with `w < -1` everywhere for the fluid model.
 - Crashes with very small `lmax`, low or high `lAccuracyBoost`, non-linear source windows without CMB lensing, and saved
   tensor or vector transfer functions.
 - Python views of parameters, such as `camb.set_params(...).InitPower`, could use freed memory.
 - `max_zrei` is read from `.ini` files, `write_ini` works with `Reionization = False`, and ini file validation fails if the
   process crashes.
+- `write_ini` works with isocurvature initial conditions, and `get_tensor_cls` does not warn about non-zero values being zero.
+- `camb.postborn.cl_kappa_limber` is removed.
 - `camb.postborn` field rotation and `camb.emission_angle` are 2-3 times faster.
 
 ## Changes from 1.x to 2.0.5
@@ -349,6 +366,9 @@ Also:
   lighter eigenstates (about 5e-4 for three degenerate 0.02eV masses). Very
   light neutrinos, which previously inverted to zero mass and zero `Omega_nu`,
   now get real masses and the correct relativistic density.
+  With the default degenerate hierarchy, masses in 2.0.0 were also lower by
+  `(nnu/3.044)^0.75` for `nnu` below 3.044 (0.47 rather than 0.6 eV for
+  `nnu = 2.2`); this was fixed in 2.0.5.
 - `set_cosmology(omnuh2_active=...)` (with `mnu=None`) sets `Omega_nu h^2` for
   the active neutrinos directly. `meffsterile` keeps its Planck-paper definition.
 - `standard_neutrino_neff` is now applied consistently to the eigenstate

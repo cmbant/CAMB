@@ -423,8 +423,6 @@
         if (.not. P%WantCls) then
             ! High-precision P(k) needs accurate polarization (~3e-4 effect at k~0.1/Mpc)
             if (.not. P%Transfer%high_precision) this%CP%Accuracy%AccuratePolarization = .false.
-            ! Sources
-            this%CP%Reion%Reionization = this%CP%transfer_21cm_cl
         end if
     end if
 
@@ -624,14 +622,14 @@
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
                 min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
             if (Win%Window%source_type == window_21cm) this%CP%Do21cm = .true.
-            if (Win%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
-                this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
-                Win%mag_index = this%num_extra_redshiftwindows
-            end if
             !$OMP END CRITICAL
         end do
         ! (assigned in order, so that saved time sources match a later calculation with the same windows)
         do nu_i = 1, this%num_redshiftwindows
+            if (this%Redshift_W(nu_i)%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
+                this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
+                this%Redshift_W(nu_i)%mag_index = this%num_extra_redshiftwindows
+            end if
             if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
                 this%num_limber_dens_sources = this%num_limber_dens_sources + 1
                 this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
@@ -1777,8 +1775,12 @@
     if (allocated(this%cmb_ix)) deallocate(this%cmb_ix)
     this%lmin = lmin
     this%use_spline_template = State%CP%use_cl_spline_template
-    ! The template is adiabatic, so not used for pure isocurvature modes (it is for initial_vector, which is 0)
-    if (State%CP%Scalar_initial_condition > 1) this%use_spline_template = .false.
+    ! The template is adiabatic, so not used for pure isocurvature modes (1 is adiabatic, 0 is initial_vector)
+    if (State%CP%Scalar_initial_condition > 1) then
+        this%use_spline_template = .false.
+    else if (State%CP%Scalar_initial_condition == 0 .and. allocated(State%CP%InitialConditionVector)) then
+        if (State%CP%InitialConditionVector(1) == 0) this%use_spline_template = .false.
+    end if
     this%template_l_scale = 1._dl
     if (this%use_spline_template) this%template_l_scale = State%lensing_template_l_scale()
     lmin_log = State%CP%min_l_logl_sampling
@@ -2601,9 +2603,11 @@
         end if
 
         fe = (1._dl - CP%Yhe)*xe_a(i)/(1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*xe_a(i))
-        dtbdla = -2._dl*this%tb(i)
         if (a*this%tb(i) - CP%TCMB < -1e-8) then
-            dtbdla = dtbdla - thomc0*fe/adot*(a*this%tb(i) - CP%TCMB)/a**3
+            dtbdla = -2._dl*this%tb(i) - thomc0*fe/adot*(a*this%tb(i) - CP%TCMB)/a**3
+        else
+            ! coupled to the photon temperature
+            dtbdla = -this%tb(i)
         end if
         barssc = barssc0*(1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*xe_a(i))
         cs2_orig = barssc*this%tb(i)*(1 - dtbdla/this%tb(i)/3._dl)
@@ -4612,7 +4616,7 @@
             ! after last step just extrapolate with previous size
             nsub = max(1, nint(k_step*min(maxR, 4/(kh*h))))
         end if
-        nsub = nint(nsub*State%CP%Accuracy%AccuracyBoost)
+        nsub = max(1, nint(nsub*State%CP%Accuracy%AccuracyBoost))
         dkh = k_step/nsub
         do subk = 1, nsub
             k = kh*h

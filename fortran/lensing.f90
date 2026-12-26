@@ -405,7 +405,7 @@
                     tail(l, 1) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac2
                     if (ee_from_tt) then
                         tail(l, 2) = HighLTemplateAt(l/template_l_scale, C_Temp)*fac3
-                        tail(l, 3) = r_cut*exp(-(l - CP%Max_l)/te_decay_l)*sqrt(tail(l, 1)*tail(l, 2))
+                        tail(l, 3) = r_cut*exp(-(l - CP%Max_l)/te_decay_l)*sqrt(max(0._dl, tail(l, 1)*tail(l, 2)))
                     else
                         tail(l, 2) = HighLTemplateAt(l/template_l_scale, C_E)*fac3
                         tail(l, 3) = HighLTemplateAt(l/template_l_scale, C_Cross)*tail_te_fac
@@ -923,7 +923,7 @@
                 fac = ((X000**2 - 1) + Cg2sq*fac1)*P(l) + Cg2sq*fac3*d2m2 &
                     + 8/llp1*fac1*Cg2*dm11
 
-                if (j > 14) then
+                if (l > 15) then
                     sc = real(interp_fac, dl)
                 else
                     sc = 1._dl
@@ -1507,7 +1507,8 @@
     type(TTimer) :: Timer
 
     associate(CP => State%CP)
-        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
+        ! (fewer points than lmax_sum would be aliased)
+        LensAccuracyBoost = max(0.8_dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost)
         sampling_factor = 1.4_dl*LensAccuracyBoost
         npoints = int(sampling_factor*lmax_sum) + 1
         if (.not. CP%Accuracy%AccurateBB) then
