@@ -69,7 +69,8 @@ class Halofit(NonLinearModel):
     For the terms that depend on the neutrino fraction, only massive neutrinos that do not follow the cold matter at
     :math:`k=3\,h/{\rm Mpc}` are counted, using the calculated linear transfer functions. Heavy sterile neutrinos and
     warm dark matter are then treated as cold matter, though with the correct linear power spectrum. The models are only
-    calibrated for the masses of standard neutrinos.
+    calibrated for the masses of standard neutrinos. With warm dark matter they give too much power at high
+    redshift, where :class:`PTHalofit` (e.g. for CMB lensing) or :class:`SecondOrderPK` are better.
     """
 
     _fields_ = (
@@ -541,6 +542,11 @@ class SecondOrderPK(NonLinearModel):
     Third-order (one-loop) standard Newtonian perturbation theory results for the non-linear correction.
     Only intended for use at high redshift where corrections are perturbative, it will not give
     sensible results at low redshift. See :class:`PTHalofit` for a perturbation theory model for use at low redshift.
+
+    This only depends on the total linear matter power spectrum, so can also be used with warm or mixed dark matter (for
+    wavenumbers where the linear power is not suppressed by orders of magnitude). Species that do not cluster, such as
+    light neutrinos, are not treated separately, which makes the correction too small by a fraction of up to about twice
+    their fraction of the matter.
 
     See Appendix F of `astro-ph/0702600 <https://arxiv.org/abs/astro-ph/0702600>`_ for equations and references.
 

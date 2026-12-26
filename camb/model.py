@@ -774,7 +774,8 @@ class CAMBparams(F2003Class):
                  not meaningful, as they are defined with all neutrinos relativistic, and the HyRec recombination model
                  is not supported. For accurate results where the matter power is suppressed by more than a factor of
                  about ten increase Accuracy.neutrino_q_boost (e.g. to 4). Non-linear models are not calibrated for
-                 warm dark matter, and are unreliable at high redshift.
+                 warm dark matter, and Halofit and HMcode give too much power at high redshift. The PTHalofit non-linear
+                 model is better for CMB lensing, and SecondOrderPK for the matter power at high redshift.
         :param m_wdm: thermal relic mass of the warm dark matter in keV (not eV, as for neutrinos)
         :param standard_neutrino_neff:  default value for N_eff in standard cosmology (non-integer to allow for partial
                 heating of neutrinos at electron-positron annihilation and QED effects)
