@@ -23,7 +23,7 @@ with no effect on the results. All of these are in `equations.f90` (switch times
 - **Baryon velocity.** Without photon perturbations, the velocity of the baryons relative to the photons relaxes to its terminal
   value at the drag rate `opacity/R`. The relaxation rate is limited to 300 times the conformal Hubble rate, and unchanged
   if the drag is slower than that.
-- **Massive neutrinos.** The fluid equations (`massive_nu_fluid.tex`) are also used at `k*tau > 200` (plus the existing delay for
+- **Massive neutrinos.** The fluid equations (`perturbation_approximations.tex`) are also used at `k*tau > 200` (plus the existing delay for
   heavy neutrinos) even if the neutrinos are still relativistic, as the momentum hierarchies limited the step size at high `k`. Their
   initial perturbations are then still oscillating, but do not affect later matter perturbations, so this is not used when early
   output is wanted (as above). The

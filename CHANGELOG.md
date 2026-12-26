@@ -31,7 +31,8 @@ Time in seconds with one thread, after the first call:
 | `EarlyQuintessence`, `lmax = 2500` | 4.9 | 0.43 |
 | Three source windows, `lmax = 2000` | 5.3 | 0.44 |
 
-The main reasons are:
+The main reasons are below. The new approximations for the perturbations are described, with an explanation of the speed, in
+[perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf).
 
 - **Perturbations:** groups of four neighbouring wavenumbers are evolved together, so that the equations vectorize
   ([note](docs/changelog/2026-12-18-batched-k-evolution.md)). Multipole hierarchies are truncated using modes fitted to free

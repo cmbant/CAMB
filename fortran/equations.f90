@@ -273,7 +273,7 @@
     ! slip_ep and baryon_drag_max_rate scaled by the accuracy settings (set in GaugeInterface_Init)
     real(dl) :: slip_ep_boosted, baryon_drag_max_rate_boosted
 
-    ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
+    ! Massive neutrino fluid (equations_scalar.f90; derivation in docs/changelog/perturbation_approximations.tex).
     ! Replaces the momentum hierarchy of an eigenstate at the first time when, for any element, a*mass > nu_fluid_am
     ! (mass in units of the neutrino temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), all scaled by
     ! the accuracy settings. This is when the initial perturbation has streamed away: that needs a spread in velocities,
@@ -1305,7 +1305,7 @@
     subroutine SwitchToNuFluid(EV, a, y, change)
     ! Replace the momentum hierarchies of the eigenstates with change(nu_i) true by a fluid with four variables:
     ! perturbations of the density, pressure, heat flux and anisotropic stress, all divided by the mean density
-    ! (equations in equations_scalar.f90, derivation in docs/changelog/massive_nu_fluid.tex)
+    ! (equations in equations_scalar.f90, derivation in docs/changelog/perturbation_approximations.tex)
     integer, parameter :: W = 1
     type(EvolutionVars) EV, EVout
     real(dl), intent(in) :: a

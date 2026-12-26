@@ -3584,7 +3584,7 @@ class CambTest(unittest.TestCase):
 
     def testMassiveNuFluid(self):
         # The late-time fluid evolution of massive neutrinos, delta_nu/delta_cdm in the CDM frame against a direct
-        # line-of-sight solution of the Boltzmann equation (see docs/changelog/massive_nu_fluid.tex)
+        # line-of-sight solution of the Boltzmann equation (see docs/changelog/perturbation_approximations.tex)
         from scipy.interpolate import CubicSpline
 
         k_exact = [0.01, 0.02, 0.05, 0.1, 0.3]  # 1/Mpc
