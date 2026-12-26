@@ -55,6 +55,8 @@
     ! Next order only switches lower if the other terms of the source (mainly redshift distortions), which have no
     ! correction, are below this fraction of the density there: errors just above the switch are 1.4e-3 at 0.03
     real(dl), parameter :: limber_next_order_max_other = 0.025_dl
+    ! Species with larger nu_masses (17 eV at the neutrino temperature) are matter by equality (grhom_early): warm dark matter
+    real(dl), parameter :: nu_mass_early_matter = 1.e5_dl
     integer, parameter :: arr_omp_min_n = 128
     integer, parameter :: redshift_arr_omp_min_n = 256
     ! Fiducial r_s(zdrag)/D_M from inifiles/planck_2018.ini, matching the high-l template cosmology.
@@ -377,8 +379,6 @@
     real(dl) nu_massless_degeneracy, neff_i, eta_k, h2, nu_perturb_accuracy, max_nu_mass
     real(dl), parameter :: massive_nu_transfer_q_boost_mass = 600._dl
     real(dl), parameter :: massive_nu_transfer_q_5point_mass = 4300._dl
-    ! Species with larger mass (17 eV at the neutrino temperature) are matter by equality (grhom_early): warm dark matter
-    real(dl), parameter :: nu_mass_early_matter = 1.e5_dl
     real(dl) zpeak, sigma_z, zpeakstart, zpeakend
     type(TRedWin), pointer :: Win
     logical back_only
@@ -1295,8 +1295,9 @@
                 NL_Boost = Params%Accuracy%AccuracyBoost*Params%Accuracy%NonlinSourceBoost
                 P%kmax = max(P%kmax, 5._dl*NL_Boost)
                 ! Non-linear models use smaller scales than this. They can be extrapolated (MatterPowerData_SetTail), but
-                ! not the cutoff from warm dark matter (here species heavier than 17 eV at the neutrino temperature)
-                if (any(this%nu_masses(1:Params%Nu_mass_eigenstates) > 1e5_dl)) P%kmax = max(P%kmax, Params%H0)
+                ! not the cutoff from warm dark matter
+                if (any(this%nu_masses(1:Params%Nu_mass_eigenstates) > nu_mass_early_matter)) &
+                    P%kmax = max(P%kmax, Params%H0)
                 maxRedshift = 10._dl
 
                 ! Number of z^{3/2}-spaced nodes for non-linear lensing interpolation

@@ -81,8 +81,8 @@ The unlensed CMB for 3 keV is the same as for CDM to 1e-4 at default accuracy, a
 
 The non-linear models are not calibrated for a cutoff in the linear power. They are close to CDM at $z = 0$ (within 1e-3 for 3 keV at
 $k < 3\,h$/Mpc), but at higher redshift give more power than CDM, when it should be less: by up to 0.2% at $z=1$, 2% at $z=2$ and 20% at
-$z=3$ for 3 keV with `mead2020`, and more for lower masses. The lensing potential power is then 1-2% too high at $L=2000$. The models can also
-fail with an error for low masses with high `kmax`.
+$z=3$ for 3 keV with `mead2020`, and more for lower masses. The lensing potential power is then about 2% too high at $L=2000$.
+`kmax` should be well above the cutoff to calculate the non-linear matter power at high redshift (for CMB lensing this is automatic).
 
 The perturbation theory models are better. They have also not been compared to warm dark matter simulations, but
 `SecondOrderPK` only depends on the total linear power, and does not have the spurious excess. Non-linear power relative to CDM at
@@ -102,7 +102,7 @@ of the excess in the lensing potential power relative to CDM is removed:
 
 | | $L = 1000$ | 2000 | 4500 |
 |---|---|---|---|
-| 3 keV, `mead2020` | 0.7% | 1.5% | 2.1% |
-| 3 keV, `PTHalofit` | 0.02% | 0.1% | 0.7% |
-| 1 keV, `mead2020` | 3.9% | 5.8% | 6.8% |
+| 3 keV, `mead2020` | 1.0% | 1.8% | 2.5% |
+| 3 keV, `PTHalofit` | 0.02% | 0.1% | 0.9% |
+| 1 keV, `mead2020` | 3.8% | 5.7% | 6.6% |
 | 1 keV, `PTHalofit` | 0.4% | 1.7% | 5.0% |
