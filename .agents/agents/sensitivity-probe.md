@@ -21,7 +21,8 @@ It creates a detached git worktree at HEAD, initializes submodules, applies
 staged tracked changes, then applies unstaged tracked changes, including tracked
 submodule diffs, then builds CAMB in the copy. It intentionally ignores
 untracked files. Record the printed copy path, source HEAD, and build summary.
-Rebuild only with the printed `rebuild_command`.
+Rebuild only with the printed `rebuild_command`, and run from the root of the copy
+so that `import camb` uses its build.
 
 ## Procedure
 1. Make the code-only /tmp copy as above. Build it. Run all A/B there.
@@ -45,8 +46,8 @@ Rebuild only with the printed `rebuild_command`.
    Stage B — Sub-accuracy parameter: the winning broad axis multiplies several
      specific sub-accuracy parameters. Vary those INDIVIDUALLY (not the broad
      boost) to find the single sub-parameter that moves the output.
-     `python -m camb.check_accuracy <ini> --refine-accuracy-components` can do
-     this for outputs that it compares.
+     `python -m camb.check_accuracy <ini> --find-minimal-boosts
+     --refine-accuracy-components` can do this for outputs that it compares.
 
      For the moving sub-parameter, do not stop at "2 works." Measure a small
      value ladder sufficient to inform scope and convergence: baseline, smaller

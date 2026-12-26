@@ -64,7 +64,7 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
   8 or so for high-accuracy lensing spectra at high ell (this mainly increases `kmax`).
 - Changes to the scalar equations must work for both single modes and batches of modes, see
   `/docs/source/modifying_code.rst`.
-- Approximations used for the perturbations are described in `/docs/perturbation_approximations.tex`; numerical changes
-  have a short note in `/docs/changelog`.
+- Approximations used for the perturbations are described in
+  `/docs/changelog/perturbation_approximations.tex`; numerical changes have a short note in `/docs/changelog`.
 - Use `python -m camb.check_accuracy` to assess numerical stability by comparing a default run to a high-accuracy run.
 - When testing timing, always discard first camb call (which precompute Bessels etc.)

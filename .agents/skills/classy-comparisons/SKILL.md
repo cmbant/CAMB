@@ -8,9 +8,7 @@ user-invocable: true
 # CLASSy Comparisons
 
 Use this skill when you need to compare CAMB against a local install of the
-latest released CLASS/classy version.
-CLASS/classy does not run on Windows, so these commands assume a Unix-like
-shell.
+latest released CLASS/classy version. It does not run on Windows.
 
 ## Install
 
@@ -18,7 +16,7 @@ The `classy` package on PyPI includes CLASS itself. Install the latest release
 outside the CAMB environment (it is compiled, which takes about a minute):
 
 ```bash
-export CLASS_WORKDIR=${CLASS_WORKDIR:-${TMPDIR:-/tmp}/classy-comparisons}
+CLASS_WORKDIR=/tmp/classy-comparisons  # or anywhere outside the CAMB checkout
 python -m pip install --upgrade --target "${CLASS_WORKDIR}/classy-local" classy
 python -m pip list --path "${CLASS_WORKDIR}/classy-local" | grep classy
 ```
@@ -34,14 +32,15 @@ root of the CAMB checkout. Append the install to the path, so that its copies of
 numpy and scipy are not used instead of the ones CAMB uses:
 
 ```python
-import os
 import sys
 
 import camb
 
-sys.path.append(os.path.join(os.environ["CLASS_WORKDIR"], "classy-local"))
+sys.path.append("/tmp/classy-comparisons/classy-local")
 from classy import Class
 ```
+
+Set `OMP_NUM_THREADS` before the imports if a specific number of threads is needed.
 
 ## Matched Conventions
 
@@ -67,6 +66,10 @@ For Planck-era RECFAST matching in CAMB, use
 defaults are close to these Planck-era RECFAST knobs, but robust comparison
 drivers should still set them explicitly when the exact RECFAST approximation is
 part of the test.
+
+CLASS `lensed_cl` and `raw_cl` are dimensionless: compare with CAMB
+`get_cmb_power_spectra(CMB_unit=None, raw_cl=True)` and
+`get_lens_potential_cls(raw_cl=True)`.
 
 ## CAMB Neutrino Mapping
 
@@ -97,43 +100,16 @@ neutrino_hierarchy="degenerate"` becomes one CLASS species with
 `N_ur=0`, `N_ncdm=1`, `deg_ncdm=3`, `T_ncdm=(4/11)**(1/3)*(3.044/3)**0.25`,
 and `omega_ncdm=pars.omnuh2`.
 
-For a hand-specified CAMB model with general eigenstate degeneracies, use the
-same rule. For example, if CAMB has two eigenstates with
-`nu_mass_numbers=[2, 1]`, `nu_mass_degeneracies=[2.1, 0.944]`, and
-`nu_mass_fractions=[0.75, 0.25]`, then CLASS should use
-`deg_ncdm="2,1"`,
-`T_ncdm=f"{T_std*(2.1/2)**0.25},{T_std*(0.944/1)**0.25}"`, and
-`omega_ncdm=f"{pars.omnuh2*0.75},{pars.omnuh2*0.25}"`.
-
 CLASS neutrino-related parameters to check:
 
 - Physics mapping: `N_ur`, `N_ncdm`, `omega_ncdm`/`Omega_ncdm`/`m_ncdm`,
   `T_ncdm`, `deg_ncdm`, and `ksi_ncdm`. For CAMB standard thermal neutrinos
   use `ksi_ncdm=0` or leave it unset.
-- Nonthermal distributions: `use_ncdm_psd_files`, `ncdm_psd_filenames`, and
-  `ncdm_psd_parameters`. Leave unset for CAMB thermal Fermi-Dirac neutrinos.
 - Numerical neutrino controls: `tol_ncdm_bg`, `tol_ncdm_synchronous` (setting
-  `tol_ncdm` has no effect, it is overwritten by this), `tol_M_ncdm`,
-  `ncdm_N_momentum_bins`, `ncdm_quadrature_strategy`, `ncdm_maximum_q`,
+  `tol_ncdm` has no effect, it is overwritten by the value for the gauge used),
+  `tol_M_ncdm`, `ncdm_N_momentum_bins`, `ncdm_quadrature_strategy`, `ncdm_maximum_q`,
   `l_max_ncdm`, `ncdm_fluid_approximation`, and
   `ncdm_fluid_trigger_tau_over_tau_k`. Record these when changed.
-- Massless-neutrino perturbation parameters: `ceff2_ur`, `cvis2_ur`,
-  `ur_fluid_approximation`, and `ur_fluid_trigger_tau_over_tau_k`. Leave at
-  defaults for standard CAMB comparisons unless deliberately testing altered
-  massless-neutrino physics.
-
-## Comparison Rules
-
-- Match cosmological parameters explicitly. Do not assume CAMB and CLASS
-  defaults use the same neutrino, helium, or recombination conventions.
-- Compare like with like: unlensed with unlensed, lensed with lensed, raw `C_l`
-  with raw `C_l`, and the same unit normalization.
-- Put both codes on a common `ell`, `k`, or redshift grid before taking
-  differences.
-- Record any non-default CLASS precision file or precision overrides used in the
-  comparison.
-- When debugging a discrepancy, first confirm that CLASS runs standalone before
-  changing CAMB or CLASS precision settings.
 
 ## CLASS Precision Settings
 
@@ -147,13 +123,15 @@ lensing potential and matter power. Two defaults cause most of the last one:
 - the massive neutrino fluid approximation makes P(k) low by 0.2% at
   k = 0.03-0.05/Mpc.
 
-For matter power and lensing potential these are enough:
+For matter power and lensing potential to about 0.1%, change these (3 turns the
+fluid approximation off):
 
 ```python
 class_params.update({"tol_ncdm_synchronous": 1e-5, "ncdm_fluid_approximation": 3, "l_max_ncdm": 40})
 ```
 
-For a CMB reference also use (about 40s with four threads for lmax 4500):
+For a CMB reference, or better than 0.1%, add these (about a minute with four
+threads for lmax 4500):
 
 ```python
 class_params.update({
@@ -168,11 +146,12 @@ class_params.update({
 })
 ```
 
-With these, matched parameters and boosted CAMB accuracy, expect differences for
-100 < l < 2500 of at most 2e-4 in lensed TT and EE and 5e-5 in the lensing
-potential, and 3e-4 in linear P(k) for k < 1/Mpc. Default CAMB is within 5e-4 for
-l > 100. A larger difference means that something is not matched or not converged:
-converge each code separately before deciding which one is wrong.
+With these and matched parameters, without non-linear corrections, expect
+differences for 100 < l < 2500 of about 2e-4 in lensed TT and EE and 1e-4 in the
+lensing potential, and 3e-4 in P(k) for k < 1/Mpc, for CAMB with
+`set_accuracy(AccuracyBoost=2, lAccuracyBoost=2, lSampleBoost=2)` and
+`lens_potential_accuracy=8`. Default CAMB is within 5e-4. If differences are much
+larger, converge each code separately before deciding which one is wrong.
 
 ## Lensed CMB Accuracy Checks
 
@@ -181,11 +160,11 @@ converge each code separately before deciding which one is wrong.
   and truncate only for the comparison. As a starting point, use
   `l_max_scalars = lmax_plot + 2000`
 - For purely numerical comparisons, match the effective lensing/source cutoff,
-  not just the named accuracy setting. If CAMB's reference has `max_eta_k`, first
-  convert it to a physical source cutoff using CAMB's conformal age:
+  not just the named accuracy setting. Convert `max_eta_k` of the CAMB run being
+  compared to a physical source cutoff using CAMB's conformal age:
 
 ```python
-camb_kmax_1Mpc = camb_max_eta_k / camb_eta0
+camb_kmax_1Mpc = results.Params.max_eta_k / results.tau0
 ```
 
 - For CLASS 3.2 and later, the default CMB lensing-potential calculation uses
@@ -201,20 +180,6 @@ class_params["k_max_limber_over_l_max_scalars"] = camb_kmax_1Mpc / class_l_max_s
   CLASS compute `l_max_scalars`, recompute this ratio so the physical
   `k_max [1/Mpc]` remains fixed.
 
-- Do not use `k_max_tau0_over_l_max` to match the high-k CMB lensing reach for
-  CLASS 3.2+ full-Limber `lCl` comparisons. That parameter controls the primary
-  CMB transfer/source cutoff and can make flat lensed-CMB runs much slower
-  without matching the full-Limber lensing cutoff being tested. Use it only when
-  deliberately matching primary-CMB transfer cutoffs, or explicitly setting
-  `want_lcmb_full_limber = no`.
-
-- `P_k_max_h/Mpc` and `P_k_max_1/Mpc` control output matter-power calculations.
-  They are not the CMB-lensing source cutoff and should not be used to match
-  CAMB lensed-CMB source reach unless the comparison is explicitly about
-  exported matter power.
-
-## Timing Hygiene
-
-- Set the environment variable OMP_NUM_THREADS before importing CLASS if a
-  specific thread number is needed. Discard the first run, which may be doing
-  one-off cached calculations (esp. for non-flat).
+- `k_max_tau0_over_l_max` (primary CMB cutoff) and `P_k_max_h/Mpc` or
+  `P_k_max_1/Mpc` (matter power output) do not set the lensing source reach with
+  full Limber, so do not use them to match it.

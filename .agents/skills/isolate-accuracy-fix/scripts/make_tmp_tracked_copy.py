@@ -73,7 +73,6 @@ def apply_patch(repo: Path, patch: bytes, label: str) -> bool:
 def remove_worktree(source: Path, destination: Path) -> None:
     git(source, ["worktree", "remove", "--force", str(destination)], check=False)
     shutil.rmtree(destination, ignore_errors=True)
-    git(source, ["worktree", "prune"], check=False)
 
 
 def build_camb(repo: Path, python: str) -> dict[str, object]:

@@ -24,14 +24,10 @@ diff plus its own changelog entry. Never combine fixes for different issues.
 ## Disposable tracked copy
 
 For every `/tmp` reproduction or A/B copy, use this skill's
-`scripts/make_tmp_tracked_copy.py`. It creates a detached git worktree at HEAD,
-initializes submodules, applies staged tracked changes, then applies unstaged
-tracked changes, including tracked submodule diffs, then builds CAMB in the
-copy. It intentionally ignores untracked files. Record the printed copy path,
-source HEAD, and build summary in the evidence bundle.
-
-Rebuild the copy only with the printed `rebuild_command` (which does not use a
-shared `CAMB_BUILD_DIR`), and delete it with the printed `remove_command`.
+`scripts/make_tmp_tracked_copy.py`. It builds a detached worktree at HEAD with
+staged and unstaged tracked changes applied, ignoring untracked files. Rebuild
+and remove the copy only with the commands it prints. Record the copy path and
+source HEAD in the evidence bundle.
 
 ## Step 1 — Triage (you)
 
