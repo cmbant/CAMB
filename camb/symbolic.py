@@ -16,6 +16,7 @@ A Lewis July 2017
 
 import ctypes
 import os
+from functools import lru_cache
 from typing import Any
 
 import sympy
@@ -671,6 +672,7 @@ hierarchies = get_hierarchies()
 scalar_E_source = visibility * 15 * polter / 8 / (f_K(tau0 - t) * k) ** 2
 
 
+@lru_cache
 def get_scalar_temperature_sources(checks=False):
     """
     Derives terms in line of sight source, after integration by parts so that only integrated against
