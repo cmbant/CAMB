@@ -3763,9 +3763,9 @@ class CambTest(unittest.TestCase):
         # Heavy sterile neutrinos and warm dark matter must become equivalent to CDM in the non-linear models
         kh = np.array([0.1, 0.3, 1.0, 3.0])
 
-        def nonlinear_power(version, **kwargs):
+        def nonlinear_power(version, kmax=10, **kwargs):
             pars = camb.set_params(H0=67, ombh2=0.0224, YHe=0.245, As=2.1e-9, ns=0.965, WantCls=False, **kwargs)
-            pars.set_matter_power(redshifts=[0, 1], kmax=10, silent=True)
+            pars.set_matter_power(redshifts=[0, 1], kmax=kmax, silent=True)
             pars.NonLinearModel.set_params(halofit_version=version)
             results = camb.get_results(pars)
             k, _, pk = results.get_nonlinear_matter_power_spectrum()
@@ -3786,6 +3786,12 @@ class CambTest(unittest.TestCase):
                 for m in masses
             ]
             self.assertLess(np.max(np.abs(np.diff(np.log(power), 2, axis=0))), 0.03, version)
+
+        # unclustered fraction is extrapolated if kmax is low
+        for args, tol in [({"omch2": 0.11, "mnu": 0.9}, 0.02), ({"omch2": 0, "omwdmh2": 0.12, "m_wdm": 10}, 1e-3)]:
+            low, low_cdm = (nonlinear_power("takahashi", 0.5, **m)[0, :2] for m in (args, {"omch2": 0.12}))
+            high, high_cdm = (nonlinear_power("takahashi", 10, **m)[0, :2] for m in (args, {"omch2": 0.12}))
+            np.testing.assert_allclose(low / low_cdm, high / high_cdm, rtol=tol)
 
     def testNonlinearWindowsWithoutLensing(self):
         # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off

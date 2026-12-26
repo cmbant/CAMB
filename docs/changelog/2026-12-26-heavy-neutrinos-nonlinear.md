@@ -16,6 +16,8 @@ then $d(k)$ is the fraction of matter that is not clustered with the cold matter
 - $f_\nu = d(k_\star)$ with $k_\star = 3\,h/{\rm Mpc}$, limited to the range from zero to the total fraction in massive species
 - cold to total ratio $1/(1-\min[d(k), f_\nu])$, so species that are clustered at $k_\star$ are part of the cold matter
 
+If `kmax` is too low to reach $k_\star$, $d(k)$ is extrapolated linearly in $\log k$ (limited to the total fraction in massive species).
+
 There is no mass threshold, so the result is continuous in the masses, and any combination of species can be used.
 $\Delta_c$ is used rather than the CDM and baryon total (`delta_nonu`) so that this also works without any CDM, when the CDM
 perturbation is that of test particles. `delta_nonu` is then only the baryons, which are less clustered by about 0.4% at $z=0$ and
@@ -60,7 +62,8 @@ $$\Delta N_{\rm eff} = (T/T_\nu)^4 = (94.07\,{\rm eV}\;\Omega_{\rm wdm}h^2/m)^{4
 
 e.g. 5.9e-4 for 3 keV. Species that are cold well before matter-radiation equality (`nu_masses` above 1e5, or 17 eV at the neutrino
 temperature) are counted as matter for `zeq`, `keq` and `thetaeq`, for the time after which massless neutrinos can be neglected, and
-for the matter density used by HyRec and CosmoRec.
+for the matter density used by HyRec (the CMB spectra would otherwise be wrong by up to 0.8%).
+CosmoRec only uses the Hubble rate. With either, 3 keV and CDM agree as well as with Recfast.
 
 Baryon isocurvature modes can also be used without any CDM. The CDM isocurvature mode is then not defined, and gives an error.
 

@@ -1136,13 +1136,14 @@
     ! k_cold_clustering. Species that are still clustered there are treated as cold matter, by keeping d fixed at larger
     ! k. The result is continuous in the masses, and heavy species are equivalent to CDM.
     ! (the CDM perturbation is evolved, as that of test particles, even if there is no CDM)
+    ! If the transfer functions do not reach k_cold_clustering, d is extrapolated linearly in log(k).
     class(CAMBdata), intent(in) :: State
     integer, intent(in) :: itf
     real(dl), intent(out) :: f_unclustered
     real(dl), intent(in), optional :: log_kh(:) ! must be increasing
     real(dl), intent(out), optional :: log_ratio(:)
     real(dl), allocatable :: log_k(:), d(:)
-    real(dl) :: f_nu, f_b, ommh2, delta_cold
+    real(dl) :: f_nu, f_b, ommh2, delta_cold, d_extrap
     integer :: i, ix
 
     f_unclustered = 0
@@ -1159,6 +1160,14 @@
             d(i) = 1 - T(Transfer_tot, i, itf)/delta_cold
             d(i) = min(max(d(i), 0._dl), f_nu)
         end do
+        if (log_k(nk) < log(k_cold_clustering)) then
+            ! use the slope over the last factor of two in k
+            ix = 1
+            d_extrap = &
+                d(nk) + (d(nk) - interp_d(log_k(nk) - log(2._dl)))*(log(k_cold_clustering) - log_k(nk))/log(2._dl)
+            log_k = [log_k, log(k_cold_clustering)]
+            d = [d, min(max(d_extrap, 0._dl), f_nu)]
+        end if
     end associate
 
     ix = 1
