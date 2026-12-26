@@ -773,7 +773,7 @@ class CAMBparams(F2003Class):
                  so set omch2=0 if all the dark matter is warm. It is included as an additional massive neutrino eigenstate
                  (with lower temperature), so it is part of omnuh2, and not of omch2 or the delta_nonu transfer function.
                  The small contribution to N_eff is in addition to nnu. For accurate results where the matter power is
-                 suppressed by more than a factor of about ten increase Accuracy.neutrino_q_boost (e.g. to 4). Non-linear
+                 suppressed by more than a factor of about five increase Accuracy.neutrino_q_boost (e.g. to 4). Non-linear
                  models are not calibrated for warm dark matter, and Halofit and HMcode give too much power at high
                  redshift. The PTHalofit non-linear model is better for CMB lensing, and SecondOrderPK for the matter
                  power at high redshift.

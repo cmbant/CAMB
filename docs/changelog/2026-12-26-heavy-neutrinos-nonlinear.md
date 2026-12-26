@@ -16,7 +16,9 @@ then $d(k)$ is the fraction of matter that is not clustered with the cold matter
 - $f_\nu = d(k_\star)$ with $k_\star = 3\,h/{\rm Mpc}$, limited to the range from zero to the total fraction in massive species
 - cold to total ratio $1/(1-\min[d(k), f_\nu])$, so species that are clustered at $k_\star$ are part of the cold matter
 
-If `kmax` is too low to reach $k_\star$, $d(k)$ is extrapolated linearly in $\log k$ (limited to the total fraction in massive species).
+If `kmax` is too low to reach $k_\star$, $d(k)$ is extrapolated using that perturbations of species with free-streaming wavenumber
+$k_{\rm fs}$ are about $(1+k/k_{\rm fs})^{-2}$ of those of the CDM, so that $(1-d/f)^{-1/2}$ is linear in $k$, where $f$ is the total fraction in
+massive species. With the default `kmax` of 1.2 the error in $d$ is at most 4e-4 for neutrinos and sterile neutrinos.
 
 There is no mass threshold, so the result is continuous in the masses, and any combination of species can be used.
 $\Delta_c$ is used rather than the CDM and baryon total (`delta_nonu`) so that this also works without any CDM, when the CDM
@@ -76,6 +78,9 @@ The suppression of the linear power relative to CDM, compared to CLASS without i
 | 0.25 | 3e-3 | 1e-3 to 3e-3 |
 | 0.1 | 1-2% | < 1% |
 | 0.01 (1 and 3 keV) | 13-16% | 4%, 0.2% |
+
+With mixed dark matter the error can be larger for the same suppression: 2% for a suppression by six at $k = 38\,h$/Mpc, with half of the dark
+matter at 1 keV. It is less than 1e-4 with `neutrino_q_boost = 4`.
 
 The unlensed CMB for 3 keV is the same as for CDM to 1e-4 at default accuracy, and to 4e-6 at $l>30$ with `AccuracyBoost = 2`.
 

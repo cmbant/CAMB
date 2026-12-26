@@ -1142,14 +1142,15 @@
     ! k_cold_clustering. Species that are still clustered there are treated as cold matter, by keeping d fixed at larger
     ! k. The result is continuous in the masses, and heavy species are equivalent to CDM.
     ! (the CDM perturbation is evolved, as that of test particles, even if there is no CDM)
-    ! If the transfer functions do not reach k_cold_clustering, d is extrapolated linearly in log(k).
+    ! If the transfer functions do not reach k_cold_clustering, d is extrapolated using that perturbations of species with
+    ! free-streaming wavenumber k_fs are about 1/(1 + k/k_fs)^2 of the CDM, so (1 - d/f_nu)^(-1/2) is linear in k.
     class(CAMBdata), intent(in) :: State
     integer, intent(in) :: itf
     real(dl), intent(out) :: f_unclustered
     real(dl), intent(in), optional :: log_kh(:) ! must be increasing
     real(dl), intent(out), optional :: log_ratio(:)
     real(dl), allocatable :: log_k(:), d(:)
-    real(dl) :: f_nu, f_b, ommh2, delta_cold, d_extrap
+    real(dl) :: f_nu, f_b, ommh2, delta_cold, x, x_half
     integer :: i, ix
 
     f_unclustered = 0
@@ -1169,10 +1170,11 @@
         if (log_k(nk) < log(k_cold_clustering)) then
             ! use the slope over the last factor of two in k
             ix = 1
-            d_extrap = &
-                d(nk) + (d(nk) - interp_d(log_k(nk) - log(2._dl)))*(log(k_cold_clustering) - log_k(nk))/log(2._dl)
+            x_half = 1/sqrt(max(1 - interp_d(log_k(nk) - log(2._dl))/f_nu, 1e-8_dl))
+            x = 1/sqrt(max(1 - d(nk)/f_nu, 1e-8_dl))
+            x = x + 2*max(x - x_half, 0._dl)*(k_cold_clustering/exp(log_k(nk)) - 1)
             log_k = [log_k, log(k_cold_clustering)]
-            d = [d, min(max(d_extrap, 0._dl), f_nu)]
+            d = [d, f_nu*(1 - 1/x**2)]
         end if
     end associate
 

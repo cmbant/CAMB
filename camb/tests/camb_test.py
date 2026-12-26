@@ -3842,8 +3842,13 @@ class CambTest(unittest.TestCase):
             self.assertLess(np.max(np.abs(np.diff(np.log(power), 2, axis=0))), 0.03, version)
 
         # unclustered fraction is extrapolated if kmax is low
-        for args, tol in [({"omch2": 0.11, "mnu": 0.9}, 0.02), ({"omch2": 0, "omwdmh2": 0.12, "m_wdm": 10}, 1e-3)]:
-            low, low_cdm = (nonlinear_power("takahashi", 0.5, **m)[0, :2] for m in (args, {"omch2": 0.12}))
+        wdm = {"omch2": 0, "omwdmh2": 0.12, "m_wdm": 10}
+        for args, kmax, tol in [
+            ({"omch2": 0.11, "mnu": 0.9}, 1.2, 2e-4),
+            ({"omch2": 0.11, "mnu": 0.9}, 0.5, 0.01),
+            (wdm, 0.5, 1e-3),
+        ]:
+            low, low_cdm = (nonlinear_power("takahashi", kmax, **m)[0, :2] for m in (args, {"omch2": 0.12}))
             high, high_cdm = (nonlinear_power("takahashi", 10, **m)[0, :2] for m in (args, {"omch2": 0.12}))
             np.testing.assert_allclose(low / low_cdm, high / high_cdm, rtol=tol)
 
