@@ -13,6 +13,11 @@ You do NOT run broad sweeps yourself (delegate to the probe). You DO run the
 acceptance matrix yourself, on rebuilt code. You do NOT grade your own reasoning
 (delegate the final audit to the checker).
 
+The probe and checker instructions are `.agents/agents/sensitivity-probe.md` and
+`.agents/agents/accuracy-fix-checker.md`. If your tool does not load them as named
+subagents, start a general subagent (or a separate session) and tell it to follow
+that file.
+
 Work strictly ONE physically distinct issue at a time, each as its own unstaged
 diff plus its own changelog entry. Never combine fixes for different issues.
 

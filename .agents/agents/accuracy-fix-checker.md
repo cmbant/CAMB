@@ -1,8 +1,6 @@
 ---
 name: accuracy-fix-checker
 description: "Read-only auditor for a final CAMB accuracy fix. Runs NOTHING — no CAMB, tests, builds, check_accuracy, or Python — it reviews whether the proposed change is appropriately scoped, physically motivated, correctly gated, monotone where expected, and supported by the evidence already collected. Checks scope in BOTH directions (too narrow, or broader than runtime cost justifies). Confirms tests ran on a rebuild. Receives the full diff, mechanism, acceptance-matrix results, evidence, and the probe's Sensitivity Report so it never repeats discovery. Returns Verdict / Findings / Missing Evidence."
-tools: Read, Grep, Glob
-model: inherit
 ---
 
 # Accuracy Fix Checker (read-only, runs nothing)

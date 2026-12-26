@@ -43,10 +43,6 @@ sys.path.append(os.path.join(os.environ["CLASS_WORKDIR"], "classy-local"))
 from classy import Class
 ```
 
-As a check that parameters are matched: with default accuracy settings, RECFAST
-and the conventions below, lensed CMB spectra at 30 < l < 2500 agree to about
-0.1% in TT and 0.2% in EE, and `rs_d` agrees with CAMB's `rdrag` to about 3e-5.
-
 ## Matched Conventions
 
 Always match recombination, helium, CMB temperature, lensing, units, and output
@@ -116,7 +112,8 @@ CLASS neutrino-related parameters to check:
   use `ksi_ncdm=0` or leave it unset.
 - Nonthermal distributions: `use_ncdm_psd_files`, `ncdm_psd_filenames`, and
   `ncdm_psd_parameters`. Leave unset for CAMB thermal Fermi-Dirac neutrinos.
-- Numerical neutrino controls: `tol_ncdm_bg`, `tol_ncdm`, `tol_M_ncdm`,
+- Numerical neutrino controls: `tol_ncdm_bg`, `tol_ncdm_synchronous` (setting
+  `tol_ncdm` has no effect, it is overwritten by this), `tol_M_ncdm`,
   `ncdm_N_momentum_bins`, `ncdm_quadrature_strategy`, `ncdm_maximum_q`,
   `l_max_ncdm`, `ncdm_fluid_approximation`, and
   `ncdm_fluid_trigger_tau_over_tau_k`. Record these when changed.
@@ -137,6 +134,45 @@ CLASS neutrino-related parameters to check:
   comparison.
 - When debugging a discrepancy, first confirm that CLASS runs standalone before
   changing CAMB or CLASS precision settings.
+
+## CLASS Precision Settings
+
+CLASS defaults are not accurate enough to test CAMB below about 0.3%. For a
+0.21 eV neutrino mass sum, CLASS 3.4.5 with default precision differs from its
+own converged result by up to 0.25% in lensed EE, 0.1% in TT, and 0.2-0.3% in the
+lensing potential and matter power. Two defaults cause most of the last one:
+
+- `tol_ncdm_synchronous = 1e-3` is too coarse a momentum sampling: P(k) is low by
+  up to 0.3%, growing with k, even for almost massless neutrinos;
+- the massive neutrino fluid approximation makes P(k) low by 0.2% at
+  k = 0.03-0.05/Mpc.
+
+For matter power and lensing potential these are enough:
+
+```python
+class_params.update({"tol_ncdm_synchronous": 1e-5, "ncdm_fluid_approximation": 3, "l_max_ncdm": 40})
+```
+
+For a CMB reference also use (about 40s with four threads for lmax 4500):
+
+```python
+class_params.update({
+    "perturbations_sampling_stepsize": 0.04, "tol_perturbations_integration": 1e-5,
+    "k_step_sub": 0.04, "k_step_super": 0.001, "q_linstep": 0.25, "l_linstep": 20, "l_logstep": 1.05,
+    "tight_coupling_trigger_tau_c_over_tau_h": 0.005, "tight_coupling_trigger_tau_c_over_tau_k": 0.008,
+    "start_sources_at_tau_c_over_tau_h": 0.006, "l_max_g": 25, "l_max_pol_g": 20, "l_max_ur": 30,
+    "radiation_streaming_trigger_tau_over_tau_k": 100, "ur_fluid_trigger_tau_over_tau_k": 80,
+    "transfer_neglect_delta_k_S_t0": 100, "transfer_neglect_delta_k_S_t1": 100,
+    "transfer_neglect_delta_k_S_t2": 100, "transfer_neglect_delta_k_S_e": 100,
+    "neglect_CMB_sources_below_visibility": 1e-30, "transfer_neglect_late_source": 3000,
+})
+```
+
+With these, matched parameters and boosted CAMB accuracy, expect differences for
+100 < l < 2500 of at most 2e-4 in lensed TT and EE and 5e-5 in the lensing
+potential, and 3e-4 in linear P(k) for k < 1/Mpc. Default CAMB is within 5e-4 for
+l > 100. A larger difference means that something is not matched or not converged:
+converge each code separately before deciding which one is wrong.
 
 ## Lensed CMB Accuracy Checks
 

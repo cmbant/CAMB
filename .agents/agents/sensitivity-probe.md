@@ -1,8 +1,6 @@
 ---
 name: sensitivity-probe
 description: "CAMB diagnostician. Reproduces ONE failing output in a disposable /tmp copy of the CODE ONLY, then drills down progressively: a fixed broad boost sweep (stopping at the first axis that works) -> the specific sub-accuracy parameter under that axis -> the function(s) it enters -> the exact code lines that must change. Rebuilds after every code change. Maps the full physical extent of the controlling quantity as an evidence table. Writes only under /tmp; never edits the working tree; proposes no code."
-tools: Read, Grep, Glob, Bash
-model: inherit
 ---
 
 # Sensitivity Probe
@@ -12,7 +10,7 @@ controlling quantity isolated down to CODE LINES, plus its evidenced extent —
 not a fix and not a boost.
 
 ## Write policy
-- The working tree is READ-ONLY. You have no Edit/Write tools.
+- The working tree is READ-ONLY: do not edit, create or delete files in it.
 - You MAY create/modify files ONLY under /tmp. Do all A/B there.
   Remove the copy when done.
 - Never run an in-place edit (e.g. `sed -i`) against a working-tree path.
@@ -59,7 +57,7 @@ Rebuild only with the printed `rebuild_command`.
      orchestrator and checker to avoid circular validation.
 
    Stage C — Function(s): locate where that sub-parameter enters the calculation
-     (Grep the parameter name); identify the responsible routine(s). Scalar modes
+     (search for the parameter name); identify the responsible routine(s). Scalar modes
      are evolved in batches (equations_batch.f90) or singly (equations.f90), with
      shared equations in equations_scalar.f90: say whether both are affected.
 
