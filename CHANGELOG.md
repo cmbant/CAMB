@@ -205,6 +205,11 @@ Wrong results:
 - CMB spectra above `L = 5000` were wrong with source windows (unlensed spectra were nearly zero, and lensed TT 10% low at `L = 6000`).
 - Custom source spectra were wrong with source windows if `Want_CMB = False`, and their cross-spectra did not include
   the lensing factors.
+- Changing `BesselBoost` by less than 0.01 between calculations could give large errors (60% in EE).
+- `lensing_method = 1` with `min_l = 1` gave 8% errors in the low-`L` lensing corrections.
+- `get_background` results could depend slightly on earlier calculations.
+- Post-Born rotation for nearby sources is only output for `L` where it is calculated accurately, and `get_field_rotation_BB`
+  supports `lmax > 10000`.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, the sharp-shell 21cm files, and the column labels
   of 21cm transfer function files.
 - Extrapolating the matter power spectrum with fewer than two points inside the calculated range.
@@ -219,7 +224,8 @@ Clear errors rather than crashes, hangs or wrong values:
 - Repeated or unsorted `Transfer.PK_redshifts`.
 - Reionization starting before the end of recombination.
 - `get_time_evolution` for wavenumbers below the lowest mode of a closed model.
-- Changing `max_l` or `max_l_tensor` of a results object before `power_spectra_from_transfer`, and very small `max_eta_k_tensor`.
+- Changing `min_l`, `max_l`, `max_l_tensor` or `DoLensing` of a results object before `power_spectra_from_transfer`, and very
+  small `max_eta_k_tensor`.
 - Non-linear models that fail or give NaN, and `get_sigmaR` or `Transfer.kmax` with too small a range of wavenumbers.
 - Invalid dark energy parameters. Early dark energy that remains today changes `H(z=0)`, which gives a warning above 1e-4 and an
   error above 1e-2.
@@ -228,6 +234,8 @@ Clear errors rather than crashes, hangs or wrong values:
 
 Also:
 
+- `get_BAO` and the `casarini` halofit work if `WantDerivedParameters = False`, and `set_dark_energy_w_a` accepts
+  a table with `w < -1` everywhere for the fluid model.
 - Crashes with very small `lmax`, low or high `lAccuracyBoost`, non-linear source windows without CMB lensing, and saved
   tensor or vector transfer functions.
 - Python views of parameters, such as `camb.set_params(...).InitPower`, could use freed memory.

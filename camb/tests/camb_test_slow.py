@@ -148,6 +148,19 @@ class CambSlowTest(unittest.TestCase):
         cls = camb.get_results(pars).get_source_cls_dict()
         np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=1e-3)
 
+    def test_custom_source_without_cmb(self):
+        # Not using the CMB spectra should not change the range of the integrals for custom sources
+        from camb import symbolic
+
+        outputs = []
+        for want_cmb in (True, False):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, lmax=5500, DoLensing=False, Want_CMB=want_cmb)
+            pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1.0, sigma=0.1, source_type="counts")]
+            pars.set_custom_scalar_sources([symbolic.Delta_c], source_names=["dc"])
+            cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=5500)["dcxdc"]
+            outputs.append(cls[[1000, 3000, 5000, 5500]])
+        np.testing.assert_allclose(outputs[1], outputs[0], rtol=3e-3)
+
     def test_cl_interpolation_high_damping(self):
         # Damping much larger than the template used to interpolate C_L (see testClInterpolation), so that a linear fit to
         # its amplitude becomes negative

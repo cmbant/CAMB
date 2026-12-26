@@ -390,7 +390,8 @@
         else
             settings%successive_failures = settings%successive_failures + 1
 
-            if (settings%current_step_size <= settings%computed_min_step_size) then
+            ! (a step of the minimum size can have been stretched)
+            if (settings%current_step_size <= settings%xend_stretch*settings%computed_min_step_size) then
                 ind = -3
                 return
             end if

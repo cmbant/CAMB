@@ -28,6 +28,7 @@
     use lensing
     type(CAMBdata) :: CData
     logical :: want_tensors, want_vectors
+    integer num_sources
 
     if (CData%CP%WantCls) then
         if ((CData%CP%WantScalars .and. .not. (allocated(CData%ScalarTimeSources) .or. &
@@ -37,11 +38,24 @@
             call GlobalError('CMB transfer functions have not been calculated', error_unsupported_params)
             return
         end if
-        if ((CData%CP%WantScalars .and. MaxSampledL(CData%CLdata%CTransScal) /= CData%CP%Max_l) .or. &
-            (CData%CP%WantTensors .and. MaxSampledL(CData%CLdata%CTransTens) /= CData%CP%Max_l_tensor)) then
-            call GlobalError('max_l has changed since the CMB transfer functions were calculated', &
+        if ((CData%CP%WantScalars .and. RangeChanged(CData%CLdata%CTransScal, CData%CP%Max_l)) .or. &
+            (CData%CP%WantTensors .and. RangeChanged(CData%CLdata%CTransTens, CData%CP%Max_l_tensor)) .or. &
+            (CData%CP%WantVectors .and. RangeChanged(CData%CLdata%CTransVec, CData%CP%Max_l))) then
+            call GlobalError('min_l or max_l has changed since the CMB transfer functions were calculated', &
                 error_unsupported_params)
             return
+        end if
+        if (CData%CP%WantScalars .and. CData%CP%DoLensing) then
+            if (allocated(CData%ScalarTimeSources)) then
+                num_sources = CData%ScalarTimeSources%SourceNum
+            else
+                num_sources = CData%CLdata%CTransScal%NumSources
+            end if
+            if (num_sources < 3) then
+                call GlobalError('CMB transfer functions were calculated without the lensing potential', &
+                    error_unsupported_params)
+                return
+            end if
         end if
     end if
     if (CData%CP%WantTransfer .and. .not. allocated(CData%MT%TransferData)) then
@@ -76,13 +90,15 @@
 
     contains
 
-    integer function MaxSampledL(CTrans)
+    logical function RangeChanged(CTrans, max_l)
     type(ClTransferData), intent(in) :: CTrans
+    integer, intent(in) :: max_l
 
-    MaxSampledL = 0
-    if (allocated(CTrans%ls%l)) MaxSampledL = CTrans%ls%l(CTrans%ls%nl)
+    RangeChanged = .true.
+    if (allocated(CTrans%ls%l)) &
+        RangeChanged = CTrans%ls%l(CTrans%ls%nl) /= max_l .or. CTrans%ls%lmin /= CData%CP%Min_l
 
-    end function MaxSampledL
+    end function RangeChanged
 
     end subroutine CAMB_TransfersToPowers
 

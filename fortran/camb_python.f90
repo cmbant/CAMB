@@ -487,7 +487,6 @@
     cData%num_q_trans = Data%MT%num_q_trans
     cData%q_trans = c_loc(Data%MT%q_trans)
     cData%TransferData = c_loc(Data%MT%TransferData)
-    cData%q_trans = c_loc(Data%MT%q_trans)
 
     end subroutine CAMBdata_MatterTransferData
 
@@ -737,17 +736,23 @@
     type(CAMBdata) :: Data
     integer, intent(in) :: n
     real(dl), intent(out) :: outputs(4, n)
-    integer i
+    integer i, n_calculated
 
-    if (allocated(Data%CP%z_outputs)) then
-        do i = 1, size(Data%CP%z_outputs)
-            outputs(1, i) = Data%BackgroundOutputs%rs_by_D_v(i)
-            outputs(2, i) = Data%BackgroundOutputs%H(i)*c/1e3_dl
-            outputs(3, i) = Data%BackgroundOutputs%DA(i)
-            outputs(4, i) = (1 + Data%CP%z_outputs(i))* &
-                Data%BackgroundOutputs%DA(i)*Data%BackgroundOutputs%H(i) ! F_AP parameter
-        end do
+    outputs = 0
+    n_calculated = 0
+    if (allocated(Data%BackgroundOutputs%H)) n_calculated = size(Data%BackgroundOutputs%H)
+    if (n_calculated /= n) then
+        call GlobalError('Outputs have not been calculated for these z_outputs (needs WantDerivedParameters)', &
+            error_unsupported_params)
+        return
     end if
+    do i = 1, n
+        outputs(1, i) = Data%BackgroundOutputs%rs_by_D_v(i)
+        outputs(2, i) = Data%BackgroundOutputs%H(i)*c/1e3_dl
+        outputs(3, i) = Data%BackgroundOutputs%DA(i)
+        outputs(4, i) = (1 + Data%CP%z_outputs(i))* &
+            Data%BackgroundOutputs%DA(i)*Data%BackgroundOutputs%H(i) ! F_AP parameter
+    end do
 
     end subroutine CAMB_GetBackgroundOutputs
 

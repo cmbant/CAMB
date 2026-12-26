@@ -309,6 +309,11 @@ class SPkTest(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(k)))
         self.assertTrue(np.all(np.isfinite(pk)))
 
+        # Invalid attributes give an error rather than ending the process
+        pars.NonLinearModel.SPk_SO = 999
+        with self.assertRaisesRegex(camb.CAMBError, "SPk_SO must be"):
+            camb.get_results(pars).get_matter_power_spectrum(minkh=1e-2, maxkh=1.0, npoints=8)
+
 
 if __name__ == "__main__":
     unittest.main()

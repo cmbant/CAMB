@@ -276,7 +276,7 @@ class CAMBdata(F2003Class):
         ("CosmomcTheta", [], c_double),
         ("DarkEnergyStressEnergy", [numpy_1d, numpy_1d, numpy_1d, int_arg]),
         ("get_lmax_lensed", [], c_int),
-        ("get_zstar", [d_arg], c_double),
+        ("get_zstar", [], c_double),
         ("lensing_template_l_scale", [], c_double),
         ("SetParams", [POINTER(CAMBparams), int_arg, int_arg, int_arg, int_arg]),
     )
@@ -318,6 +318,7 @@ class CAMBdata(F2003Class):
             )
         outputs = np.empty((n, 4))
         CAMB_GetBackgroundOutputs(byref(self), outputs, byref(c_int(n)))
+        config.check_global_error("get_background_outputs")
         return outputs
 
     def get_BAO(self, redshifts, params=None):
@@ -330,6 +331,7 @@ class CAMBdata(F2003Class):
         """
         P = (params if params is not None else self.Params).copy()
         P.z_outputs = redshifts
+        P.WantDerivedParameters = True
         data = CAMBdata()
         data.calc_background(P)
         return data.get_background_outputs()

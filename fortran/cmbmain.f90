@@ -94,8 +94,6 @@
 
     real(dl), parameter :: NEARFLAT_TOL = 1e-3_dl ! determines whether near-flat approximations used
 
-    real(dl) :: dtaurec_q
-
     ! qmax - CP%Max_eta_k/State%tau0, qmin = qmin0/State%tau0 for flat case
     real(dl) qmin, qmax
 
@@ -156,13 +154,14 @@
 
     TransfersWithSources = .false.
 
-    call SetModeLimits
+    if (CP%WantCls .and. CP%WantTensors .and. CP%WantScalars) &
+        call MpiStop('CMBMAIN cannot generate tensors and scalars') ! Use CAMB_GetResults instead
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%Start(starttime)
 
     call InitVars(State) ! Most of single thread time spent here (in InitRECFAST)
     if (global_error_flag /= 0) return
-    if (CP%WantCls .and. CP%Reion%Reionization .and. State%taurst < 10*State%ThermoData%tauminn) then
+    if (CP%Reion%Reionization .and. State%taurst < 10*State%ThermoData%tauminn) then
         ! The start of recombination is only found if the later optical depth is not too large
         call GlobalError('Reionization starts before recombination is complete', error_reionization)
         return
@@ -263,10 +262,7 @@
     WantLateTime = CP%WantLateTimeSources()
 
     if (CP%WantCls) then
-        if (CP%WantTensors .and. CP%WantScalars) call MpiStop('CMBMAIN cannot generate tensors and scalars')
-        ! Use CAMB_GetResults instead
-
-        if (CP%WantTensors) then
+        if (CP%WantTensors .and. .not. CP%WantScalars) then
             maximum_l = CP%Max_l_tensor
             maximum_qeta = CP%Max_eta_k_tensor
         else
@@ -544,7 +540,7 @@
     integer ell_switch(State%num_redshiftwindows)
     type(LimberRec), pointer :: LimbRec
     integer nd1, nd2, s_dens
-    logical next_order, low_switch
+    logical next_order, low_switch, need_bessels
     real(dl), allocatable :: ddDens(:, :), LCorr(:, :), ddLCorr(:, :)
 
     call Init_Limber(ThisCT, State)
@@ -559,13 +555,15 @@
 
     ! Only if there are extra source windows. Note only flat models supported for sources.
 
-    if (ThisCT%ls%l(ThisCT%ls%nl) > 5000 .and. .not. CP%Want_CMB) then
+    ! (custom sources never use Limber)
+    need_bessels = CP%Want_CMB .or. CP%CustomSources%num_custom_sources > 0
+    if (ThisCT%ls%l(ThisCT%ls%nl) > 5000 .and. .not. need_bessels) then
         max_bessels_l_index = ThisCT%ls%IndexOf(5000)
     else
         max_bessels_l_index = ThisCT%ls%nl
     end if
 
-    if (CP%Want_CMB) then
+    if (need_bessels) then
         max_bessels_etak = max(min(ThisCT%ls%l(ThisCT%ls%nl), 3000)*2.5_dl*CP%Accuracy%AccuracyBoost, &
             CMBIntegralMaxq(ThisCT%ls%l(ThisCT%ls%nl))*State%tau0 + 1)
     else
@@ -1137,6 +1135,7 @@
 
     initAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost
 
+    call SetModeLimits
     call SetWavenumberLimits
     !     Timesteps during recombination (tentative, the actual
     !     timestep is the minimum between this value and taurst/40,
@@ -1163,12 +1162,11 @@
     end if
 
     if (State%flat) then
-        dtaurec_q = 4/(rec_qeta/State%tau0)/initAccuracyBoost
+        State%dtaurec = 4/(rec_qeta/State%tau0)/initAccuracyBoost
     else
-        dtaurec_q = 4/(rec_qeta/State%DMt0)/initAccuracyBoost
+        State%dtaurec = 4/(rec_qeta/State%DMt0)/initAccuracyBoost
     end if
     ! AL:Changed Dec 2003, dtaurec feeds back into the non-flat integration via the step size
-    State%dtaurec = dtaurec_q
     ! dtau rec may be changed by Thermo_Init
 
     if (CP%WantCls) then

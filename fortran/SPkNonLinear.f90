@@ -321,20 +321,17 @@
     class(TSPkNonLinear), intent(in) :: this
 
     if (this%SPk_SO /= 200 .and. this%SPk_SO /= 500) then
-        call MpiStop('SP(k): SPk_SO must be 200 or 500')
+        call GlobalError('SP(k): SPk_SO must be 200 or 500', error_nonlinear)
+    else if (this%SPk_relation_kind < SPk_rel_power_law .or. this%SPk_relation_kind > SPk_rel_double_power_law) then
+        call GlobalError('SP(k): SPk_relation_kind must be 1 (power_law), 2 (cosmo_power_law), ' // &
+            'or 3 (double_power_law)', error_nonlinear)
+    else if (this%SPk_relation_kind == SPk_rel_power_law .and. this%SPk_fb_pivot <= 0.0_dl) then
+        call GlobalError('SP(k): SPk_fb_pivot must be > 0 for power_law relation', error_nonlinear)
+    else if (this%SPk_relation_kind == SPk_rel_double_power_law .and. this%SPk_m_pivot <= 0.0_dl) then
+        call GlobalError('SP(k): SPk_m_pivot must be > 0 for double_power_law relation', error_nonlinear)
+    else if (this%SPk_feedback) then
+        call SPk_CheckBaseModel(this%BaseModel)
     end if
-    if (this%SPk_relation_kind < SPk_rel_power_law .or. this%SPk_relation_kind > SPk_rel_double_power_law) then
-        call MpiStop('SP(k): SPk_relation_kind must be 1 (power_law), 2 (cosmo_power_law), or 3 (double_power_law)')
-    end if
-
-    if (this%SPk_relation_kind == SPk_rel_power_law) then
-        if (this%SPk_fb_pivot <= 0.0_dl) call MpiStop('SP(k): SPk_fb_pivot must be > 0 for power_law relation')
-    end if
-    if (this%SPk_relation_kind == SPk_rel_double_power_law) then
-        if (this%SPk_m_pivot <= 0.0_dl) call MpiStop('SP(k): SPk_m_pivot must be > 0 for double_power_law relation')
-    end if
-
-    if (this%SPk_feedback) call SPk_CheckBaseModel(this%BaseModel)
 
     end subroutine TSPkNonLinear_ValidateConfig
 

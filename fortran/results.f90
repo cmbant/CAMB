@@ -622,14 +622,14 @@
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
                 min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
             if (Win%Window%source_type == window_21cm) this%CP%Do21cm = .true.
-            if (Win%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
-                this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
-                Win%mag_index = this%num_extra_redshiftwindows
-            end if
             !$OMP END CRITICAL
         end do
         ! (assigned in order, so that saved time sources match a later calculation with the same windows)
         do nu_i = 1, this%num_redshiftwindows
+            if (this%Redshift_W(nu_i)%Window%source_type == window_counts .and. P%SourceTerms%counts_lensing) then
+                this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
+                this%Redshift_W(nu_i)%mag_index = this%num_extra_redshiftwindows
+            end if
             if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
                 this%num_limber_dens_sources = this%num_limber_dens_sources + 1
                 this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
@@ -1775,8 +1775,12 @@
     if (allocated(this%cmb_ix)) deallocate(this%cmb_ix)
     this%lmin = lmin
     this%use_spline_template = State%CP%use_cl_spline_template
-    ! The template is adiabatic, so not used for pure isocurvature modes (it is for initial_vector, which is 0)
-    if (State%CP%Scalar_initial_condition > 1) this%use_spline_template = .false.
+    ! The template is adiabatic, so not used for pure isocurvature modes (1 is adiabatic, 0 is initial_vector)
+    if (State%CP%Scalar_initial_condition > 1) then
+        this%use_spline_template = .false.
+    else if (State%CP%Scalar_initial_condition == 0 .and. allocated(State%CP%InitialConditionVector)) then
+        if (State%CP%InitialConditionVector(1) == 0) this%use_spline_template = .false.
+    end if
     this%template_l_scale = 1._dl
     if (this%use_spline_template) this%template_l_scale = State%lensing_template_l_scale()
     lmin_log = State%CP%min_l_logl_sampling

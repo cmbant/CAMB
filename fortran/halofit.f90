@@ -327,7 +327,7 @@
     real(dl) a, plin, pq, ph, pnl, rk
     real(dl) sig, rknl, rneff, rncur, d1, d2
     real(dl) diff, xlogr1, xlogr2, xlogr, step, last_step, rmid, h2
-    real(dl) w_eff, wa_eff, omm0, fnu
+    real(dl) w_eff, wa_eff, omm0, fnu, zstar
     real(dl), allocatable :: pk_fac(:)
     type(THalofit_zparams) :: hf
     integer i, index_cache
@@ -356,6 +356,11 @@
                 CAMB_Pk%nonlin_ratio = 1
 
                 call Params%DarkEnergy%Effective_w_wa(w_eff, wa_eff)
+                if (this%halofit_version == halofit_casarini) then
+                    zstar = State%ThermoData%z_star
+                    if (zstar <= 0) zstar = State%get_zstar() ! not calculated if only transfers are wanted
+                    if (global_error_flag /= 0) return
+                end if
 
                 ! Each redshift is independent; hf and pk_fac hold all the per-redshift state
                 !$OMP PARALLEL DO IF(CAMB_Pk%num_z > 1), DEFAULT(SHARED), SCHEDULE(DYNAMIC) &
@@ -372,7 +377,7 @@
                     if (this%halofit_version == halofit_casarini) then
                         ! calculate equivalent w-constant models (w_hf,0) for w_lam+wa_ppf(1-a) models
                         ! [Casarini+ (2009,2016)].
-                        call PKequal(State, CAMB_Pk%redshifts(itf), w_eff, wa_eff, hf%w_hf, hf%wa_hf)
+                        call PKequal(State, CAMB_Pk%redshifts(itf), zstar, w_eff, wa_eff, hf%w_hf, hf%wa_hf)
                         if (global_error_flag /= 0) cycle
                     end if
 
@@ -3047,7 +3052,7 @@
 
     !!AM End HMcode
 
-    subroutine PKequal(State, redshift, w_eff, wa_eff, w_hf, wa_hf)
+    subroutine PKequal(State, redshift, zstar, w_eff, wa_eff, w_hf, wa_hf)
     ! used by halofit_casarini: arXiv:0810.0190, arXiv:1601.07230
     ! Solve for the constant-w model (w_hf, wa_hf=0) that has the same comoving distance
     ! between redshift and last scattering as the actual dark energy model, keeping all the
@@ -3055,7 +3060,7 @@
     ! fit is then evaluated for that equivalent constant-w model.
     ! w_eff, wa_eff are the effective w0-wa of the actual model, used only to bracket the root.
     class(CAMBdata), target :: State
-    real(dl), intent(in) :: redshift, w_eff, wa_eff
+    real(dl), intent(in) :: redshift, zstar, w_eff, wa_eff
     real(dl), intent(out) :: w_hf, wa_hf
     ! Range of constant w searched; the equivalent w need not be accelerating, but for w>=1/3
     ! the dark energy would no longer be subdominant at last scattering
@@ -3068,7 +3073,7 @@
     wa_hf = 0._dl
     w_hf = w_eff
     trial%State => State
-    trial%a_star = 1/(1 + State%ThermoDerivedParams(derived_zstar))
+    trial%a_star = 1/(1 + zstar)
     trial%a_z = 1/(1 + redshift)
     trial%tol = base_tol/1000/exp(State%CP%Accuracy%AccuracyBoost*State%CP%Accuracy%IntTolBoost - 1)
     trial%dlsb = State%DeltaTime(trial%a_star, trial%a_z, trial%tol)

@@ -242,7 +242,7 @@ def _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale=1.0, lmax_phi=
                 tail = tail[1:]
                 tt_tail, ee_tail = tail[:, 0] * tt_scale, tail[:, 0] * ee_scale
                 decay = np.exp(-np.arange(1, lmax - cls_lmax + 1) / 150.0)
-                tail = np.stack([tt_tail, ee_tail, r_cut * decay * np.sqrt(tt_tail * ee_tail)], axis=1)
+                tail = np.stack([tt_tail, ee_tail, r_cut * decay * np.sqrt(np.maximum(0, tt_tail * ee_tail))], axis=1)
             else:
                 ee_scale = ee / tail[0, 1]
                 te_scale = np.sqrt(max(0.0, tt_scale * ee_scale))

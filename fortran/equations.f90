@@ -1302,7 +1302,7 @@
     function Nu_pi(EV, y, a, nu_i) result(pinu)
     type(EvolutionVars) EV
     integer, intent(in) :: nu_i
-    real(dl), intent(in) :: a, y(EV%nvart)
+    real(dl), intent(in) :: a, y(*)
     real(dl) :: am
     real(dl) pinu, q, aq, v
     integer iq, ind

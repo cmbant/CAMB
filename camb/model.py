@@ -642,11 +642,10 @@ class CAMBparams(F2003Class):
 
         data = camb.CAMBdata()
         if not cosmomc_approx:
-            zstar = c_double()
             _set_H0(self, est_H0)
             data.calc_background_no_thermo(self)
             # get_zstar initializes the recombination model
-            zstar = data.f_get_zstar(byref(zstar))
+            zstar = data.f_get_zstar()
 
         def f(H0):
             _set_H0(self, H0)
@@ -956,8 +955,6 @@ class CAMBparams(F2003Class):
         :param dark_energy_model:  model to use ('fluid' or 'ppf'), default is 'fluid'
         :return: self
         """
-        if dark_energy_model == "fluid" and np.any(np.asarray(w) < -1):
-            raise CAMBError("fluid dark energy model does not support w crossing -1")
         self.DarkEnergy = self.make_class_named(dark_energy_model, DarkEnergyEqnOfState)
         # Note that assigning to allocatable fields makes deep copies of the object
         self.DarkEnergy.set_w_a_table(a, w)
@@ -1175,6 +1172,11 @@ class CAMBparams(F2003Class):
     ):
         r"""
         Set custom sources for angular power spectrum using camb.symbolic sympy expressions.
+
+        The default time steps and wavenumber ranges are those needed for the CMB. For sources much closer than
+        recombination, increase `Accuracy.TimeStepBoost`, `Accuracy.BessIntBoost` and `max_eta_k` and check that the
+        results have converged: small-scale power is otherwise wrong or missing. For example, for sources at z=1 and
+        lmax=2000 they may need to be about 6, 3 and 20000.
 
         :param custom_sources: list of sympy expressions for the angular power spectrum sources
         :param source_names: optional list of string names for the sources

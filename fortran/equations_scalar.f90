@@ -65,7 +65,7 @@
         real(dl) Tspin, tau_eps, tau_fac, Tb, monopole_fac
         integer lineoff, lineoffpol
         real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, lenswindow, tau0, ang_dist
-        real(dl) cs2_de, dgrho_de_m, dgq_de_m
+        real(dl) cs2_de, grhov_nonzero, dgrho_de_m, dgq_de_m
         logical TightCoupling, any_tight, mixed
         logical expand_slip(W) ! modes where the baryon-photon slip is found by expansion in its relaxation time
         logical cosmological_constant, flat, evolve_baryon_cs, evolve_delta_xe, do21cm, windows, custom_sources
@@ -900,14 +900,16 @@
                     class default
                         cs2_de = 1
                     end select
+                    ! dark energy density can be set to zero early on
+                    grhov_nonzero = merge(grhov_t, 1._dl, grhov_t /= 0)
                     call c_f_procpointer(CP%CustomSources%c_source_func, custom_sources_func)
 
                     do m = 1, W
                         call custom_sources_func(CustomSources(m, :), tau, a, adotoa, grho, gpres, w_dark_energy_t, &
                             cs2_de, grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, k(m), (etak(m)), &
                             ayprime(m, ix_etak), (phi(m)), (phidot(m)), (sigma(m)), (sigmadot(m)), (dgrho(m)), &
-                            (clxg(m)), (clxb(m)), (clxc(m)), (clxr(m)), (clxnu(m)), dgrho_de(m)/grhov_t, &
-                            (delta_p_b(m)), (dgq(m)), (qg(m)), (qr(m)), dgq_de(m)/grhov_t, (vb(m)), (qgdot(m)), &
+                            (clxg(m)), (clxb(m)), (clxc(m)), (clxr(m)), (clxnu(m)), dgrho_de(m)/grhov_nonzero, &
+                            (delta_p_b(m)), (dgq(m)), (qg(m)), (qr(m)), dgq_de(m)/grhov_nonzero, (vb(m)), (qgdot(m)), &
                             (qrdot(m)), (vbdot(m)), (dgpi(m)), (pig(m)), (pir(m)), (pigdot(m)), (pirdot(m)), &
                             (diff_rhopi(m)), (polter(m)), (polterdot(m)), (polterddot(m)), (octg(m)), &
                             (octgdot(m)), (E(m, :)), (Edot(m, :)), opacity, dopacity, ddopacity, visibility, &
