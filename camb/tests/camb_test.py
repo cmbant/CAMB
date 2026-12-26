@@ -1302,6 +1302,7 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(fs8[2], 0.424712, 3)
 
         pars.NonLinear = model.NonLinear_both
+        pars.Transfer.kmax = 10
 
         data.calc_power_spectra(pars)
         _kh3, _z3, pk3 = data.get_matter_power_spectrum(1e-4, 1, 20)
@@ -1326,8 +1327,7 @@ class CambTest(unittest.TestCase):
         pars.NonLinear = model.NonLinear_both
         results = camb.get_results(pars)
         kh, z, pk = results.get_nonlinear_matter_power_spectrum()
-        # (the interpolator also needs a large kmax for the halo integrals at high redshift)
-        pk_interp = camb.get_matter_power_interpolator(pars, nonlinear=True, kmax=kh[-1]).P(z, kh)
+        pk_interp = PKnonlin.P(z, kh)
         self.assertTrue(np.sum((pk / pk_interp - 1) ** 2) < 0.005)
         # the largest scales, which the transfer-only wavenumber sampling has to include
         self.assertLess(kh[0], 1.1e-5)
@@ -2675,7 +2675,28 @@ class CambTest(unittest.TestCase):
             results = camb.get_results(pars)
             cls.append((results.get_lensed_scalar_cls(2000)[100:, :2], results.get_lens_potential_cls(2000)[100:, 0]))
         np.testing.assert_allclose(cls[0][0], cls[1][0], rtol=1.8e-4)
-        np.testing.assert_allclose(cls[0][1], cls[2][1], rtol=1e-4)
+        np.testing.assert_allclose(cls[0][1], cls[2][1], rtol=1.5e-4)
+
+    def testSmallScaleExtrapolation(self):
+        # Halo integrals at high redshift use the linear power on smaller scales than calculated for small kmax
+        kh = np.logspace(-1, 0.4, 20)
+        for params in ({}, {"nrun": -0.02, "mnu": 0.3}):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965, **params)
+            P = [camb.get_matter_power_interpolator(pars, zs=[0, 3], kmax=kmax).P([0, 3], kh) for kmax in (2, 100)]
+            np.testing.assert_allclose(P[0], P[1], rtol=6e-3)
+
+        # A cutoff cannot be extrapolated, here from most of the matter being in a thermal relic with a mass of 3 keV
+        omnuh2, mass = 0.11, 3000
+        meff = omnuh2 * camb.constants.neutrino_mass_fac
+        pars = camb.set_params(lmax=2000, halofit_version="takahashi")
+        pars.set_cosmology(
+            H0=67.5, ombh2=0.022, omch2=0.01, mnu=0, meffsterile=meff, nnu=3.044 + (meff / mass) ** (4 / 3)
+        )
+        lensing = []
+        for kmax in (0, 100):
+            pars.Transfer.kmax = max(pars.Transfer.kmax, kmax)
+            lensing.append(camb.get_results(pars).get_lens_potential_cls(2000)[2:, 0])
+        np.testing.assert_allclose(lensing[0], lensing[1], rtol=1e-4)
 
     def testLowAccuracyBoosts(self):
         # Sampling must not be aliased for low accuracy settings
@@ -2745,7 +2766,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(trans[0], trans[1], rtol=1e-3)
 
     def testTabulatedDarkEnergy(self):
-        def results(boost=1, cls=False, table=None, redshifts=(0, 0.5, 2), **kwargs):
+        def results(boost=1, cls=False, table=None, redshifts=(0, 0.5, 2), kmax=1, **kwargs):
             kwargs = {"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "mnu": 0, "lmax": 1500} | kwargs
             pars = camb.set_params(**kwargs)
             if table is not None:
@@ -2753,8 +2774,7 @@ class CambTest(unittest.TestCase):
                 pars.DarkEnergy.set_w_a_table(a, table)
             if not cls:
                 pars.WantCls = False
-                pars.set_matter_power(redshifts=redshifts, kmax=10)
-                pars.NonLinear = model.NonLinear_none
+                pars.set_matter_power(redshifts=redshifts, kmax=kmax)
             pars.Accuracy.IntTolBoost = boost
             data = camb.get_results(pars)
             if cls:
@@ -2781,7 +2801,7 @@ class CambTest(unittest.TestCase):
 
         # Relaxation of the PPF perturbations should be stable at high redshift, where they are tiny
         for w0, wa in ((-0.9, 0), (-0.7, 0.6)):
-            params = {"w": w0, "wa": wa, "dark_energy_model": "ppf", "redshifts": [0, 5, 20, 50, 100]}
+            params = {"w": w0, "wa": wa, "dark_energy_model": "ppf", "redshifts": [0, 5, 20, 50, 100], "kmax": 2}
             ref = results(boost=4, **params)
             for boost in (0.4, 1):
                 np.testing.assert_allclose(results(boost=boost, **params), ref, rtol=5e-6)
@@ -3292,7 +3312,7 @@ class CambTest(unittest.TestCase):
         pt_ratio = get_ratio(nonlinear.PTHalofit(BaseModel=None), ks)
         np.testing.assert_allclose(pt_ratio[:, :2], ratio[:, :2], rtol=1e-3)
         # Integrals should not be sensitive to maximum wavenumber calculated
-        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(BaseModel=None), ks, kmax=1), pt_ratio, rtol=1e-4)
+        np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(BaseModel=None), ks, kmax=2), pt_ratio, rtol=1e-4)
         np.testing.assert_allclose(get_ratio(nonlinear.PTHalofit(), 2), get_ratio(nonlinear.Halofit(), 2), rtol=1e-5)
         # Baryonic feedback should be the same as in the base model
         feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)

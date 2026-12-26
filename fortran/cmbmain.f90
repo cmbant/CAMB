@@ -856,10 +856,10 @@
     end subroutine SourceToTransfers
 
     subroutine InitTransfer
-    integer i, nu, lastnu, ntodo, nq, q_ix, first_i, nlow, nclosed
+    integer nu, lastnu, ntodo, nq, q_ix, first_i, nlow, nclosed
     integer, parameter :: nu_closed_all = 20
     real(dl) q_closed
-    real(dl) dlog_min, dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk(2), k_segments(2), boost
+    real(dl) dlog_min, dlog_lowk1, dlog_lowk, d_osc, dlog_osc, dlog_highk, boost
     real(dl) amin, q_switch_lowk, q_switch_lowk1, q_switch_osc, q_switch_highk
     real(dl), dimension(:), allocatable :: q_transfer
     type(MatterTransferData), pointer :: MT
@@ -901,9 +901,8 @@
         dlog_osc = max(17*boost, k_per_logint)
         q_switch_highk = min(CP%Transfer%kmax, 90/State%taurst)
 
-        ! Then up to kmax, with larger steps above k = 10/Mpc where the transfer functions are very smooth
-        k_segments = [min(CP%Transfer%kmax, 10._dl), CP%Transfer%kmax]
-        dlog_highk = [max(3*boost, k_per_logint), max(1.5_dl*boost, k_per_logint)]
+        ! Then up to kmax
+        dlog_highk = max(3*boost, k_per_logint)
 
         amin = 5e-5_dl
 
@@ -926,7 +925,7 @@
         end if
 
         ! The segments below each add at most one point more than their share of the log range
-        nq = int(log(max(CP%Transfer%kmax, amin)/amin)*max(d_osc, k_per_logint)) + 7 + nlow
+        nq = int(log(max(CP%Transfer%kmax, amin)/amin)*max(d_osc, k_per_logint)) + 6 + nlow
         allocate(q_transfer(nq))
 
         do q_ix = 1, nlow
@@ -967,17 +966,14 @@
             MT%num_q_trans = MT%num_q_trans + nq
         end if
 
-        do i = 1, 2
-            if (k_segments(i) > q_transfer(MT%num_q_trans)) then
-                nq = int(log(k_segments(i)/q_transfer(MT%num_q_trans))*dlog_highk(i)) + 1
-                ! Don't go more than 5% past the end
-                dlog_highk(i) = nq/log(k_segments(i)*1.05/q_transfer(MT%num_q_trans))
-                do q_ix = 1, nq
-                    q_transfer(MT%num_q_trans + q_ix) = q_transfer(MT%num_q_trans)*exp(q_ix/dlog_highk(i))
-                end do
-                MT%num_q_trans = MT%num_q_trans + nq
-            end if
-        end do
+        if (CP%Transfer%kmax > q_transfer(MT%num_q_trans)) then
+            nq = int(log(CP%Transfer%kmax/q_transfer(MT%num_q_trans))*dlog_highk) + 1
+            dlog_highk = nq/log(CP%Transfer%kmax*1.05/q_transfer(MT%num_q_trans)) ! Don't go more than 5% past kmax
+            do q_ix = 1, nq
+                q_transfer(MT%num_q_trans + q_ix) = q_transfer(MT%num_q_trans)*exp(q_ix/dlog_highk)
+            end do
+            MT%num_q_trans = MT%num_q_trans + nq
+        end if
         ! With the large steps of low accuracy boosts the last point can be well above kmax, where it would start before
         ! the thermal history (no effect on the last osc step at the default accuracy, exp(1/17) = 1.06)
         q_transfer(MT%num_q_trans) = min(q_transfer(MT%num_q_trans), CP%Transfer%kmax*1.08_dl)
