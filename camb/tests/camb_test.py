@@ -2685,6 +2685,11 @@ class CambTest(unittest.TestCase):
             P = [camb.get_matter_power_interpolator(pars, zs=[0, 3], kmax=kmax).P([0, 3], kh) for kmax in (2, 100)]
             np.testing.assert_allclose(P[0], P[1], rtol=6e-3)
 
+        # Primordial power that vanishes on scales smaller than calculated
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, lmax=500)
+        pars.set_initial_power_function(lambda k: 2e-9 * np.exp(-((k / 10) ** 4)), effective_ns_for_nonlinear=0.965)
+        self.assertTrue(np.all(np.isfinite(camb.get_results(pars).get_lens_potential_cls(500))))
+
         # A cutoff cannot be extrapolated, here from most of the matter being in a thermal relic with a mass of 3 keV
         omnuh2, mass = 0.11, 3000
         meff = omnuh2 * camb.constants.neutrino_mass_fac

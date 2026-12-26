@@ -4189,10 +4189,11 @@
     ! Extend the wavenumbers to at least tail_kh_max (as used by HMcode), and by at least a factor of tail_ratio
     real(dl), parameter :: tail_kh_max = 100, tail_ratio = 20
     integer i, itf, n, n1
-    real(dl) x, dx, ratio, log_kh_n
+    real(dl) x, dx, ratio, log_kh_n, primordial_n
 
     n = PK_data%num_k
     log_kh_n = PK_data%log_kh(n)
+    primordial_n = InitPower%ScalarPower(exp(log_kh_n)*h)
     ! Get the growth with k from points far enough apart not to be sensitive to numerical errors
     n1 = max(1, count(PK_data%log_kh < log_kh_n - 0.3_dl))
     dx = log_kh_n - PK_data%log_kh(n1)
@@ -4221,7 +4222,7 @@
     ! Log of the matter power relative to log_kh_n for constant matter perturbations
     real(dl), intent(in) :: log_kh
 
-    PrimordialRatio = log(InitPower%ScalarPower(exp(log_kh)*h)/InitPower%ScalarPower(exp(log_kh_n)*h)) &
+    PrimordialRatio = log(max(InitPower%ScalarPower(exp(log_kh)*h)/primordial_n, 1e-300_dl)) &
         - 3*(log_kh - log_kh_n)
 
     end function PrimordialRatio

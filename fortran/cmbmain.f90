@@ -1731,7 +1731,7 @@
     use MathUtils, only: cubic_spline_second_derivs_rows
     integer, parameter :: time_block = 64
     integer i, i1, i2, j, k, nq, nsrc, ntime
-    real(dl) h, h2_fac
+    real(dl) hm, hp, fac, wm, wp
 
     nq = ThisSources%Evolve_q%npoints
     nsrc = ThisSources%SourceNum
@@ -1741,7 +1741,7 @@
     if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
     allocate(ScaledSrcT(ntime, nsrc, nq), ddScaledSrcT(ntime, nsrc, nq))
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, h, h2_fac)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, hm, hp, fac, wm, wp)
     do j = 1, nsrc
         do i1 = 1, ntime, time_block
             i2 = min(i1 + time_block - 1, ntime)
@@ -1753,12 +1753,16 @@
             call cubic_spline_second_derivs_rows(ThisSources%Evolve_q%points, nq, ntime*nsrc, i2 - i1 + 1, &
                 ScaledSrcT(i1, j, 1), ddScaledSrcT(i1, j, 1))
             do k = 2, nq - 1
-                h = (ThisSources%Evolve_q%points(k + 1) - ThisSources%Evolve_q%points(k - 1))/2
-                h2_fac = h**2/720
-                if (State%closed) h2_fac = h2_fac*(1 - 1/(h*State%curvature_radius)**4)
+                hm = ThisSources%Evolve_q%points(k) - ThisSources%Evolve_q%points(k - 1)
+                hp = ThisSources%Evolve_q%points(k + 1) - ThisSources%Evolve_q%points(k)
+                fac = hm**4 + hp**4
+                if (State%closed) fac = fac - 2/State%curvature_radius**4
+                fac = fac/(720*(hm + hp))
+                wm = fac/hm
+                wp = fac/hp
                 do i = i1, i2
                     ScaledSrcT(i, j, k) = ScaledSrcT(i, j, k) + &
-                        h2_fac*(ddScaledSrcT(i, j, k - 1) - 2*ddScaledSrcT(i, j, k) + ddScaledSrcT(i, j, k + 1))
+                        wm*ddScaledSrcT(i, j, k - 1) - (wm + wp)*ddScaledSrcT(i, j, k) + wp*ddScaledSrcT(i, j, k + 1)
                 end do
             end do
         end do

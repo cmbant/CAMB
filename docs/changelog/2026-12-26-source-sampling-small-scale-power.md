@@ -8,8 +8,8 @@ interpolating cubic spline between two points, a fraction `t` of the way from on
     S - S_spline = h^4/24 S'''' t^2 (1-t)^2 + ...
 
 which always has the same sign as `S''''`, and averages to `h^4/720 S''''`. The `C_l` are integrals over many points, so the average is what
-matters most. It is now removed by adding `h^2/720 (D_{i-1} - 2 D_i + D_{i+1})` to the source at each point before interpolating, where `D` are the
-second derivatives already calculated for the spline.
+matters most. It is now removed by adding `h^4/720 S''''` to the source at each point before interpolating, with `S''''` from differences of the
+second derivatives already calculated for the spline (allowing for different spacing on the two sides, where `h^4` is averaged).
 
 Closed models only use wavenumbers with integer `nu = q*curvature_radius`. If the points are `m` apart in `nu`, averaging `t^2 (1-t)^2` over
 `t = j/m` gives `(1 - 1/m^4)/30`, rather than `1/30`, so the correction is multiplied by `1 - 1/m^4`. It is then zero if all of the integers are
