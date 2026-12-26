@@ -2,9 +2,8 @@
     ! Dormand-Prince RK5(4)7M (DOPRI5 / MATLAB ode45): 7-stage FSAL embedded
     ! Runge-Kutta. The 5th-order solution (dp_b*) is propagated; the 4th-order
     ! estimate only feeds the error term (dp_e* = b5 - b4).
-    ! Used where outputs are needed at the end of each step (recombination, which is also integrated backwards in time,
-    ! and dark energy backgrounds), so its six evaluations a step are better than nine for RungeKutta75. Also for vectors,
-    ! which leave tight coupling inside the derivative routine. Scalars and tensors use RungeKutta75.
+    ! Used for recombination and dark energy backgrounds, which make a table with at least one step for each row, so that six
+    ! evaluations a step are better than nine. The perturbations use RungeKutta75.
     use precision
     implicit none
     private

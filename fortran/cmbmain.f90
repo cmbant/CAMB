@@ -66,7 +66,6 @@
     use constants, only: const_fourpi, const_pi
     use DarkEnergyInterface
     use MathUtils
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
     use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     implicit none
     private
@@ -1387,14 +1386,14 @@
     type(EvolutionVars) EV
     real(dl) tau, tol, tauend, taustart
     integer j, ind
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) wt(EV%nvarv, 9), yv(EV%nvarv)
+    type(TRungeKutta75) :: rk
+    real(dl) wt(EV%nvarv, rk75_nwork), yv(EV%nvarv)
 
     call initialv(EV, yv, taustart)
 
     tau = taustart
     ind = 1
-    tol = base_tol/100/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
+    tol = base_tol/10/exp(CP%Accuracy%AccuracyBoost*CP%Accuracy%IntTolBoost - 1)
 
     ! Begin timestep loop.
     do j = 2, State%TimeSteps%npoints
@@ -1403,8 +1402,8 @@
         if (EV%q*tauend > max_etak_vector) then
             ThisSources%LinearSrc(EV%q_ix, :, j) = 0
         else
-            rk_settings%reuse_first_derivative = .true.
-            call RungeKuttaDP45(EV, EV%nvarv, derivsv, tau, yv, tauend, tol, ind, rk_settings, EV%nvarv, wt)
+            call GaugeInterface_EvolveVec(EV, tau, yv, tauend, tol, ind, rk, wt)
+            if (global_error_flag /= 0) return
 
             call outputv(EV, yv, EV%nvarv, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
                 ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))

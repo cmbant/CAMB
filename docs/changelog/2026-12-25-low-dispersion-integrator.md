@@ -3,7 +3,7 @@
 ## Summary
 
 The scalar perturbations are now integrated with a nine-stage 7(5) Runge-Kutta pair, `RungeKutta75`, designed for oscillating
-solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for vectors, recombination and dark energy
+solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for recombination and dark energy
 backgrounds, see [below](#other-uses)). Together with changes to the error control and step limits this more than halves the number of steps, and
 makes integration errors in the CMB spectra at least 5 times smaller for standard models. Most of the reduction in time is from the
 error control and step limits, and most of the reduction in error from the new method. Some of the time saved is used to end tight coupling
@@ -216,18 +216,28 @@ maximum error in the unlensed TT, TE and EE for `L < 2500` compared to the stiff
 
 ## Other uses
 
+### Tensors
+
 Tensors also use `RungeKutta75`, with a tolerance 10 times smaller, interpolated outputs, and steps limited to 5% of the
-conformal time (the large-scale polarization is small compared to the tolerance). Maximum fractional errors from the time integration, and the
-total time for tensors only with one thread:
+conformal time (the large-scale polarization is small compared to the tolerance). Maximum fractional errors from the time
+integration, and the total time for tensors only with one thread:
 
 | | Evaluations | Time (ms) | TT | EE | BB |
 |---|---|---|---|---|---|
 | before, `L <= 600` | 1.10M | 100 | 3e-4 | 5e-4 | 5e-4 |
-| now, `L <= 600` | 0.42M | 78 | 7e-6 | 2e-5 | 3e-7 |
+| now, `L <= 600` | 0.42M | 75 | 7e-6 | 2e-5 | 3e-7 |
 | before, `L <= 1500` | 1.45M | 150 | 2e-3 | 2e-3 | 2e-3 |
-| now, `L <= 1500` | 0.66M | 128 | 1e-4 | 3e-5 | 3e-5 |
+| now, `L <= 1500` | 0.66M | 123 | 1e-4 | 3e-5 | 3e-5 |
 
-`RungeKuttaDP45` is kept where the longer steps cannot be used. Recombination and early dark energy backgrounds use the result
-of each step for a table, with at least one step for each row, so six evaluations a step are better than nine; recombination is also integrated
-backwards in time, which `RungeKutta75` does not support. Vector modes leave tight coupling inside the derivative routine, so the largest scales are only
-accurate to about 3e-3 with either method.
+### Vectors
+
+Vectors use the same settings. Tight coupling was previously ended inside the derivative routine, so that the equations could
+change within a step, and with a condition that kept it on for too long on large scales (`k < 1e-4*opacity`). It now ends at a
+time calculated in advance, as for scalars and tensors. Comparing with ending tight coupling 5 times earlier, EE at `L = 2` was
+16% too large with the default power spectrum, and EE and BB had errors of 1% up to `L` of about 50. Errors are now about 5e-5, and the
+calculation is about 30% faster.
+
+### Recombination and dark energy backgrounds
+
+These still use `RungeKuttaDP45`. They make tables with at least one step for each row, for which six evaluations a step are
+better than nine, and the time is small (about 1 ms for recombination).

@@ -2622,14 +2622,27 @@ class CambTest(unittest.TestCase):
             np.testing.assert_allclose(PK.P(z, k), ref.P(z, k), rtol=5e-3)
 
     def testTensorIntegrationAccuracy(self):
+        for delta_redshift, lmax in ((0.5, 600), (0.05, 100)):
+            spectra = []
+            for boost in (1, 6):
+                pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, r=0.1, WantScalars=False, WantTensors=True)
+                pars.Reion.delta_redshift = delta_redshift
+                pars.max_l_tensor = lmax
+                pars.max_eta_k_tensor = 2 * lmax
+                pars.Accuracy.IntTolBoost = boost
+                spectra.append(camb.get_results(pars).get_tensor_cls(lmax, raw_cl=True)[2:, :3])
+            np.testing.assert_allclose(spectra[0], spectra[1], rtol=5e-5)
+
+    def testVectorIntegrationAccuracy(self):
         spectra = []
         for boost in (1, 6):
-            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, r=0.1, WantScalars=False, WantTensors=True)
-            pars.max_l_tensor = 600
-            pars.max_eta_k_tensor = 1200
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.022, omch2=0.12, mnu=0, lmax=200, WantScalars=False, WantVectors=True
+            )
             pars.Accuracy.IntTolBoost = boost
-            spectra.append(camb.get_results(pars).get_tensor_cls(600, raw_cl=True)[2:, :3])
-        np.testing.assert_allclose(spectra[0], spectra[1], rtol=5e-5)
+            transfer = camb.get_results(pars).get_cmb_transfer_data("vector")
+            spectra.append(np.sum(transfer.delta_p_l_k**2 * np.gradient(np.log(transfer.q)), axis=2))
+        np.testing.assert_allclose(spectra[0], spectra[1], rtol=1e-5)
 
     def testLowAccuracyBoosts(self):
         # Sampling must not be aliased for low accuracy settings
