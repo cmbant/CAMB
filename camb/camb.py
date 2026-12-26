@@ -398,6 +398,9 @@ def read_ini(ini_filename, no_validate=False):
     """
     Get a :class:`.model.CAMBparams` instance using parameter specified in a .ini parameter file.
 
+    Settings in the file that are global, such as ``lensing_method`` (also ``camb.config.lensing_method``), are also used by
+    later calculations: for example `planck_2018.ini` uses the lensing method of the Planck analysis.
+
     :param ini_filename: path of the .ini file to read, or a full URL to download from
     :param no_validate: do not pre-validate the ini file (faster, but may crash kernel if error)
     :return: :class:`.model.CAMBparams` instance
