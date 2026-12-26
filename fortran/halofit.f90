@@ -147,7 +147,8 @@
 
     type HM_cosmology
         ! Contains only things that do not need to be recalculated with each new z
-        real(dl) :: om_m, om_c, om_b, om_nu, om_v, w, wa, f_nu, ns, h, Tcmb, Nnu
+        real(dl) :: om_m, om_c, om_b, om_nu, om_v, w, wa, ns, h, Tcmb
+        real(dl) :: f_nu ! Fraction of matter in unclustered neutrinos at redshift of the linear power table
         real(dl), allocatable :: log_r_sigma(:), log_sigma(:)
         real(dl), allocatable :: sigma_kernel(:) ! top-hat window for the sigma(R) table (see fill_sigtab)
         real(dl), allocatable :: a_growth(:), growth(:), agrow(:)
@@ -246,9 +247,9 @@
     real(dl), parameter :: acc_neff_integration = 1e-4 ! Relative accuracy of numerical integration
     integer, parameter :: alpha_neff_integration = 2 ! Integer exponent to speed up integration
 
-    ! HMcode numerical parameters for cold transfer function approximation
-    ! AM: Sep 20: Care here, before EdS_Tcold_growth=.TRUE.
-    logical, parameter :: EdS_Tcold_growth = .false. ! Should the EdS growth function (incorrectly) be used?
+    ! Massive species that follow the cold matter at this k (h/Mpc) are treated as cold matter (see GetColdMatter).
+    ! This is about the scale of 10^12 M_sun haloes, and light neutrinos are unclustered as assumed by the models
+    real(dl), parameter :: k_cold_clustering = 3._dl
 
     contains
 
@@ -351,7 +352,7 @@
     real(dl) a, plin, pq, ph, pnl, rk
     real(dl) sig, rknl, rneff, rncur, d1, d2
     real(dl) diff, xlogr1, xlogr2, xlogr, step, last_step, rmid, h2
-    real(dl) w_eff, wa_eff, omm0, fnu, zstar
+    real(dl) w_eff, wa_eff, omm0, zstar
     real(dl), allocatable :: pk_fac(:)
     type(THalofit_zparams) :: hf
     integer i, index_cache
@@ -375,7 +376,6 @@
                 !!will get a consistent omk.
                 h2 = (Params%H0/100)**2
                 omm0 = (Params%omch2 + Params%ombh2 + Params%omnuh2)/h2
-                fnu = Params%omnuh2/h2/omm0
 
                 CAMB_Pk%nonlin_ratio = 1
 
@@ -395,7 +395,7 @@
                     if (global_error_flag /= 0) cycle
                     if (.not. allocated(pk_fac)) allocate(pk_fac(nint_wint))
 
-                    hf%fnu = fnu
+                    call GetColdMatter(State, itf, hf%fnu)
                     hf%w_hf = w_eff
                     hf%wa_hf = wa_eff
                     if (this%halofit_version == halofit_casarini) then
@@ -725,7 +725,7 @@
         ! Extract the BAO wiggle from the available spectrum nearest z=0. The
         ! wiggle is stored at z=0 and scaled to each redshift in p_dewiggle.
         iz_wiggle = minloc(abs(CAMB_Pk%redshifts), dim=1)
-        call fill_plintab(iz_wiggle, cosi, CAMB_Pk)
+        call fill_plintab(iz_wiggle, cosi, State, CAMB_Pk)
         if (global_error_flag /= 0) return
         call init_wiggle(cosi)
     end if
@@ -740,14 +740,14 @@
         cosm = cosi
         !$OMP DO SCHEDULE(DYNAMIC)
         do j = 1, nz
-            call HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
+            call HMcode_redshift(this, State, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
         end do
         !$OMP END DO
         !$OMP END PARALLEL
     else
         cosm = cosi
         do j = 1, nz
-            call HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
+            call HMcode_redshift(this, State, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
             ! Only report the halo-model set-up for the first redshift
             HM_verbose = .false.
         end do
@@ -755,10 +755,11 @@
 
     end subroutine HMcode
 
-    subroutine HMcode_redshift(this, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
+    subroutine HMcode_redshift(this, State, CAMB_Pk, j, npass, imead_pass, kh, cosm, lut, dark_matter_ratio)
     ! Everything HMcode does for one redshift; cosm and lut are the caller's working space, so
     ! this can be called either serially or from a thread with its own private copies of them
     class(THalofit) :: this
+    class(CAMBdata) :: State
     type(MatterPowerData) :: CAMB_Pk
     integer, intent(in) :: j, npass, imead_pass(:)
     real(dl), intent(in) :: kh(:)
@@ -774,7 +775,7 @@
     ! Initialise the specific HM_cosmology (fill sigma(R) and P_lin HM_tables)
     ! Currently this needs to be done at each z (mainly because of scale-dependent growth with neutrinos)
     ! For non-massive-neutrino models this could only be done once, which would speed things up a bit
-    call initialise_HM_cosmology(this, j, cosm, CAMB_Pk)
+    call initialise_HM_cosmology(this, j, cosm, State, CAMB_Pk)
     if (global_error_flag /= 0) return
 
     ! Sets the current redshift from the table
@@ -1058,14 +1059,16 @@
 
     end subroutine fill_table
 
-    subroutine fill_plintab(iz, cosm, CAMB_PK)
-    ! Fills internal HMcode HM_tables for the linear power spectrum at z=0
+    subroutine fill_plintab(iz, cosm, State, CAMB_PK)
+    ! Fills internal HMcode HM_tables for the linear power spectrum at z=0, and sets the matter fractions
+    ! that depend on which massive species are clustered at this redshift
+    class(CAMBdata) :: State
     type(MatterPowerData), intent(in) :: CAMB_PK
     integer, intent(in) :: iz
     type(HM_cosmology) :: cosm
     integer :: i
     real(dl) :: z, g, g2, log_norm
-    real(dl), allocatable :: log_ratio(:)
+    real(dl) :: log_ratio(nk_pk_interpolation)
     real(dl), parameter :: pi = pi_HM
     real(dl), parameter :: kmin = kmin_pk_interpolation
     real(dl), parameter :: kmax = kmax_pk_interpolation
@@ -1105,8 +1108,11 @@
             + 3*cosm%log_k_plin(i) + log_norm
         if (global_error_flag /= 0) return
     end do
-    call log_Tcb_Tcbnu_ratio(cosm%log_k_plin, z, cosm, log_ratio)
+    call GetColdMatter(State, iz, cosm%f_nu, cosm%log_k_plin, log_ratio)
     cosm%log_plinc = cosm%log_plin + 2*log_ratio
+    cosm%om_nu = cosm%f_nu*cosm%om_m
+    cosm%om_c = cosm%om_m - cosm%om_b - cosm%om_nu
+    if (HM_verbose) write(*, *) 'HM_cosmology: unclustered f_nu:', cosm%f_nu
 
     if (HM_verbose) write(*, *) 'LINEAR POWER: Delta2_min:', exp(cosm%log_plin(1))*g2
     if (HM_verbose) write(*, *) 'LINEAR POWER: Delta2_max:', exp(cosm%log_plin(nk))*g2
@@ -1125,55 +1131,82 @@
 
     end subroutine fill_plintab
 
-    subroutine log_Tcb_Tcbnu_ratio(log_k, z, cosm, log_ratio)
-    ! Calculates the log of the ratio of T(k) for cold vs. all matter
-    ! Uses approximations in Eisenstein & Hu (1999; arXiv 9710252)
-    ! Note that this assumes that there are exactly 3 species of neutrinos with
-    ! Nnu<=3 of these being massive, and with the mass split evenly between the number of massive species.
-    real(dl), intent(in) :: log_k(:), z
-    type(HM_cosmology), intent(in) :: cosm
-    real(dl), allocatable, intent(out) :: log_ratio(:)
-    real(dl) :: D, D_fs, pcb, zeq, q_k, yfs_k2, fcb, BigT
-    integer :: i
+    subroutine GetColdMatter(State, itf, f_unclustered, log_kh, log_ratio)
+    ! Get the fraction of the matter that does not cluster on halo scales, and the log of the ratio of the cold to
+    ! total linear transfer functions, at transfer redshift itf. Both are from the calculated transfer functions,
+    ! so are valid for any combination of massive neutrinos, sterile neutrinos and warm dark matter.
+    !
+    ! With delta_tot = (1 - d) delta_cold, where delta_cold is what the total would be if everything except the baryons
+    ! followed the CDM, d(k) is the fraction of the matter that is not clustered. It goes from zero on large scales to the
+    ! total fraction in massive species when they are free streaming. Standard neutrinos are nearly all unclustered at
+    ! k_cold_clustering. Species that are still clustered there are treated as cold matter, by keeping d fixed at larger
+    ! k. The result is continuous in the masses, and heavy species are equivalent to CDM.
+    ! (the CDM perturbation is evolved, as that of test particles, even if there is no CDM)
+    ! If the transfer functions do not reach k_cold_clustering, d is extrapolated using that perturbations of species with
+    ! free-streaming wavenumber k_fs are about 1/(1 + k/k_fs)^2 of the CDM, so (1 - d/f_nu)^(-1/2) is linear in k.
+    class(CAMBdata), intent(in) :: State
+    integer, intent(in) :: itf
+    real(dl), intent(out) :: f_unclustered
+    real(dl), intent(in), optional :: log_kh(:) ! must be increasing
+    real(dl), intent(out), optional :: log_ratio(:)
+    real(dl), allocatable :: log_k(:), d(:)
+    real(dl) :: f_nu, f_b, ommh2, delta_cold, x, x_half
+    integer :: i, ix
 
-    allocate(log_ratio(size(log_k)), source=0._dl)
-    if (cosm%f_nu == 0._dl) return
+    f_unclustered = 0
+    if (present(log_ratio)) log_ratio = 0
+    associate(CP => State%CP, nk => State%MT%num_q_trans, T => State%MT%TransferData)
+        if (CP%omnuh2 == 0 .or. CP%Num_Nu_massive == 0) return
+        ommh2 = CP%omch2 + CP%ombh2 + CP%omnuh2
+        f_nu = CP%omnuh2/ommh2
+        f_b = CP%ombh2/ommh2
+        allocate(log_k(nk), d(nk))
+        do i = 1, nk
+            log_k(i) = log(real(T(Transfer_kh, i, itf), dl))
+            delta_cold = f_b*T(Transfer_b, i, itf) + (1 - f_b)*T(Transfer_cdm, i, itf)
+            d(i) = 1 - T(Transfer_tot, i, itf)/delta_cold
+            d(i) = min(max(d(i), 0._dl), f_nu)
+        end do
+        if (log_k(nk) < log(k_cold_clustering)) then
+            ! use the slope over the last factor of two in k
+            ix = 1
+            x_half = 1/sqrt(max(1 - interp_d(log_k(nk) - log(2._dl))/f_nu, 1e-8_dl))
+            x = 1/sqrt(max(1 - d(nk)/f_nu, 1e-8_dl))
+            x = x + 2*max(x - x_half, 0._dl)*(k_cold_clustering/exp(log_k(nk)) - 1)
+            log_k = [log_k, log(k_cold_clustering)]
+            d = [d, f_nu*(1 - 1/x**2)]
+        end if
+    end associate
 
-    ! Growth exponent under the assumption that neutrinos are completely unclustered (equation 11)
-    pcb = (5 - sqrt(1 + 24*(1 - cosm%f_nu)))/4
-
-    ! Theta for temperature (BigT=T/2.7 K)
-    BigT = cosm%Tcmb/2.7_dl
-
-    ! The matter-radiation equality redshift
-    zeq = 2.5e4_dl*cosm%om_m*cosm%h**2/BigT**4
-
-    ! The growth function normalised such that D=(1.+z_eq)/(1+z) at early times (when Omega_m \approx 1)
-    if (EdS_Tcold_growth) then
-        D = (1 + zeq)/(1 + z) ! EdS solution
-    else
-        D = (1 + zeq)*ungrow(z, cosm) ! General solution
+    ix = 1
+    f_unclustered = interp_d(log(k_cold_clustering))
+    if (present(log_ratio)) then
+        ix = 1
+        do i = 1, size(log_kh)
+            log_ratio(i) = -log(1 - min(interp_d(log_kh(i)), f_unclustered))
+        end do
     end if
 
-    ! Wave number relative to the horizon scale at equality (equation 5), q = q_k*k
-    ! Extra factor of h because all my k are in units of h/Mpc
-    q_k = cosm%h*BigT**2/(cosm%om_m*cosm%h**2)
+    contains
 
-    ! Free streaming scale (equation 14), yfs = yfs_k2*k**2
-    ! Note that Eisenstein & Hu (1999) only consider the case of 3 neutrinos
-    ! with Nnu of these being massve with the mass split evenly between Nnu species.
-    yfs_k2 = 17.2_dl*cosm%f_nu*(1 + 0.488_dl*cosm%f_nu**(-7._dl/6))*(cosm%Nnu*q_k/cosm%f_nu)**2
+    real(dl) function interp_d(x)
+    ! Linear interpolation, constant outside the calculated range. Starts from ix, for calls with increasing x.
+    real(dl), intent(in) :: x
 
-    ! These are (almost) the scale-dependent growth functions for each component in Eisenstein & Hu (1999)
-    ! Some part is missing, but this cancels when they are divided by each other, which is all I need them for.
-    ! Equations (12) and (13): Dcb = (1 + D_fs)**(pcb/0.7), Dcbnu = (fcb + D_fs)**(pcb/0.7)
-    fcb = (1 - cosm%f_nu)**(0.7_dl/pcb)
-    do i = 1, size(log_k)
-        D_fs = (D/(1 + yfs_k2*exp(2*log_k(i))))**0.7_dl
-        log_ratio(i) = pcb/0.7_dl*log((1 + D_fs)/(fcb + D_fs))
-    end do
+    if (x <= log_k(1)) then
+        interp_d = d(1)
+    else if (x >= log_k(size(d))) then
+        interp_d = d(size(d))
+    else
+        do while (log_k(ix + 1) < x)
+            ix = ix + 1
+        end do
+        interp_d = d(ix) + (x - log_k(ix))/(log_k(ix + 1) - log_k(ix))*(d(ix + 1) - d(ix))
+    end if
 
-    end subroutine log_Tcb_Tcbnu_ratio
+    end function interp_d
+
+    end subroutine GetColdMatter
 
     subroutine assign_HM_cosmology(this, State, cosm)
     class(THalofit) :: this
@@ -1187,22 +1220,20 @@
         ! Converts CAMB parameters to Meadfit parameters
         h2 = (CP%H0/100)**2
         cosm%om_m = (CP%omch2 + CP%ombh2 + CP%omnuh2)/h2
-        cosm%om_c = CP%omch2/h2
         cosm%om_b = CP%ombh2/h2
-        cosm%om_nu = CP%omnuh2/h2
         cosm%om_v = State%Omega_de
         call CP%DarkEnergy%Effective_w_wa(cosm%w, cosm%wa)
-        cosm%f_nu = cosm%om_nu/cosm%om_m
+        ! f_nu, om_nu and om_c depend on which species are clustered at each redshift, so are set in fill_plintab
         cosm%h = CP%H0/100
         cosm%Tcmb = CP%TCMB
-        cosm%Nnu = CP%Num_Nu_massive
         cosm%ns = CP%InitPower%Effective_ns()
         ! The de-wiggled spectrum is only used by the 2020 versions. The wiggle is stored at z=0 and
         ! scaled to other redshifts by the scale-independent growth factor, so it only needs extracting
         ! once when growth is nearly scale-independent (small neutrino fraction) and the dark energy
         ! model does not itself introduce scale-dependent growth. Otherwise re-extract it at each redshift.
         use_wiggle = this%halofit_version == halofit_mead2020 .or. this%halofit_version == halofit_mead2020_feedback
-        cosm%wiggle_once = use_wiggle .and. cosm%f_nu < this%HMcode_wiggle_max_fnu .and. &
+        cosm%wiggle_once = use_wiggle .and. &
+            CP%omnuh2/h2/cosm%om_m < this%HMcode_wiggle_max_fnu .and. &
             CP%DarkEnergy%assume_scale_indep_lowz_growth()
         cosm%wiggle_each_z = use_wiggle .and. .not. cosm%wiggle_once
     end associate
@@ -1217,17 +1248,13 @@
 
     ! Write out cosmological parameters if necessary
     if (HM_verbose) write(*, *) 'HM_cosmology: Om_m:', cosm%om_m
-    if (HM_verbose) write(*, *) 'HM_cosmology: Om_c:', cosm%om_c
     if (HM_verbose) write(*, *) 'HM_cosmology: Om_b:', cosm%om_b
-    if (HM_verbose) write(*, *) 'HM_cosmology: Om_nu:', cosm%om_nu
     if (HM_verbose) write(*, *) 'HM_cosmology: Om_v:', cosm%om_v
     if (HM_verbose) write(*, *) 'HM_cosmology: w_0:', cosm%w
     if (HM_verbose) write(*, *) 'HM_cosmology: w_a:', cosm%wa
-    if (HM_verbose) write(*, *) 'HM_cosmology: f_nu:', cosm%f_nu
     if (HM_verbose) write(*, *) 'HM_cosmology: n_s:', cosm%ns
     if (HM_verbose) write(*, *) 'HM_cosmology: h:', cosm%h
     if (HM_verbose) write(*, *) 'HM_cosmology: T_CMB [K]:', cosm%Tcmb
-    if (HM_verbose) write(*, *) 'HM_cosmology: N_nu (massive):', cosm%Nnu
     if (HM_verbose .and. (this%halofit_version == halofit_mead2015 .or. this%halofit_version == halofit_mead2016)) then
         write(*, *) 'HM_cosmology: A_baryon:', cosm%A_baryon
         write(*, *) 'HM_cosmology: eta_baryon:', cosm%eta_baryon
@@ -1238,15 +1265,16 @@
 
     end subroutine assign_HM_cosmology
 
-    subroutine initialise_HM_cosmology(this, iz, cosm, CAMB_PK)
+    subroutine initialise_HM_cosmology(this, iz, cosm, State, CAMB_PK)
     class(THalofit) :: this
+    class(CAMBdata) :: State
     ! Sets up HM_tables of sigma, growth and linear power for the HM_cosmology
     type(MatterPowerData), intent(in) :: CAMB_PK
     type(HM_cosmology) :: cosm
     integer, intent(in) :: iz
 
     ! Fill linear power table and grows it to z=0
-    call fill_plintab(iz, cosm, CAMB_PK)
+    call fill_plintab(iz, cosm, State, CAMB_PK)
     if (global_error_flag /= 0) return
 
     ! Fill sigma(r) table

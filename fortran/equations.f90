@@ -1903,24 +1903,22 @@
     initv(1, i_eta) = -chi*2*EV%Kf(1)*(1 - x2/12*(-10._dl/Rp15 + EV%Kf(1)))
 
     if (CP%Scalar_initial_condition /= initial_adiabatic) then
-        ! CDM isocurvature
+        ! CDM and baryon isocurvature. These are the same except for the initial density and factors of Rc and Rb
 
-        initv(2, i_clxg) = Rc*omtau*(-2._dl/3 + omtau/4)
+        initv(2, i_clxg) = omtau*(-2._dl/3 + omtau/4)
         initv(2, i_clxr) = initv(2, i_clxg)
         initv(2, i_clxb) = initv(2, i_clxg)*0.75_dl
-        initv(2, i_clxc) = 1 + initv(2, i_clxb)
-        initv(2, i_qg) = -Rc/9*omtau*x
+        initv(2, i_clxc) = initv(2, i_clxb)
+        initv(2, i_qg) = -omtau*x/9
         initv(2, i_qr) = initv(2, i_qg)
         initv(2, i_vb) = 0.75_dl*initv(2, i_qg)
-        initv(2, i_pir) = -Rc*omtau*x2/3/(2*Rv + 15._dl)
-        initv(2, i_eta) = Rc*omtau*(1._dl/3 - omtau/8)*EV%Kf(1)
+        initv(2, i_pir) = -omtau*x2/3/(2*Rv + 15._dl)
+        initv(2, i_eta) = omtau*(1._dl/3 - omtau/8)*EV%Kf(1)
         initv(2, i_aj3r) = 0
-        ! Baryon isocurvature
-        if (Rc == 0) call MpiStop('Isocurvature initial conditions assume non-zero dark matter')
-
-        initv(3, :) = initv(2, :)*(Rb/Rc)
-        initv(3, i_clxc) = initv(3, i_clxb)
+        initv(3, :) = Rb*initv(2, :)
         initv(3, i_clxb) = initv(3, i_clxb) + 1
+        initv(2, :) = Rc*initv(2, :)
+        initv(2, i_clxc) = initv(2, i_clxc) + 1
 
         ! neutrino isocurvature density mode
 

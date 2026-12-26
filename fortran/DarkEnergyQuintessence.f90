@@ -791,8 +791,7 @@
     tol = this%late_perturbation_tol/this%State%CP%Accuracy%AccuracyBoost
     if (tol <= 0) return
 
-    a_eq = (this%State%grhog + this%State%grhornomass + sum(this%State%grhormass))/ &
-        (this%State%grhoc + this%State%grhob)
+    a_eq = 1/(1 + this%State%z_eq)
     fde_max = 0
     err_max = 0
     ix = size(this%fde)

@@ -238,7 +238,8 @@ class CAMBdata(F2003Class):
         ("akthom", c_double, "sigma_T * (number density of protons now)"),
         ("fHe", c_double, "n_He_tot / n_H_tot"),
         ("Nnow", c_double, "number density today"),
-        ("z_eq", c_double, "matter-radiation equality redshift assuming all neutrinos relativistic"),
+        ("z_eq", c_double, "matter-radiation equality redshift (neutrinos relativistic, warm dark matter cold)"),
+        ("grhom_early", c_double, "baryon, CDM and warm dark matter contribution (not neutrinos)"),
         ("grhormass", c_double * model.max_nu),
         ("nu_masses", c_double * model.max_nu),
         (
@@ -302,6 +303,9 @@ class CAMBdata(F2003Class):
         :return: dictionary of derived parameter values, indexed by name (age, zstar, thetastar, etc.)
                  Definitions of derived parameters follow those in the Planck parameter papers.
                  Note that all `theta__` derived parameters here are scaled by a factor of 100 for historical reasons.
+                 Matter-radiation equality (zeq, keq, thetaeq, thetarseq) is defined with all neutrinos relativistic,
+                 whatever their mass. Only species as heavy as warm dark matter (more than 17 eV at the neutrino
+                 temperature), which are cold well before equality, are counted as matter instead.
         """
         return dict(zip(model.derived_names, self.ThermoDerivedParams))
 

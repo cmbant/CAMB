@@ -55,6 +55,8 @@
     ! Next order only switches lower if the other terms of the source (mainly redshift distortions), which have no
     ! correction, are below this fraction of the density there: errors just above the switch are 1.4e-3 at 0.03
     real(dl), parameter :: limber_next_order_max_other = 0.025_dl
+    ! Species with larger nu_masses (17 eV at the neutrino temperature) are matter by equality (grhom_early): warm dark matter
+    real(dl), parameter :: nu_mass_early_matter = 1.e5_dl
     integer, parameter :: arr_omp_min_n = 128
     integer, parameter :: redshift_arr_omp_min_n = 256
     ! Fiducial r_s(zdrag)/D_M from inifiles/planck_2018.ini, matching the high-l template cosmology.
@@ -222,7 +224,9 @@
         real(dl) akthom ! sigma_T * (number density of protons now)
         real(dl) fHe ! n_He_tot / n_H_tot
         real(dl) Nnow
-        real(dl) z_eq ! defined assuming all neutrinos massless
+        real(dl) z_eq ! defined assuming all neutrinos massless, except for any included in grhom_early
+        ! as grhob + grhoc, plus massive species that are cold well before matter-radiation equality
+        real(dl) grhom_early
         ! Neutrinos
         real(dl) grhormass(max_nu)
         ! nu_masses = m_nu*c**2/(k_B*T_nu0)
@@ -530,9 +534,7 @@
 
         this%fHe = this%CP%Yhe/(mass_ratio_He_H*(1.d0 - this%CP%Yhe)) ! n_He_tot / n_H_tot
 
-        this%z_eq = (this%grhob + this%grhoc) &
-            /(this%grhog + this%grhornomass + sum(this%grhormass(1:this%CP%Nu_mass_eigenstates))) - 1
-
+        this%grhom_early = this%grhob + this%grhoc
         if (this%CP%omnuh2 /= 0) then
             ! nu_masses = m_nu(i)*c**2/(k_B*T_nu0)
             do nu_i = 1, this%CP%Nu_mass_eigenstates
@@ -547,6 +549,10 @@
             end if
             ! Just prevent divide by zero
             this%nu_masses(1:this%CP%Nu_mass_eigenstates) = max(this%nu_masses(1:this%CP%Nu_mass_eigenstates), 1e-3_dl)
+            do nu_i = 1, this%CP%Nu_mass_eigenstates
+                if (this%nu_masses(nu_i) > nu_mass_early_matter) this%grhom_early = this%grhom_early &
+                    + this%CP%omnuh2/h2*this%CP%Nu_mass_fractions(nu_i)*this%grhocrit
+            end do
             nu_perturb_accuracy = P%Accuracy%AccuracyBoost*P%Accuracy%neutrino_q_boost
             if (AccuracyTarget > 0) then
                 ! Use 4 q points once massive neutrinos are nonrelativistic through the transfer range.
@@ -562,6 +568,9 @@
         else
             this%nu_masses = 0
         end if
+        this%z_eq = this%grhom_early/(this%grhog + this%grhornomass &
+            + sum(this%grhormass(1:this%CP%Nu_mass_eigenstates), mask=this%nu_masses(1:this%CP%Nu_mass_eigenstates) &
+            <= nu_mass_early_matter)) - 1
         call this%CP%DarkEnergy%Init(this)
         if (global_error_flag == 0) this%dark_energy_time_step = DarkEnergyTimeStep(this)
         if (global_error_flag == 0) this%tau0 = this%TimeOfz(0._dl)
@@ -670,7 +679,7 @@
             do nu_i = 1, this%CP%Nu_mass_eigenstates
                 conv = k_B*(8*this%grhor/this%grhog/7)**0.25*this%CP%TCMB/eV* &
                     (this%CP%Nu_mass_degeneracies(nu_i)/this%CP%Nu_mass_numbers(nu_i))**0.25 ! approx 1.68e-4
-                write(*, '(I2, " nu, g=",f7.4," m_nu*c^2/k_B/T_nu0= ",f9.2," (m_nu= ",f6.3," eV)")') &
+                write(*, '(I2, " nu, g=",f9.6," m_nu*c^2/k_B/T_nu0= ",f0.2," (m_nu= ",f9.3," eV)")') &
                     this%CP%Nu_mass_numbers(nu_i), this%CP%Nu_mass_degeneracies(nu_i), &
                     this%nu_masses(nu_i), conv*this%nu_masses(nu_i)
             end do
@@ -734,9 +743,14 @@
         else
             i = 0
         end if
-        if (i < 5) call GlobalError('initial_vector needs InitialConditionVector with 5 amplitudes', &
-            error_unsupported_params)
+        if (i < 5) then
+            call GlobalError('initial_vector needs InitialConditionVector with 5 amplitudes', error_unsupported_params)
+        else if (P%InitialConditionVector(2) /= 0 .and. P%omch2 == 0) then
+            call GlobalError('CDM isocurvature needs non-zero omch2', error_unsupported_params)
+        end if
     end if
+    if (P%Scalar_initial_condition == 2 .and. P%omch2 == 0 .and. (P%WantScalars .or. P%WantTransfer)) &
+        call GlobalError('initial_iso_CDM needs non-zero omch2', error_unsupported_params)
     if (P%SourceTerms%line_reionization .and. P%WantScalars) then
         num_windows = 0
         if (P%WantCls .and. allocated(P%SourceWindows)) num_windows = size(P%SourceWindows)
@@ -1281,8 +1295,9 @@
                 NL_Boost = Params%Accuracy%AccuracyBoost*Params%Accuracy%NonlinSourceBoost
                 P%kmax = max(P%kmax, 5._dl*NL_Boost)
                 ! Non-linear models use smaller scales than this. They can be extrapolated (MatterPowerData_SetTail), but
-                ! not the cutoff from warm dark matter (here species heavier than 17 eV at the neutrino temperature)
-                if (any(this%nu_masses(1:Params%Nu_mass_eigenstates) > 1e5_dl)) P%kmax = max(P%kmax, Params%H0)
+                ! not the cutoff from warm dark matter
+                if (any(this%nu_masses(1:Params%Nu_mass_eigenstates) > nu_mass_early_matter)) &
+                    P%kmax = max(P%kmax, Params%H0)
                 maxRedshift = 10._dl
 
                 ! Number of z^{3/2}-spaced nodes for non-linear lensing interpolation
@@ -2414,7 +2429,7 @@
 
     this%matter_verydom_tau = 0
     a_verydom = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost &
-        *5*(State%grhog + State%grhornomass)/(State%grhoc + State%grhob)
+        *5*(State%grhog + State%grhornomass)/State%grhom_early
     if (CP%Reion%Reionization) then
         call CP%Reion%get_timesteps(State%reion_n_steps, reion_z_start, reion_z_complete)
         State%reion_tau_start = max(0.05_dl, State%TimeOfz(reion_z_start, 1d-3))

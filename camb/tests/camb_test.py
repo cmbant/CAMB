@@ -173,6 +173,8 @@ class CambTest(unittest.TestCase):
                 "thetastar",
                 "nrunrun",
                 "meffsterile",
+                "omwdmh2",
+                "m_wdm",
                 "nnu",
                 "ntrun",
                 "HMCode_A_baryon",
@@ -3740,6 +3742,115 @@ class CambTest(unittest.TestCase):
         kwargs = {"mnu": 10.0, "num_massive_neutrinos": 3, "redshifts": [0], "k_per_logint": 50}
         tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
         np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
+
+    def testWarmDarkMatter(self):
+        from scipy.interpolate import CubicSpline
+
+        cosmo = {"H0": 67.0, "ombh2": 0.0224, "YHe": 0.245, "mnu": 0}
+        kh = np.array([1.0, 3.0, 7.0, 10.0, 20.0])
+
+        def linear_power(**kwargs):
+            pars = camb.set_params(**{**cosmo, **kwargs}, As=2.1e-9, ns=0.965, WantCls=False)
+            pars.set_matter_power(redshifts=[0], kmax=30, k_per_logint=50, silent=True)
+            results = camb.get_results(pars)
+            k, _, pk = results.get_linear_matter_power_spectrum()
+            return np.exp(CubicSpline(np.log(k), np.log(pk[0]))(np.log(kh))), results
+
+        cdm, cdm_results = linear_power(omch2=0.12)
+        # Suppression of power from CLASS 3.4.5, without its fluid approximation
+        for m_wdm, expected, rtol in [
+            (1, [0.9925, 0.9019, 0.4980, 0.2328], [1e-3, 1e-3, 3e-3, 6e-3]),
+            (3, [0.9996, 0.9944, 0.9600, 0.9115, 0.6461], 1e-3),
+        ]:
+            wdm, results = linear_power(omch2=0, omwdmh2=0.12, m_wdm=m_wdm)
+            n = len(expected)
+            np.testing.assert_array_less(np.abs(wdm[:n] / cdm[:n] / expected - 1), rtol, err_msg=f"{m_wdm} keV")
+            np.testing.assert_allclose(results.get_sigma8_0(), cdm_results.get_sigma8_0(), rtol=2e-4)
+            for par in ("rdrag", "thetastar", "zeq", "keq", "thetaeq"):
+                np.testing.assert_allclose(
+                    results.get_derived_params()[par], cdm_results.get_derived_params()[par], rtol=2e-4
+                )
+
+        # the relic mass and neutrino masses do not depend on the other neutrino parameters
+        for kwargs in [
+            {"mnu": 0.06},
+            {"mnu": 0.1, "neutrino_hierarchy": "normal", "nnu": 3.3, "TCMB": 2.6},
+            {"mnu": 0.06, "meffsterile": 0.1, "nnu": 3.2},
+        ]:
+            kwargs = {**cosmo, "omch2": 0.1, **kwargs}
+            base = camb.set_params(**kwargs)
+            pars = camb.set_params(**kwargs, omwdmh2=0.02, m_wdm=3)
+            n = base.nu_mass_eigenstates
+            self.assertEqual(pars.nu_mass_eigenstates, n + 1)
+            self.assertAlmostEqual(pars.omnuh2, base.omnuh2 + 0.02, 12)
+            masses, base_masses = (np.array(camb.get_background(p).nu_masses) for p in (pars, base))
+            np.testing.assert_allclose(masses[:n], base_masses[:n], rtol=1e-6)
+            # mass / temperature today, where the relic temperature is (degeneracy)^(1/4) times that of neutrinos
+            t_relic = 8.617333e-5 * pars.TCMB * (4 / 11) ** (1 / 3) * pars.nu_mass_degeneracies[n] ** 0.25
+            np.testing.assert_allclose(masses[n] * t_relic, 3000, rtol=1e-4)
+            self.assertAlmostEqual(pars.N_eff, base.N_eff + pars.nu_mass_degeneracies[n], 10)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ini_file = os.path.join(tmp_dir, "wdm.ini")
+            pars.write_ini(ini_file)
+            read = camb.read_ini(ini_file)
+        self.assertEqual(read.nu_mass_eigenstates, pars.nu_mass_eigenstates)
+        np.testing.assert_allclose(read.nu_mass_degeneracies, pars.nu_mass_degeneracies, rtol=1e-8)
+        np.testing.assert_allclose(read.nu_mass_fractions, pars.nu_mass_fractions, rtol=1e-8)
+
+        # baryon isocurvature modes with no CDM, for which the CDM mode is not defined
+        iso_args = {"scalar_initial_condition": "initial_iso_baryon", "omch2": 0, "omwdmh2": 0.12, "m_wdm": 10}
+        iso_cdm, _ = linear_power(omch2=0.12, scalar_initial_condition="initial_iso_baryon")
+        np.testing.assert_allclose(linear_power(**iso_args)[0][:3], iso_cdm[:3], rtol=2e-3)
+        with self.assertRaises(camb.CAMBError):
+            linear_power(**{**iso_args, "scalar_initial_condition": "initial_iso_CDM"})
+        with self.assertRaises(camb.CAMBError):
+            linear_power(
+                **{**iso_args, "scalar_initial_condition": "initial_vector", "InitialConditionVector": [0, 1, 0, 0, 0]}
+            )
+
+        for kwargs in [{}, {"m_wdm": 0}, {"m_wdm": 0.01}, {"m_wdm": np.inf}, {"m_wdm": 3, "omwdmh2": -0.1}]:
+            with self.assertRaises(camb.CAMBValueError):
+                camb.CAMBparams().set_cosmology(**{"H0": 67, "omwdmh2": 0.12, **kwargs})
+
+    def testNonlinearHeavyNeutrinos(self):
+        # Heavy sterile neutrinos and warm dark matter must become equivalent to CDM in the non-linear models
+        kh = np.array([0.1, 0.3, 1.0, 3.0])
+
+        def nonlinear_power(version, kmax=10, **kwargs):
+            pars = camb.set_params(H0=67, ombh2=0.0224, YHe=0.245, As=2.1e-9, ns=0.965, WantCls=False, **kwargs)
+            pars.set_matter_power(redshifts=[0, 1], kmax=kmax, silent=True)
+            pars.NonLinearModel.set_params(halofit_version=version)
+            results = camb.get_results(pars)
+            k, _, pk = results.get_nonlinear_matter_power_spectrum()
+            return np.exp([np.interp(np.log(kh), np.log(k), np.log(p)) for p in pk])
+
+        omnuh2 = 0.4 / camb.constants.neutrino_mass_fac
+        for version in ["mead2016", "mead2020", "mead2020_feedback", "takahashi"]:
+            cdm = nonlinear_power(version, omch2=0.12)
+            sterile = nonlinear_power(version, omch2=0.12 - omnuh2, meffsterile=0.4, nnu=3.044 + 1e-4)
+            np.testing.assert_allclose(sterile, cdm, rtol=2e-3, err_msg=version)
+            wdm = nonlinear_power(version, omch2=0, omwdmh2=0.12, m_wdm=10)
+            np.testing.assert_allclose(wdm, cdm, rtol=2e-3, err_msg=version)
+
+            # smooth dependence on the mass at fixed density, between unclustered and equivalent to CDM
+            masses = np.geomspace(1, 200, 12)
+            power = [
+                nonlinear_power(version, omch2=0.12 - omnuh2, meffsterile=0.4, nnu=3.044 + (0.4 / m) ** (4 / 3))
+                for m in masses
+            ]
+            self.assertLess(np.max(np.abs(np.diff(np.log(power), 2, axis=0))), 0.03, version)
+
+        # unclustered fraction is extrapolated if kmax is low
+        wdm = {"omch2": 0, "omwdmh2": 0.12, "m_wdm": 10}
+        for args, kmax, tol in [
+            ({"omch2": 0.11, "mnu": 0.9}, 1.2, 2e-4),
+            ({"omch2": 0.11, "mnu": 0.9}, 0.5, 0.01),
+            (wdm, 0.5, 1e-3),
+        ]:
+            low, low_cdm = (nonlinear_power("takahashi", kmax, **m)[0, :2] for m in (args, {"omch2": 0.12}))
+            high, high_cdm = (nonlinear_power("takahashi", 10, **m)[0, :2] for m in (args, {"omch2": 0.12}))
+            np.testing.assert_allclose(low / low_cdm, high / high_cdm, rtol=tol)
 
     def testNonlinearWindowsWithoutLensing(self):
         # non-linear scaling of source windows needs the transfer functions even when CMB lensing is off
