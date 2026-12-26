@@ -655,6 +655,7 @@ class CambTest(unittest.TestCase):
         dists = data.angular_diameter_distance2([0.3, 0.05, 0.25], [1, 0.25, 0.05])
         self.assertAlmostEqual(delta2, dists[1])
         self.assertEqual(0, dists[2])
+        np.testing.assert_allclose(data.angular_diameter_distance2(0.05, [0.25, 0.05]), dists[1:], atol=1e-10)
 
         self.assertEqual(data.physical_time(0.4), data.physical_time([0.2, 0.4])[1])
         d = data.conformal_time_a1_a2(0, 0.5) + data.conformal_time_a1_a2(0.5, 1)
@@ -1281,8 +1282,8 @@ class CambTest(unittest.TestCase):
         pars.InitPower.set_params(ns=0.965, As=2e-9)
         pars.NonLinearModel.set_params(halofit_version="takahashi")
 
-        self.assertAlmostEqual(pars.scalar_power(1), 1.801e-9, 4)
-        self.assertAlmostEqual(pars.scalar_power([1, 1.5])[0], 1.801e-9, 4)
+        np.testing.assert_allclose(pars.scalar_power(1), 1.801e-9, rtol=1e-4)
+        np.testing.assert_allclose(pars.scalar_power([1, 1.5])[0], 1.801e-9, rtol=1e-4)
 
         pars.set_matter_power(nonlinear=True, silent=True)
         self.assertEqual(pars.NonLinear, model.NonLinear_pk)
@@ -2344,7 +2345,14 @@ class CambTest(unittest.TestCase):
 
         pars.set_initial_power_function(PK, args=(3e-9, 0.95))
         P = pars.scalar_power(ks)
-        np.testing.assert_almost_equal(P, PK(ks, 3e-9, 0.95), decimal=4)
+        np.testing.assert_allclose(P, PK(ks, 3e-9, 0.95), rtol=1e-4)
+
+        # sampling also has to resolve features that are only in the tensor spectrum
+        def tensor_PK(k):
+            return 1e-10 * (1 + 0.5 * np.sin(60 * np.log(k)))
+
+        pars.set_initial_power_function(lambda k: 2e-9 * (k / 0.05) ** (0.965 - 1), tensor_PK)
+        np.testing.assert_allclose(pars.tensor_power(ks), tensor_PK(ks), rtol=1e-3)
 
     # noinspection PyTypeChecker
     def testSources(self):
@@ -2370,7 +2378,9 @@ class CambTest(unittest.TestCase):
             SplinedSourceWindow(bias=1.2, dlog10Ndm=-0.2, z=zs, W=W),
             SplinedSourceWindow(bias_z=1.2 * np.ones_like(zs), dlog10Ndm=-0.2, z=zs, W=W),
             SplinedSourceWindow(k_bias=ks, bias_kz=bias_kz, dlog10Ndm=-0.2, z=zs, W=W),
+            SplinedSourceWindow(bias=1.2, bias_z=2 * np.ones_like(zs), dlog10Ndm=-0.2, z=zs, W=W),
         ]
+        test_windows[-1].set_table(zs, W)  # new table without bias_z goes back to using constant bias
         for window in test_windows:
             pars.SourceWindows[0] = window
             results = camb.get_results(pars)

@@ -258,13 +258,11 @@
         call this%Window%Init(z, W)
         this%maxwin = maxval(this%Window%F)
     end if
-    if (present(bias_z)) then
-        if (allocated(this%Bias_z)) deallocate(this%Bias_z)
-        if (allocated(this%Bias_zk)) deallocate(this%Bias_zk)
-        if (n > 0) then
-            allocate(this%Bias_z)
-            call this%Bias_z%Init(z, bias_z)
-        end if
+    if (allocated(this%Bias_z)) deallocate(this%Bias_z)
+    if (allocated(this%Bias_zk)) deallocate(this%Bias_zk)
+    if (present(bias_z) .and. n > 0) then
+        allocate(this%Bias_z)
+        call this%Bias_z%Init(z, bias_z)
     end if
 
     end subroutine TSplinedSourceWindow_SetTable
@@ -275,13 +273,7 @@
     real(dl), intent(in) :: z(n), W(n), k(nk)
     real(dl), intent(in) :: bias_zk(n, nk)
 
-    if (allocated(this%Window)) deallocate(this%Window)
-    if (n > 0) then
-        allocate(this%Window)
-        call this%Window%Init(z, W)
-        this%maxwin = maxval(this%Window%F)
-    end if
-    if (allocated(this%Bias_zk)) deallocate(this%Bias_zk)
+    call this%SetTable(n, z, W)
     if (n > 0 .and. nk > 0) then
         allocate(this%Bias_zk)
         call this%Bias_zk%Init(z, k, bias_zk)
