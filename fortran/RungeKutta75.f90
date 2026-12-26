@@ -162,8 +162,7 @@
         max_step = rk%max_step_size
         if (x > 0 .and. rk%max_relative_step > 0) max_step = min(max_step, rk%max_relative_step*x)
         h = min(rk%step, max_step)
-        limit = xend
-        if (h > xend - x) limit = max(xend, rk%dense_limit)
+        limit = max(xend, rk%dense_limit)
         if (limit - x <= min(stretch*h, max_step)) then
             h = limit - x
             x_new = limit

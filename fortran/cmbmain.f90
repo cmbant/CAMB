@@ -1640,7 +1640,7 @@
     if (CP%Transfer%high_precision) atol = atol/HighPrecisionTolFactor(B%lane(1)%q)
 
     ind = 1
-    B%lane(:)%tau_dense_limit = 0
+    B%lane(:)%tau_dense_limit = State%transfer_times(State%num_transfer_redshifts)
     call InitialBatch(B, y, tau)
     if (global_error_flag /= 0) return
 
