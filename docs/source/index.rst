@@ -95,6 +95,7 @@ Other modules:
    mathutils
 
 * `Example notebook <https://camb.readthedocs.io/en/latest/CAMBdemo.html>`_
+* `CMB lensing and bispectrum notebook <https://camb.readthedocs.io/en/latest/CMBlensing.html>`_
 * :ref:`genindex`
 
 ===================

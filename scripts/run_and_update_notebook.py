@@ -1,10 +1,10 @@
 """
 Run a notebook in the docs folder, saving the updated outputs and an .html version. The notebook is not changed if there are errors.
 
-Usage: python scripts/run_and_update_notebook.py [CAMBdemo|ScalEqs|...] [--timeout 600] [--no-html]
+Usage: python scripts/run_and_update_notebook.py [CAMBdemo|CMBlensing|ScalEqs|...] [--timeout 600] [--no-html]
 
-Needs jupyter (pip install jupyter), and CAMBdemo also needs ffmpeg and takes a few minutes. Uses the version of camb that is
-imported from the docs folder, as printed at the start of the notebook. Figures use the local matplotlib settings.
+Needs jupyter (pip install jupyter). Uses the version of camb that is imported from the docs folder, as printed at the start
+of the main notebooks. Figures use the local matplotlib settings.
 """
 
 import argparse

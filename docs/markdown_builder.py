@@ -231,15 +231,15 @@ def combine_markdown_files(build_dir, exclude_files, output_file):
     return True
 
 
-def convert_CAMBdemo_to_markdown():
-    """Convert CAMBdemo.ipynb to markdown using jupytext."""
-    print("Converting CAMBdemo.ipynb to markdown...")
+def convert_notebook_to_markdown(name):
+    """Convert the notebook docs/{name}.ipynb to markdown using jupytext."""
+    print(f"Converting {name}.ipynb to markdown...")
 
     # Path to the notebook
-    notebook_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CAMBdemo.ipynb")
+    notebook_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.ipynb")
 
     if not os.path.exists(notebook_path):
-        print(f"Error: CAMBdemo.ipynb not found at {notebook_path}")
+        print(f"Error: {name}.ipynb not found at {notebook_path}")
         return None
 
     # Run jupytext to convert the notebook to markdown
@@ -251,7 +251,7 @@ def convert_CAMBdemo_to_markdown():
     )
 
     if result.returncode != 0:
-        print(f"Error converting CAMBdemo.ipynb to markdown: {result.stderr}")
+        print(f"Error converting {name}.ipynb to markdown: {result.stderr}")
         return None
 
     # Path to the generated markdown file
@@ -261,7 +261,7 @@ def convert_CAMBdemo_to_markdown():
         print(f"Error: Generated markdown file not found at {md_path}")
         return None
 
-    print(f"Successfully converted CAMBdemo.ipynb to markdown: {md_path}")
+    print(f"Successfully converted {name}.ipynb to markdown: {md_path}")
     return md_path
 
 
@@ -291,15 +291,16 @@ def main():
             print("ERROR: Generated markdown file is empty")
             return 1
 
-        # Convert CAMBdemo.ipynb to markdown and append it to the combined file
-        CAMBdemo_md = convert_CAMBdemo_to_markdown()
-        if CAMBdemo_md:
-            print(f"Appending CAMBdemo.md to {args.output}...")
+        # Convert the example notebooks to markdown and append them to the combined file
+        for name in ("CAMBdemo", "CMBlensing"):
+            notebook_md = convert_notebook_to_markdown(name)
+            if not notebook_md:
+                continue
+            print(f"Appending {name}.md to {args.output}...")
             with open(args.output, "a", encoding="utf-8") as outfile:
-                outfile.write("## Usage examples from CAMBdemo jupyter notebook\n\n")
-                with open(CAMBdemo_md, encoding="utf-8") as infile:
-                    content = infile.read()
-                    outfile.write(content)
+                outfile.write(f"\n\n## Usage examples from {name} jupyter notebook\n\n")
+                with open(notebook_md, encoding="utf-8") as infile:
+                    outfile.write(infile.read())
 
             # Update file size
             file_size = os.path.getsize(args.output)

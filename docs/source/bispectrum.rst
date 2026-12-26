@@ -49,9 +49,11 @@ amplitudes) can be significantly larger than ``result.optimal_sigma`` (with the 
 With an ``output_root`` string (which can be empty) the slices are also written to files, with names given by
 :meth:`~camb.bispectrum.BispectrumParams.expected_output_files`. Use ``full_output_file`` to write the full bispectra.
 
-Lensing bispectra use the lensed CMB power spectra, which is accurate to about 1%, and only the linear-theory
-correlation of the CMB with the lensing potential. See `arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_, which also
-describes the Fisher matrices.
+Lensing bispectra use the lensed CMB power spectra, rather than the more accurate lensed gradient spectra, and only the
+linear-theory correlation of the CMB with the lensing potential. For squeezed triangles of the temperature the lensed spectra
+are accurate to about 1% for multipoles up to 1500, but 2% too large at 2000 and 9% at 3000. See
+`arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_, which also describes the Fisher matrices, and the
+`CMB lensing notebook <https://camb.readthedocs.io/en/latest/CMBlensing.html>`_ for examples.
 
 .. automodule:: camb.bispectrum
    :members:
