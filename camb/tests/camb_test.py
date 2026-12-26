@@ -2643,6 +2643,11 @@ class CambTest(unittest.TestCase):
             transfer = camb.get_results(pars).get_cmb_transfer_data("vector")
             spectra.append(np.sum(transfer.delta_p_l_k**2 * np.gradient(np.log(transfer.q)), axis=2))
         np.testing.assert_allclose(spectra[0], spectra[1], rtol=1e-5)
+        # E at L = 2, and E and B at L = 17, from ending tight coupling 5 times earlier
+        self.assertEqual(transfer.L[14], 17)
+        np.testing.assert_allclose(
+            [spectra[0][1, 0], spectra[0][1, 14], spectra[0][2, 14]], [8.68184e-05, 2.13340e-09, 6.42779e-09], rtol=1e-3
+        )
 
     def testLowAccuracyBoosts(self):
         # Sampling must not be aliased for low accuracy settings

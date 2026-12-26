@@ -232,10 +232,12 @@ integration, and the total time for tensors only with one thread:
 ### Vectors
 
 Vectors use the same settings. Tight coupling was previously ended inside the derivative routine, so that the equations could
-change within a step, and with a condition that kept it on for too long on large scales (`k < 1e-4*opacity`). It now ends at a
-time calculated in advance, as for scalars and tensors. Comparing with ending tight coupling 5 times earlier, EE at `L = 2` was
-16% too large with the default power spectrum, and EE and BB had errors of 1% up to `L` of about 50. Errors are now about 5e-5, and the
-calculation is about 30% faster.
+change within a step, and it ended too late: at `1/(opacity*tau) = 0.01` for all but the smallest `k`, rather than 0.005, and later still
+for `k < 1e-4*opacity`. It now ends at a time calculated in advance, as for scalars and tensors.
+
+Comparing with ending tight coupling 5 times earlier, for which the old and new code agree, EE at `L = 2` was 2% too large at default
+accuracy (16% with accuracy boosts of 2, which include smaller `k`), and EE and BB had errors of up to 1% for `L` up to about 50. Errors in TT,
+EE and BB are now about 5e-5. Vectors-only calculations are about 15% faster.
 
 ### Recombination and dark energy backgrounds
 

@@ -98,8 +98,9 @@ Some models and options change by more:
 - **Tensors:** E and B change by a few 1e-3 in closed models, and by much more at low `l` in very open models (EE at `l = 10` was
   1000 times too large for `omk = 0.3`). With neutrino masses of about 0.4 eV or more, tensor spectra were wrong by 2-10%.
   Errors from the time integration are now below 1e-4 for `L < 1000` (previously up to 1e-3), and the calculation is faster.
-- **Vectors:** EE at `L = 2` was 16% too large, with errors of 1% in EE and BB up to `L` of about 50, as tight coupling was ended
-  too late on large scales. The calculation is also faster ([note](docs/changelog/2026-12-25-low-dispersion-integrator.md#vectors)).
+- **Vectors:** EE at `L = 2` was 2% too large (more with accuracy boosts), with errors of up to 1% in EE and BB for `L` up to about
+  50, as tight coupling ended too late. The calculation is also faster
+  ([note](docs/changelog/2026-12-25-low-dispersion-integrator.md#vectors)).
 - **Early quintessence:** EE changes by up to 5e-3.
 - **`ExpReionization`:** TT had errors of 4% at `L = 2` and 1% at `L = 10`. The start and end of reionization are now smoother, with a
   default `reion_exp_smooth_width` of 0.1 rather than 0.02 ([note](docs/changelog/2026-12-24-exp-reionization.md)).

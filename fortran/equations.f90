@@ -2046,6 +2046,20 @@
 
     end subroutine initial
 
+    function TensorVectorTightSwitchoffTime(EV) result(tau)
+    ! Time to end tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau)
+    type(EvolutionVars), intent(in) :: EV
+    real(dl) tau, ep
+
+    if (EV%k_buf > 0.06_dl*epsw) then
+        ep = ep0
+    else
+        ep = 0.2_dl*ep0
+    end if
+    tau = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
+
+    end function TensorVectorTightSwitchoffTime
+
     subroutine initialt(eV, yt, tau)
     ! Initial conditions for tensors
     implicit none
@@ -2054,7 +2068,7 @@
     type(EvolutionVars) eV
     real(dl) k, k2, a, omtau
     real(dl) yt(eV%nvart)
-    real(dl) tens0, ep, tensfac
+    real(dl) tens0, tensfac
 
     if (State%flat) then
         eV%aux_buf = 1._dl
@@ -2079,14 +2093,7 @@
         eV%denlkt(4, l) = k*4._dl/(l*(l + 1))*eV%aux_buf ! other for polarization
     end do
 
-    if (k > 0.06_dl*epsw) then
-        ep = ep0
-    else
-        ep = 0.2_dl*ep0
-    end if
-
-    ! finished_tightcoupling = ((k/opacity > ep) .or. (1._dl/(opacity*tau) > ep))
-    eV%TightSwitchoffTime = min(eV%ThermoData%tight_tau, eV%ThermoData%OpacityToTime(eV%k_buf/ep))
+    eV%TightSwitchoffTime = TensorVectorTightSwitchoffTime(eV)
 
     rhomass = sum(State%grhormass(1:CP%Nu_mass_eigenstates))
     omtau = tau*(State%grhob + State%grhoc)/sqrt(3*(State%grhog + rhomass + State%grhornomass))
@@ -2134,7 +2141,7 @@
     implicit none
     real(dl) bigR, Rc, tau, x, pir
     type(EvolutionVars) EV
-    real(dl) k, k2, a, omtau, ep
+    real(dl) k, k2, a, omtau
     real(dl) yv(EV%nvarv)
 
     if (State%flat) then
@@ -2147,13 +2154,8 @@
     k = EV%k_buf
     k2 = EV%k2_buf
 
-    if (k > 0.06_dl*epsw) then
-        ep = ep0
-    else
-        ep = 0.2_dl*ep0
-    end if
     EV%TightCoupling = .true.
-    EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(k/ep))
+    EV%TightSwitchoffTime = TensorVectorTightSwitchoffTime(EV)
 
     omtau = tau*(State%grhob + State%grhoc)/sqrt(3*(State%grhog + State%grhornomass))
 
