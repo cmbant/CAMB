@@ -20,7 +20,8 @@
         ! The estimated error of each step is less than the tolerance times max(floor, abs(y(i))), where
         !   floor = min(1, max(error_floor_min, 0.3*(error_floor_k*x)**2))
         ! This is for perturbations that are of order one inside the horizon (k*x > 1), but of order (k*x)**2 outside
-        ! it. The floor is one if error_floor_k = 0.
+        ! it. If error_floor_k = 0, the floor is error_floor.
+        real(dl) :: error_floor = 1._dl
         real(dl) :: error_floor_k = 0._dl
         real(dl) :: error_floor_min = 1.e-4_dl
         ! If greater than xend, steps can go past xend as far as dense_limit. The solution at xend is then interpolated,
@@ -38,6 +39,22 @@
     contains
     procedure :: Restart => TRungeKutta75_Restart
     end type TRungeKutta75
+
+    public :: TClassRungeKutta75
+    abstract interface
+    subroutine TClassRungeKutta75(this, n, fcn, x, y, xend, tol, ind, rk, nw, w)
+    use precision
+    use classes, only: TCambComponent
+    import :: TRungeKutta75, rk75_nwork
+    class(TCambComponent), target :: this
+    integer, intent(in) :: n, nw
+    integer, intent(inout) :: ind
+    real(dl), intent(inout) :: x, y(n), w(nw, rk75_nwork)
+    real(dl), intent(in) :: xend, tol
+    type(TRungeKutta75), intent(inout) :: rk
+    external fcn
+    end subroutine TClassRungeKutta75
+    end interface
 
     contains
 
@@ -173,7 +190,7 @@
         call fcn(EV, n, x + c8*h, w(1, ix_y), w(1, 8))
 
         ! The error estimate does not use the last stage, so it is not needed if the step is rejected
-        err_floor = 1
+        err_floor = rk%error_floor
         if (rk%error_floor_k > 0) &
             err_floor = min(1._dl, max(rk%error_floor_min, 0.3_dl*(rk%error_floor_k*x)**2))
         err = 0

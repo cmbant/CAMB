@@ -30,7 +30,6 @@
     use results
     use MassiveNu
     use DarkEnergyInterface
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings
     use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
     use Transfer
     implicit none
@@ -274,7 +273,7 @@
     ! slip_ep and baryon_drag_max_rate scaled by the accuracy settings (set in GaugeInterface_Init)
     real(dl) :: slip_ep_boosted, baryon_drag_max_rate_boosted
 
-    ! Massive neutrino fluid (equations_scalar.f90; derived and tested in docs/changelog/massive_nu_fluid.tex).
+    ! Massive neutrino fluid (equations_scalar.f90; derivation in docs/changelog/perturbation_approximations.tex).
     ! Replaces the momentum hierarchy of an eigenstate at the first time when, for any element, a*mass > nu_fluid_am
     ! (mass in units of the neutrino temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), all scaled by
     ! the accuracy settings. This is when the initial perturbation has streamed away: that needs a spread in velocities,
@@ -301,7 +300,6 @@
     real(dl), parameter :: massive_nu_cmb_l_extra_boost = 2.0_dl
     real(dl), parameter :: massive_nu_transfer_switch_extra_boost = 2._dl
 
-    real(dl) epsw
     real(dl), allocatable :: nu_tau_notmassless(:, :)
     real(dl) nu_tau_nonrelativistic_physical(max_nu), nu_tau_nonrelativistic(max_nu)
 
@@ -675,18 +673,37 @@
 
     end subroutine GaugeInterface_EvolveScal
 
-    subroutine GaugeInterface_EvolveTens(EV, tau, y, tauend, tol1, ind, rk_settings, w)
+    subroutine SetTensorVectorRKSettings(tau, tauend, tau_limit, rk)
+    ! Set step limits for evolving tensors and vectors from tau to tauend. Steps can go past tauend as far as tau_limit,
+    ! where the equations change, with the outputs interpolated.
+    real(dl), intent(in) :: tau, tauend, tau_limit
+    type(TRungeKutta75), intent(inout) :: rk
+
+    ! The large-scale polarization is small compared to the tolerance, so also limit the steps by the time
+    rk%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
+    rk%max_relative_step = 0.05_dl/CP%Accuracy%IntTolBoost
+    rk%dense_limit = tau_limit
+    ! As for scalars, do not step over the start of reionization, and resolve it using the output times
+    if (tau < State%reion_tau_start) then
+        rk%dense_limit = min(tau_limit, State%reion_tau_start)
+    else if (tau < State%reion_tau_complete) then
+        rk%dense_limit = min(tau_limit, tauend + 2*(tauend - tau))
+    end if
+
+    end subroutine SetTensorVectorRKSettings
+
+    subroutine GaugeInterface_EvolveTens(EV, tau, y, tauend, tol1, ind, rk, w)
     type(EvolutionVars) EV, EVOut
-    type(RungeKuttaDP45Settings), intent(inout) :: rk_settings
-    real(dl) w(EV%nvart, 9), y(EV%nvart), yout(EV%nvart), tol1, tau, tauend
+    type(TRungeKutta75), intent(inout) :: rk
+    real(dl) w(EV%nvart, rk75_nwork), y(EV%nvart), yout(EV%nvart), tol1, tau, tauend
     integer ind
     real(dl) opacity, cs2, a
 
-    rk_settings%reuse_first_derivative = .true.
     if (EV%TensTightCoupling .and. tauend > EV%TightSwitchoffTime) then
         if (EV%TightSwitchoffTime > tau) then
-            call RungeKuttaDP45(EV, EV%TensEqsToPropagate, derivst, tau, y, EV%TightSwitchoffTime, tol1, ind, &
-                rk_settings, EV%nvart, w)
+            call SetTensorVectorRKSettings(tau, EV%TightSwitchoffTime, EV%TightSwitchoffTime, rk)
+            call RungeKutta75(EV, EV%TensEqsToPropagate, derivst, tau, y, EV%TightSwitchoffTime, tol1, ind, &
+                rk, EV%nvart, w)
             if (ind == -3) then
                 call TensorEvolutionError
                 return
@@ -701,23 +718,49 @@
         call EV%ThermoData%Values(tau, a, cs2, opacity)
         y(EV%g_ix + 2) = 32._dl/45._dl*EV%k_buf/opacity*y(ixt_shear)
         y(EV%E_ix + 2) = y(EV%g_ix + 2)/4
-        ! Equations and variable layout changed, so any saved first-stage derivative is stale
-        rk_settings%first_derivative_valid = .false.
+        call rk%Restart()
     end if
 
-    call RungeKuttaDP45(EV, EV%TensEqsToPropagate, derivst, tau, y, tauend, tol1, ind, rk_settings, EV%nvart, w)
+    call SetTensorVectorRKSettings(tau, tauend, merge(EV%TightSwitchoffTime, State%tau0, EV%TensTightCoupling), rk)
+    call RungeKutta75(EV, EV%TensEqsToPropagate, derivst, tau, y, tauend, tol1, ind, rk, EV%nvart, w)
     if (ind == -3) call TensorEvolutionError
 
     contains
 
     subroutine TensorEvolutionError
-    ! as in GaugeInterface_ScalEv: without this the next call with ind = -3 aborts inside RungeKuttaDP45
-    call GlobalError('RungeKuttaDP45 error -3 in tensor evolution: the subroutine was unable to satisfy the ' &
+    call GlobalError('RungeKutta75 error -3 in tensor evolution: the subroutine was unable to satisfy the ' &
         // 'error requirement with a step-size less than or equal to hmin, which may mean that tol is too small', &
         error_evolution)
     end subroutine TensorEvolutionError
 
     end subroutine GaugeInterface_EvolveTens
+
+    subroutine GaugeInterface_EvolveVec(EV, tau, y, tauend, tol, ind, rk, w)
+    type(EvolutionVars) EV
+    integer, intent(inout) :: ind
+    real(dl) :: tau, y(EV%nvarv)
+    real(dl), intent(in) :: tol, tauend
+    type(TRungeKutta75), intent(inout) :: rk
+    real(dl) w(EV%nvarv, rk75_nwork)
+    real(dl) opacity, cs2, a
+
+    if (EV%TightCoupling .and. tauend > EV%TightSwitchoffTime) then
+        if (EV%TightSwitchoffTime > tau) then
+            call SetTensorVectorRKSettings(tau, EV%TightSwitchoffTime, EV%TightSwitchoffTime, rk)
+            call RungeKutta75(EV, EV%nvarv, derivsv, tau, y, EV%TightSwitchoffTime, tol, ind, rk, EV%nvarv, w)
+        end if
+        ! Set the quadrupoles from the tight coupling expansion
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        y(5) = 32._dl/45._dl*EV%k_buf/opacity*(y(3) + y(2))
+        y(EV%lmaxv + 4) = y(5)/4
+        EV%TightCoupling = .false.
+        call rk%Restart()
+    end if
+    call SetTensorVectorRKSettings(tau, tauend, merge(EV%TightSwitchoffTime, State%tau0, EV%TightCoupling), rk)
+    if (ind /= -3) call RungeKutta75(EV, EV%nvarv, derivsv, tau, y, tauend, tol, ind, rk, EV%nvarv, w)
+    if (ind == -3) call GlobalError('RungeKutta75 error in vector evolution', error_evolution)
+
+    end subroutine GaugeInterface_EvolveVec
 
     function DeltaTimeMaxed(a1, a2, tol) result(t)
     real(dl) a1, a2, t
@@ -766,7 +809,6 @@
     integer j, nu_i
     real(dl) a_nonrel, a_mass, a_fluid, time, nu_mass
 
-    epsw = 100/State%tau0
     slip_ep_boosted = slip_ep/max(CP%Accuracy%AccuracyBoost, 1._dl)
     baryon_drag_max_rate_boosted = baryon_drag_max_rate*max(CP%Accuracy%AccuracyBoost, 1._dl)
     max_sound_k_aH = default_max_sound_k_aH*max(CP%Accuracy%AccuracyBoost, 1._dl)
@@ -1224,7 +1266,7 @@
         EV%lmaxpolt = max(3, nint(4*CP%Accuracy%lAccuracyBoost))
         ! if (EV%q < 1e-3) EV%lmaxpolt=EV%lmaxpolt+1
         if (DoTensorNeutrinos) then
-            EV%lmaxnrt = max(2, nint(6*CP%Accuracy%lAccuracyBoost))
+            EV%lmaxnrt = max(2, nint(10*CP%Accuracy%lAccuracyBoost))
             EV%lmaxnut = EV%lmaxnrt
         else
             EV%lmaxnut = 0
@@ -1249,7 +1291,7 @@
 
         EV%nvarv = (EV%lmaxv) + (EV%lmaxpolv - 1)*2 + 3
 
-        EV%lmaxnrv = min(max_l_evolve, max(3, nint(30*CP%Accuracy%lAccuracyBoost)))
+        EV%lmaxnrv = min(max_l_evolve, max(3, nint(12*CP%Accuracy%lAccuracyBoost)))
 
         EV%nvarv = EV%nvarv + EV%lmaxnrv
         if (CP%Num_Nu_massive /= 0) then
@@ -1264,7 +1306,7 @@
     subroutine SwitchToNuFluid(EV, a, y, change)
     ! Replace the momentum hierarchies of the eigenstates with change(nu_i) true by a fluid with four variables:
     ! perturbations of the density, pressure, heat flux and anisotropic stress, all divided by the mean density
-    ! (equations in equations_scalar.f90, derivation in docs/changelog/massive_nu_fluid.tex)
+    ! (equations in equations_scalar.f90, derivation in docs/changelog/perturbation_approximations.tex)
     integer, parameter :: W = 1
     type(EvolutionVars) EV, EVout
     real(dl), intent(in) :: a
@@ -1665,11 +1707,10 @@
     type(EvolutionVars) :: EV
     real(dl), target :: yt(n), ytprime(n)
     real(dl) tau, dt, dte, dtb, x, polterdot, polterddot, prefac
-    real(dl) pig, pigdot, octg, aux, polter, shear, adotoa, a
+    real(dl) pig, pigdot, octg, aux, polter, shear, a
     real(dl) sinhxr, cothxor
     real(dl) k, k2
     real(dl), dimension(:), pointer :: E, Bprime, Eprime
-    real(dl), target :: pol(3), polEprime(3), polBprime(3)
     real(dl) opacity, dopacity, ddopacity, &
         visibility, dvisibility, ddvisibility, exptau, lenswindow
 
@@ -1684,30 +1725,13 @@
     call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
         visibility, dvisibility, ddvisibility, exptau, lenswindow)
 
-    ! And the electric part of the Weyl.
-    if (.not. EV%TensTightCoupling) then
-        ! Use the full expression for pigdt
-        pig = yt(EV%g_ix + 2)
-        pigdot = ytprime(EV%g_ix + 2)
-        E => yt(EV%E_ix + 1:)
-        Eprime => ytprime(EV%E_ix + 1:)
-        Bprime => ytprime(EV%B_ix + 1:)
-        octg = ytprime(EV%g_ix + 3)
-    else
-        ! Use the tight-coupling approximation
-        adotoa = 1/(a*dtauda(State, a))
-        pigdot = 32._dl/45._dl*k/opacity*(2._dl*adotoa*shear + ytprime(ixt_shear))
-        pig = 32._dl/45._dl*k/opacity*shear
-        pol = 0
-        polEprime = 0
-        polBprime = 0
-        E => pol
-        Eprime => polEprime
-        Bprime => polBprime
-        E(2) = pig/4._dl
-        Eprime(2) = pigdot/4
-        octg = 0
-    end if
+    ! (tight coupling has always ended by the first output)
+    pig = yt(EV%g_ix + 2)
+    pigdot = ytprime(EV%g_ix + 2)
+    E => yt(EV%E_ix + 1:)
+    Eprime => ytprime(EV%E_ix + 1:)
+    Bprime => ytprime(EV%B_ix + 1:)
+    octg = ytprime(EV%g_ix + 3)
 
     sinhxr = State%rofChi(x)*State%curvature_radius
 
@@ -1773,11 +1797,6 @@
         call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
             visibility, dvisibility, ddvisibility, exptau, lenswindow)
 
-        if (yv(1) < 1e-3) then
-            dt = 1
-        else
-            dt = 0
-        end if
         dt = (4*(vb + sigma)*visibility + 15._dl/2/k*(visibility*polterdot + dvisibility*polter) &
             + 4*(exptau*yvprime(2)))/x
 
@@ -2005,6 +2024,18 @@
 
     end subroutine initial
 
+    function TensorVectorTightSwitchoffTime(EV) result(tau)
+    ! Time to end tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau). This is always before
+    ! the sources are needed (from taurst), as the expansion for vectors assumes opacity is proportional to 1/a**2, and the
+    ! leading-order quadrupole is not accurate enough for the sources
+    type(EvolutionVars), intent(in) :: EV
+    real(dl) tau, ep
+
+    ep = ep0/max(CP%Accuracy%AccuracyBoost, 1._dl)
+    tau = min(EV%ThermoData%tight_tau, State%taurst, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
+
+    end function TensorVectorTightSwitchoffTime
+
     subroutine initialt(eV, yt, tau)
     ! Initial conditions for tensors
     implicit none
@@ -2013,7 +2044,7 @@
     type(EvolutionVars) eV
     real(dl) k, k2, a, omtau
     real(dl) yt(eV%nvart)
-    real(dl) tens0, ep, tensfac
+    real(dl) tens0, tensfac
 
     if (State%flat) then
         eV%aux_buf = 1._dl
@@ -2038,14 +2069,7 @@
         eV%denlkt(4, l) = k*4._dl/(l*(l + 1))*eV%aux_buf ! other for polarization
     end do
 
-    if (k > 0.06_dl*epsw) then
-        ep = ep0
-    else
-        ep = 0.2_dl*ep0
-    end if
-
-    ! finished_tightcoupling = ((k/opacity > ep) .or. (1._dl/(opacity*tau) > ep))
-    eV%TightSwitchoffTime = min(eV%ThermoData%tight_tau, eV%ThermoData%OpacityToTime(eV%k_buf/ep))
+    eV%TightSwitchoffTime = TensorVectorTightSwitchoffTime(eV)
 
     rhomass = sum(State%grhormass(1:CP%Nu_mass_eigenstates))
     omtau = tau*(State%grhob + State%grhoc)/sqrt(3*(State%grhog + rhomass + State%grhornomass))
@@ -2105,6 +2129,9 @@
 
     k = EV%k_buf
     k2 = EV%k2_buf
+
+    EV%TightCoupling = .true.
+    EV%TightSwitchoffTime = TensorVectorTightSwitchoffTime(EV)
 
     omtau = tau*(State%grhob + State%grhoc)/sqrt(3*(State%grhog + State%grhornomass))
 
@@ -2229,8 +2256,7 @@
     type(EvolutionVars) EV
     integer n, l
     real(dl), target :: yv(n), yvprime(n)
-    real(dl) ep, tau, grho, rhopi, cs2, opacity, gpres
-    logical finished_tightcoupling
+    real(dl) tau, grho, rhopi, cs2, opacity, gpres
     real(dl), dimension(:), pointer :: neut, neutprime, E, B, Eprime, Bprime
     real(dl) grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, polter
     real(dl) sigma, qg, pig, qr, vb, rhoq, vbdot, photbar, pb43
@@ -2249,22 +2275,12 @@
     neutprime => Bprime(EV%lmaxpolv + 1:)
     neut => B(EV%lmaxpolv + 1:)
 
-    a = yv(1)
-
     sigma = yv(2)
 
-    ! Get sound speed and opacity, and see if should use tight-coupling
+    ! Get sound speed and opacity
 
     call EV%ThermoData%Values(tau, a, cs2, opacity)
-    if (k > 0.06_dl*epsw) then
-        ep = ep0
-    else
-        ep = 0.2_dl*ep0
-    end if
     a2 = a*a
-
-    finished_tightcoupling = &
-        ((k/opacity > ep) .or. (1._dl/(opacity*tau) > ep .and. k/opacity > 1d-4))
 
     ! Compute expansion rate from: grho=8*pi*rho*a**2
     ! Also calculate gpres: 8*pi*p*a**2
@@ -2295,7 +2311,7 @@
     ! for non-large k this expression for sigma is unstable at early times
     ! so propagate sigma equation separately (near total cancellation in rhoq)
 
-    if (finished_tightcoupling) then
+    if (.not. EV%TightCoupling) then
         ! Use explicit equations:
 
         pig = yv(5)
@@ -2343,8 +2359,6 @@
 
         pig = 32._dl/45._dl*k/opacity*(vb + sigma)
 
-        EV%pig = pig
-
         vbdot = (-adotoa*vb - 3._dl/8*pb43*k*Magnetic - 3._dl/8*k*pb43*pig &
             - pb43/(1 + pb43)/opacity*(0.75_dl*k*adotoa*pb43**2/(pb43 + 1)*Magnetic + vb* &
             (2*pb43*adotoa**2/(1 + pb43) + adotdota)) &
@@ -2357,8 +2371,6 @@
 
         ! Set the derivatives to zero
         yvprime(5:n) = 0._dl
-        yv(5) = pig
-        E(2) = pig/4
     end if
 
     yvprime(3) = vbdot

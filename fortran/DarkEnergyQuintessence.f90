@@ -23,7 +23,7 @@
     use constants
     use classes
     use Interpolation
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings, TClassRungeKuttaDP45
+    use RungeKutta75Module, only: TRungeKutta75, TClassRungeKutta75, rk75_nwork
     implicit none
     private
 
@@ -34,6 +34,8 @@
     real(dl), parameter :: ede_H0_shift_warn = 1e-4_dl, ede_H0_shift_error = 1e-2_dl
     ! Range of |n-2| for the warning about resonant perturbations
     real(dl), parameter :: ede_resonance_width = 0.15_dl
+    ! Errors in the background field evolution are relative to at least this fraction of the oscillation amplitude
+    real(dl), parameter :: error_floor_fac = 0.1_dl
 
     ! Options for treating the field perturbations, see LatePerturbationApprox
     integer, parameter :: perturb_evolve = 0, perturb_subhorizon = 1, perturb_neglect = 2
@@ -119,7 +121,7 @@
     end type TEarlyQuintessence
 
     public TQuintessence, TEarlyQuintessence
-    procedure(TClassRungeKuttaDP45) :: RungeKuttaDP45
+    procedure(TClassRungeKutta75) :: RungeKutta75
 
     contains
 
@@ -643,8 +645,8 @@
     real(dl), intent(out) :: a_c, fde_c
     integer, parameter :: NumEqs = 2
     integer, parameter :: max_points = 5000000 ! needing more than this is much too slow to use in practice
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(NumEqs, 9), y(NumEqs), y_last(NumEqs), y_last2(NumEqs)
+    type(TRungeKutta75) :: rk
+    real(dl) w(NumEqs, rk75_nwork), y(NumEqs), y_last(NumEqs), y_last2(NumEqs)
     real(dl) loga, loga_hi, loga_end, loga_last, loga_last2, a, a_lo, a_hi
     real(dl) fde, fde_last, da_osc, last_turn_a, lastsign, nsteps
     real(dl), allocatable :: table(:, :), tmp(:, :)
@@ -672,8 +674,11 @@
         table(:, 1) = [a, y(1), y(2)/a**2, fde]
     end if
 
-    ! Each call takes one step from the end of the last, so can re-use the last derivative evaluation
-    rk_settings%reuse_first_derivative = .true.
+    ! Steps can be longer than the spacing of the table, which is then interpolated. Errors are relative to the size of
+    ! the field, or once oscillating to its amplitude, which can decrease by orders of magnitude.
+    rk%dense_limit = 0
+    rk%max_step_size = 0.5_dl
+    rk%error_floor = error_floor_fac*abs(y(1))
     ind = 1
     da_osc = 0 ! separation in a of the last two turning points of the field; zero if not started oscillating
     last_turn_a = a
@@ -718,8 +723,8 @@
                 a = a_lo + (a_hi - a_lo)*j/nsub
                 loga_end = log(a)
             end if
-            call RungeKuttaDP45(this, NumEqs, EvolveBackgroundLog, loga, y, loga_end, this%integrate_tol, ind, &
-                rk_settings, NumEqs, w)
+            call RungeKutta75(this, NumEqs, EvolveBackgroundLog, loga, y, loga_end, this%integrate_tol, ind, &
+                rk, NumEqs, w)
             if (ind < 0 .or. global_error_flag /= 0) return
             fde = this%fdeOf(a, y(1), y(2)/a**2)
             ix = ix + 1
@@ -728,6 +733,7 @@
                 ! derivative has changed sign. Use to probe any oscillation scale:
                 da_osc = a - last_turn_a
                 last_turn_a = a
+                rk%error_floor = error_floor_fac*abs(y(1))
             end if
             if (y(2) /= 0) lastsign = y(2)
             if (.not. has_peak .and. ix > 2 .and. fde < fde_last) then
@@ -853,12 +859,17 @@
 
     logical function fde_peak(this, loga_lo, y_lo, loga_hi, a_c, fde_c)
     ! Find the peak of the early dark energy density fraction between loga_lo, where the field variables are y_lo,
-    ! and loga_hi. Golden section search for the maximum, evolving the field from loga_lo.
+    ! and loga_hi. Golden section search for the maximum, evolving the field from loga_lo (usually in one step, which is
+    ! then interpolated).
     class(TEarlyQuintessence) :: this
     real(dl), intent(in) :: loga_lo, y_lo(2), loga_hi
     real(dl), intent(out) :: a_c, fde_c
     real(dl), parameter :: golden = 0.381966011250105_dl, tol = 1e-9_dl
     real(dl) xa, xb, x1, x2, f1, f2
+    integer, parameter :: NumEqs = 2
+    type(TRungeKutta75) :: rk
+    real(dl) w(NumEqs, rk75_nwork), x, y(NumEqs)
+    integer ind
 
     fde_peak = .false.
     xa = loga_lo
@@ -896,16 +907,15 @@
     logical function fde_at(loga, fde)
     real(dl), intent(in) :: loga
     real(dl), intent(out) :: fde
-    integer, parameter :: NumEqs = 2
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl) w(NumEqs, 9), y(NumEqs), x, a
-    integer ind
+    real(dl) a
 
-    y = y_lo
-    x = loga_lo
-    ind = 1
-    call RungeKuttaDP45(this, NumEqs, EvolveBackgroundLog, x, y, loga, this%integrate_tol, ind, &
-        rk_settings, NumEqs, w)
+    if (.not. rk%step_valid .or. loga < rk%step_x0) then
+        rk = TRungeKutta75(dense_limit=loga_hi, step=loga_hi - loga_lo, error_floor=error_floor_fac*abs(y_lo(1)))
+        y = y_lo
+        x = loga_lo
+        ind = 1
+    end if
+    call RungeKutta75(this, NumEqs, EvolveBackgroundLog, x, y, loga, this%integrate_tol, ind, rk, NumEqs, w)
     fde_at = ind >= 0 .and. global_error_flag == 0
     a = exp(loga)
     fde = this%fdeOf(a, y(1), y(2)/a**2)
@@ -1157,15 +1167,15 @@
     ! class(TQuintessence) :: this
     ! real(dl), intent(IN) :: astart, phi,phidot, atol
     ! integer, parameter ::  NumEqs=2
-    ! type(RungeKuttaDP45Settings) :: rk_settings
-    ! real(dl) w(NumEqs,9), y(NumEqs), ast
+    ! type(TRungeKutta75) :: rk
+    ! real(dl) w(NumEqs, rk75_nwork), y(NumEqs), ast
     ! integer ind, i
     !
     ! ast = astart
     ! ind = 1
     ! y(1) = phi
     ! y(2) = phidot*astart**2
-    ! call RungeKuttaDP45(this, NumEqs, EvolveBackground, ast, y, 1._dl, atol, ind, rk_settings, NumEqs, w)
+    ! call RungeKutta75(this, NumEqs, EvolveBackground, ast, y, 1._dl, atol, ind, rk, NumEqs, w)
     ! call EvolveBackground(this,NumEqs,1._dl,y,w(:,1))
     !
     ! GetOmegaFromInitial = (0.5d0*y(2)**2 + VofPhi(y(1),0))/this%State%grhocrit !(3*adot**2)

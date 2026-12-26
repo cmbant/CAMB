@@ -2623,6 +2623,38 @@ class CambTest(unittest.TestCase):
         for z in (0, 3):
             np.testing.assert_allclose(PK.P(z, k), ref.P(z, k), rtol=5e-3)
 
+    def testTensorIntegrationAccuracy(self):
+        for delta_redshift, lmax in ((0.5, 600), (0.05, 100)):
+            spectra = []
+            for boost in (1, 6):
+                pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, r=0.1, WantScalars=False, WantTensors=True)
+                pars.Reion.delta_redshift = delta_redshift
+                pars.max_l_tensor = lmax
+                pars.max_eta_k_tensor = 2 * lmax
+                pars.Accuracy.IntTolBoost = boost
+                spectra.append(camb.get_results(pars).get_tensor_cls(lmax, raw_cl=True)[2:, :3])
+            np.testing.assert_allclose(spectra[0], spectra[1], rtol=5e-5)
+
+    def testVectorIntegrationAccuracy(self):
+        def spectra(ombh2, tol_boost=1):
+            pars = camb.set_params(
+                H0=67.5, ombh2=ombh2, omch2=0.12, mnu=0, lmax=200, WantScalars=False, WantVectors=True
+            )
+            pars.Accuracy.IntTolBoost = tol_boost
+            transfer = camb.get_results(pars).get_cmb_transfer_data("vector")
+            self.assertEqual(transfer.L[14], 17)
+            return np.sum(transfer.delta_p_l_k**2 * np.gradient(np.log(transfer.q)), axis=2)
+
+        cls = spectra(0.022)
+        np.testing.assert_allclose(cls, spectra(0.022, tol_boost=6), rtol=1e-5)
+        # E at L = 2, and E and B at L = 17, from ending tight coupling much earlier. With a large baryon density
+        # recombination starts soon after the tight coupling approximation becomes inaccurate
+        for vector_cls, converged in (
+            (cls, [8.68184e-05, 2.13340e-09, 6.42779e-09]),
+            (spectra(0.08), [1.47743e-04, 4.83726e-10, 1.34661e-09]),
+        ):
+            np.testing.assert_allclose(vector_cls[[1, 1, 2], [0, 14, 14]], converged, rtol=2e-4)
+
     def testLowAccuracyBoosts(self):
         # Sampling must not be aliased for low accuracy settings
         spectra = []
@@ -3558,7 +3590,7 @@ class CambTest(unittest.TestCase):
 
     def testMassiveNuFluid(self):
         # The late-time fluid evolution of massive neutrinos, delta_nu/delta_cdm in the CDM frame against a direct
-        # line-of-sight solution of the Boltzmann equation (see docs/changelog/massive_nu_fluid.tex)
+        # line-of-sight solution of the Boltzmann equation (see docs/changelog/perturbation_approximations.tex)
         from scipy.interpolate import CubicSpline
 
         k_exact = [0.01, 0.02, 0.05, 0.1, 0.3]  # 1/Mpc
@@ -4166,8 +4198,13 @@ class CambTest(unittest.TestCase):
             camb.get_background(def_set_params(**ede_args), no_thermo=True)
         # unless compensated by frac_lambda0
         pars = def_set_params(**ede_args)
-        pars.DarkEnergy.frac_lambda0 = 0.96
-        self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).hubble_parameter(0), 70, delta=0.03)
+        pars.DarkEnergy.frac_lambda0 = 0.945
+        n1_background = camb.get_background(pars, no_thermo=True)
+        self.assertAlmostEqual(n1_background.hubble_parameter(0), 70, delta=0.03)
+        # the background is accurate although the field decreases by a large factor
+        pars.DarkEnergy.integrate_tol = 1e-9
+        accurate = camb.get_background(pars, no_thermo=True)
+        self.assertAlmostEqual(n1_background.hubble_parameter(0) / accurate.hubble_parameter(0), 1, delta=1e-5)
 
         # invalid parameters give errors
         for bad in [{"theta_i": 0.0}, {"fde_zc": 0.0}, {"fde_zc": 1.0}, {"zc": -1.0}, {"n": 0.5}]:

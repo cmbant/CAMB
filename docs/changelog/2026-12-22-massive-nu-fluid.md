@@ -14,7 +14,7 @@ scheme replaces
   if any eigenstate was still nearly relativistic or the dark energy could cluster.
 
 The derivation, closure coefficients, and full accuracy tables are in
-[massive_nu_fluid.tex](massive_nu_fluid.tex).
+[perturbation_approximations.tex](perturbation_approximations.tex) ([pdf](perturbation_approximations.pdf)).
 
 ## Method
 
