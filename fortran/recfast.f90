@@ -614,7 +614,6 @@
         ! Set up work-space stuff for RungeKuttaDP45
         ind = 1
         nw = Calc%n_eq
-        rk_settings%reuse_first_derivative = .true.
         x_He_eq_prev = x_He0
 
         do i = 1, Calc%nz

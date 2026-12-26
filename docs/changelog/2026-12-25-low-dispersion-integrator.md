@@ -3,8 +3,8 @@
 ## Summary
 
 The scalar perturbations are now integrated with a nine-stage 7(5) Runge-Kutta pair, `RungeKutta75`, designed for oscillating
-solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for tensors, vectors, recombination and dark energy
-backgrounds). Together with changes to the error control and step limits this more than halves the number of steps, and
+solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for recombination, see
+[below](#other-uses)). Together with changes to the error control and step limits this more than halves the number of steps, and
 makes integration errors in the CMB spectra at least 5 times smaller for standard models. Most of the reduction in time is from the
 error control and step limits, and most of the reduction in error from the new method. Some of the time saved is used to end tight coupling
 slightly earlier, as this was then the largest error at high `L`.
@@ -213,3 +213,64 @@ maximum error in the unlensed TT, TE and EE for `L < 2500` compared to the stiff
   recombination and 21cm, none of which are in the prototype, while the explicit integrator only needs the derivatives. So it is not
   an obvious replacement, and a general stiff option using only the derivatives would be much slower. The most
   useful application is probably as an independent check of the approximations in simple models.
+
+## Other uses
+
+### Tensors
+
+Tensors also use `RungeKutta75`, with a tolerance 10 times smaller, interpolated outputs, and steps limited to 5% of the
+conformal time (the large-scale polarization is small compared to the tolerance). Maximum fractional errors from the time
+integration, and the total time for tensors only with one thread:
+
+| | Evaluations | Time (ms) | TT | EE | BB |
+|---|---|---|---|---|---|
+| before, `L <= 600` | 1.10M | 100 | 3e-4 | 5e-4 | 5e-4 |
+| now, `L <= 600` | 0.42M | 75 | 7e-6 | 2e-5 | 3e-7 |
+| before, `L <= 1500` | 1.45M | 150 | 2e-3 | 2e-3 | 2e-3 |
+| now, `L <= 1500` | 0.66M | 123 | 1e-4 | 3e-5 | 3e-5 |
+
+The neutrino hierarchy is now evolved to `l = 10` rather than 6 by default, which takes 3% longer. This was the main remaining error at high
+`L`: for `L <= 600` the errors from the length of the hierarchies in TT are now 3e-4 rather than 3e-3, and in EE and BB for `L > 150` below
+8e-4 rather than 3e-3. Errors from the photon hierarchies and from the sampling in `k` are up to 5e-3 at low `L` and where the spectra are
+small.
+
+The [damped modes](2026-12-23-hierarchy-closure.md) used to close the scalar polarization hierarchy (`tail_modes_E`) could also be used for the
+tensor intensity and neutrinos, which have the same couplings for `l >= 2` in flat models. With three modes for each this makes errors from the
+hierarchy at least 10 times smaller in TT and 2 to 4 times in EE and BB for `L < 100`. This is not used, as it takes no less time (there are as
+many variables), other errors are as large, and truncated hierarchies would still be needed for non-flat models.
+
+Tight coupling is only to leading order in `1/opacity` for tensors and vectors. The polarization sources are only needed well after it ends, when
+the multipoles have relaxed to the solution of the full equations, so tensor spectra change by less than 4e-5 if it ends up to three times later.
+Higher orders are therefore not needed, and ending later does not save time.
+
+### Vectors
+
+Vectors use the same settings. Tight coupling was previously ended inside the derivative routine, so that the equations could
+change within a step, and it ended too late: at `1/(opacity*tau) = 0.01` for all but the smallest `k`, rather than 0.005, and later still
+for `k < 1e-4*opacity`. It now ends at a time calculated in advance, as for scalars and tensors.
+
+For both tensors and vectors, tight coupling now also ends before the start of recombination, where the sources are first needed. The
+expansion for vectors and the tensor sources assumed that the opacity varies as `1/a**2`, which stops being true then. This makes no difference for standard models, but errors in E
+and B of 1e-3 to 7e-3 for `ombh2 = 0.08` or `TCMB = 1.5` are now below 4e-5 (for `TCMB = 1.5` the tensor E spectrum still changes by 1e-2 with the
+tolerance of the recombination calculation). The errors also now decrease with `AccuracyBoost`.
+
+Comparing with ending tight coupling 5 times earlier, for which the old and new code agree, EE at `L = 2` was 2% too large at default
+accuracy (16% with accuracy boosts of 2, which include smaller `k`), and EE and BB had errors of up to 1% for `L` up to about 50. Errors in TT,
+EE and BB are now about 5e-5.
+
+The neutrino hierarchy is evolved to `l = 12` rather than 30, which changes the spectra by about 1e-5. Vectors-only calculations are about 15%
+faster from the integrator, and 14% from this.
+
+### Early quintessence backgrounds
+
+These also use `RungeKutta75`, with steps that can be longer than the spacing of the background table, which is interpolated. For typical
+parameters the background takes 1.7 to 2.9 ms rather than 6 to 13 ms, and `H(z)` agrees with much smaller tolerances to about 1e-7.
+
+Errors were previously relative to one for `|phi| < 1`, which is too large when the field has decreased a lot. They are now
+relative to a tenth of the oscillation amplitude. For example, `n = 1`, `zc = 1000` and `fde_zc = 0.1` gave errors in `H` of
+6e-3 today, which are now 5e-6.
+
+### Recombination
+
+This still uses `RungeKuttaDP45`, with at least one step for each row of its table. The time is small (about 1 ms).
+Options of this integrator that were not used have been removed, with identical results.
