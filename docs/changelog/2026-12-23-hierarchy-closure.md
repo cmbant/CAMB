@@ -17,7 +17,9 @@ u_j' = k*(p_j u_j + r_j F_3) - opacity*u_j
 ```
 
 with complex constants `p_j` and `r_j` (polarization is the same, except for the coefficients of the first equation). This is possible because the effect of the infinite hierarchy above `l = 3` is a fixed memory
-kernel, `F_4(tau) = int dx K(x) F_3(tau - x/k)`, and `K` can be approximated by a sum of damped exponentials. Scattering damps
+kernel, `F_4(tau) = int dx K(x) F_3(tau - x/k)`, and `K` can be approximated by a sum of damped exponentials. The kernel is known
+exactly: its Laplace transform is `i Q_4(is)/Q_3(is)`, or `(2i/3) Q_4^2(is)/Q_3^2(is)` for polarization, where `Q_l^m` are Legendre functions of
+the second kind. It has no cosmological parameters, so the constants are a numerical approximation to a known function. Scattering damps
 all multipoles above the quadrupole at the same rate, so only adds the opacity terms. Nothing depends on when perturbations were
 sourced.
 

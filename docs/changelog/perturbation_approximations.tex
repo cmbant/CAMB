@@ -350,7 +350,7 @@ $\tau_{\rm end}$ is the end of recombination, and $\tau_{5\rm eq}$ the time when
  & 2.0.0 & now\\
 \colrule
 Photon intensity & truncated at $l=11$ or 13, up to 64 at low $k$ for reionization & $l\le3$ and 5 complex damped modes\\
-Photon polarization & truncated at $l=11$ or 14, up to 16 at low $k$ & $l\le3$ and 3 modes\\
+Photon polarization & truncated at $l=11$ or 14, up to 16 at low $k$ & $l=2,3$ and 3 modes\\
 Massless neutrinos & truncated at $l=14$, less at low $k$ (up to 45 for matter power with \code{high\_precision}); fluid after $k\tau=20$
 (41 with \code{high\_precision}); dropped after $k\tau=15$ and $\tau>\min(\tau_{\rm end},\tau_{5{\rm eq}})$ &
 $l\le3$ and 3 modes; fluid after $k\tau=41$; dropped after $k\tau=45$, with the same limit on $\tau$, or when the photons are damped\\
@@ -359,7 +359,7 @@ expansion for $k\lesssim0.02\,\Mpc^{-1}$ (for $0.06\,\eV$), otherwise evolved un
 3 momenta with $l\le3$ and 3 modes, or truncated at $l\le4$ once non-relativistic, after $k\tau=41$ and at low $k$; then a fluid with 4 variables for all $k$\\
 Tight coupling & until $k\tau_c=0.065$ (0.02 for $k<0.035\,\Mpc^{-1}$) or $\tau_c/\tau=0.005$ & until $k\tau_c=0.08$ or
 $\tau_c/\tau=0.005$, with higher-order terms\\
-Baryon-photon slip & from the difference of velocities after tight coupling & from the expansion while $k\tau_c/(1+R)<0.05$\\
+Baryon-photon slip & from the difference of velocities after tight coupling & from the expansion while $k\tau_c/(1+R)<0.05$ and $\tau_c/\tau<0.005$\\
 Photons after recombination & dropped after $k\tau=15$ and $\tau>\tau_{\rm end}$, if $k>0.03\,\Mpc^{-1}$ or there is no CMB & same, or earlier once damped by diffusion
 \end{tabular}
 \end{ruledtabular}
@@ -371,7 +371,7 @@ The equations are in the frame of the cold dark matter (synchronous gauge). Prim
 time $\tau$, $a$ is the scale factor (the CAMB notes use both $S$ and $a$), $\H=a'/a$ and $\kappa=8\pi G$. The fractional
 density perturbations are $\Delta_i$, the heat fluxes $q_i=(1+w_i)v_i$ where $v_i$ is the velocity and $w_i=p_i/\rho_i$, and the anisotropic stresses $\pi_i$, all relative to the mean density
 $\rho_i$. The metric variables are the curvature perturbation $\eta$, the shear $\sigma$ and $\clz=h_s'/2k$ (where $h_s$ is the synchronous gauge variable), and $\opacity= a n_e\sigma_T$ is the
-opacity. In non-flat models $\kf_l=1-(l^2-1)K/k^2$, which is 1 in a flat model.
+opacity (with mean free time $\tau_c$). In non-flat models $\kf_l=1-(l^2-1)K/k^2$, which is 1 in a flat model.
 
 Without collisions the multipoles $J_l$ of massless neutrinos, with $J_0=\Delta_\nu$, $J_1=q_\nu$ and $J_2=\pi_\nu$, obey
 \be
@@ -414,26 +414,42 @@ upper panel of Fig.~\ref{fig:response} shows an example.
 
 \subsection{Closure by damped modes}
 
+Free streaming moves power mainly from low to high $l$: a perturbation seen from further away has structure on smaller angular
+scales. Truncating the hierarchy puts a wall at $l_{\rm max}$ that reflects this power. What is needed instead is an open boundary,
+where the higher multipoles take power out of $l=3$ and return only the small amount that they should.
+
 For $l>3$ there are no sources. In a flat model the multipoles above the octupole are therefore driven only by $J_3$, and only affect
 the lower ones through the coupling to $J_4$ in $J_3'$. The equations for them are linear with constant coefficients (in units of $1/k$), so if they are initially zero, eliminating them gives exactly
 \be
-J_4(\tau)=k\int^\tau \ud\tau'\,{\cal K}(k(\tau-\tau'))\,e^{-\int_{\tau'}^{\tau}\opacity\ud\tau''}J_3(\tau'),
+J_4(\tau)=k\int_0^\tau \ud\tau'\,{\cal K}(k(\tau-\tau'))\,e^{-\int_{\tau'}^{\tau}\opacity\ud\tau''}J_3(\tau'),
 \label{memory}
 \ee
 where ${\cal K}(x)$ is a fixed function. The exponential is only present for the photons: since scattering damps
-all the multipoles with $l\ge3$ at the same rate, it does not change ${\cal K}$. This function does not depend on the cosmology or on when
-or how the perturbation was sourced, so it only needs to be approximated once. We use a sum of damped oscillations,
+all the multipoles with $l>3$ at the same rate, it does not change ${\cal K}$. This function is known exactly. Taking the Laplace transform of Eq.~\eqref{hierarchy} without
+sources for $l\ge4$ and writing $\tilde{J}_l=i^l f_l$ gives the recursion relation of the Legendre functions, whose solution decaying at high $l$ is
+$f_l\propto Q_l(is)$, where $Q_l$ is the Legendre function of the second kind. The polarization hierarchy has the coupling $(l+3)(l-1)/[(l+1)(2l+1)]$ in place of
+$(l+1)/(2l+1)$, for which the decaying solution is $i^l Q_l^2(is)/[(l+1)(l+2)]$, where $Q_l^2$ is the associated function with $m=2$. Hence
+\be
+\int_0^\infty\ud x\,e^{-sx}{\cal K}(x)=\frac{i\,Q_4(is)}{Q_3(is)}\quad\text{(intensity, neutrinos)},\qquad
+\frac{2i}{3}\frac{Q_4^2(is)}{Q_3^2(is)}\quad\text{(polarization)}.
+\label{Kexact}
+\ee
+There are no cosmological parameters in this: it is only the geometry of projecting a plane wave onto spherical harmonics. The cosmology is in the
+sources, the opacity and the metric, which are all in the equations for $l\le3$ and are not approximated.
+
+The exact kernel is a continuous sum of oscillations at the frequencies $k\mu$ seen in directions $\mu$ ($Q_l(is)$ has a branch cut between $s=\pm i$).
+To use it in a differential equation we replace this by a few damped oscillations,
 ${\cal K}(x)\approx{\rm Re}\sum_j r_j e^{p_jx}$ with complex constants $p_j$ and $r_j$, for which Eq.~\eqref{memory} is equivalent to
 \be
 J_4={\rm Re}\sum_j u_j,\qquad u_j'=k\left(p_ju_j+r_jJ_3\right)-\opacity u_j .
 \label{modes}
 \ee
 Each mode is two real variables. The code evolves $l\le3$ with Eq.~\eqref{hierarchy} and the $u_j$ in place of
-all the multipoles with $l>3$. The polarization equations have a different coupling, $(l+3)(l-1)/[(l+1)(2l+1)]$ in place of
-$(l+1)/(2l+1)$, and a second set of constants. For massive neutrinos, $k$ is multiplied by $v$ for each momentum. This is also exact in form although
+all the multipoles with $l>3$; polarization uses a second set of constants. For massive neutrinos, $k$ is multiplied by $v$ for each momentum. This is also exact in form although
 $v$ changes, as the coefficients are constant if the time variable is $\int v\,\ud\tau$.
 
-The constants are fitted by \code{scripts/fit\_hierarchy\_modes.py}. They minimize approximately the largest error of the response of $l\le3$ to
+The constants $p_j$ and $r_j$ are a numerical approximation to Eq.~\eqref{Kexact}, like the coefficients of a rational approximation to any special
+function. They are not calibrated using cosmological models or CAMB results. They are calculated by \code{scripts/fit\_hierarchy\_modes.py}, and minimize approximately the largest error of the response of $l\le3$ to
 sources at $l\le2$, for all $k\Delta\tau$ up to 500 (100 for the sets with two or three modes for the intensity, which are mainly for
 neutrinos). Table~\ref{tab:closure} gives the errors. By default there are 5 modes for the photon
 intensity, and 3 for polarization and neutrinos. Every doubling of \code{lAccuracyBoost} adds two modes, up to 7 (5 for
@@ -571,18 +587,62 @@ and returns at $k\Delta\tau\approx30$. Lower panel: the largest error within $\p
 \label{fig:response}
 \end{figure}
 
+\subsection{Why this does not depend on the cosmology, and when it fails}
+
+Since the equations are linear, the response to any source is a sum over the responses to instantaneous ones. The errors in
+Table~\ref{tab:closure} are therefore for a unit source at any time, whatever its origin. This relies on the following:
+\begin{itemize}
+\item \emph{Nothing sources $l>3$, and all of these multipoles are damped at the same rate $\opacity$}. This is exact for scalar modes in linear theory.
+\item \emph{The multipoles with $l>3$ are initially zero}. They are of higher order in $k\tau$ at the start, or in $k\tau_c$ for the photons at the end of tight coupling.
+\item \emph{The universe is flat}, or $kR_K$ is large, see below.
+\item \emph{$k\Delta\tau$ is not beyond the range of the fit}. This is the only place where the cosmology enters, through how long a mode is evolved for.
+The fits are up to $k\Delta\tau=100$ for 2 or 3 neutrino modes, and 500 for more. Massless neutrinos become a fluid at $k\tau=41$ (multiplied by \code{lAccuracyBoost}),
+when light massive neutrinos also change to a hierarchy truncated at $l\le4$. Eigenstates heavier than about $0.1\,\eV$ can keep three modes until
+they become a fluid at $k\tau\approx200$. This is beyond the range of the fit, and the largest error of the response is then 0.01. By then the initial perturbation has mostly
+streamed away: using more modes changes $\Delta_\nu$ by less than $4\times10^{-4}$ ($k<1\,h\,\Mpc^{-1}$, $z\le10$) and the total matter by about $10^{-4}$ for 0.3 and $0.6\,\eV$.
+
+When there is a CMB calculation, photons are dropped after recombination for $k\ge0.03\,\Mpc^{-1}$ (0.06 with \code{high\_precision}), and kept until today at lower $k$. Then $k\Delta\tau<500$ in
+standard models. It can be larger with \code{high\_precision} or for larger $\tau_0$, but only long after reionization, when the photons no longer affect the results.
+\end{itemize}
+The number of modes can also be increased, up to 7 where the error of the response is about $10^{-5}$. Table~\ref{tab:closurecosmo} compares the default with \code{lAccuracyBoost}$=4$, for models
+far from those allowed by data. The errors are about the same in all of them. As a check with a completely different closure, CAMB 2.0.5 (the last release with truncated hierarchies) with accuracy settings
+of 2 to 3 agrees with the current code with similar settings to $10^{-4}$ rms in $C_l^{TT}$ and $C_l^{EE}$ at $l\ge30$ for $\Omega_bh^2=0.05$, $\Omega_ch^2=0.03$ or $N_{\rm eff}=8$, as for the standard model.
+
+\begin{table}
+\caption{Largest fractional change from the default number of modes to \code{lAccuracyBoost}$=4$ (which also delays the neutrino fluid approximation), with \code{IntTolBoost}$=3$, for unlensed
+$C_l$ at $2\le l\le2500$, the lensing potential at $L\le2000$ and the linear matter power at $k<3\,h\,\Mpc^{-1}$, $z=0$. The
+model is $H_0=67.5$, $\Omega_bh^2=0.0223$, $\Omega_ch^2=0.12$, $\sum m_\nu=0.06\,\eV$, optical depth $0.06$ apart from the parameters given.\label{tab:closurecosmo}}
+\begin{ruledtabular}
+\begin{tabular}{lcccc}
+ & $C_l^{TT}$ & $C_l^{EE}$ & $C_L^{\phi\phi}$ & $P(k)$\\
+\colrule
+Standard & 9e-5 & 6e-5 & 2e-5 & 1.7e-4\\
+$\Omega_bh^2=0.005$ & 1.2e-4 & 7e-5 & 3e-5 & 1.6e-4\\
+$\Omega_bh^2=0.05$ & 9e-5 & 9e-5 & 3e-5 & 1.4e-4\\
+$\Omega_ch^2=0.03$ & 1.4e-4 & 7e-5 & 9e-5 & 2.1e-4\\
+$\Omega_ch^2=0.3$, $H_0=80$ & 9e-5 & 6e-5 & 2e-5 & 1.3e-4\\
+$N_{\rm eff}=1$, massless & 5e-5 & 7e-5 & 1e-5 & 1.6e-4\\
+$N_{\rm eff}=8$ & 1.2e-4 & 8e-5 & 5e-5 & 1.4e-4\\
+$\sum m_\nu=1.5\,\eV$ & 6e-5 & 6e-5 & 3e-5 & 2.5e-4\\
+$H_0=40$ & 9e-5 & 6e-5 & 2e-5 & 1.3e-4\\
+Optical depth $0.2$ & 9e-5 & 7e-5 & 2e-5 & 1.7e-4\\
+$w=-0.5$, $c_s^2=0$ & 9e-5 & 6e-5 & 2e-5 & 1.7e-4
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
 The modes neglect curvature, which changes the equations by terms of order $l^2/(kR_K)^2$, where $R_K=|K|^{-1/2}$. For
 $kR_K<400$ in non-flat models the hierarchies are still truncated, at $l=24$, 14 and 26 for intensity, polarization and
-neutrinos. After recombination this now assumes free streaming from last scattering,
+neutrinos (multiplied by \code{lAccuracyBoost}). For the photons after recombination this now assumes free streaming from last scattering at $\tau_*$,
 $\cot_K(\tau-\tau_*)$, instead of from $\tau=0$. In tensor and vector modes the hierarchies are truncated as before.
 
 The damped modes cannot follow free streaming for ever. If the photon multipoles are requested at late times on small scales, they
-have errors of a few percent (of a very small perturbation) at $k\Delta\tau\approx500$, and are not reliable after about 800. The spectra do not
-use them there.
+have errors of a few percent (of a very small perturbation) at $k\Delta\tau\approx500$, and are not reliable after about 800. The spectra are
+not sensitive to them there.
 
 \section{Tight coupling and the baryon-photon slip}\label{sec:tight}
 
-With $\delta=q_\gamma-\frac43v_b$, the baryon velocity obeys the exact equation
+With $\delta=q_\gamma-\frac43v_b$ and baryon sound speed $c_s$, the baryon velocity obeys the exact equation
 \be
 v_b'=\frac{1}{1+R}\left[-\H v_b+kc_s^2\Delta_b+\frac{kR}{4}\left(\Delta_\gamma-2\kf_2\pi_\gamma\right)-\frac{3R}{4}\delta'\right],
 \label{vb}
@@ -631,7 +691,7 @@ and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'$ are calculated from the matt
 The changes make it more accurate. The fluid is now used from $k\tau=41$ rather than 20, as this was the
 main error left in the lensing potential. It takes over before reflections would return in the hierarchy, or before the accuracy of the
 three damped modes falls. The neutrinos are dropped, using Eq.~\eqref{rsa}, after $k\tau=45$ rather than 15. As before this is also not before
-$\min(\tau_{\rm end},\tau_{5\rm eq})$. The extra time takes few evaluations, and is the main reason why the matter power is more accurate at
+$\min(\tau_{\rm end},\tau_{5\rm eq})$ (the end of recombination, or when the matter density is five times that of the radiation). The extra time takes few evaluations, and is the main reason why the matter power is more accurate at
 $k=0.01$--$0.1\,h\,\Mpc^{-1}$.
 
 \subsection{Diffusion damping}\label{sec:damped}
@@ -724,7 +784,7 @@ $p_\nu'/\rho_\nu'$, which is 2.8 times larger in the non-relativistic limit: slo
 
 \subsection{Closure of the moment equations}
 
-Consider first non-relativistic neutrinos in a slowly expanding background. Let primes be derivatives in units of $k/m$ in $s$, and
+Consider first non-relativistic neutrinos in a slowly expanding background. In this subsection, let primes be derivatives in units of $k/m$ in $s$, and
 velocities be in units of $1/(am)$, so that stresses and $\Psi$ are in units of $1/(am)^2$. The moments of the Boltzmann equation are then a continuity equation, an Euler
 equation with the stress $\chi=\delta p/\rho-\frac23\pi$, and an equation for $\chi$ that contains the third velocity moment. We take
 the third moment to be $c$ times that of a bulk flow with velocity $u$, and let the stress relax to its static value at a rate $a_2$:
@@ -814,10 +874,26 @@ order $1/x^2$. The square root is the simplest function with these properties. T
 close to a fit to the lag.
 \item The static sound speed is $1/\csnu=3+x^2\left[0.384422833-2.80883/(x(x+1.40060)+16.25777)\right]$, accurate to 0.02\%.
 \item The pressure derivative uses $w_2/w=1/[1+0.02702\,x^2(x+6.6609)/(x+0.95242)]$, for which $\Pdot$ is accurate to 0.06\%.
-\item The damping from the expansion is exactly $D=\H(2-3w-\av{v^2}_P)$, where $\av{v^2}_P$ is the mean of $v^2$ weighted by the pressure
-perturbation. This depends on the shape of the perturbation, and is taken to be $6.1w-9.3w^2$. It is 1 for relativistic neutrinos, and does not matter for
-non-relativistic ones.
+\item The damping from the expansion of $\Delta_P$ is exactly $D=\H(2-3w-\av{v^2}_P)$, where $\av{v^2}_P$ is the mean of $v^2$ weighted by the pressure
+perturbation. The same $D$ is used for $\pi_\nu$. The mean depends on the shape of the perturbation, and is taken to be $6.1w-9.3w^2$. This is 1 for relativistic neutrinos, and
+negligible for non-relativistic ones.
 \end{itemize}
+
+\subsection{What is fitted, and does it depend on the cosmology?}
+
+Unlike the closure of Sec.~\ref{sec:closure}, this is a model with a limited accuracy, which is not improved by the accuracy settings. The numbers in it are of three kinds:
+\begin{itemize}
+\item $a_2$ and $c$ are fitted to the exact response $G(p)$, which only depends on the Fermi-Dirac distribution. The mass, scale, expansion rate and growth rate only enter through
+$p$, and all $p$ are included. They would have to be calculated again for a different momentum distribution, but not for a different temperature or
+number of neutrinos.
+\item The fits for $\csnu$ and $\Pdot$ are approximations to integrals over the same distribution, as functions of $am$ only.
+\item The constant 70, the form of $\av{v^2}_P$, and the times when the fluid is first used (Sec.~\ref{sec:fluidswitch}) are empirical choices, tested with full solutions in a range of models. The
+first two only matter until the neutrinos are non-relativistic, and do not change the static response. The times have to be late enough for the
+initial perturbations to have streamed away.
+\end{itemize}
+For eigenstates of $0.06$ to $0.5\,\eV$ with $\Omega_ch^2$ from 0.03 to 0.3, $H_0=40$, $N_{\rm eff}=8$ or $w=-0.5$, $\Delta_\nu/\Delta_c$ at $z=0$ and 3 agrees with
+a hierarchy with many momenta and multipoles to 0.5\% for $0.06\,\eV$ and 0.1\% for heavier eigenstates, for $k<0.3\,h\,\Mpc^{-1}$. The
+total matter agrees to $2\times10^{-4}$ for $k<5\,h\,\Mpc^{-1}$. These errors change little with the cosmology.
 
 \subsection{Fast relaxation at high \texorpdfstring{$k$}{k}}
 
@@ -833,11 +909,11 @@ where $\Psi$ is found from the total density and heat flux, neglecting anisotrop
 y'=(1-\mu)\,y'_{\rm fluid}+\mu\left[\Gamma_{\rm max}\left(y_{\rm static}-y\right)+y'_0\right],\qquad
 \mu=1-\left(\Gamma_{\rm max}/\Gamma\right)^2 .
 \ee
-The rate is then never much larger than $\Gamma_{\rm max}$. The term $y_0'$ is only used for the flux, where it is
-$q_{\rm static}'=\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$. Without it the flux would lag, and as the total flux drives $\eta$ this would slowly
+The rate is then never much larger than $\Gamma_{\rm max}$. The term $y_0'$ is only used for the flux, where
+$y_0'=\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$ (the exact $q_\nu'$ at the static $\Delta_P$ and $\pi_\nu=0$, which equals $q_{\rm static}'$ when $q_\nu=q_{\rm static}$). Without it the flux would lag, and as the total flux drives $\eta$ this would slowly
 violate momentum conservation. The change is continuous in $k$ and time, since a sharp change of equations costs rejected steps.
 
-\subsection{When the fluid is used}
+\subsection{When the fluid is used}\label{sec:fluidswitch}
 
 The closure assumes that the initial perturbation has streamed away, which needs many wavelengths, and more of them if the
 neutrinos are still nearly relativistic: they then all have similar velocities, and do not phase mix. Using the fluid from $am=1$ and
@@ -872,7 +948,7 @@ The reference is a direct solution: the Boltzmann equation for each $q$ is integ
 $\eta'$ and $\sigma$ from CAMB, with several hundred or more momenta, converged to better than $10^{-3}$.
 Table~\ref{tab:nufluid} has the largest errors in the current code. The errors of a few percent are at times before the change to the fluid, or soon after
 it, and come from the few momenta of the hierarchy. They have a negligible effect on the total matter.
-On smaller scales, errors are up to about 1\% where the limit on the relaxation rate starts to apply ($k\approx7\,\Mpc^{-1}$ for $0.06\,\eV$ today, or
+On smaller scales, errors reach about 1\% just above the $k$ where the limit on the relaxation rate starts to apply (at $k\approx7\,\Mpc^{-1}$ for $0.06\,\eV$ today, or
 $1\,\Mpc^{-1}$ for $0.01\,\eV$), but the neutrinos are then so smooth that the total matter changes by less than $10^{-5}$.
 
 \begin{table}
@@ -923,7 +999,7 @@ These do not change the physical approximations, but are part of the reduction i
 the background is only calculated once for the four. This needs slightly more evaluations but halves the time.
 \item \textbf{Integrator.} A Runge-Kutta method of order 7(5) with small phase errors for oscillations replaces the Dormand-Prince 5(4) method. The step is no longer cut
 at every time where the sources are needed: they are interpolated within the step. The largest steps allowed are also longer, as the error estimate is now reliable
-for modes outside the horizon (20 rather than 2\,\Mpc\ before the end of recombination for $k<0.002\,\Mpc^{-1}$, and up to 300 rather than 20\,\Mpc\ after it). Low
+for modes outside the horizon (20 rather than 2\,\Mpc\ before the end of recombination for $k<0.02\,\Mpc^{-1}$, and up to 300 rather than 20\,\Mpc\ after it). Low
 $k$ gain most from this (Fig.~\ref{fig:cost}).
 \item \textbf{Dark energy.} The sound speed of dark energy fluids is limited so that $c_sk\le200\H$, as sound waves far inside the sound horizon have
 no effect.
