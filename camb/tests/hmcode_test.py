@@ -31,6 +31,9 @@ class HMcodeTest(unittest.TestCase):
         eps_k = 1e-6  # Fractional error tolerated in k
         eps_a = 1e-6  # Fractional error tolerated in a
         eps_Pk = 5e-3  # Fractional error tolerated in Pk # TODO: This should agree to 1e-3 as in HMx
+        # The benchmark uses the Eisenstein & Hu approximation for the ratio of cold to total matter transfer functions,
+        # rather than the calculated ratio, which gives larger differences for heavy neutrinos
+        eps_Pk_heavy_neutrinos = 1e-2
         kmin_test = 1e-2  # Minimum wavenumber for test [h/Mpc]
         kmax_test = 1e1  # Maximum wavenumber for test [h/Mpc]
         amin_test = 0.333  # Minimum scale factor for test
@@ -210,6 +213,7 @@ class HMcodeTest(unittest.TestCase):
             for HMcode_version in ["mead2015", "mead2016", "mead2020", "mead2020_feedback"]:
                 # Read benchmark data
                 ihm = HMcode_version_ihm[HMcode_version]
+                eps = eps_Pk_heavy_neutrinos if icos == 244 and HMcode_version != "mead2015" else eps_Pk
                 infile = HMcode_benchmark_file(icos, ihm)
                 if verbose:
                     print("Infile:", infile)
@@ -226,4 +230,4 @@ class HMcodeTest(unittest.TestCase):
                 for ia in range(len(a_in)):
                     for ik in range(len(k_in)):
                         if kmin_test <= k_in[ik] <= kmax_test and amin_test <= a_in[ia] <= amax_test:
-                            self.assertAlmostEqual(Pk_nl[ik, ia] / Pk_in[ik, ia], 1.0, delta=eps_Pk)
+                            self.assertAlmostEqual(Pk_nl[ik, ia] / Pk_in[ik, ia], 1.0, delta=eps)

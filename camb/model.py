@@ -710,6 +710,8 @@ class CAMBparams(F2003Class):
         nnu=constants.default_nnu,
         YHe: float | None = None,
         meffsterile=0.0,
+        omwdmh2=0.0,
+        m_wdm: float | None = None,
         standard_neutrino_neff=constants.default_nnu,
         TCMB=constants.COBE_CMBTemp,
         tau: float | None = None,
@@ -765,6 +767,15 @@ class CAMBparams(F2003Class):
         :param YHe: Helium mass fraction. If None, set from BBN consistency.
         :param meffsterile: effective mass of sterile neutrinos (set along with nnu greater than the standard value).
                  Defined as in the Planck papers. You do not need to also change num_massive_neutrinos.
+        :param omwdmh2: physical density in warm dark matter, for a thermal relic of mass m_wdm. This is in addition to omch2,
+                 so set omch2=0 if all the dark matter is warm. It is included as an additional massive neutrino eigenstate
+                 (with lower temperature), so it is part of omnuh2, and not of omch2 or the delta_nonu transfer function.
+                 The small contribution to N_eff is in addition to nnu. The zeq, keq and thetaeq derived parameters are
+                 not meaningful, as they are defined with all neutrinos relativistic, and the HyRec recombination model
+                 is not supported. For accurate results where the matter power is suppressed by more than a factor of
+                 about ten increase Accuracy.neutrino_q_boost (e.g. to 4). Non-linear models are not calibrated for
+                 warm dark matter, and are unreliable at high redshift.
+        :param m_wdm: thermal relic mass of the warm dark matter in keV (not eV, as for neutrinos)
         :param standard_neutrino_neff:  default value for N_eff in standard cosmology (non-integer to allow for partial
                 heating of neutrinos at electron-positron annihilation and QED effects)
         :param TCMB: CMB temperature (in Kelvin)
@@ -780,13 +791,27 @@ class CAMBparams(F2003Class):
          changed for each H0 because it depends explicitly on H0
         """
 
+        neutrino_mass_fac = constants.neutrino_mass_fac * (constants.COBE_CMBTemp / TCMB) ** 3
+        delta_neff_wdm = 0.0
+        if omwdmh2:
+            if omwdmh2 < 0:
+                raise CAMBValueError("omwdmh2 must not be negative")
+            if m_wdm is None or m_wdm <= 0:
+                raise CAMBValueError("Set m_wdm (in keV) to a positive value when using omwdmh2")
+            # Density is proportional to m T^3, and N_eff to T^4, for relic temperature T
+            delta_neff_wdm = (omwdmh2 * neutrino_mass_fac / (m_wdm * 1000)) ** (4 / 3)
+            if delta_neff_wdm > 1:
+                raise CAMBValueError("m_wdm (in keV) is too low: the relic would be hotter than the neutrinos")
+
         if YHe is None:
             # use BBN prediction
             if isinstance(bbn_predictor, str):
                 self.bbn_predictor = bbn.get_predictor(bbn_predictor)
             else:
                 self.bbn_predictor = bbn_predictor or bbn.get_predictor()
-            YHe = self.bbn_predictor.Y_He(ombh2 * (constants.COBE_CMBTemp / TCMB) ** 3, nnu - standard_neutrino_neff)
+            YHe = self.bbn_predictor.Y_He(
+                ombh2 * (constants.COBE_CMBTemp / TCMB) ** 3, nnu - standard_neutrino_neff + delta_neff_wdm
+            )
         self.YHe: float = YHe
         self.TCMB = TCMB
         self.ombh2 = ombh2
@@ -801,7 +826,6 @@ class CAMBparams(F2003Class):
         if omnuh2_active is None and mnu is None:
             raise CAMBError("Set one of mnu or omnuh2_active.")
 
-        neutrino_mass_fac = constants.neutrino_mass_fac * (constants.COBE_CMBTemp / TCMB) ** 3
         omnuh2_sterile = meffsterile / neutrino_mass_fac
         if omnuh2_sterile > 0 and nnu < standard_neutrino_neff:
             raise CAMBError(f"sterile neutrino mass required Neff> {standard_neutrino_neff:.3g}")
@@ -820,6 +844,8 @@ class CAMBparams(F2003Class):
             byref(c_int(int(num_massive_neutrinos))),
             byref(c_double(standard_neutrino_neff)),
         )
+        if omwdmh2:
+            self._add_thermal_relic(omwdmh2, delta_neff_wdm)
 
         if cosmomc_theta or thetastar:
             if H0 is not None:
@@ -848,6 +874,21 @@ class CAMBparams(F2003Class):
             self.Reion.set_zrei(zrei)
 
         return self
+
+    def _add_thermal_relic(self, omh2, delta_neff):
+        # Add a massive eigenstate with density omh2 today, and contribution delta_neff to N_eff when relativistic
+        n = self.nu_mass_eigenstates
+        if n == max_nu:
+            raise CAMBError("Too many massive neutrino eigenstates")
+        omnuh2 = self.omnuh2 + omh2
+        self.nu_mass_eigenstates = n + 1  # (sets the size of the arrays)
+        self.num_nu_massive += 1
+        for i in range(n):
+            self.nu_mass_fractions[i] *= self.omnuh2 / omnuh2
+        self.nu_mass_fractions[n] = omh2 / omnuh2
+        self.nu_mass_degeneracies[n] = delta_neff
+        self.nu_mass_numbers[n] = 1
+        self.omnuh2 = omnuh2
 
     @property
     def h(self):

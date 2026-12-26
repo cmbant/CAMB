@@ -63,8 +63,13 @@ halofit_version_names = {
 
 @fortran_class
 class Halofit(NonLinearModel):
-    """
+    r"""
     Various specific approximate non-linear correction models based on HaloFit.
+
+    For the terms that depend on the neutrino fraction, only massive neutrinos that do not follow the cold matter at
+    :math:`k=3\,h/{\rm Mpc}` are counted, using the calculated linear transfer functions. Heavy sterile neutrinos and
+    warm dark matter are then treated as cold matter, though with the correct linear power spectrum. The models are only
+    calibrated for the masses of standard neutrinos.
     """
 
     _fields_ = (

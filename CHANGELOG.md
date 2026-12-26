@@ -105,6 +105,11 @@ Some models and options change by more:
   rotation increase by 1-2%. The rotation is half the curl of the deflection angle by default, as in lenspyx, or the rotation in the
   magnification matrix with `definition="magnification"` (3% lower at `L = 2`). Non-flat models used flat distances, giving a rotation spectrum 14% too low for `omk = -0.05` and 15% too
   high for `omk = 0.05`.
+- **Non-linear power with massive or sterile neutrinos:** Halofit and HMcode now use the calculated cold matter transfer function
+  rather than a fit for standard neutrinos, and only count massive species that do not follow the cold matter as neutrinos.
+  Heavy sterile neutrinos were not equivalent to CDM: for 5% of the dark matter the non-linear power was up to 8% too high with
+  `mead2016` and `takahashi`, and wrong by up to 2% with `mead2020`. Changes are at most 6e-4 for standard neutrinos with a total mass
+  of 0.3 eV or less, 5e-3 for 0.6 eV and 1.2e-2 for 0.9 eV ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times. This has little effect on
   the total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include self-absorption.
@@ -132,6 +137,8 @@ Some models and options change by more:
 - **Sign change:** the `PP_perp` and `TP_perp` columns (3 and 5, zero based) of `get_lensed_gradient_cls` have the opposite sign to
   before. They now follow the definitions in appendix C of [1101.2234](https://arxiv.org/abs/1101.2234), where the printed
   Eq. (C20) has a sign error.
+- Warm dark matter: `set_cosmology` has new parameters `omwdmh2` and `m_wdm` (in keV) for a thermal relic, which can be some or all
+  of the dark matter ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
 - Equilateral and orthogonal primordial bispectra, with `do_equilateral_bispectrum` and `do_orthogonal_bispectrum`, and
   marginalized errors and correlations of the amplitudes in the Python results ([note](docs/changelog/2026-12-25-bispectra.md)).
 - `camb.bispectrum` can calculate Fisher matrices in any build (the `FISHER` make option and LAPACK are not needed). Slices are
