@@ -37,6 +37,12 @@
             call GlobalError('CMB transfer functions have not been calculated', error_unsupported_params)
             return
         end if
+        if ((CData%CP%WantScalars .and. MaxSampledL(CData%CLdata%CTransScal) /= CData%CP%Max_l) .or. &
+            (CData%CP%WantTensors .and. MaxSampledL(CData%CLdata%CTransTens) /= CData%CP%Max_l_tensor)) then
+            call GlobalError('max_l has changed since the CMB transfer functions were calculated', &
+                error_unsupported_params)
+            return
+        end if
     end if
     if (CData%CP%WantTransfer .and. .not. allocated(CData%MT%TransferData)) then
         call GlobalError('Matter transfer functions have not been calculated', error_unsupported_params)
@@ -67,6 +73,16 @@
     end if
 
     if (CData%CP%WantTransfer) call Transfer_Get_sigmas(CData, CData%MT)
+
+    contains
+
+    integer function MaxSampledL(CTrans)
+    type(ClTransferData), intent(in) :: CTrans
+
+    MaxSampledL = 0
+    if (allocated(CTrans%ls%l)) MaxSampledL = CTrans%ls%l(CTrans%ls%nl)
+
+    end function MaxSampledL
 
     end subroutine CAMB_TransfersToPowers
 

@@ -2508,6 +2508,21 @@ class CambTest(unittest.TestCase):
             norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
             self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
 
+    def testChangedTransferParams(self):
+        # Changing the multipoles after calculating transfer functions is an error, not a crash
+        pars = camb.set_params(H0=67.5, ombh2=0.022, lmax=300, r=0.1, lens_potential_accuracy=0)
+        for name in ("max_l", "max_l_tensor"):
+            for only_time_sources in (True, False):
+                results = camb.CAMBdata()
+                results.calc_transfers(pars, only_time_sources=only_time_sources)
+                setattr(results.Params, name, getattr(pars, name) + 50)
+                with self.assertRaisesRegex(CAMBError, "max_l has changed"):
+                    results.power_spectra_from_transfer()
+        # Tensor wavenumber range ending where steps are logarithmic
+        pars.max_l_tensor = 20
+        pars.max_eta_k_tensor = 40
+        self.assertTrue(np.all(camb.get_results(pars).get_tensor_cls(20)[2:, 0] > 0))
+
     def testEarlyReionization(self):
         # Reionization during recombination gives an error rather than ending the process
         for args in ({"zrei": 9, "reion_exp_power": 0.4}, {"zrei": 100}):

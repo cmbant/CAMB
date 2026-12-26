@@ -202,6 +202,7 @@ Wrong results:
   windows, and the interpolated result was 40% low at `L = 100`. `TxP` and `ExP` from `get_cmb_unlensed_scalar_array_dict` were
   not zero, but for `L` of 100 to 400 `TxP` was up to 22% wrong, `ExP` typically 40%, and custom sources several per cent. They
   now agree with results without windows to 1% or better for `L < 400`.
+- CMB spectra above `L = 5000` were wrong with source windows (unlensed spectra were nearly zero, and lensed TT 10% low at `L = 6000`).
 - Custom source spectra were wrong with source windows if `Want_CMB = False`, and their cross-spectra did not include
   the lensing factors.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, the sharp-shell 21cm files, and the column labels
@@ -217,6 +218,7 @@ Clear errors rather than crashes, hangs or wrong values:
 - Primordial bispectra for non-flat models, which used the flat-model calculation.
 - Repeated or unsorted `Transfer.PK_redshifts`.
 - Reionization starting before the end of recombination.
+- Changing `max_l` or `max_l_tensor` of a results object before `power_spectra_from_transfer`, and very small `max_eta_k_tensor`.
 - Non-linear models that fail or give NaN, and `get_sigmaR` or `Transfer.kmax` with too small a range of wavenumbers.
 - Invalid dark energy parameters. Early dark energy that remains today changes `H(z=0)`, which gives a warning above 1e-4 and an
   error above 1e-2.

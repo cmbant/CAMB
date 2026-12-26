@@ -124,6 +124,30 @@ class CambSlowTest(unittest.TestCase):
             te_delta = check_accuracy.normalized_te_delta(near_flat_cls, flat_cls)
             np.testing.assert_allclose(te_delta[ell >= min_ell], 0, atol=1e-3)
 
+    def test_high_lmax_with_windows(self):
+        # CMB spectra should not depend on whether there are source windows
+        spectra = []
+        for windows in ([], [sources.GaussianSourceWindow(redshift=1, source_type="counts", sigma=0.2)]):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965, tau=0.055, lmax=5500)
+            pars.set_for_lmax(5500, lens_potential_accuracy=1)
+            pars.SourceWindows = windows
+            spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(5500)[2:, :2])
+        np.testing.assert_allclose(spectra[1], spectra[0], rtol=2e-3)
+
+    def test_custom_source_with_nearby_window(self):
+        # Magnification of a nearby window needs very high k, which must not be used for everything else
+        from camb import symbolic
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965, tau=0.055, lmax=1000)
+        pars.set_for_lmax(1000, lens_potential_accuracy=0)
+        pars.SourceWindows = [
+            sources.GaussianSourceWindow(redshift=0.05, source_type="counts", sigma=0.02, dlog10Ndm=0.2)
+        ]
+        ref = camb.get_results(pars).get_source_cls_dict()
+        pars.set_custom_scalar_sources([symbolic.Delta_c], source_names=["dc"])
+        cls = camb.get_results(pars).get_source_cls_dict()
+        np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=1e-3)
+
     def test_cl_interpolation_high_damping(self):
         # Damping much larger than the template used to interpolate C_L (see testClInterpolation), so that a linear fit to
         # its amplitude becomes negative

@@ -2718,12 +2718,6 @@
         cf1 = 1._dl
         ns = nthermo
     else
-        ! (emmu is only down to 1e-30, so taurst would be wrong)
-        if (sdotmu(ncount) < -30) then
-            call GlobalError('Reionization starts before recombination is complete', error_reionization)
-            call free_window_temps
-            return
-        end if
         cf1 = exp(-sdotmu(ncount))
         ns = ncount
     end if
