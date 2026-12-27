@@ -43,6 +43,9 @@
     ! https://cosmologist.info/notes/CAMB.pdf
 
     block
+        ! The model of these modes, hiding the module variables
+        class(CAMBdata), pointer :: State
+        type(CAMBParams), pointer :: CP
         integer nu_i, m
         real(dl) opacity
         real(dl) photbar, cs2, pb43, grho, adotdota, gpres
@@ -92,6 +95,8 @@
 
         ! Model features, all supported for any W (dark energy for classes with SupportsBatchedEvolution; k dependent
         ! curvature factors are in Kf(:, l), denlk etc.)
+        State => EV%State
+        CP => State%CP
         cosmological_constant = EV%is_cosmological_constant
         flat = State%flat
         evolve_baryon_cs = EV%evolve_baryon_cs
