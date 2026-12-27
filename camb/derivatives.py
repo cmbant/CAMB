@@ -251,10 +251,12 @@ class DerivativeResults:
 
 
 def _rotated_directions(covariance: np.ndarray, steps: np.ndarray) -> np.ndarray:
-    # Rows are the changes in the parameters along each uncorrelated direction, in units of their steps, scaled so that
-    # the parameter that changes most changes by one step
-    vectors = np.linalg.eigh(covariance / np.outer(steps, steps))[1].T
-    return vectors / np.abs(vectors).max(axis=1, keepdims=True)
+    # Rows are the changes in the parameters along each uncorrelated direction, in units of their steps: one standard
+    # deviation, or less if that would change any parameter by more than its step
+    variances, vectors = np.linalg.eigh(covariance / np.outer(steps, steps))
+    if variances[0] <= 0:
+        raise CAMBValueError("covariance is too close to singular")
+    return (vectors * np.minimum(np.sqrt(variances), 1 / np.abs(vectors).max(axis=0))).T
 
 
 def _same_neutrino_content(base: CAMBparams, params: CAMBparams) -> bool:
@@ -337,15 +339,13 @@ class _NeighbourModels:
             covariance = np.asarray(covariance, dtype=np.float64)
             if covariance.shape != (len(names), len(names)):
                 raise CAMBValueError(f"covariance must be a {len(names)} x {len(names)} matrix, in the order of names")
-            sigmas = np.sqrt(np.abs(np.diag(covariance)))
-            if (
-                not np.isfinite(covariance).all()
-                or not np.all(np.diag(covariance) > 0)
-                or not np.allclose(
-                    covariance / np.outer(sigmas, sigmas), covariance.T / np.outer(sigmas, sigmas), atol=1e-6
-                )
-            ):
-                raise CAMBValueError("covariance must be a symmetric matrix with positive diagonal")
+            valid = np.isfinite(covariance).all() and np.all(np.diag(covariance) > 0)
+            if valid:
+                sigmas = np.sqrt(np.diag(covariance))
+                correlation = covariance / np.outer(sigmas, sigmas)
+                valid = np.allclose(correlation, correlation.T, atol=1e-6) and np.linalg.eigvalsh(correlation)[0] > 0
+            if not valid:
+                raise CAMBValueError("covariance must be a symmetric positive-definite matrix")
 
         setter_H0 = set_params_args.get("setter_H0")
 
@@ -478,8 +478,9 @@ def get_derivatives(
         In this case the values of the named parameters must be in set_params_args.
     :param steps: optional dictionary of finite difference steps (absolute values), for some or all parameters
     :param covariance: optional approximate covariance matrix of the parameters, in the order of names, used to vary
-        them in uncorrelated combinations. No parameter is changed by more than its step. Parameters within a step
-        of a physical boundary are still varied separately. Only the directions are used, not the size.
+        them in uncorrelated combinations. Each combination is changed by one standard deviation, or less if needed
+        for no parameter to change by more than its step. Parameters within a step of a physical boundary are still
+        varied separately.
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`DerivativeResults` instance
     """

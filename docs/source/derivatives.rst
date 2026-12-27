@@ -98,10 +98,10 @@ If a strongly correlated set of parameters is needed, calculate a first Fisher m
    derivs = camb.get_derivatives(names, covariance=covariance, **model)
    covariance = get_covariance(derivs)
 
-The results are still derivatives with respect to each of the parameters. The covariance only has to be approximate, and
-only determines the directions: along each of them the change is as large as possible with no parameter changing by more
-than its step (as set by ``steps``). In the forecast above this reduces the error in the constraint on ``w`` from 33% to
-2%. It does not help if the separate derivatives are already accurate enough, and the constraints can still depend on
+The results are still derivatives with respect to each of the parameters. The covariance only has to be approximate. The
+change along each direction is one standard deviation, or less if needed for no parameter to change by more than its
+step (as set by ``steps``), since the dependence on weakly constrained combinations can be very non-linear. In the
+forecast above this reduces the error in the constraint on ``w`` from 33% to 2%. It does not help if the separate derivatives are already accurate enough, and the constraints can still depend on
 the steps, so check the effect of changing them. The calculation takes two runs for each parameter, since the
 combinations generally all change the transfer functions.
 

@@ -147,19 +147,27 @@ class DerivativesTest(unittest.TestCase):
         self.assertEqual(len(calls), len({id(results) for results in calls}))
         self.assertEqual(len(calls), 1 + 2 * len(names))
 
-        # combinations of primordial parameters
-        power = camb.get_derivatives(["As", "ns"], covariance=covariance[np.ix_([4, 5], [4, 5])], **params)
+        # combinations of primordial parameters, changed by one standard deviation if that is less than the steps
+        small = np.outer([2e-12, 0.001], [2e-12, 0.001]) * [[1, 0.9], [0.9, 1]]
+        power = camb.get_derivatives(["As", "ns"], covariance=small, **params)
+        for _, results in power._neighbours["As"]:
+            change = np.array([inputs(results)[name] - params[name] for name in ("As", "ns")])
+            self.assertAlmostEqual(change @ np.linalg.solve(small, change), 1, 5)
         cls = power.results.get_cmb_power_spectra(spectra=["unlensed_scalar"])["unlensed_scalar"]
         dcls = power.get_cmb_power_spectra(spectra=["unlensed_scalar"])["As"]["unlensed_scalar"]
         np.testing.assert_allclose(dcls[2:, 0], cls[2:, 0] / params["As"], rtol=1e-4)
 
         fixed_theta = {key: value for key, value in params.items() if key != "H0"} | {"thetastar": 0.01041, "w": -0.95}
         derivs = camb.get_derivatives(["thetastar", "w"], covariance=[[1e-10, 5e-7], [5e-7, 1e-2]], **fixed_theta)
-        derived = derivs.get_derived_params()
-        self.assertAlmostEqual(derived["w"]["thetastar"], 0, delta=1e-4)
-        self.assertAlmostEqual(derived["thetastar"]["thetastar"], 100, delta=1e-3)
 
-        for bad in (np.identity(3), np.array([[1, 0.5], [0, 1]]), np.diag([1, 0]), np.diag([1, np.nan])):
+        def get_theta(results):  # as solved for, without the numerical noise of the derived parameter
+            zstar = results.f_get_zstar()
+            return results.sound_horizon(zstar) / (results.angular_diameter_distance(zstar) * (1 + zstar))
+
+        self.assertAlmostEqual(derivs.diff(get_theta, "w"), 0, 8)
+        self.assertAlmostEqual(derivs.diff(get_theta, "thetastar"), 1, 6)
+
+        for bad in (np.identity(3), np.array([[1, 0.5], [0, 1]]), np.diag([1, 0]), np.array([[1, 2], [2, 1]])):
             with self.assertRaisesRegex(CAMBValueError, "covariance must be"):
                 camb.get_derivatives(["As", "ns"], covariance=bad, **params)
 
