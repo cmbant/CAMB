@@ -94,17 +94,36 @@ For quintessence models with a different potential, you will need to modify the 
 See :class:`~camb.dark_energy.Quintessence` and the `DarkEnergyQuintessence.f90` Fortran source. This may be a simple change,
 though you may also need more complicated changes to consistently map input parameters into initial conditions for the evolution.
 
-More generally, you will need to modify the equations at both the background and the perturbation level, usually in `equations.f90` and `equations_scalar.f90`.
+More generally, you will need to modify the equations at both the background and the perturbation level, usually in `equations.f90` and, for scalar perturbations, `fortran/equations/scalar.eqs`.
 The `CAMB notes <https://cosmologist.info/notes/CAMB.pdf>`_ provide some guidance on conventions and variable definitions.
 
-The scalar perturbation equations (time derivatives, line-of-sight sources and transfer outputs) are in
-`equations_scalar.f90`, which is not compiled on its own but included twice: in `derivs` (`equations.f90`) for a single
-`k` mode, and in `derivs_batch` (`equations_batch.f90`) for a group of adjacent modes. The scalar perturbations of groups
-of four adjacent modes are by default evolved together this way so that the equations vectorize. The equations are
-written for `W` modes, where the including routine defines `W` (1 or the batch width):
-quantities that depend on `k` are arrays over the modes, with the mode index first (e.g. `ay(:, ix_clxc)`, `k(:)`), and
-quantities that depend only on time are scalars. A change to the equations made there applies to both, following this
-convention. Calls to model routines that take scalar arguments are made in loops over the modes. The `dDeltaxe_dtau`
+The scalar perturbation equations (time derivatives, line-of-sight sources and transfer outputs) are written in
+``fortran/equations/scalar.eqs``, a short readable form described in ``fortran/equations/README.md``. To change them,
+edit that file, then run::
+
+    python fortran/equations/generate.py
+    python setup.py make
+
+and commit the changed Fortran with the equations file. The generated ``equations_scalar.f90`` is not compiled on its own
+but included twice: in ``derivs`` (``equations.f90``) for a single ``k`` mode, and in ``derivs_batch``
+(``equations_batch.f90``) for a group of adjacent modes, which by default are evolved together in groups of four so that
+the equations vectorize. In the equations file there is no index for the mode: a quantity that depends on ``k`` is
+handled for all modes, and the generator declares it as an array over modes.
+
+To add a species or other new variables to the scalar equations:
+
+* give its variables space in the state vector in ``SetupScalarArrayIndices`` (and its initial conditions, and any
+  switches, in ``equations.f90``), storing the start index in ``EvolutionVars``;
+* declare the variables under ``variables`` in ``scalar.eqs``, e.g. ``f(l) at EV%f_ix + l``;
+* ``read`` them, write their equations (``f(0)' = ...``, or a ``hierarchy``), and add their density, heat flux and
+  anisotropic stress to ``dgrho``, ``dgq`` and ``dgpi``.
+
+To add a line-of-sight source, add a term to ``source 1``, ``2`` or ``3`` in the ``sources:`` block, using any quantity
+defined above it. (Sources defined at run time from Python do not need any of this: see :doc:`symbolic` and
+``CustomSources``.) A new transfer function output is a ``transfer`` line in the ``transfers:`` block, with the matching
+index added in the Fortran and Python lists of transfer variables.
+
+Model routines that take one mode at a time are listed as ``mode_by_mode`` in the equations file. The `dDeltaxe_dtau`
 method of recombination classes takes arrays over the modes, so that the background rates are only calculated once.
 Dark energy perturbations of a single mode are evaluated by the `PerturbedStressEnergy` and `PerturbationEvolve` methods
 of the dark energy class. Modes are only batched with dark energy classes whose `SupportsBatchedEvolution` method returns
