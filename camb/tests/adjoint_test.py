@@ -292,26 +292,39 @@ class GradientTest(unittest.TestCase):
             self.assertAlmostEqual(gradient[name] / expected[name], 1, delta=1e-2, msg=name)
 
     def test_evolution_gradient(self):
-        # Background and reionization parameters, which use the adjoint of the perturbation evolution. Without
-        # non-linear lensing, as its dependence on these parameters is not included
-        names = ["ombh2", "omch2", "mnu", "tau"]
-        args = model_args | {"mnu": 0.1, "NonLinear": "NonLinear_none"}
-        derivs = camb.get_derivatives(names, **args)
-        cls = derivs.results.get_cmb_power_spectra(lmax=500, CMB_unit="muK")
-        x = np.linspace(0, 1, len(cls["total"]))
-        weight = np.zeros_like(cls["total"])
-        weight[2:400, 0] = np.cos(3 * x[2:400]) / cls["total"][2:400, 0]
-        weight[2:400, 1] = np.sin(2 + 5 * x[2:400]) / cls["total"][2:400, 1]
-        result = camb.get_gradient(names, {"total": weight}, CMB_unit="muK", **args)
-        # the spectra are those of an ordinary calculation
-        ordinary = camb.get_results(result.results.Params).get_cmb_power_spectra(lmax=500, CMB_unit="muK")
-        forward = result.results.get_cmb_power_spectra(lmax=500, CMB_unit="muK")
-        np.testing.assert_array_equal(forward["total"], ordinary["total"])
-        derivatives = derivs.get_cmb_power_spectra(lmax=500, CMB_unit="muK")
-        for name in names:
-            terms = weight * derivatives[name]["total"]
-            # (error in units of the typical size of the terms, limited by the accuracy of both calculations)
-            self.assertLess(abs(result.gradient[name] - np.sum(terms)) / np.sqrt(np.sum(terms**2)), 0.08, msg=name)
+        # Background and reionization parameters, which use the adjoint of the perturbation evolution, compared as
+        # derivatives along one direction in all of them, each needing two ordinary calculations. Without non-linear
+        # lensing, as its dependence on these parameters is not included. Two massive neutrino eigenstates.
+        args = model_args | {"mnu": 0.1, "neutrino_hierarchy": "normal", "NonLinear": "NonLinear_none", "YHe": 0.245}
+        steps = {"H0": 0.3, "ombh2": 2e-4, "omch2": 1e-3, "mnu": 8e-3, "YHe": 5e-3, "tau": 3e-3}
+
+        for reionization in ("tau", "zrei"):
+            if reionization == "zrei":
+                del args["tau"], steps["tau"]
+                args["zrei"], steps["zrei"] = 8.0, 0.3
+            cls = camb.get_results(camb.set_params(**args)).get_cmb_power_spectra(lmax=500, raw_cl=True)
+            x = np.linspace(0, 1, 501)
+            weights = {key: np.zeros((501, cls[key].shape[1])) for key in ("total", "lens_potential")}
+            for key, column, shape in (("total", 0, np.cos(3 * x)), ("total", 1, np.sin(2 + 5 * x))):
+                weights[key][2:400, column] = shape[2:400] / cls[key][2:400, column]
+            weights["lens_potential"][2:400, 0] = np.cos(1 + 4 * x[2:400]) / cls["lens_potential"][2:400, 0]
+            direction = {name: step * sign for (name, step), sign in zip(steps.items(), (1, -1, 1, 1, -1, 1))}
+
+            def value(sign, args=args, direction=direction, weights=weights):
+                changed = {name: args[name] + sign * change for name, change in direction.items()}
+                results = camb.get_results(camb.set_params(**(args | changed)))
+                spectra = results.get_cmb_power_spectra(lmax=500, raw_cl=True)
+                return sum(np.sum(weight * spectra[key][:501]) for key, weight in weights.items())
+
+            result = camb.get_gradient(list(steps), weights, raw_cl=True, **args)
+            # the spectra are those of an ordinary calculation
+            ordinary = camb.get_results(result.results.Params).get_cmb_power_spectra(lmax=500, raw_cl=True)
+            forward = result.results.get_cmb_power_spectra(lmax=500, raw_cl=True)
+            np.testing.assert_array_equal(forward["total"], ordinary["total"])
+            terms = np.array([result.gradient[name] * change for name, change in direction.items()])
+            error = abs(np.sum(terms) - (value(1) - value(-1)) / 2) / np.sqrt(np.sum(terms**2))
+            # (in units of the typical size of the terms, limited by the accuracy of both calculations)
+            self.assertLess(error, 0.02, msg=reionization)
 
     def test_default_steps(self):
         # The default steps of the neighbouring models are small enough: halving them hardly changes the gradient of
