@@ -300,6 +300,18 @@ class CambSlowTest(unittest.TestCase):
         Bom = postborn.get_field_rotation_BB(pars, lmax=1000)
         self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.6717e-11, delta=2e-14)  # type: ignore
 
+    def test_emission_and_rotation_options(self):
+        from camb import emission_angle, postborn
+
+        # rotation B modes do not depend on the output range
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055)
+        BB = [postborn.get_field_rotation_BB(pars, lmax=lmax)(85) for lmax in (100, 1000)]
+        self.assertAlmostEqual(BB[0] / BB[1], 1, delta=1e-3)
+        # no reionization
+        pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, tau=0)
+        BB = emission_angle.get_emission_delay_BB(pars, kmax=2, lmax=300, non_linear=False, lsamp=[10, 30, 80, 120])
+        self.assertAlmostEqual(BB(80) / 1.2123e-7, 1, delta=1e-3)
+
     def test_extra_field_rotation_power(self):
         from camb import postborn
 

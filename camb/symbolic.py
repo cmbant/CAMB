@@ -46,7 +46,12 @@ rho_nu = Function(
 rho_de = Function("rho_de", description="dark energy density", camb_var="grhov_t", camb_sub="grhov_t/kappa/a**2")(t)
 
 p_b = Function("p_b", description="baryon pressure", camb_sub="0")(t)
-p_nu = Function("p_nu", description="massive neutrino pressure")(t)
+p_nu = Function(
+    "p_nu",
+    description="massive neutrino pressure",
+    camb_var=("gpres", "grhog_t", "grhor_t", "grhov_t", "w_lam"),
+    camb_sub="(gpres - (grhog_t + grhor_t)/3 - w_lam*grhov_t)/kappa/a**2",
+)(t)
 w_de = Function("w_de", camb_var="w_lam", description="fluid dark energy equation of state")(t)
 p_g = rho_g / 3
 p_r = rho_r / 3

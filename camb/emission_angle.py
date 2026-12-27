@@ -41,12 +41,14 @@ def get_emission_angle_powers(camb_background, PK, chi_source, lmax=3000, acc=1,
     Uses the Limber approximation (and assumes flat universe).
 
     :param camb_background: a CAMB results object, used for calling background functions
-    :param PK: a matter power spectrum interpolator (from camb.get_matter_power_interpolator)
+    :param PK: interpolator for the power spectrum of the Weyl potential, from camb.get_matter_power_interpolator with
+               var1 and var2 set to model.Transfer_Weyl, hubble_units=False and k_hunit=False
     :param chi_source: comoving radial distance of source in Mpc
     :param lmax: maximum L
     :param acc: accuracy parameter
     :param lsamp: L sampling for the result
-    :return: a InterpolatedUnivariateSpline object containing :math:`L(L+1) C_L`
+    :return: InterpolatedUnivariateSpline objects containing :math:`L(L+1) C_L` for the :math:`\psi_d` auto spectrum and
+             its cross-spectrum with standard lensing
     """
 
     from scipy.interpolate import InterpolatedUnivariateSpline
@@ -56,7 +58,7 @@ def get_emission_angle_powers(camb_background, PK, chi_source, lmax=3000, acc=1,
     if lsamp is None:
         lsamp = np.hstack(
             (
-                np.arange(2, 60, 2),
+                np.arange(2, min(lmax, 60), 2),
                 np.arange(60, min(lmax, 400), 10),
                 np.arange(min(lmax, 400), lmax, int(50.0 / acc)),
                 np.arange(lmax, lmax + 1),
@@ -131,9 +133,9 @@ def get_emission_delay_BB(
 
     for reion in [False, True]:
         if reion:
-            if not include_reionization:
+            zreion = params.get_zre() if include_reionization and params.Reion.Reionization else 0
+            if zreion <= 0:
                 break
-            zreion = params.get_zre()
             chi_source = camb_background.tau0 - camb_background.conformal_time(zreion)
             lmax_e = 300
             tag_E = "E2"

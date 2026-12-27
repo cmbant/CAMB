@@ -220,9 +220,6 @@ def set_params(cp=None, verbose=False, **params):
     do_set(cp.InitPower.set_params)
     do_set(cp.NonLinearModel.set_params)
 
-    if cp.InitPower.has_tensors():
-        cp.WantTensors = True
-
     if unused_params := set(params) - used_params:
         if "share_delta_neff" in unused_params:
             logger.warning(
@@ -245,6 +242,9 @@ def set_params(cp=None, verbose=False, **params):
                 setattr(obj, par, params[k])
             else:
                 raise CAMBUnknownArgumentError(f"Unrecognized parameter: {k}")
+
+    if "WantTensors" not in params and cp.InitPower.has_tensors():
+        cp.WantTensors = True
     return cp
 
 

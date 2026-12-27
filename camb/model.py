@@ -1024,6 +1024,7 @@ class CAMBparams(F2003Class):
         """
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
+            ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
             delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
             return self.bbn_predictor.Y_p(ombh2, delta_neff)
         except AttributeError:
@@ -1042,6 +1043,7 @@ class CAMBparams(F2003Class):
         """
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
+            ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
             delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
             return self.bbn_predictor.DH(ombh2, delta_neff)
         except AttributeError:

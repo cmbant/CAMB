@@ -613,13 +613,13 @@ def run_params_case(
     cpu_start = time.process_time()
     wall_start = time.perf_counter()
     results = camb.get_results(params)
-    cpu_time = time.process_time() - cpu_start
-    wall_time = time.perf_counter() - wall_start
-
     derived = results.get_derived_params() if params.WantDerivedParameters else {}
     lensed_cls = get_lensed_cls(results, lmax)
     lens_potential_cls = get_lens_potential_cls(results, lmax)
+    # non-linear corrections to the matter power are only calculated here
     matter_power = get_matter_power(results, mpk_kmin, mpk_npoints, requested_kmax=requested_matter_kmax)
+    cpu_time = time.process_time() - cpu_start
+    wall_time = time.perf_counter() - wall_start
 
     return RunOutput(
         label=label,
@@ -674,7 +674,8 @@ def run_timing_key(run: RunOutput) -> tuple[float, float]:
 
 def get_lensed_cls(results, lmax: int | None) -> np.ndarray | None:
     params = results.Params
-    if not (params.WantCls and params.Want_CMB):
+    # (total Cls do not include vector modes)
+    if not (params.WantCls and params.Want_CMB and (params.WantScalars or params.WantTensors)):
         return None
     if bool(params.WantTensors) and not bool(params.WantScalars):
         tensor_lmax = int(params.max_l_tensor)

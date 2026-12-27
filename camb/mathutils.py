@@ -361,8 +361,9 @@ def pcl_coupling_matrix(P, lmax, pol=False):
 
     :param P: power spectrum of mask
     :param lmax: lmax for the matrix
-    :param pol: whether to calculate TE, EE, BB couplings
-    :return: coupling matrix (square but not symmetric), or list of TT, TE, EE, BB if pol
+    :param pol: whether to calculate the polarization couplings
+    :return: coupling matrix (square but not symmetric), or list of matrices TT, TE, M_plus, M_minus if pol, where
+             the pseudo-Cl are EE = M_plus @ EE + M_minus @ BB and BB = M_plus @ BB + M_minus @ EE
     """
 
     P = np.asarray(P, dtype=np.float64)

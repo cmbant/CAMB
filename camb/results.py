@@ -118,6 +118,9 @@ class MatterTransferData:
     :ivar sigma2_vdelta_8: array of v-delta8 correlation, so sigma2_vdelta_8/sigma_8 can define growth
     :ivar transfer_data: numpy array T[entry, q_index, z_index] storing transfer functions for each redshift and q;
                          entry+1 can be one of the Transfer_xxx variables above.
+    :ivar transfer_redshifts: array of redshifts for the z_index of transfer_data. With non-linear lensing this includes
+                         more redshifts than those requested (which sigma_8 and sigma2_vdelta_8 are for)
+    :ivar PK_redshifts_index: array of the z_index of each requested redshift (from highest to lowest redshift, as sigma_8)
     """
 
     nq: int
@@ -125,13 +128,16 @@ class MatterTransferData:
     sigma_8: np.ndarray | None
     sigma2_vdelta_8: np.ndarray | None
     transfer_data: np.ndarray
+    transfer_redshifts: np.ndarray
+    PK_redshifts_index: np.ndarray
 
     def transfer_z(self, name, z_index=0):
         """
         Get transfer function (function of q, for each q in self.q_trans) by name for given redshift index
 
         :param name:  parameter name
-        :param z_index: which redshift
+        :param z_index: index of the redshift in self.transfer_redshifts (use self.PK_redshifts_index[i] for the i-th
+                        requested redshift)
         :return: array of transfer function values for each calculated k
         """
 
@@ -897,6 +903,8 @@ class CAMBdata(F2003Class):
         else:
             data.sigma2_vdelta_8 = None
         data.transfer_data = fortran_array(cdata.TransferData, cdata.TransferData_size, dtype=np.float32)
+        data.transfer_redshifts = np.array(self.transfer_redshifts)
+        data.PK_redshifts_index = np.array(self.PK_redshifts_index[: self.Params.Transfer.PK_num_redshifts]) - 1
         return data
 
     @staticmethod

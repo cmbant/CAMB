@@ -686,7 +686,7 @@ class CambTest(unittest.TestCase):
         self.assertEqual(pars.num_nu_massive, 3)
         self.assertEqual(pars.nu_mass_numbers[1], 1)
         self.assertEqual(pars.nu_mass_eigenstates, 2)
-        self.assertAlmostEqual(pars.nu_mass_fractions[0], 0.915040, places=4)
+        self.assertAlmostEqual(pars.nu_mass_fractions[0], 0.921792, places=4)
 
         pars = new_def_params()
         pars.set_cosmology(H0=68.5, ombh2=0.022, omch2=0.122, YHe=0.2453, mnu=0.07, omk=0, zrei=zre)
@@ -3190,6 +3190,70 @@ class CambTest(unittest.TestCase):
             atol=2e-4,
         )
 
+    def testMatterTransferRedshifts(self):
+        # transfer functions include the redshifts used for non-linear lensing
+        results = camb.get_results(camb.set_params(H0=67, lmax=800, redshifts=[0, 1.0], kmax=2))
+        data = results.get_matter_transfer_data()
+        np.testing.assert_allclose(data.transfer_redshifts[data.PK_redshifts_index], [1, 0], atol=1e-10)
+        self.assertEqual(len(data.sigma_8), 2)
+        k, _, PK = results.get_linear_matter_power_spectrum(have_power_spectra=True)
+        for i, index in enumerate(data.PK_redshifts_index[::-1]):
+            transfer = data.transfer_z("delta_tot", index)
+            kh = data.transfer_z("k/h", index)
+            power = transfer**2 * kh * results.Params.scalar_power(kh * 0.67) * 2 * np.pi**2 * 0.67**4
+            np.testing.assert_allclose(np.interp(0.1, kh, power), np.interp(0.1, k, PK[i]), rtol=5e-3)
+
+    def testEvolutionEarlyLate(self):
+        from camb import symbolic
+
+        data = camb.get_background(camb.set_params(H0=67))
+        # before the usual start time of the mode
+        early = data.get_time_evolution([0.01, 1], [0.01, 0.1], ["a", "delta_cdm"])
+        np.testing.assert_allclose(early[0, :, 0], early[1, :, 0], rtol=1e-8)
+        self.assertAlmostEqual(early[0, 1, 1] / early[0, 0, 1], 100, delta=0.1)
+        # including when the radiation multipoles are no longer evolved
+        late = data.get_redshift_evolution(
+            [0.02, 0.4], [1000, 100, 0], ["v_photon", symbolic.q_g, "v_neutrino", symbolic.q_r]
+        )
+        np.testing.assert_allclose(late[:, :, [0, 2]], late[:, :, [1, 3]], rtol=1e-3)
+        # frame change with massive neutrino pressure, which is a third of the density at early times
+        newt, sync, delta = (
+            data.get_time_evolution(0.01, [100.0], [var], frame=frame).item()
+            for var, frame in (
+                (symbolic.Delta_nu, "Newtonian"),
+                (symbolic.Delta_nu, "CDM"),
+                (4 * symbolic.H * symbolic.sigma / symbolic.k, "CDM"),
+            )
+        )
+        self.assertAlmostEqual(abs(newt - sync) / abs(delta), 1, delta=0.05)
+
+    def testNeutrinoHierarchyMasses(self):
+        # two close masses are approximated by their average
+        d21, d31 = 7.54e-5, 2.46e-3
+        for hierarchy, mnu in (("normal", 0.08), ("inverted", 0.12)):
+            pars = camb.set_params(H0=67, mnu=mnu, neutrino_hierarchy=hierarchy)
+            close, isolated = np.array(pars.nu_mass_fractions[:2]) * mnu / [2, 1]
+            m1 = np.sqrt(isolated**2 + d31) if hierarchy == "inverted" else np.sqrt(isolated**2 - d31)
+            self.assertAlmostEqual(close, (m1 + np.sqrt(m1**2 + d21)) / 2, delta=1e-4)
+
+    def testSetParamsTensors(self):
+        for params, tensors in (
+            ({"r": 0.1}, True),
+            ({"InitPower.r": 0.1}, True),
+            ({"InitPower.At": 2e-10, "InitPower.tensor_parameterization": "tensor_param_AT"}, True),
+            ({"r": 0.1, "WantTensors": False}, False),
+        ):
+            self.assertEqual(camb.set_params(H0=67, lmax=50, **params).WantTensors, tensors)
+
+    def testBBNTemperature(self):
+        pars = camb.set_params(H0=67, ombh2=0.0224, TCMB=2.8)
+        ombh2 = 0.0224 * (constants.COBE_CMBTemp / 2.8) ** 3
+        self.assertAlmostEqual(pars.get_DH() / pars.bbn_predictor.DH(ombh2, 0), 1, places=6)
+        self.assertAlmostEqual(pars.get_Y_p(), pars.bbn_predictor.Y_p(ombh2, 0), places=6)
+
+    def testIniBoolList(self):
+        self.assertEqual(inifile.IniFile({"mask": "T F T"}).bool_list("mask"), [True, False, True])
+
     def testLensedBBLowLmax(self):
         # B modes come from the E-mode peak, also if lmax is below it
         pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055, lmax=3000)
@@ -3497,7 +3561,8 @@ class CambTest(unittest.TestCase):
                 ],
             ),
             (
-                {"mnu": 0.1, "neutrino_hierarchy": "normal"},
+                # (two states of equal mass, and a heavier one)
+                {"mnu": 0.1, "neutrino_hierarchy": "normal", "mass_fractions": [0.440847, 0.559153]},
                 [
                     [0.4101, 0.2335, 0.08388, 0.03177, 0.005227],
                     [0.3365, 0.1767, 0.05654, 0.01969, 0.002914],
@@ -3514,13 +3579,15 @@ class CambTest(unittest.TestCase):
             ),
         ]
 
-        def transfers(method="Nu_best", **kwargs):
+        def transfers(method="Nu_best", mass_fractions=None, **kwargs):
             pars = camb.set_params(
                 **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False, "kmax": 1, "redshifts": redshifts}
                 | kwargs,
                 silent=True,
             )
             pars.MassiveNuMethod = method
+            if mass_fractions:
+                pars.nu_mass_fractions = mass_fractions
             data = camb.get_results(pars).get_matter_transfer_data().transfer_data
             return data[0, :, 0] * pars.h, *(
                 data[i - 1, :, ::-1] for i in (model.Transfer_nu, model.Transfer_cdm, model.Transfer_tot)

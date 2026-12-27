@@ -97,6 +97,12 @@ Some models and options change by more:
   Before, non-linear power with 5% of the dark matter in heavy sterile neutrinos was wrong by up to 2% with the default
   `mead2020`, and 8% with `mead2016` or `takahashi`. Changes are about 5e-3 for standard neutrinos with a total mass of 0.6
   eV, and 1% for 0.9 eV ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
+- **Normal and inverted neutrino hierarchies:** the two close masses are now approximated by their average, rather than
+  both having the mass of the lighter one with the difference added to the third. The matter power is within 2e-4 of three
+  separate masses, instead of 1.2e-3 for the minimum normal mass (`mnu = 0.06`) and 3e-4 for 0.08 eV. The default
+  degenerate hierarchy is not changed.
+- **Post-Born field rotation B modes:** `get_field_rotation_BB` was too low for small `lmax` (half at `L = 85` for
+  `lmax = 100`).
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times, with little effect on the
   total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include
@@ -195,6 +201,12 @@ CMB, lensing and source window spectra:
 - Non-linear 21cm window spectra used the scaling at the highest matter power redshift, rather than at the window.
   There is now a warning that the CMB lensing potential remains linear in these runs.
 - `get_unlensed_scalar_array_cls` and `get_cmb_unlensed_scalar_array_dict` were zero without lensing or source windows.
+- `get_time_evolution` outputs of `v_photon` and `v_neutrino` were zero at late times, and all outputs were zero before the
+  usual start time of each mode. `symbolic.Delta_nu` can be converted to other frames.
+- `get_DH` and `get_Y_p` did not allow for `TCMB`.
+- `MatterTransferData` has the `transfer_redshifts` of the transfer functions, which include those used for non-linear
+  lensing, and the `PK_redshifts_index` of those requested.
+- `set_params` sets `WantTensors` if tensors are set with nested parameters like `InitPower.r`.
 
 Results that depended on earlier calculations:
 

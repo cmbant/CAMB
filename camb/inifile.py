@@ -260,18 +260,21 @@ class IniFile:
         :param default: default value if not set
         """
         if self.isSet(name):
-            s = self.params[name]
-            if isinstance(s, bool):
-                return s
-            if s[0] == "T":
-                return True
-            elif s[0] == "F":
-                return False
-            raise IniError("parameter does not have valid T(rue) or F(alse) boolean value: " + name)
+            return self._parse_bool(self.params[name], name)
         elif default is not None:
             return default
         else:
             self._undefined(name)
+
+    @staticmethod
+    def _parse_bool(s, name):
+        if isinstance(s, bool):
+            return s
+        if s[0] == "T":
+            return True
+        elif s[0] == "F":
+            return False
+        raise IniError("parameter does not have valid T(rue) or F(alse) boolean value: " + name)
 
     def bool_list(self, name, default=None):
         """
@@ -283,7 +286,7 @@ class IniFile:
 
         if not default:
             default = []
-        return self.split(name, default, tp=bool)
+        return [self._parse_bool(x, name) for x in self.split(name, default)]
 
     def string(self, name, default=None, allowEmpty=True):
         """
