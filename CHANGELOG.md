@@ -186,6 +186,7 @@ CMB, lensing and source window spectra:
   lensing potential now varies more smoothly with parameters, so numerical derivatives are more accurate.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, and the sharp-shell 21cm files, were wrong.
 - Non-linear 21cm window spectra used the scaling at the highest matter power redshift, rather than at the window.
+  There is now a warning that the CMB lensing potential remains linear in these runs.
 - `get_unlensed_scalar_array_cls` and `get_cmb_unlensed_scalar_array_dict` were zero without lensing or source windows.
 
 Results that depended on earlier calculations:

@@ -1302,6 +1302,9 @@
                     return
                 end if
 
+                if (Params%DoLensing .and. Params%Want_CMB_lensing .and. print_fortran_warnings) write(*, *) &
+                    'WARNING: non-linear corrections are not applied to CMB lensing with 21cm windows'
+
                 P%kmax = max(P%kmax, eta_k_max/10000._dl)
 
                 NLL_num_redshifts = 1
