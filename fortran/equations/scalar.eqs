@@ -14,7 +14,7 @@ constants   OutputSources OutputTransfer CustomSources custom_sources_func ay ay
 constants   barssc0 Compton_CT line21_const CB1 max_nu Nnu CP ThermalNuBackground
 constants   ix_etak ix_clxc ix_clxb ix_vb nu_fluid_relax nu_fluid_relax_am2 nu_fluid_compress nu_fluid_max_rate
 routines    DarkEnergyStressEnergy DarkEnergyEvolve DarkEnergySoundSpeed NuFluidCoefficients interp_window
-routines    c_f_procpointer DarkEnergyAnisoStress
+routines    c_f_procpointer
 output      pig_tc pigdot_tc
 # ---- Combinations of tests that cannot happen, used to check that every value needed is set
 # SetupScalarEv (equations.f90) sets evolve_baryon_cs if Do21cm or Evolve_delta_xe (among others)
@@ -36,7 +36,7 @@ assume not (EV%tail_pol > 0 and not lmaxgpol > 2)
 assume not (lmaxg == 2 and lmaxg > 2)
 
 # Routines and functions that take one k mode at a time
-mode_by_mode Get21cm_dTs Get21cm_source2
+mode_by_mode State%CP%DarkEnergy%diff_rhopi_Add_Term Get21cm_dTs Get21cm_source2
 mode_by_mode output_window_sources custom_sources_func
 
 define flat          = State%flat
@@ -584,9 +584,8 @@ if associated(OutputTransfer) or associated(OutputSources):
     diff_rhopi_noDE = pidot_sum - (4*dgpi + dgpi_diff)*adotoa
     # dark energy classes with is_cosmological_constant set are assumed to have no anisotropic stress term
     if not EV%is_cosmological_constant:
-        call diff_rhopi_de = DarkEnergyAnisoStress(a, dgrho_de, dgq_de, grho, gpres, w_dark_energy_t, State%grhok,
-            adotoa, Kf(1), k, grhov_t, z, k2, ayprime, ay, n/W, EV%w_ix)
-        diff_rhopi = diff_rhopi_noDE + diff_rhopi_de
+        diff_rhopi = diff_rhopi_noDE + State%CP%DarkEnergy%diff_rhopi_Add_Term(dgrho_de, dgq_de, grho, gpres,
+            w_dark_energy_t, State%grhok, adotoa, Kf(1), k, grhov_t, z, k2, ayprime, ay, EV%w_ix)
     else:
         diff_rhopi = diff_rhopi_noDE
     phi = -((dgrho + 3*dgq*adotoa/k)/Kf(1) + dgpi)/(2*k2)   # Weyl potential

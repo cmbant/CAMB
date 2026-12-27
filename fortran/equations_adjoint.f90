@@ -11,7 +11,6 @@
     use results
     use MassiveNu
     use GaugeInterface
-    use DarkEnergyAdjoint
     use constants, only: barssc0, Compton_CT
     use Recombination, only: CB1
     use GaugeInterfaceBatch
@@ -42,14 +41,11 @@
         real(dl) :: fb = 0
         real(dl) :: fHe = 0
         real(dl) :: gpres = 0
-        real(dl) :: gpres_noDE = 0
         real(dl) :: grho = 0
         real(dl) :: grhob_t = 0
         real(dl) :: grhoc_t = 0
         real(dl) :: grhog_t = 0
-        real(dl) :: grhok = 0
         real(dl) :: grhor_t = 0
-        real(dl) :: grhov_t = 0
         real(dl) :: opacity = 0
         real(dl) :: opacity_s = 0
         real(dl) :: opacity_sdot = 0
@@ -65,7 +61,6 @@
         real(dl) :: visibility = 0
         real(dl) :: visibilityddot = 0
         real(dl) :: visibilitydot = 0
-        real(dl) :: w_dark_energy_t = 0
         real(dl) :: xe = 0
         real(dl) :: Yhe = 0
         real(dl) :: am_f(max_nu) = 0
@@ -94,12 +89,12 @@
     character(len=:), allocatable :: message
 
     message = ''
+    if (.not. CP%DarkEnergy%is_cosmological_constant) message = 'transposed equations do not support dark energy &
+        perturbations'
     if (CP%Evolve_delta_xe) message = 'transposed equations do not support perturbed ionization fraction'
     if (CP%Do21cm) message = 'transposed equations do not support 21cm perturbations'
     if (State%num_redshiftwindows > 0) message = 'transposed equations do not support redshift windows'
     if (CP%CustomSources%num_custom_sources > 0) message = 'transposed equations do not support custom sources'
-    if (.not. DarkEnergyAdjointSupported(CP%DarkEnergy)) message = 'transposed equations do not support this dark &
-        energy model'
     if (CP%Num_Nu_massive > 0 .and. State%NuPerturbations%nqmax > max_nq) message = 'transposed equations do not &
         support this many momenta'
 
@@ -143,13 +138,9 @@
     B%grhog_t = grhog_t
     if (EV%is_cosmological_constant) then
         grhov_t = State%grhov*a2
-        B%grhov_t = grhov_t
         w_dark_energy_t = -1._dl
-        B%w_dark_energy_t = w_dark_energy_t
     else
         call State%CP%DarkEnergy%BackgroundDensityAndPressure(State%grhov, a, grhov_t, w_dark_energy_t)
-        B%grhov_t = grhov_t
-        B%w_dark_energy_t = w_dark_energy_t
     end if
     grhonu_t = 0
     gpres_nu = 0
@@ -178,14 +169,12 @@
     grho = grho_matter + grhor_t + grhog_t + grhov_t
     B%grho = grho
     gpres_noDE = gpres_nu + (grhor_t + grhog_t)/3._dl
-    B%gpres_noDE = gpres_noDE
     if (State%flat) then
         adotoa = sqrt(grho/3._dl)
         B%adotoa = adotoa
         cothxor = 1._dl/tau
         B%cothxor = cothxor
     else
-        B%grhok = State%grhok
         adotoa = sqrt((grho + State%grhok)/3._dl)
         B%adotoa = adotoa
         cothxor = 1._dl/State%tanfunc(tau/State%curvature_radius)/State%curvature_radius
@@ -362,9 +351,8 @@
     real(dl), dimension(W) :: clxc, clxg, clxg_s1, clxg_s2, clxgdot, clxr
     real(dl), dimension(W) :: clxr_s1, clxrdot, delta_p_b, delta_p_b_s1, Delta_TCMB, Delta_TM
     real(dl), dimension(W) :: Delta_TM_s1, Delta_TM_s2, Delta_xe, dgpi, dgpi_diff, dgq
-    real(dl), dimension(W) :: dgq_b, dgq_de, dgq_matter, dgq_noDE, dgq_s1, dgrho
-    real(dl), dimension(W) :: dgrho_cb, dgrho_de, dgrho_matter, dgrho_noDE, dgrho_s1, diff_rhopi
-    real(dl), dimension(W) :: diff_rhopi_de, diff_rhopi_noDE, diff_rhopi_s1, dz, dz_s1, E2
+    real(dl), dimension(W) :: dgq_b, dgq_matter, dgq_noDE, dgrho, dgrho_cb, dgrho_matter
+    real(dl), dimension(W) :: dgrho_noDE, diff_rhopi, diff_rhopi_noDE, dz, dz_s1, E2
     real(dl), dimension(W) :: E2_s, E2_s_free, E2_s_free_b, E2_s_s1, E2_s_s2, E2_sdot
     real(dl), dimension(W) :: E2_sdot_free, E2_sdot_free_b, E2_sdot_s1, E2_sdot_s2, E2dot, E3
     real(dl), dimension(W) :: E3_s_free_b, E3_sdot, E3_sdot_free, E3_sdot_free_b, E3_sdot_s1, E3_sdot_s2
@@ -389,21 +377,20 @@
     real(dl), dimension(W) :: clxcdot_b, clxg_b, clxgdot_b, clxnu_b, clxr_b, clxrdot_b
     real(dl), dimension(W) :: delta_p_b_b, Delta_TCMB_b, Delta_TM_b, Delta_xe_b, dgpi_b, dgpi_diff_b
     real(dl), dimension(W) :: dgq_b_b, dgq_de_b, dgq_matter_b, dgq_noDE_b, dgrho_b, dgrho_cb_b
-    real(dl), dimension(W) :: dgrho_de_b, dgrho_matter_b, dgrho_noDE_b, diff_rhopi_b, diff_rhopi_de_b, &
-        diff_rhopi_noDE_b
-    real(dl), dimension(W) :: doppler_b, dz_b, E2_b, E2_s_b, E2_sdot_b, E2dot_b
-    real(dl), dimension(W) :: E3_b, E3_s_b, E3_sdot_b, etak_b, etakdot_b, f_clx_b
-    real(dl), dimension(W) :: f_clxdot_b, f_p_b, f_pdot_b, f_pi_b, f_pidot_b, f_q_b
-    real(dl), dimension(W) :: f_qdot_b, flux_int_b, Hsigma_k_b, ISW_b, monopole_b, nu_damp_b
-    real(dl), dimension(W) :: nu_G11_b, nu_relax_b, nu_static_b, octg_b, octg_s_b, octg_sdot_b
-    real(dl), dimension(W) :: octr_b, p_rate_b, phi_b, phidot_b, pi_int_b, pi_rate_b
-    real(dl), dimension(W) :: pidot_int_b, pidot_sum_b, pig_1_b, pig_b, pig_tc_b, pigdot_2_b
-    real(dl), dimension(W) :: pigdot_b, pigdot_tc_b, pinu_b, pinudot_b, pir_b, pirdot_b
-    real(dl), dimension(W) :: polter_b, polter_s_b, polter_sddot_b, polter_sdot_b, psi_N_b, q_nu_b
-    real(dl), dimension(W) :: q_rate_b, qg_b, qgdot_b, qr_b, qrdot_b, quadrupole_b
-    real(dl), dimension(W) :: sigma_b, sigma_g_b, sigma_gdot_b, sigmadot_b, slip_1_b, slip_2_b
-    real(dl), dimension(W) :: slip_b, Tg_b, Tgdot_b, vb_b, vbdot_0_b, vbdot_b
-    real(dl), dimension(W) :: vbdot_exact_b, vgdot_1_b, vgdot_b, z_b, z_m_b
+    real(dl), dimension(W) :: dgrho_de_b, dgrho_matter_b, dgrho_noDE_b, diff_rhopi_b, diff_rhopi_noDE_b, doppler_b
+    real(dl), dimension(W) :: dz_b, E2_b, E2_s_b, E2_sdot_b, E2dot_b, E3_b
+    real(dl), dimension(W) :: E3_s_b, E3_sdot_b, etak_b, etakdot_b, f_clx_b, f_clxdot_b
+    real(dl), dimension(W) :: f_p_b, f_pdot_b, f_pi_b, f_pidot_b, f_q_b, f_qdot_b
+    real(dl), dimension(W) :: flux_int_b, Hsigma_k_b, ISW_b, monopole_b, nu_damp_b, nu_G11_b
+    real(dl), dimension(W) :: nu_relax_b, nu_static_b, octg_b, octg_s_b, octg_sdot_b, octr_b
+    real(dl), dimension(W) :: p_rate_b, phi_b, phidot_b, pi_int_b, pi_rate_b, pidot_int_b
+    real(dl), dimension(W) :: pidot_sum_b, pig_1_b, pig_b, pig_tc_b, pigdot_2_b, pigdot_b
+    real(dl), dimension(W) :: pigdot_tc_b, pinu_b, pinudot_b, pir_b, pirdot_b, polter_b
+    real(dl), dimension(W) :: polter_s_b, polter_sddot_b, polter_sdot_b, psi_N_b, q_nu_b, q_rate_b
+    real(dl), dimension(W) :: qg_b, qgdot_b, qr_b, qrdot_b, quadrupole_b, sigma_b
+    real(dl), dimension(W) :: sigma_g_b, sigma_gdot_b, sigmadot_b, slip_1_b, slip_2_b, slip_b
+    real(dl), dimension(W) :: Tg_b, Tgdot_b, vb_b, vbdot_0_b, vbdot_b, vbdot_exact_b
+    real(dl), dimension(W) :: vgdot_1_b, vgdot_b, z_b, z_m_b
     real(dl), dimension(W) :: adj0, adj1, adj10, adj100, adj101, adj102
     real(dl), dimension(W) :: adj103, adj104, adj105, adj106, adj107, adj108
     real(dl), dimension(W) :: adj109, adj11, adj110, adj111, adj112, adj113
@@ -509,9 +496,6 @@
     clxr = 0
     delta_p_b = 0
     Delta_TM = 0
-    dgq = 0
-    dgrho = 0
-    diff_rhopi = 0
     dz = 0
     E2_s = 0
     f_clx = 0
@@ -610,17 +594,8 @@
     end if
     dgrho_noDE = dgrho_matter + B%grhog_t*clxg + B%grhor_t*clxr
     dgq_noDE = dgq_matter + B%grhog_t*qg + B%grhor_t*qr
-    if (.not. EV%is_cosmological_constant) then
-        call DarkEnergyStressEnergy(B%a, (dgq_noDE), (dgrho_noDE), B%grho, B%grhov_t, B%w_dark_energy_t, &
-            B%gpres_noDE, (etak), B%adotoa, k, Kf(:, 1), ay, ayprime, n/W, EV%w_ix, dgrho_de, dgq_de)
-        dgrho = dgrho_noDE + dgrho_de
-        dgq = dgq_noDE + dgq_de
-    else
-        dgrho_s1 = dgrho
-        dgrho = dgrho_noDE
-        dgq_s1 = dgq
-        dgq = dgq_noDE
-    end if
+    dgrho = dgrho_noDE
+    dgq = dgq_noDE
     z = (0.5_dl*dgrho/k + etak)/B%adotoa
     if (State%flat) then
         sigma = z + 1.5_dl*dgq/k2
@@ -1024,10 +999,6 @@
                 end if
             end if
         end if
-        if (EV%is_cosmological_constant) then
-            dgrho_de = 0._dl
-            dgq_de = 0._dl
-        end if
         dgpi = B%grhor_t*pir + B%grhog_t*pig
         dgpi_diff = 0
         pidot_sum = B%grhog_t*pigdot + B%grhor_t*pirdot
@@ -1071,14 +1042,7 @@
             pidot_sum = pidot_sum + B%grho_o(nu)*pinudot
         end do
         diff_rhopi_noDE = pidot_sum - (4._dl*dgpi + dgpi_diff)*B%adotoa
-        if (.not. EV%is_cosmological_constant) then
-            call DarkEnergyAnisoStress(B%a, (dgrho_de), (dgq_de), B%grho, B%gpres, B%w_dark_energy_t, B%grhok, &
-                B%adotoa, Kf(:, 1), k, B%grhov_t, (z), k2, ayprime, ay, n/W, EV%w_ix, diff_rhopi_de)
-            diff_rhopi = diff_rhopi_noDE + diff_rhopi_de
-        else
-            diff_rhopi_s1 = diff_rhopi
-            diff_rhopi = diff_rhopi_noDE
-        end if
+        diff_rhopi = diff_rhopi_noDE
         phi = -((dgrho + 3._dl*dgq*B%adotoa/k)/Kf(:, 1) + dgpi)/(2._dl*k2)
         if (sources) then
             phidot = (1._dl/2._dl)*(B%adotoa*(-dgpi - 2._dl*k2*phi) + dgq*k - diff_rhopi + k*sigma*(B%gpres + &
@@ -1124,7 +1088,6 @@
     dgrho_matter_b = 0
     dgrho_noDE_b = 0
     diff_rhopi_b = 0
-    diff_rhopi_de_b = 0
     diff_rhopi_noDE_b = 0
     doppler_b = 0
     dz_b = 0
@@ -1416,19 +1379,8 @@
         dgpi_b = dgpi_b + adj36/(2._dl*k2)
         k2bar = k2bar - adj36*((dgrho + 3._dl*dgq*B%adotoa/k)/Kf(:, 1) + dgpi)/(2._dl*k2)**2*2._dl
         phi_b = 0
-        if (.not. EV%is_cosmological_constant) then
-            diff_rhopi_noDE_b = diff_rhopi_noDE_b + diff_rhopi_b
-            diff_rhopi_de_b = diff_rhopi_de_b + diff_rhopi_b
-            diff_rhopi_b = 0
-            call DarkEnergyAnisoStressAdjoint(B%a, dgrho_de, dgq_de, B%grho, B%gpres, B%w_dark_energy_t, B%grhok, &
-                B%adotoa, Kf(:, 1), k, B%grhov_t, z, k2, ayprime, ay, (n/W), EV%w_ix, diff_rhopi_de_b, dgrho_de_b, &
-                dgq_de_b, z_b, apbar, aybar, kbar, k2bar)
-            diff_rhopi_de_b = 0
-        else
-            diff_rhopi = diff_rhopi_s1
-            diff_rhopi_noDE_b = diff_rhopi_noDE_b + diff_rhopi_b
-            diff_rhopi_b = 0
-        end if
+        diff_rhopi_noDE_b = diff_rhopi_noDE_b + diff_rhopi_b
+        diff_rhopi_b = 0
         pidot_sum_b = pidot_sum_b + diff_rhopi_noDE_b
         adj40 = -diff_rhopi_noDE_b
         dgpi_b = dgpi_b + adj40*B%adotoa*4._dl
@@ -2660,10 +2612,6 @@
     kbar = kbar + adj222*z
     z_b = z_b + adj222*k
     clxcdot_b = 0
-    if (.not. EV%is_cosmological_constant) then
-        call DarkEnergyEvolveAdjoint(B%w_dark_energy_t, EV%w_ix, B%a, B%adotoa, k, z, ay, ayprime, (n/W), z_b, &
-            apbar, aybar, kbar, k2bar)
-    end if
     if (State%flat) then
         etakdot_b = etakdot_b + apbar(:, ix_etak)
         apbar(:, ix_etak) = 0
@@ -2694,26 +2642,10 @@
     etak_b = etak_b + z_b/B%adotoa
     Bb_adotoa(:) = Bb_adotoa(:) - z_b*(0.5_dl*dgrho/k + etak)/B%adotoa**2
     z_b = 0
-    if (.not. EV%is_cosmological_constant) then
-        dgq_noDE_b = dgq_noDE_b + dgq_b
-        dgq_de_b = dgq_de_b + dgq_b
-        dgq_b = 0
-        dgrho_noDE_b = dgrho_noDE_b + dgrho_b
-        dgrho_de_b = dgrho_de_b + dgrho_b
-        dgrho_b = 0
-        call DarkEnergyStressEnergyAdjoint(B%a, dgq_noDE, dgrho_noDE, B%grho, B%grhov_t, B%w_dark_energy_t, &
-            B%gpres_noDE, etak, B%adotoa, k, Kf(:, 1), ay, ayprime, (n/W), EV%w_ix, dgrho_de_b, dgq_de_b, &
-            dgq_noDE_b, dgrho_noDE_b, etak_b, apbar, aybar, kbar, k2bar)
-        dgrho_de_b = 0
-        dgq_de_b = 0
-    else
-        dgq = dgq_s1
-        dgq_noDE_b = dgq_noDE_b + dgq_b
-        dgq_b = 0
-        dgrho = dgrho_s1
-        dgrho_noDE_b = dgrho_noDE_b + dgrho_b
-        dgrho_b = 0
-    end if
+    dgq_noDE_b = dgq_noDE_b + dgq_b
+    dgq_b = 0
+    dgrho_noDE_b = dgrho_noDE_b + dgrho_b
+    dgrho_b = 0
     dgq_matter_b = dgq_matter_b + dgq_noDE_b
     Bb_grhog_t(:) = Bb_grhog_t(:) + dgq_noDE_b*qg
     qg_b = qg_b + dgq_noDE_b*B%grhog_t
@@ -2989,7 +2921,7 @@
     ! The length of the array of members of TScalarBackground with nnu eigenstates and nq momenta
     integer, intent(in) :: nnu, nq
 
-    ScalarBackgroundSize = 45 + nnu*(10 + 3*nq)
+    ScalarBackgroundSize = 41 + nnu*(10 + 3*nq)
 
     end function ScalarBackgroundSize
 
@@ -3040,8 +2972,6 @@
     i = i + 1
     values(i) = B%gpres
     i = i + 1
-    values(i) = B%gpres_noDE
-    i = i + 1
     values(i) = B%grho
     i = i + 1
     values(i) = B%grhob_t
@@ -3050,11 +2980,7 @@
     i = i + 1
     values(i) = B%grhog_t
     i = i + 1
-    values(i) = B%grhok
-    i = i + 1
     values(i) = B%grhor_t
-    i = i + 1
-    values(i) = B%grhov_t
     i = i + 1
     values(i) = B%opacity
     i = i + 1
@@ -3085,8 +3011,6 @@
     values(i) = B%visibilityddot
     i = i + 1
     values(i) = B%visibilitydot
-    i = i + 1
-    values(i) = B%w_dark_energy_t
     i = i + 1
     values(i) = B%xe
     i = i + 1
@@ -3167,8 +3091,6 @@
     i = i + 1
     B%gpres = values(i)
     i = i + 1
-    B%gpres_noDE = values(i)
-    i = i + 1
     B%grho = values(i)
     i = i + 1
     B%grhob_t = values(i)
@@ -3177,11 +3099,7 @@
     i = i + 1
     B%grhog_t = values(i)
     i = i + 1
-    B%grhok = values(i)
-    i = i + 1
     B%grhor_t = values(i)
-    i = i + 1
-    B%grhov_t = values(i)
     i = i + 1
     B%opacity = values(i)
     i = i + 1
@@ -3212,8 +3130,6 @@
     B%visibilityddot = values(i)
     i = i + 1
     B%visibilitydot = values(i)
-    i = i + 1
-    B%w_dark_energy_t = values(i)
     i = i + 1
     B%xe = values(i)
     i = i + 1

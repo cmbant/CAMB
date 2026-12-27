@@ -55,11 +55,11 @@
         real(dl), dimension(W) :: nu_relax, nu_damp, nu_G11, clx_rate, p_rate, q_rate, pi_rate, nu_static
         real(dl), dimension(W) :: psi_N, f_clxdot, f_pdot, f_qdot, f_pidot, E2_s, E3_s, E2_sdot
         real(dl), dimension(W) :: E3_sdot, octg_s, octg_sdot, clxnu_i, pinu, pinudot, pi_int, pidot_int
-        real(dl), dimension(W) :: clxnu_int, dgrhonu, dgpi, dgpi_diff, pidot_sum, clxnu, diff_rhopi_noDE, &
-            diff_rhopi_de
-        real(dl), dimension(W) :: diff_rhopi, phi, source2_t, phidot, sigmadot, polter_s, polter_sdot, polter_sddot
-        real(dl), dimension(W) :: ISW, monopole, doppler, quadrupole, E2_s_free, E2_sdot_free, E3_s_free, E3_sdot_free
-        real(dl), dimension(W) :: octg_s_free, octg_sdot_free, pig_free, pigdot_free
+        real(dl), dimension(W) :: clxnu_int, dgrhonu, dgpi, dgpi_diff, pidot_sum, clxnu, diff_rhopi_noDE, diff_rhopi
+        real(dl), dimension(W) :: phi, source2_t, phidot, sigmadot, polter_s, polter_sdot, polter_sddot, ISW
+        real(dl), dimension(W) :: monopole, doppler, quadrupole, E2_s_free, E2_sdot_free, E3_s_free, E3_sdot_free, &
+            octg_s_free
+        real(dl), dimension(W) :: octg_sdot_free, pig_free, pigdot_free
         logical expand_slip(W)
 
         ! Only some modes of a batch tightly coupled
@@ -828,9 +828,11 @@
             diff_rhopi_noDE = pidot_sum - (4._dl*dgpi + dgpi_diff)*adotoa
             ! dark energy classes with is_cosmological_constant set are assumed to have no anisotropic stress term
             if (.not. EV%is_cosmological_constant) then
-                call DarkEnergyAnisoStress(a, (dgrho_de), (dgq_de), grho, gpres, w_dark_energy_t, State%grhok, &
-                    adotoa, Kf(:, 1), k, grhov_t, (z), k2, ayprime, ay, n/W, EV%w_ix, diff_rhopi_de)
-                diff_rhopi = diff_rhopi_noDE + diff_rhopi_de
+                do m = 1, W
+                    diff_rhopi(m) = diff_rhopi_noDE(m) + State%CP%DarkEnergy%diff_rhopi_Add_Term((dgrho_de(m)), &
+                        (dgq_de(m)), grho, gpres, w_dark_energy_t, State%grhok, adotoa, Kf(m, 1), k(m), grhov_t, &
+                        (z(m)), k2(m), ayprime(m, :), ay(m, :), EV%w_ix)
+                end do
             else
                 diff_rhopi = diff_rhopi_noDE
             end if

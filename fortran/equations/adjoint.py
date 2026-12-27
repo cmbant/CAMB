@@ -38,20 +38,13 @@ from syntax import (
 # Models and outputs that are not supported: the tests (as written in the equations file) that are then false, with the
 # Fortran condition for the model to be refused and why. These are mostly external routines that take perturbations,
 # which would need hand-written transposes.
-DARK_ENERGY = (".not. DarkEnergyAdjointSupported(CP%DarkEnergy)", "this dark energy model")
-# Calls of routines that are linear in the perturbations of each mode, transposed by a handwritten routine "name"Adjoint
-# (given the arguments of the call, the cotangents of its outputs, then those of the listed arguments, and apbar, aybar,
-# kbar and k2bar): routine -> positions of the arguments with cotangents
-LINEAR_CALLS = {
-    "DarkEnergyStressEnergy": (1, 2, 7),
-    "DarkEnergyEvolve": (5,),
-    "DarkEnergyAnisoStress": (1, 2, 11),
-}
+DARK_ENERGY = (".not. CP%DarkEnergy%is_cosmological_constant", "dark energy perturbations")
 PERTURBED_21CM = ("CP%Do21cm", "21cm perturbations")
 PERTURBED_XE = ("CP%Evolve_delta_xe", "perturbed ionization fraction")
 WINDOWS = ("State%num_redshiftwindows > 0", "redshift windows")
 CUSTOM = ("CP%CustomSources%num_custom_sources > 0", "custom sources")
 ASSUMED = {
+    "not EV%is_cosmological_constant": (False, DARK_ENERGY),
     "State%CP%Evolve_delta_xe": (False, PERTURBED_XE),
     "State%CP%Evolve_delta_xe and not EV%saha": (False, PERTURBED_XE),
     "State%CP%Evolve_delta_Ts": (False, PERTURBED_21CM),
@@ -168,7 +161,7 @@ class Adjoint:
                 if s.target.args is not None:
                     dims = tuple(show(x) for x in s.target.args)
                 self.sites.setdefault(name, []).append((dims, self.canonical(s.value), branch))
-            elif s.kind == "call" and s.value.name not in LINEAR_CALLS:
+            elif s.kind == "call":
                 for result in s.results:
                     name = result.name + "'" * result.primes
                     if not self.is_time_only(name):
@@ -482,26 +475,12 @@ class Adjoint:
                 op.fwd = self.translate(Statement("add", s.number, first=s.first, last=s.last, target=target,
                                                   value=names))  # fmt: skip
                 out.append(op)
-            elif s.kind == "call" and s.value.name in LINEAR_CALLS:
-                out.append(self.linear_call(s))
             elif s.kind == "call":
                 if any(x in self.vector for x in names_in(s.value)):
                     raise FormatError(f"line {s.number}: cannot transpose a call with arguments of each mode")
             else:
                 raise FormatError(f"line {s.number}: cannot transpose a '{s.kind}' statement")
         return out
-
-    def linear_call(self, s: Statement) -> Op:
-        arguments = [self.localise(x) for x in s.value.args]
-        writes = {x.name for x in s.results}
-        reads: set[str] = set()
-        for x in arguments:
-            reads |= self.reads_of(x)
-        op = Op("linear", writes=writes or {f"ayprime:{s.value.name}"}, reads=reads)
-        op.data = {"name": s.value.name, "arguments": arguments, "results": [x.name for x in s.results]}
-        value = Ref(s.value.name, 0, arguments)
-        op.fwd = self.translate(Statement("call", s.number, results=s.results, value=value))
-        return op
 
     def translate(self, s: Statement) -> list[str]:
         """The forward Fortran of a statement, from the generator of the equations (without its comments)"""
@@ -709,19 +688,6 @@ class Adjoint:
                 low, high = (self.gen.code(x, set(), context) for x in (s.first, s.last))
                 seed = self.gen.element(s.target, self.context(), set()).replace("ayprime", "apbar", 1)
                 return [f"{pad}do l = {low}, {high}", *self.back(op.value, seed, pad + "    "), f"{pad}end do"]
-            case "linear":
-                name, arguments = op.data["name"], op.data["arguments"]
-                cotangents = [self.bar(x) for x in op.data["results"]]
-                linear = []
-                for i in LINEAR_CALLS[name]:
-                    argument = arguments[i]
-                    if not isinstance(argument, Ref) or argument.args is not None:
-                        raise FormatError(f"line {self.gen.line}: cannot transpose argument '{show(argument)}'")
-                    linear.append(MODE_INPUTS.get(argument.name) or self.bar(argument.name + "'" * argument.primes))
-                passed = [self.value(x).strip() for x in arguments]
-                passed += cotangents + linear + ["apbar", "aybar", "kbar", "k2bar"]
-                out = [f"{pad}call {name}Adjoint({', '.join(passed)})"]
-                return out + [f"{pad}{x} = 0" for x in cotangents]
             case "source":
                 return self.back(op.value, f"sbar(:, {op.data['which']})", pad)
             case "zero":
@@ -1007,7 +973,7 @@ class Adjoint:
                         out += [f"{pad}{lhs} = {self.background_code(s.value)}", *keep(name, pad)]
                     else:
                         out.append(f"{pad}{lhs} = {lhs} + {self.background_code(total[1])}")
-                elif s.kind == "call" and s.value.name not in LINEAR_CALLS:
+                elif s.kind == "call":
                     routine = s.value
                     arguments = [self.background_code(x) for x in routine.args]
                     results = []
@@ -1282,8 +1248,7 @@ def module_text(adjoint: Adjoint) -> str:
             finish.append(f"    {section} = {section} + sum(Bb_{key}, dim=1)")
 
     out = [HEADER + MODULE_COMMENT.rstrip(), "    module ScalarAdjointKernels"]
-    modules = ("precision", "model", "results", "MassiveNu", "GaugeInterface", "DarkEnergyAdjoint")
-    out += [f"    use {x}" for x in modules]
+    out += [f"    use {x}" for x in ("precision", "model", "results", "MassiveNu", "GaugeInterface")]
     out += [
         "    use constants, only: barssc0, Compton_CT",
         "    use Recombination, only: CB1",
@@ -1315,7 +1280,6 @@ def module_text(adjoint: Adjoint) -> str:
         "    message = ''",
     ]
     refused = list(dict.fromkeys(x[1] for x in ASSUMED.values() if x[1]))
-    refused.append(DARK_ENERGY)
     refused.append(("CP%Num_Nu_massive > 0 .and. State%NuPerturbations%nqmax > max_nq", "this many momenta"))
     for condition, why in refused:
         out.append(f"    if ({condition}) message = 'transposed equations do not support {why}'")

@@ -66,7 +66,7 @@ def other_models():
 
 
 class AdjointKernelTest(unittest.TestCase):
-    def _check(self, models, batches, taus, dark_energy=False):
+    def _check(self, models, batches, taus):
         width = _batch_width()
         seen = np.zeros(len(REGIMES), dtype=bool)
         tested = 0
@@ -81,12 +81,8 @@ class AdjointKernelTest(unittest.TestCase):
                 tested += 1
                 msg = f"{name}, q={q0}, spread={spread}"
                 self.assertLess(err_dot.max(), 1e-12, msg)
-                if dark_energy:
-                    # (no cotangent of Kf, which is one in the flat models that the gradients support)
-                    err_inputs = err_inputs[:, [name != "Kf" for name in INPUTS]]
-                self.assertLess(err_inputs.max(), 1e-6, f"{msg} {err_inputs.max(axis=0)}")
-                if not dark_energy:
-                    self.assertLess(err_background.max(), 1e-6, msg)
+                self.assertLess(err_inputs.max(), 1e-6, f"{msg} {dict(zip(INPUTS, err_inputs.max(axis=0)))}")
+                self.assertLess(err_background.max(), 1e-6, msg)
                 for key, error in zip(worst, (err_dot, err_inputs, err_background)):
                     worst[key] = max(worst[key], error.max())
                 seen |= regimes.max(axis=0).astype(bool)
@@ -105,22 +101,8 @@ class AdjointKernelTest(unittest.TestCase):
         _, tested = self._check(other_models(), batches, taus)
         self.assertGreater(tested, 18)
 
-    def test_dark_energy(self):
-        # (the transposes of the dark energy routines do not give derivatives with respect to the background, which
-        # are found by evaluating the routines for neighbouring models)
-        taus = np.concatenate([np.geomspace(1, 300, 12), np.linspace(310, 13000, 12)])
-        batches = [(q0, 0.01) for q0 in (0.001, 0.003, 0.03, 0.1, 0.5)] + [(0.05, 0.08)]
-        models = [
-            (name, camb.set_params(mnu=0.06, lmax=2500, dark_energy_model=name, w=-0.9, wa=0.05, **_pars))
-            for name in ("fluid", "ppf")
-        ]
-        _, tested = self._check(models, batches, taus, dark_energy=True)
-        self.assertGreater(tested, 8)
-
     def test_unsupported(self):
-        pars = camb.set_params(
-            lmax=2500, dark_energy_model="AxionEffectiveFluid", fde_zc=0.05, zc=3000, w_n=1 / 2, theta_i=2, **_pars
-        )
+        pars = camb.set_params(mnu=0.06, lmax=2500, dark_energy_model="fluid", w=-0.9, **_pars)
         data = camb.get_background(pars)
         with self.assertRaisesRegex(CAMBError, "dark energy"):
             adjoint_errors(data, 0.1 * (1 + 0.01 * np.arange(_batch_width())), np.array([100.0]))

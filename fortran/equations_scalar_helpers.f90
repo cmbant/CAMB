@@ -75,23 +75,6 @@
 
     end subroutine DarkEnergyEvolve
 
-    subroutine DarkEnergyAnisoStress(a, dgrho_de, dgq_de, grho, gpres, w_de, grhok, adotoa, Kf1, k, grhov_t, z, k2, &
-        yprime, y, nvar, w_ix, diff_rhopi_de)
-    ! Dark energy term of the derivative of the anisotropic stress (a: the scale factor, only used by the transpose)
-    integer, intent(in) :: nvar, w_ix
-    real(dl), intent(in) :: a, grho, gpres, w_de, grhok, adotoa, grhov_t
-    real(dl), intent(in), dimension(W) :: dgrho_de, dgq_de, Kf1, k, z, k2
-    real(dl), intent(in), dimension(W, nvar) :: yprime, y
-    real(dl), intent(out) :: diff_rhopi_de(W)
-    integer m
-
-    do m = 1, W
-        diff_rhopi_de(m) = State%CP%DarkEnergy%diff_rhopi_Add_Term(dgrho_de(m), dgq_de(m), grho, gpres, w_de, grhok, &
-            adotoa, Kf1(m), k(m), grhov_t, z(m), k2(m), yprime(m, :), y(m, :), w_ix)
-    end do
-
-    end subroutine DarkEnergyAnisoStress
-
     subroutine DarkEnergySoundSpeed(cs2_de)
     ! Rest frame sound speed squared, as given to custom sources
     real(dl), intent(out) :: cs2_de

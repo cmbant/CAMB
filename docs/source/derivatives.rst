@@ -146,17 +146,11 @@ the spectra. Unlike :func:`~camb.derivatives.get_derivatives`, its cost hardly d
    result.gradient["omch2"]
 
 Supported parameters are those of the primordial power spectrum, ``H0`` (or ``thetastar`` / ``cosmomc_theta``),
-``ombh2``, ``omch2``, ``mnu``, ``tau``, ``zrei``, ``YHe``, ``nnu``, ``w`` and ``wa``. Parameters other than those of
-the primordial power spectrum need a flat model with a cosmological constant, or the fluid or PPF dark energy model,
-and ``mnu`` needs massive neutrinos in the base model. Tensor spectra, source windows and custom sources are not supported, nor background
+``ombh2``, ``omch2``, ``mnu``, ``tau``, ``zrei``, ``YHe`` and ``nnu``. Parameters other than those of the primordial
+power spectrum need a flat model with non-interacting cosmological constant dark energy, and ``mnu`` needs massive
+neutrinos in the base model. Tensor spectra, source windows and custom sources are not supported, nor background
 parameters with ``AccurateReionization`` and ``AccuratePolarization`` both off, or with reionization much sharper
 than the default (``delta_redshift`` below about 0.05). Anything not supported raises an error.
-
-A cosmological constant has no perturbations, but a model with slightly different ``w`` does, and they affect the
-derivatives. So for ``w`` or ``wa`` in a model with ``w=-1`` and ``wa=0``, the gradient (and ``result.value``) is
-calculated with ``w=-0.99999``. In forecasts with ``H0`` and ``w`` (correlation -0.999), errors in the gradient were
-0.01 or less in units of the posterior width along the degeneracy, and below 0.04 at random points, except with a
-lensing potential spectrum and non-linear lensing, where they were up to 0.16, mostly from numerical noise in HMcode.
 
 Gradients agree with finite differences to the accuracy of the calculation, typically about a percent. With non-linear
 lensing (the default) this includes the dependence of the non-linear correction on the parameters, which takes about
@@ -173,9 +167,7 @@ in the gradient were 0.001 to 0.02 in units of the posterior width.
 With ``lmax=2500`` at default accuracy, a gradient with respect to six parameters including ``H0``, ``ombh2`` and
 ``omch2`` took about the time of eight ordinary calculations (six or seven with ``nonlinear_ratio_derivatives=False``),
 and with only ``As`` and ``ns`` about two. For the same six parameters :func:`~camb.derivatives.get_derivatives` took 9
-to 11. Models with evolving dark energy perturbations are slower: at ``w=-0.9`` the same six
-parameters took about 13 ordinary calculations, and ``w`` added two or three more. With ``w=-1``, asking for ``w``
-roughly doubles the time, since the model is then calculated with perturbations. Most of the time is in the backward evolution of the perturbations, a record of which is kept (some tens of
+to 11. Most of the time is in the backward evolution of the perturbations, a record of which is kept (some tens of
 megabytes).
 
 Reverse mode in JAX

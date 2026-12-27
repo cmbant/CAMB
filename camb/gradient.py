@@ -21,19 +21,15 @@ from .results import CAMBdata
 _unlensed_keys = ("unlensed_scalar", "unlensed_total")
 _spectra = ("total", *_unlensed_keys, "lensed_scalar", "lens_potential")
 # Parameters changing the background or thermal history that are supported (in flat models)
-_evolution_names = ("H0", "thetastar", "cosmomc_theta", "ombh2", "omch2", "mnu", "tau", "zrei", "YHe", "nnu", "w", "wa")
+_evolution_names = ("H0", "thetastar", "cosmomc_theta", "ombh2", "omch2", "mnu", "tau", "zrei", "YHe", "nnu")
 # Default steps of the neighbouring models where they differ from those of get_derivatives: only backgrounds and thermal
 # histories are differenced, which have no numerical noise at these sizes but visible curvature at larger ones
 _gradient_steps = {
     "omch2": (0.0025, True),
     "nnu": (0.0125, False),
-    "w": (0.005, False),
-    "wa": (0.02, False),
-    "mnu": lambda mnu: min(0.01, mnu / 12) if mnu > 0 else 0.01,
+    # (for small masses not less than the noise of the non-linear lensing correction allows)
+    "mnu": lambda mnu: min(0.01, max(0.0015, mnu / 12)) if mnu > 0 else 0.01,
 }
-# Smallest mnu step (eV) of the neighbouring model for the non-linear ratio term: numerical noise in the ratio
-# dominates differences over smaller steps
-_min_ratio_mnu_step = 0.0015
 # Largest slope |dx_e/dz| of the ionization history for which the default steps of tau and zrei are used (the default
 # reionization has about 1.1): for sharper transitions they are reduced, so that the transition of the neighbouring
 # models moves by a small fraction of its width. Above the second value derivatives are not accurate, and refused
@@ -41,9 +37,6 @@ _step_ionization_slope = 1.2
 _max_ionization_slope = 12
 # Parameters whose effect on the non-linear lensing ratio at a given wavenumber and redshift is negligible
 _no_ratio_names = ("tau", "zrei", "YHe")
-# Smallest |1 + w| of the base model for derivatives with respect to w and wa: smaller is moved to this value, which
-# changes the results by about this fraction of their derivative with respect to w
-_min_w_offset = 1e-5
 # Number of points of the grid in log(tau) used for the derivatives of the background quantities
 _background_grid = 4000
 
@@ -239,33 +232,15 @@ class _EvolutionAdjoint:
         self._call("getevolutionsizes", ctypes.byref(self.adjoint.results), sizes)
         return dict(zip(("background", "batches", "steps", "record_MB"), map(int, sizes)))
 
-    def sweep(
-        self,
-        S_bar: np.ndarray,
-        nbase: int = _background_grid,
-        dark_energy: Sequence[tuple[CAMBdata, CAMBdata, bool]] = (),
-    ) -> tuple[np.ndarray, np.ndarray]:
+    def sweep(self, S_bar: np.ndarray, nbase: int = _background_grid) -> tuple[np.ndarray, np.ndarray]:
         """
         From S_bar = dL/d(time sources) to the cotangents of the background quantities on a time grid, and of the
-        evolved wavenumbers, at fixed times and background.
-
-        dark_energy is a list of (model, dark energy model, use background of model) for which the dependence of the
-        dark energy perturbation routines is evaluated during the sweep (see fortran/dark_energy_adjoint.f90), giving
-        dark_energy_terms
+        evolved wavenumbers, at fixed times and background
         """
         nb = self.sizes()["background"]
         ngrid = ctypes.c_int()
         self._call("setbackgroundgrid", ctypes.byref(self.adjoint.results), _int(nbase), ctypes.byref(ngrid))
         ngrid = ngrid.value
-        self._call("setevolutiondarkenergyresponses")
-        for model, dark_energy_model, use_background in dark_energy:
-            self._call(
-                "addevolutiondarkenergyresponse",
-                ctypes.byref(self.adjoint.results),
-                ctypes.byref(model),
-                ctypes.byref(dark_energy_model),
-                _int(use_background),
-            )
         S_bar = np.asfortranarray(S_bar)
         B_bar = _zeros(nb, ngrid)
         k_bar = np.zeros(self.adjoint.nk)
@@ -282,15 +257,6 @@ class _EvolutionAdjoint:
             k_bar,
         )
         self.B_bar = B_bar
-        self.dark_energy_terms = np.zeros(len(dark_energy))
-        if dark_energy:
-            self._call("getevolutiondarkenergyresponses", _int(len(dark_energy)), self.dark_energy_terms)
-        # terms of the neighbouring backgrounds, included in their contraction
-        self.background_terms = {
-            id(model): value
-            for (model, _, use_background), value in zip(dark_energy, self.dark_energy_terms)
-            if use_background
-        }
         return B_bar, k_bar
 
     def contraction(self, model: CAMBdata) -> float:
@@ -307,7 +273,7 @@ class _EvolutionAdjoint:
             B_bar,
             ctypes.byref(value),
         )
-        return value.value + self.background_terms.get(id(model), 0.0)
+        return value.value
 
 
 def _primordial_power(params: CAMBparams, k: np.ndarray) -> np.ndarray:
@@ -400,30 +366,12 @@ def _nonlinear_ratio_terms(
     }
 
 
-def _mnu_ratio_neighbour(
-    models: _NeighbourModels, params: CAMBparams | None, set_params_args: dict
-) -> tuple[float, CAMBparams] | None:
-    """
-    For a small mnu step, the (change of mnu, params) of a model for the non-linear ratio term with a larger mnu and the
-    same neutrino eigenstates, or None to use the usual neighbouring model.
-    """
-    if "mnu" not in models.names or models.step_sizes["mnu"] >= _min_ratio_mnu_step:
-        return None
-    wider = _NeighbourModels(["mnu"], params, {"mnu": _min_ratio_mnu_step}, set_params_args, _gradient_steps)
-    for values, pars in zip(wider.model_values[1:], wider.model_params[1:]):
-        delta = values["mnu"] - wider.values["mnu"]
-        if delta > 0 and _same_neutrino_content(wider.base_params, pars):
-            return delta, pars
-    return None
-
-
 def _nonlinear_evolution_terms(
     adjoint: _Adjoint,
     S_bar: np.ndarray,
     models: _NeighbourModels,
     stencils: dict[str, list[tuple[float, CAMBparams, CAMBdata]]],
     names: list[str],
-    mnu_neighbour: tuple[float, CAMBparams] | None = None,
 ) -> dict[str, float]:
     r"""
     The part of dL/dp from the dependence of the non-linear lensing ratio R on the parameters that change the linear
@@ -436,7 +384,7 @@ def _nonlinear_evolution_terms(
 
     dR = (R1 - R) - ln(lambda) dR/dln(k) - chi (lambda/f - 1) dR/dtau.
 
-    R1 - R is taken to one neighbouring model for each parameter (that of mnu_neighbour for mnu, if given).
+    R1 - R is taken to one neighbouring model for each parameter.
     """
     base = adjoint.results
     S = adjoint.time_sources()[:, 2, :]
@@ -476,8 +424,6 @@ def _nonlinear_evolution_terms(
             (index, params) for (_, index), params in zip(models.stencils[name], models.params[name]) if index
         )
         delta = models.model_values[index][name] - models.values[name]
-        if name == "mnu" and mnu_neighbour:
-            delta, params = mnu_neighbour
         changed[name] = delta, adjoint.matter_transfers(params)
     for name, (delta, data) in changed.items():
         neighbour = adjoint.nonlinear_neighbour_sources(data)[:, 2, :]
@@ -589,10 +535,9 @@ def get_gradient(
 
     The model and parameters are handled as in :func:`~.derivatives.get_derivatives`. Supported parameters are those
     of the primordial power spectrum (any of the arguments of the set_params method of the InitialPower class), and in
-    flat models with fluid or PPF dark energy also H0 (or thetastar or cosmomc_theta), ombh2, omch2, mnu (with massive
-    neutrinos in the base model), tau, zrei, YHe, nnu, w and wa. Tensor spectra, source windows and custom sources are
-    not supported; anything not supported raises an error. For w or wa with w = -1 and wa = 0, the model is calculated
-    with w = -0.99999, so that it has dark energy perturbations.
+    flat models with cosmological constant dark energy also H0 (or thetastar or cosmomc_theta), ombh2, omch2, mnu
+    (with massive neutrinos in the base model), tau, zrei, YHe and nnu. Tensor spectra, source windows and custom
+    sources are not supported; anything not supported raises an error.
 
     With non-linear lensing, about a sixth of the time for six parameters is for the dependence of the non-linear
     correction on the parameters other than the primordial ones. For samplers that only need an approximate gradient, it
@@ -615,15 +560,6 @@ def get_gradient(
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`GradientResults`
     """
-    names = [names] if isinstance(names, str) else list(names)
-    # a cosmological constant has no dark energy perturbation variables, so use a slightly different w
-    if (
-        {"w", "wa"} & set(names)
-        and (params is None or "w" in set_params_args)
-        and abs(1 + set_params_args.get("w", -1)) < _min_w_offset
-        and not set_params_args.get("wa", 0)
-    ):
-        set_params_args = set_params_args | {"w": -1 + _min_w_offset}
     models = _NeighbourModels(names, params, steps, set_params_args, _gradient_steps)
     base_params = models.base_params
     evolution_names = [name for name in models.names if models.kinds[name] != "power"]
@@ -652,14 +588,6 @@ def get_gradient(
                         "the normal and inverted hierarchies a mass away from the changes of the approximation): give a "
                         "smaller step with steps, or use get_derivatives."
                     )
-
-    mnu_neighbour = None
-    if (
-        nonlinear_ratio_derivatives
-        and base_params.DoLensing
-        and base_params.NonLinear in (NonLinear_lens, NonLinear_both)
-    ):
-        mnu_neighbour = _mnu_ratio_neighbour(models, params, set_params_args)
 
     try:
         if evolution_names:
@@ -690,7 +618,6 @@ def get_gradient(
             raw_cl,
             set_params_args.get("lmax"),
             nonlinear_ratio_derivatives,
-            mnu_neighbour,
         )
     finally:
         if evolution_names:
@@ -713,7 +640,6 @@ def _gradient(
     raw_cl: bool,
     lmax: int | None,
     nonlinear_ratio_derivatives: bool,
-    mnu_neighbour: tuple[float, CAMBparams] | None,
 ) -> GradientResults:
     """get_gradient for the transfer functions results of the base model"""
     base_params = models.base_params
@@ -760,30 +686,13 @@ def _gradient(
                 for (weight, _), pars in zip(models.stencils[name], models.params[name])
             ]
         evolution_adjoint = _EvolutionAdjoint(adjoint)
-        neighbours = {
-            id(data): data for name in evolution_names for _, _, data in stencils[name] if data is not results
-        }
-        dark_energy = [(data, results, True) for data in neighbours.values()]
-        # the explicit dependence of the dark energy routines on w and wa, at the base background
-        explicit = [name for name in evolution_names if name in ("w", "wa")]
-        base_w = results.Params.DarkEnergy.w if explicit else 0
-        step = 1e-3 * min(max(abs(1 + base_w), 1e-5), 1e-3)
-        for name in explicit:
-            for sign in (1, -1):
-                pars = results.Params.copy()
-                setattr(pars.DarkEnergy, name, getattr(pars.DarkEnergy, name) + sign * step)
-                dark_energy.append((results, get_background(pars), False))
-        k_bar = evolution_adjoint.sweep(S_bar, dark_energy=dark_energy)[1]
+        k_bar = evolution_adjoint.sweep(S_bar)[1]
         evolution = S_bar, k_bar, evolution_adjoint.contraction
 
     gradient = _assemble_gradient(adjoint, stencils, P_bar, scale_bar + cl_scale_bar, q, evolution)
-    if evolution_names:
-        for i, name in enumerate(explicit):
-            plus, minus = evolution_adjoint.dark_energy_terms[len(neighbours) + 2 * i :][:2]
-            gradient[name] += float(plus - minus) / (2 * step)
     if nonlinear and evolution_names and nonlinear_ratio_derivatives:
         # (at the end, as these calculations change the module state of the Fortran)
-        ratio_terms |= _nonlinear_evolution_terms(adjoint, S_bar, models, stencils, evolution_names, mnu_neighbour)
+        ratio_terms |= _nonlinear_evolution_terms(adjoint, S_bar, models, stencils, evolution_names)
     for name, term in ratio_terms.items():
         gradient[name] += term
     return GradientResults(gradient, value, results)
