@@ -2102,10 +2102,10 @@
     end subroutine InterpolateClArrTemplated
 
     subroutine FitTemplateAmplitude(lSet, template_cl, maxdelta, template_scale, template_index, iCl, amp, slope, coef)
-    ! The linear function of l, amp + slope*(l - template_fit_l0)/template_fit_width, that multiplying template_cl best fits
-    ! the sampled C_l (weighted least squares). Models differ from the template in amplitude and damping, and the oscillations left
-    ! in the difference would otherwise dominate the interpolation error. The same linear function is used outside the
-    ! fitted range, as a kink in the difference would give interpolation errors.
+    ! The linear function of l, amp + slope*(l - template_fit_l0)/template_fit_width, that multiplying template_cl best
+    ! fits the sampled C_l (weighted least squares). Models differ from the template in amplitude and damping, and the
+    ! oscillations left in the difference would otherwise dominate the interpolation error. The same linear function is
+    ! used outside the fitted range, as a kink in the difference would give interpolation errors.
     ! amp and slope are linear in iCl; coef returns their derivatives with respect to each sample.
     class(lSamples), intent(in) :: lSet
     integer, intent(in) :: maxdelta, template_index
