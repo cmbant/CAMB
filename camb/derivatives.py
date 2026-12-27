@@ -489,20 +489,18 @@ def get_derivatives(
             plus, minus = backgrounds[name]
             # backgrounds for the derivative of the non-linear correction, which may need a larger step
             ratio_step = max(step, _ratio_step * abs(values[name]))
-            ratios = plus, minus
-            if time_sources and nonlinear_lensing and ratio_step != step:
+            if time_sources and nonlinear_lensing:
+                # these are changed by _virtual_neighbours, and do not need the thermal history
                 ratios = tuple(
-                    get_background(neighbour_params(name, values[name] + sign * ratio_step)) for sign in (1, -1)
+                    get_background(neighbour_params(name, values[name] + sign * ratio_step), no_thermo=True)
+                    for sign in (1, -1)
                 )
             else:
-                ratio_step = step
+                ratios, ratio_step = (plus, minus), step
             response = None
             if kinds[name] == "other":
                 i = evolved.index(name)
                 response = dS[..., i], dT[..., i], dtau0[i]
-            # the non-linear ratios are found from copies, since these are changed
-            if ratios[0] is plus:
-                ratios = plus.copy(), minus.copy()
             _virtual_neighbours(base, plus, minus, *ratios, step, ratio_step, response)
             neighbours[name] = [(0.5 / step, plus), (-0.5 / step, minus)]
 

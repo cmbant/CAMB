@@ -48,8 +48,8 @@
     ! Base must have the saved time sources and transfer functions. Plus and Minus must have the background of the
     ! models at p +- h (with their initial power and non-linear model), and are filled with results from the base
     ! transfer functions +- h times the derivatives.
-    ! RatioPlus and RatioMinus are background models at p +- h_ratio, used for the derivative of the non-linear
-    ! correction to the lensing sources (may be the same objects as Plus and Minus, then with h_ratio = h).
+    ! RatioPlus and RatioMinus are models at p +- h_ratio (the background without thermal history is enough), used
+    ! for the derivative of the non-linear correction to the lensing sources. They are changed, and not otherwise used.
     ! dS and dT are derivatives of the sources at fixed conformal time, and of the transfer functions at fixed
     ! redshift; dtau0 is the derivative of tau0. If not evolved, they are zero (parameters that only change the
     ! initial power spectrum or non-linear model, when dS, dT and their dimensions are not used).
@@ -113,7 +113,7 @@
     subroutine SetNeighbour(D, step)
     type(CAMBdata) :: D
     real(dl), intent(in) :: step
-    integer s_ix, l_ix
+    integer s_ix, l_ix, q_ix
 
     call CopyBaseSampling(Base, D)
     if (Base%CP%WantTransfer) then
@@ -127,11 +127,16 @@
         end if
     end if
     if (cmb) then
-        D%CLdata%CTransScal = Base%CLdata%CTransScal
+        call CopyTransfers(Base%CLdata%CTransScal, D%CLdata%CTransScal)
         if (have_response) then
             associate(CT => D%CLdata%CTransScal)
-                CT%Delta_p_l_k = CT%Delta_p_l_k + step*dCT%Delta_p_l_k
-                if (allocated(CT%Delta_lens_cmb)) CT%Delta_lens_cmb = CT%Delta_lens_cmb + step*dCT%Delta_lens_cmb
+                !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+                do q_ix = 1, size(CT%Delta_p_l_k, 3)
+                    CT%Delta_p_l_k(:, :, q_ix) = CT%Delta_p_l_k(:, :, q_ix) + step*dCT%Delta_p_l_k(:, :, q_ix)
+                    if (allocated(CT%Delta_lens_cmb)) CT%Delta_lens_cmb(:, q_ix) = &
+                        CT%Delta_lens_cmb(:, q_ix) + step*dCT%Delta_lens_cmb(:, q_ix)
+                end do
+                !$OMP END PARALLEL DO
                 if (allocated(CT%Limber_windows)) then
                     do l_ix = 1, size(CT%Limber_windows, 2)
                         do s_ix = lbound(CT%Limber_windows, 1), ubound(CT%Limber_windows, 1)
@@ -150,6 +155,31 @@
     end subroutine SetNeighbour
 
     end subroutine DerivativeNeighbours
+
+    subroutine CopyTransfers(CT, Out)
+    ! Copy the transfer functions CT to Out, filling the large arrays in parallel (most of the time is for the
+    ! first write to the new memory)
+    type(ClTransferData), intent(inout) :: CT ! unchanged on output
+    type(ClTransferData), intent(inout) :: Out
+    real(dl), allocatable :: Delta(:, :, :), Delta_lens(:, :)
+    integer q_ix
+
+    ! (move the large arrays out of the way so that the assignment does not copy them)
+    call move_alloc(CT%Delta_p_l_k, Delta)
+    if (allocated(CT%Delta_lens_cmb)) call move_alloc(CT%Delta_lens_cmb, Delta_lens)
+    Out = CT
+    allocate(Out%Delta_p_l_k, mold=Delta)
+    if (allocated(Delta_lens)) allocate(Out%Delta_lens_cmb, mold=Delta_lens)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    do q_ix = 1, size(Delta, 3)
+        Out%Delta_p_l_k(:, :, q_ix) = Delta(:, :, q_ix)
+        if (allocated(Delta_lens)) Out%Delta_lens_cmb(:, q_ix) = Delta_lens(:, q_ix)
+    end do
+    !$OMP END PARALLEL DO
+    call move_alloc(Delta, CT%Delta_p_l_k)
+    if (allocated(Delta_lens)) call move_alloc(Delta_lens, CT%Delta_lens_cmb)
+
+    end subroutine CopyTransfers
 
     subroutine CopyBaseSampling(Base, D)
     ! The transfer functions of a neighbouring model are at the wavenumbers and redshifts of the base model
@@ -263,7 +293,8 @@
         do while (Base%TimeSteps%points(start_step) < Base%transfer_times(1))
             start_step = start_step + 1
         end do
-        call NonlinearSourceScaling(Base, Sources%Evolve_q, use_k, start_step, ratio)
+        ! the base ratio only multiplies the derivative of the linear sources
+        if (evolved) call NonlinearSourceScaling(Base, Sources%Evolve_q, use_k, start_step, ratio)
         if (global_error_flag /= 0) return
         call SetRatios(Plus, h, ratio_plus)
         if (global_error_flag /= 0) return
@@ -296,6 +327,7 @@
     allocate(D%transfer_times(0:D%num_transfer_redshifts + 1), source=huge(1._dl))
     call D%TimeOfzArr(D%transfer_times(1:), D%transfer_redshifts, D%num_transfer_redshifts)
     call D%CP%InitPower%Init(D%CP)
+    call D%CP%NonLinearModel%Init(D)
     if (global_error_flag /= 0) return
     call NonlinearSourceScaling(D, Base%ScalarTimeSources%Evolve_q, use_k, start_step, D_ratio)
 
