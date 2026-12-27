@@ -46,6 +46,7 @@ Method and accuracy
 Derivatives are central finite differences, or one-sided second-order differences within one step of the boundaries
 of non-negative parameters such as ``mnu``, ``r``, ``tau`` and ``Alens``. There is a default step for each of the
 common parameters, which can be changed using the ``steps`` argument, and must be given for other parameters.
+The default for ``mnu`` is 0.02 eV, or a third of the mass if that is smaller.
 
 With default accuracy settings and steps, errors in :math:`\partial \ln C_\ell/\partial p` for lensed TT, EE and
 the lensing potential at :math:`30\le\ell\le 2000` are usually a few :math:`10^{-3}` or less of the rms derivative.
