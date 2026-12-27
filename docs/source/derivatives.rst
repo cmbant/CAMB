@@ -54,7 +54,8 @@ They are larger where the derivative is very small (e.g. the dependence of the l
 ``YHe``). At ``mnu=0`` (similarly ``meffsterile=0``) the true derivative tends to zero, since very light neutrinos are
 still relativistic when their effects arise, so the result is the average slope over the step and depends strongly on
 it; at fixed theta the derivative with respect to ``mnu`` is also small, and only accurate to a few percent with
-default accuracy.
+default accuracy. At :math:`\ell<30`, the TT derivative with respect to ``omch2`` is only accurate to about one
+percent, and that with respect to ``mnu`` to about ten percent, with either method below.
 
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).
@@ -68,5 +69,37 @@ This needs flat models with scalar modes and the CMB power spectra (and, for dar
 equations); ``method="auto"`` uses finite differences where it is not supported, and the method used for each
 parameter is given by ``derivs.methods``. The default steps should be used, as errors increase for large steps.
 
+JAX interface
+-------------
+
+:func:`~camb.jax_interface.get_jax_function` wraps CAMB as a `JAX <https://docs.jax.dev>`_ function of some of the
+parameters (JAX has to be installed separately), so that gradients of likelihoods can be obtained with
+``jax.grad``. For example, for a Gaussian likelihood for the TT power spectrum with a diagonal covariance::
+
+   import jax
+   import jax.numpy as jnp
+   from camb.jax_interface import get_jax_function
+
+   jax.config.update("jax_enable_x64", True)
+   names = ["thetastar", "ombh2", "omch2", "As", "ns"]
+   fiducial = dict(thetastar=0.01041, ombh2=0.022, omch2=0.12, As=2.1e-9, ns=0.965)
+   theory = get_jax_function(names, tau=0.055, mnu=0.06, lmax=2500, **fiducial)
+
+   x = jnp.array([fiducial[name] for name in names])
+   data = theory(x)[2:, 0]  # simulated data
+   variance = 2 * data**2 / (2 * jnp.arange(2, 2501) + 1)
+
+   def log_likelihood(x):
+       return -jnp.sum((theory(x)[2:, 0] - data) ** 2 / variance) / 2
+
+   value, gradient = jax.jit(jax.value_and_grad(log_likelihood))(x * 1.001)
+
+Each gradient evaluation is a single :func:`~camb.derivatives.get_derivatives` call. Second derivatives are not
+supported. If CAMB fails (e.g. for unphysical parameter values), JAX raises a runtime error that includes the CAMB
+error message and the parameter values.
+
 .. automodule:: camb.derivatives
+   :members:
+
+.. automodule:: camb.jax_interface
    :members:
