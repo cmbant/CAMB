@@ -1692,7 +1692,7 @@ class CambTest(unittest.TestCase):
         # order in C^phiphi, where only the cross term <(grad phi.grad grad_i P) (grad phi.grad P')> is transverse:
         # PP_perp = -int d^2l1/(2pi)^2 [(L-l1).l1]^2 C^phiphi_|L-l1| C^EE_l1 l1 sin(phi) sin(4 phi)/L, TP_perp with
         # C^TE and sin(2 phi). Agrees with the non-perturbative result to about 1% (e.g. 1101.2234 printed C20
-        # with the wrong sign, and CAMB before 2.0.6 had the opposite sign for both).
+        # with the wrong sign, and CAMB before 2.1.0 had the opposite sign for both).
         unlensed_raw = data.get_unlensed_scalar_cls(data.Params.max_l, raw_cl=True)
         phi_raw = data.get_lens_potential_cls(data.Params.max_l, raw_cl=True)[:, 0]
         full_raw = data.get_lensed_gradient_cls(1800, raw_cl=True, full_sky=True)
