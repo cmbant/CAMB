@@ -24,6 +24,8 @@ Header lines:
 - `time a b`, `per_mode k tight`, `per_mode_l Kf denlk`: names supplied by the including routine that depend only on
   time, that have one value for each k mode, or one for each mode and multipole (written `Kf(l)`, or `Kf` for all).
 - `constants ...`: other supplied names (parameters, objects). `output x`: values returned to the caller.
+- `routines f g`: the routines that `call` can use, other than `%` methods and `mode_by_mode` ones.
+- `assume condition`: a combination of tests that cannot happen (see the checks).
 - `mode_by_mode f g`: routines and functions that take one mode at a time; the generator loops over the modes.
 - `define name = expression`: a shorthand, replaced by the expression (in brackets where its meaning needs them).
 - `momenta iq = 1 .. n, evolved for iq <= m`: momenta of the massive neutrinos; those above `m` are not evolved.
@@ -35,12 +37,12 @@ Header lines:
 
 - Every name is a value at one time. A name is **per mode** if it depends on a per mode name, and otherwise depends on
   time only; the generator infers which. There are no mode indices: per mode arithmetic is elementwise.
-- A name is **assigned once** on any path through the `if` tests (and once in any loop). It must be assigned above
-  where it is used.
-- `x'` is the conformal time derivative of `x`. `x' = ...` is the equation of motion of `x` where `x` has been `read`
-  under tests that also hold here. Elsewhere (where an approximation replaces the variable, and inside `tight_modes`)
-  it only defines the value `x'`. `g(l)' = ...` is always an equation of motion. Every variable used must have one.
-- Numbers are real: `4/3` is one and a third. Exponents, indices and loop limits are integers.
+- A name is **assigned once** on any path (and once in a loop), and has a value wherever it is used: see the checks.
+- `x'` is the conformal time derivative of `x`. `x' = ...` is the equation of motion of `x` where `x` has been
+  `read`. Where it is not read (an approximation replaces the variable), and inside `tight_modes`, it only defines the
+  value `x'`. `g(l)' = ...` is always an equation of motion.
+- Numbers are real, so `1/2` is a half. They are integers only in exponents, indices and loop limits, and when compared
+  in tests; a division of numbers in an index is an error.
 - A name with an index, such as `wnu(nu)`, has one value for each eigenstate (at most `max_nu`, the same for all
   modes).
 
@@ -79,7 +81,28 @@ eigenstate from the variables `y`, for use outside the equations. It can use the
 
 ## Checks
 
-The generator reports, with the line number: a name used before any assignment, a name assigned twice on one path, a
-variable without an equation, and an assigned name that is never used. The path analysis treats each distinct test as
-independent (and ignores what compound tests say about their parts), so it cannot find a name that is only missing for
-an impossible looking combination of flags.
+Errors give the line, and where relevant an example of the case that goes wrong.
+
+Tests (`if` conditions, and loops having at least one pass) are treated as true or false quantities combined by `and`,
+`or` and `not`. Two different tests are taken to be independent, unless a header line says which combinations cannot
+happen, with a comment giving the reason:
+
+    # SetupScalarEv sets evolve_baryon_cs if Do21cm
+    assume not (State%CP%Do21cm and not EV%evolve_baryon_cs)
+
+These lines are trusted: check that they are true of the code. (An assumption about a test that is never made, or that
+contradicts the others, is an error.) With them, the generator checks, over all combinations of the tests, that:
+
+- wherever a name is used it has been assigned above (a value set by `tight_modes` counts outside it only when every
+  mode is tightly coupled), and it is not assigned twice on one path;
+- every variable read, or referred to by number such as `line(2)`, has an equation wherever it is read or referred to;
+- `x' = ...` is either an equation everywhere it is made or nowhere;
+- there is one equation for each multipole on a path, and each `source` and `transfer` is set once;
+- an equation made only without tight coupling is listed in `absent_in_tight_coupling`;
+- every assigned value can be used somewhere.
+
+It does not check the physics, hierarchy lengths (a `hierarchy` counts as giving every multipole from its first), or
+what the Fortran compiler checks (components of objects, arguments of routines, names of transfers).
+
+Statements must be complete: unknown words, functions and routines (list those that are not `%` methods under
+`routines`) are errors. `camb/tests/equations_test.py` has examples of mistakes and the errors they give.

@@ -1,4 +1,3 @@
-import importlib.util
 import itertools
 import os
 import pickle
@@ -7,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -33,24 +31,6 @@ def def_set_params(**kwargs):
 
 
 class CambTest(unittest.TestCase):
-    def testGeneratedEquations(self):
-        # The committed Fortran of the scalar equations is what the generator writes from the equations file
-        fortran = Path(__file__).resolve().parents[2] / "fortran"
-        generator = fortran / "equations" / "generate.py"
-        if not generator.exists():
-            self.skipTest("Fortran equations source not available (e.g. installed package)")
-        spec = importlib.util.spec_from_file_location("camb_equations_generate", generator)
-        module = importlib.util.module_from_spec(spec)
-        with mock.patch.dict(sys.modules, {spec.name: module}):
-            spec.loader.exec_module(module)
-            files = module.generate(generator.with_name("scalar.eqs"))
-        for name, code in files.items():
-            self.assertEqual(
-                (fortran / name).read_text(encoding="utf-8"),
-                code,
-                f"{name} is out of date: run python fortran/equations/generate.py",
-            )
-
     def testAssigments(self):
         ini = os.path.join(os.path.dirname(__file__), "..", "inifiles", "planck_2018.ini")
         if os.path.exists(ini):
