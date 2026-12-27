@@ -170,8 +170,9 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
     params.Recomb.write_ini(state)
     _update_source_terms_ini(params, state)
 
-    if params.WantTransfer:
+    if params.WantTransfer or (params.DoLensing and params.NonLinear in (model.NonLinear_lens, model.NonLinear_both)):
         state.set("transfer_high_precision", params.Transfer.high_precision)
+    if params.WantTransfer:
         state.set("accurate_massive_neutrino_transfers", params.Transfer.accurate_massive_neutrinos)
         state.set("transfer_kmax", params.Transfer.kmax / (params.H0 / 100.0))
         state.set("transfer_k_per_logint", params.Transfer.k_per_logint)

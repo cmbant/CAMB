@@ -214,7 +214,9 @@ def set_params(cp=None, verbose=False, **params):
         # set_for_lmax depends on whether lensing is wanted
         cp.DoLensing = params["DoLensing"]
         used_params.add("DoLensing")
-    do_set(cp.set_for_lmax)
+    if params.keys() & _get_setter_spec(cp.set_for_lmax).keys() != {"nonlinear"}:
+        # (nonlinear is also an argument of set_matter_power, so can be used without lmax)
+        do_set(cp.set_for_lmax)
     do_set(cp.InitPower.set_params)
     do_set(cp.NonLinearModel.set_params)
 

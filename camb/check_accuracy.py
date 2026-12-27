@@ -20,7 +20,7 @@ convergence: the physical ``k_max`` is not normally changed between the input an
 reference.  Exceptions include optional lensing parameters that increase the
 convolution margin or ``k_max``, and nonlinear lensing runs where
 ``AccuracyBoost * NonlinSourceBoost`` can increase the nonlinear source
-``Transfer.kmax`` through ``P%kmax = max(P%kmax, 10 * NL_Boost)`` in
+``Transfer.kmax`` through ``P%kmax = max(P%kmax, 5 * NL_Boost)`` in
 ``results.f90``.  Nonlinear power-spectrum modelling uncertainties may of course
 be much larger than either numerical or ``k_max`` effects.
 
@@ -687,11 +687,10 @@ def get_lensed_cls(results, lmax: int | None) -> np.ndarray | None:
 
 def get_lens_potential_cls(results, lmax: int | None) -> np.ndarray | None:
     params = results.Params
-    if not (params.WantCls and params.Want_CMB_lensing):
+    if not (params.WantCls and params.WantScalars and params.DoLensing and params.Want_CMB_lensing):
         return None
-    if bool(params.DoLensing):
-        requested_lmax = max(0, int(params.max_l) - int(params.lens_output_margin))
-        lmax = requested_lmax if lmax is None else min(lmax, requested_lmax)
+    requested_lmax = max(0, int(params.max_l) - int(params.lens_output_margin))
+    lmax = requested_lmax if lmax is None else min(lmax, requested_lmax)
     return results.get_lens_potential_cls(lmax)
 
 
@@ -1683,7 +1682,7 @@ def raw_accuracy_settings(params) -> dict[str, float | bool]:
 
 def component_accuracy_settings(params) -> dict[str, float | bool]:
     settings = {"AccuracyBoost": 1.0}
-    for key in component_refinement_keys(params):
+    for key in ("lSampleBoost", "lAccuracyBoost", *component_refinement_keys(params)):
         settings[key] = float(getattr(params.Accuracy, key))
     settings["DoLateRadTruncation"] = bool(params.DoLateRadTruncation)
     return settings
@@ -1740,11 +1739,7 @@ def component_target_settings(
         )
         target[key] = next_meaningful_accuracy_value(key, float(raw_settings[key]), target_value)
     for key in ("lSampleBoost", "lAccuracyBoost"):
-        if key in raw_settings:
-            target[key] = max(
-                float(raw_settings[key]),
-                float(passing_settings.get(key, raw_settings[key])),
-            )
+        target[key] = max(float(raw_settings[key]), float(passing_settings.get(key, raw_settings[key])))
     return target
 
 

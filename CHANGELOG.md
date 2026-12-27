@@ -194,6 +194,7 @@ Results that depended on earlier calculations:
   `calc_background_no_thermo` with new parameters could mix old and new parameters.
 - Matter power spectra could use the previous non-linear model or `transfer_power_var` after changing them.
 - `transfer_power_var` is now saved by `write_ini`, and reset to total matter by `.ini` files that do not set it.
+  `.ini` files also no longer use `transfer_interp_matterpower` from an earlier file.
 - Changing `BesselBoost` by less than 0.01 could give large errors.
 
 Dark energy: `get_dark_energy_rho_w` gave unscaled densities for `EarlyQuintessence`, and critical redshifts below a few
@@ -201,9 +202,11 @@ hundred failed. Early dark energy that remains today changes `H(z=0)`, which giv
 1e-2.
 
 Many invalid or unusual settings now work, or give a clear error rather than a crash or wrong values. These include
-requesting results that were not calculated, unset or failing component models, very small `lmax`, unsorted
+requesting results that were not calculated, `set_params` with `nonlinear` but not `lmax`, arrays for the `lsamp`
+argument of `camb.emission_angle` functions, unset or failing component models, very small `lmax`, unsorted
 `Transfer.PK_redshifts`, and reionization starting before the end of recombination. Python views of parameters, such as
-`camb.set_params(...).InitPower`, could use freed memory, and there are several fixes to reading and writing `.ini` files.
+`camb.set_params(...).InitPower`, could use freed memory, and there are several fixes to reading and writing `.ini`
+files.
 
 ## Changes from 1.x to 2.0.5
 

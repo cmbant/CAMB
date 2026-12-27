@@ -325,7 +325,7 @@
         else
             ! Directly solve to avoid issues with perturbative result when no longer very relativistic
             this%target_rho = rho
-            call brentq(this, rho_err, 0._dl, nu_mass, 0.01_dl, xzero, fzero, iflag)
+            call brentq(this, rho_err, 0._dl, nu_mass, 1.e-6_dl, xzero, fzero, iflag)
             if (iflag /= 0) call GlobalError('find_nu_mass_for_rho failed to find neutrino mass')
             nu_mass = xzero
         end if

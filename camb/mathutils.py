@@ -4,7 +4,7 @@ independent of the main camb code.
 
 """
 
-from ctypes import POINTER, c_bool, c_double, c_int
+from ctypes import POINTER, c_double, c_int
 
 import numpy as np
 
@@ -274,7 +274,7 @@ _coupling_3j.argtypes = [
     numpy_2d,
     POINTER(c_int),
     POINTER(c_int),
-    POINTER(c_bool),
+    POINTER(c_int),
     numpy_3d,
     POINTER(c_int),
 ]
@@ -316,7 +316,7 @@ def threej_coupling(W, lmax, pol=False):
     Wmat = np.empty((nW, lmax_w + 1))
     for i, m in enumerate(W):
         Wmat[i, :] = m[: lmax_w + 1]
-    _coupling_3j(Wmat, c_int(lmax_w), c_int(nW), c_bool(pol), M, c_int(lmax))
+    _coupling_3j(Wmat, c_int(lmax_w), c_int(nW), c_int(bool(pol)), M, c_int(lmax))
     if n == 1:
         return M[0, :, :]
     else:

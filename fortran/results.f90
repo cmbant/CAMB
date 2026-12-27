@@ -4444,18 +4444,13 @@
     integer, save :: i_last = 1
 
     logk = log(k)
-    if (logk < PK%log_k(1)) then
+    if (logk < PK%log_k(1) .or. logk > PK%log_k(PK%num_k)) then
         monopole = 0
         vv = 0
+        vd = 0
         return
-    end if
-    if (logk > PK%log_k(PK%num_k)) then
-        monopole = 0
-        vv = 0
-        return
-        ! stop 'MatterPower21cm_k: out of bounds'
     else
-        llo = min(i_last, PK%num_k)
+        llo = min(i_last, PK%num_k - 1)
         do while (PK%log_k(llo) > logk)
             llo = llo - 1
         end do

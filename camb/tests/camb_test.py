@@ -145,6 +145,18 @@ class CambTest(unittest.TestCase):
         self.assertEqual(fake.set_for_lmax_calls[0][0], 800)
         self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_output_margin"], 200)
 
+        # refining components includes the l boosts, which are not part of AccuracyBoost
+        raw_settings = check_accuracy.component_accuracy_settings(camb.CAMBparams())
+        boosts = {"AccuracyBoost": 2.0, "lSampleBoost": 3.0, "lAccuracyBoost": 1.5}
+        target = check_accuracy.component_target_settings(raw_settings, boosts)
+        self.assertEqual([target[key] for key in ("lSampleBoost", "lAccuracyBoost", "TimeStepBoost")], [3, 1.5, 2])
+
+        # nonlinear can be used for matter power without setting lmax
+        pars = camb.set_params(H0=67, redshifts=[0.0], kmax=20, nonlinear=True)
+        self.assertEqual(pars.NonLinear, model.NonLinear_pk)
+        pars = camb.set_params(H0=67, redshifts=[0.0], kmax=20, nonlinear=True, lmax=2000)
+        self.assertEqual(pars.NonLinear, model.NonLinear_both)
+
         from camb.sources import GaussianSourceWindow
 
         pars = new_def_params()
@@ -358,6 +370,13 @@ class CambTest(unittest.TestCase):
                 f.writelines(lines)
             camb.read_ini(ini_file, no_validate=True)
             self.assertEqual(camb.config.transfer_power_var, model.Transfer_tot)
+            # also without matter power, where it is used for non-linear lensing
+            lens_pars = camb.set_params(H0=67, lmax=2000)
+            lens_pars.Transfer.high_precision = True
+            camb.config.transfer_power_var = model.Transfer_nonu
+            lens_pars.write_ini(ini_file)
+            self.assertEqual(camb.config.transfer_power_var, model.Transfer_tot)
+            self.assertTrue(camb.read_ini(ini_file, no_validate=True).Transfer.high_precision)
             self.assertAlmostEqual(round_tripped.NonLinearModel.HMCode_wiggle_max_fnu, 0.02)
             self.assertAlmostEqual(round_tripped.Accuracy.TimeStepBoost, 1.5)
             self.assertAlmostEqual(round_tripped.Accuracy.LensingBoost, 1.2)
@@ -2190,6 +2209,10 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(pars2.scalar_power(1.1), pars.scalar_power(1.1), delta=As * 1e-4)
         self.assertFalse(sp.has_tensors())
         self.assertFalse(pars2.InitPower.has_tensors())
+        tensor_power = initialpower.InitialPowerLaw()
+        tensor_power.tensor_parameterization = "tensor_param_AT"
+        tensor_power.At = 1e-10
+        self.assertTrue(tensor_power.has_tensors())
 
         sp = camb.SplinedInitialPower()
         sp.set_scalar_log_regular(10 ** (-5.5), 10.0**2, pk)
@@ -3166,6 +3189,16 @@ class CambTest(unittest.TestCase):
             [0.9986, 0.9970, 0.9999, 1.0081],
             atol=2e-4,
         )
+
+    def testEmissionAngleSampling(self):
+        from camb import emission_angle
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.06)
+        args = {"kmax": 10, "lmax": 300, "non_linear": False, "include_reionization": False}
+        ls = np.array([10, 50, 100, 200, 260])
+        BB = emission_angle.get_emission_delay_BB(pars, lsamp=ls, **args)
+        np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, **args)(ls), rtol=0.02)
+        np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, acc=1.5, **args)(ls), rtol=0.02)
 
     def testNonLinear21cmWindowRedshift(self):
         # the non-linear scaling is at the window redshift, whatever the matter power redshifts

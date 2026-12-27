@@ -739,6 +739,9 @@
     end select
     call P%NonLinearModel%ReadParams(Ini)
 
+    ! Global settings, so do not keep values from an earlier file (also used for non-linear lensing)
+    transfer_power_var = Transfer_tot
+    transfer_interp_matterpower = .true.
     if (PK_WantTransfer) then
         P%WantTransfer = .true.
         P%Transfer%kmax = Ini%Read_Double('transfer_kmax')*(P%H0/100._dl)
@@ -753,7 +756,7 @@
         end if
 
         call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
-        power_var = Transfer_tot
+        power_var = transfer_power_var
         call Ini%Read('transfer_power_var', power_var)
         if (power_var < 1 .or. power_var > Transfer_max) then
             ErrMsg = 'transfer_power_var is not a valid transfer variable index'
