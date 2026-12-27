@@ -3,10 +3,10 @@
 This is a high-level summary of important user-facing and result-facing changes in CAMB v2. It is not a complete commit log;
 see the GitHub history, and the notes under `docs/changelog/` for tuning, validation and implementation details.
 
-- [Changes in 2.0.6](#changes-in-206)
+- [Changes in 2.1.0](#changes-in-210)
 - [Changes from 1.x to 2.0.5](#changes-from-1x-to-205)
 
-## Changes in 2.0.6
+## Changes in 2.1.0
 
 Most calculations are 10-30 times faster than 2.0.5, and more accurate. There are also many fixes for less commonly used
 options.
@@ -15,7 +15,7 @@ options.
 
 Time in seconds with one thread, after the first call, for builds from source:
 
-| Calculation | 2.0.5 | 2.0.6 |
+| Calculation | 2.0.5 | 2.1.0 |
 |---|---|---|
 | Default lensed CMB, `lmax = 4000` | 2.7 | 0.13 |
 | with matter power at 25 redshifts, `kmax = 10` | 3.5 | 0.16 |
@@ -140,6 +140,7 @@ Some models and options change by more:
 - `EarlyQuintessence` parameters can be set in `.ini` files, `theta_i` is 3.1 by default (it was zero from Python, which
   gives no early dark energy), and `zc` and `fde_zc` are no longer overwritten if `use_zc` is set. There is a warning if `n`
   is close to 2, as perturbations can then grow resonantly ([note](docs/changelog/2026-12-13-early-dark-energy-review.md)).
+- `ExpReionization` can be used from `.ini` files, with `reionization_model = ExpReionization`.
 - RECFAST supports `YHe = 0`. The settings `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` are ignored, with a
   warning.
 - Building with MinGW gfortran 13 on Windows no longer crashes the compiler.
@@ -161,6 +162,7 @@ Some models and options change by more:
 - The `dDeltaxe_dtau` method of recombination classes takes arrays over modes.
 - `ClTransferData.cmb_ix` gives the indices of the multipoles used for the CMB, as source windows use extra ones.
 - `do_bispectrum` and `hard_bispectrum` are removed from `config.f90`, and `camb.postborn.cl_kappa_limber` is removed.
+  `PowellMinimize.f90` is also removed, as it was not used.
 - The tight coupling approximation is derived in the new notebook `docs/TightCoupling.ipynb`
   ([note](docs/changelog/2026-12-22-tight-coupling.md)).
 
@@ -235,7 +237,7 @@ requesting results that were not calculated, unset or failing component models, 
 ### Lensing
 
 - The lensing method can be selected, including for individual calls such as `get_lensed_cls_with_spectrum`. Full curved-sky
-  Gauss-Legendre integration is much faster, and used when `AccurateBB=True` (for all runs since 2.0.6).
+  Gauss-Legendre integration is much faster, and used when `AccurateBB=True` (for all runs since 2.1.0).
 
 ### Matter power and non-linear modelling
 

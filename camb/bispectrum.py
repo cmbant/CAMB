@@ -31,12 +31,12 @@ class BispectrumParams(CAMB_Structure):
     when the smallest multipole is larger than 300, and the correlation of E with the lensing potential is neglected
     above 40.
 
-    Set :attr:`Slice_Base_L` and :attr:`deltas` to get slices with fixed ``L1=Slice_Base_L`` (the smallest of the three
+    Set ``Slice_Base_L`` and ``deltas`` to get slices with fixed ``L1=Slice_Base_L`` (the smallest of the three
     multipoles) and given values of ``L3-L2``. Full bispectra can be too large to return to Python, so are only written
-    to a file, if :attr:`full_output_file` is set. This has every multipole up to 60, then steps of 5 up to 100 and 10
+    to a file, if ``full_output_file`` is set. This has every multipole up to 60, then steps of 5 up to 100 and 10
     above, so that it can be interpolated accurately (with every ``L3`` around the cut in the lensing bispectrum at
     300). Lensing bispectra should be interpolated separately on each side of 40 (with polarization) and 300, where they
-    are not continuous. Every ``L2`` is included unless :attr:`SparseFullOutput` is set, which gives much smaller files.
+    are not continuous. Every ``L2`` is included unless ``SparseFullOutput`` is set, which gives much smaller files.
 
     For large ``lmax`` memory use increases with the number of OpenMP threads, by up to about 90MB per thread for
     each type of bispectrum with ``lmax=4000``.
@@ -175,8 +175,8 @@ class BispectrumResult(CAMB_Structure):
     Results returned by :func:`get_bispectrum`.
 
     :ivar lmax: largest multipole used
-    :ivar slices: dictionary of slices requested by :attr:`BispectrumParams.Slice_Base_L`, with a key for each type of
-        bispectrum ("fnl", "fnl_equil", "fnl_ortho" or "lensing"). Each is an array of reduced bispectra in
+    :ivar slices: dictionary of slices requested by ``Slice_Base_L`` of :class:`BispectrumParams`, with a key for each
+        type of bispectrum ("fnl", "fnl_equil", "fnl_ortho" or "lensing"). Each is an array of reduced bispectra in
         :math:`\mu{\rm K}^3`, with element ``[i, L2, f1, f2, f3]`` for ``L1=Slice_Base_L`` and ``L3=L2+deltas[i]``,
         where the ``f`` are the fields at each L: 0 for T, 1 for E (and 2 for B if using ``do_parity_odd``). Elements
         that are not calculated are zero. For odd ``L1+L2+L3`` the lensing slices are of the bispectrum, not the
@@ -209,6 +209,15 @@ class BispectrumResult(CAMB_Structure):
         super().__init__()
         self.names = []
         self.slices = {}
+
+    def __getstate__(self) -> dict:
+        return super().__getstate__() | {"names": self.names, "slices": self.slices}
+
+    def __setstate__(self, state):
+        for key, value in state.items():
+            if isinstance(value, list) and isinstance(getattr(self, key), ctypes.Array):
+                value = type(getattr(self, key))(*value)
+            setattr(self, key, value)
 
     def _check_fisher(self) -> None:
         if not self.has_fisher:

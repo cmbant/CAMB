@@ -15,11 +15,11 @@
     !
     ! ln P_t = ln A_t + n_t*ln(k/k_0_tensor) + n_{t,run}/2 * ln(k/k_0_tensor)^2
     !
-    ! tensor_parameterization==tensor_param_indeptilt (=1) (default, same as CAMB pre-April 2014)
+    ! tensor_parameterization==tensor_param_indeptilt (=1) (same as CAMB pre-April 2014)
     !
     ! A_t = r A_s
     !
-    ! tensor_parameterization==tensor_param_rpivot (=2)
+    ! tensor_parameterization==tensor_param_rpivot (=2) (default)
     !
     ! A_t = r P_s(k_0_tensor)
     !

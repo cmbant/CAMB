@@ -374,6 +374,21 @@ class CambTest(unittest.TestCase):
             iso_pars.write_ini(reion_ini, validate=False)
             self.assertEqual(camb.read_ini(reion_ini, no_validate=True).scalar_initial_condition, "initial_iso_CDM")
 
+            # the reionization model is saved, and parameters set by a calculation or not used still validate
+            exp_pars = camb.set_params(H0=67, tau=0.06, reionization_model="ExpReionization", reion_exp_power=1.2)
+            exp_pars.write_ini(reion_ini)
+            round_tripped_reion = camb.read_ini(reion_ini)
+            self.assertIsInstance(round_tripped_reion.Reion, camb.reionization.ExpReionization)
+            self.assertEqual(round_tripped_reion.Reion.reion_exp_power, 1.2)
+            exp_pars.Reion.set_zrei(8)
+            exp_pars.write_ini(reion_ini)
+            results_pars = camb.get_background(camb.set_params(H0=67, tau=0.06, lmax=2000)).Params
+            self.assertNotEqual(results_pars.Transfer.kmax, camb.CAMBparams().Transfer.kmax)
+            self.assertEqual(results_pars.Reion.fraction, -1)
+            results_pars.write_ini(reion_ini)
+            window = sources.GaussianSourceWindow(source_type="21cm", redshift=50, sigma=0.01)
+            camb.set_params(H0=67, SourceWindows=[window]).write_ini(reion_ini)
+
             # original_filename should be the top-level file, not the last INCLUDEd one
             os.mkdir(os.path.join(temp_dir, "sub"))
             with open(os.path.join(temp_dir, "sub", "base.ini"), "w") as f:
@@ -490,6 +505,11 @@ class CambTest(unittest.TestCase):
                 getter()
         with self.assertRaises(CAMBError):
             data.get_time_evolution(-0.1, [100.0])
+        windows = [sources.GaussianSourceWindow(source_type="21cm", redshift=z, sigma=0.01) for z in (7, 9)]
+        pars_21cm = camb.set_params(H0=67, lmax=300, SourceWindows=windows)
+        pars_21cm.NonLinear = model.NonLinear_lens
+        with self.assertRaises(CAMBError):
+            camb.get_results(pars_21cm)
         with self.assertRaises(CAMBError):
             data.get_time_evolution(0.1, [data.tau0 * 2])
         with self.assertRaises(TypeError):
@@ -1672,7 +1692,7 @@ class CambTest(unittest.TestCase):
         # order in C^phiphi, where only the cross term <(grad phi.grad grad_i P) (grad phi.grad P')> is transverse:
         # PP_perp = -int d^2l1/(2pi)^2 [(L-l1).l1]^2 C^phiphi_|L-l1| C^EE_l1 l1 sin(phi) sin(4 phi)/L, TP_perp with
         # C^TE and sin(2 phi). Agrees with the non-perturbative result to about 1% (e.g. 1101.2234 printed C20
-        # with the wrong sign, and CAMB before 2.0.6 had the opposite sign for both).
+        # with the wrong sign, and CAMB before 2.1.0 had the opposite sign for both).
         unlensed_raw = data.get_unlensed_scalar_cls(data.Params.max_l, raw_cl=True)
         phi_raw = data.get_lens_potential_cls(data.Params.max_l, raw_cl=True)[:, 0]
         full_raw = data.get_lensed_gradient_cls(1800, raw_cl=True, full_sky=True)
@@ -2065,6 +2085,12 @@ class CambTest(unittest.TestCase):
         results.power_spectra_from_transfer(inflation_params)
         cl2 = results.get_total_cls()
         np.testing.assert_allclose(cl1, cl2, rtol=1e-4)
+        # time evolution starting before the thermal history tables does not change the results
+        derived = results.get_derived_params() | {"scale": results.scale}
+        results.get_time_evolution(50, [200.0, 400.0], ["delta_photon"])
+        self.assertEqual(results.get_derived_params() | {"scale": results.scale}, derived)
+        results.power_spectra_from_transfer(inflation_params)
+        np.testing.assert_array_equal(results.get_total_cls(), cl2)
 
         pars = new_def_params()
         pars.set_cosmology(H0=78, YHe=0.22)
@@ -2875,6 +2901,7 @@ class CambTest(unittest.TestCase):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False, halofit_version=version)
             pars.set_matter_power(redshifts=[0.5, 0], kmax=2, silent=True)
             pars.NonLinear = model.NonLinear_both
+            pars.max_eta_k = 50000
             return pars
 
         def get_powers(data):
@@ -2884,6 +2911,9 @@ class CambTest(unittest.TestCase):
             )
 
         results = camb.get_results(get_pars("mead2020"))
+        # without C_l there are no lensing sources, so only the requested redshifts and kmax are calculated
+        self.assertEqual(len(results.transfer_redshifts), 2)
+        self.assertEqual(results.Params.Transfer.kmax, 2)
         original = get_powers(results)
         results.Params.NonLinearModel.set_params(halofit_version="takahashi")
         for power, expected in zip(get_powers(results), get_powers(camb.get_results(get_pars("takahashi")))):
@@ -3826,6 +3856,10 @@ class CambTest(unittest.TestCase):
             Slice_Base_L=10, deltas=[2], do_primordial_bispectrum=True, DoFisher=True, FisherNoise=0
         )
         result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
+        pickled = pickle.loads(pickle.dumps(result))
+        self.assertEqual(pickled.names, result.names)
+        np.testing.assert_array_equal(pickled.fisher, result.fisher)
+        np.testing.assert_array_equal(pickled.slices["fnl"], result.slices["fnl"])
         # Reference values are from summing over every l1, rather than interpolating
         self.assertEqual(result.lmax, 650)
         np.testing.assert_allclose(result.fisher, [[2.04364e-2, -6.9845e-3], [-6.9845e-3, 19.4930]], rtol=2e-3)

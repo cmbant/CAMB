@@ -8,14 +8,14 @@
     use MathUtils, only: brentq
     use MpiUtils, only: MpiStop
     use FlatBessels, only: bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, &
-        BJL_pre_peak_start_factor, BJL, Bessels_Free, BesselTableValue, bessel_horner_by_l, MakeBesselHornerByL
+        BJL_pre_peak_start_factor, BJL, Bessels_Free, bessel_horner_by_l, MakeBesselHornerByL
     implicit none
     private
 
     public bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
     public bessel_horner_by_l, MakeBesselHornerByL
     public phi_recurs, phi_derivative, phi_first_peak_chi, phi_first_peak_amplitude
-    public BJL, Bessels_Free, BesselTableValue
+    public BJL, Bessels_Free
 
     type, private :: phi_derivative_root_params
         integer :: l, K
@@ -241,7 +241,7 @@
     real(dl) :: sin_K, cot_K, cos_K, root_K, open_turning_ratio
     real(dl) :: phi0, phi1, phi_top
     real(dl) :: phi_minus, phi_zero, phi_plus
-    real(dl) :: b_minus, b_zero
+    real(dl) :: b_zero
     real(dl) :: cf, bphi_plus
     real(dl) :: phi_cur, phi_lm1, phi0_down, phi1_down
     real(dl) :: scale

@@ -48,6 +48,7 @@
         real(dl) :: min_redshift = 0._dl
         ! The rest are internal to this module.
         real(dl), private :: fHe
+        real(dl), private :: fraction_used ! fraction, or its default for the helium abundance
         class(CAMBdata), pointer :: State
     contains
     procedure :: ReadParams => TBaseTauWithHeReionization_ReadParams
@@ -124,8 +125,9 @@
 
         if (this%Reionization) then
 
+            this%fraction_used = this%fraction
             if (this%fraction == Reionization_DefFraction) &
-                this%fraction = 1._dl + this%fHe ! H + singly ionized He
+                this%fraction_used = 1._dl + this%fHe ! H + singly ionized He
 
             if (this%use_optical_depth) then
                 call this%zreFromOptDepth()
@@ -340,7 +342,7 @@
     else
         tgh = tanh(xod)
     end if
-    TTanhReionization_xe = (this%fraction - xstart)*(tgh + 1._dl)/2._dl + xstart + &
+    TTanhReionization_xe = (this%fraction_used - xstart)*(tgh + 1._dl)/2._dl + xstart + &
         this%SecondHelium_xe(z)
 
     end function TTanhReionization_xe
@@ -449,14 +451,14 @@
     xstart = PresentDefault(0._dl, xe_recomb)
 
     if (z <= this%reion_redshift_complete + 1d-6) then
-        TExpReionization_xe = this%fraction
+        TExpReionization_xe = this%fraction_used
     else
         lam = -log(0.5)/(this%redshift - this%reion_redshift_complete)**this%reion_exp_power
         smoothing = 1/(1 + this%reion_exp_smooth_width/(z - this%reion_redshift_complete)**2)
         frac = exp(-lam*(z - this%reion_redshift_complete)**this%reion_exp_power*smoothing)
         if (frac > exp_reion_frac_start) then
             ! Go smoothly to zero at the start, as the CMB sources depend on derivatives of the visibility
-            TExpReionization_xe = frac*(1 - (exp_reion_frac_start/frac)**2)**2*(this%fraction - xstart) + xstart
+            TExpReionization_xe = frac*(1 - (exp_reion_frac_start/frac)**2)**2*(this%fraction_used - xstart) + xstart
         else
             TExpReionization_xe = xstart
         end if

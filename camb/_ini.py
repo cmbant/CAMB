@@ -209,6 +209,16 @@ def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
         # other reionization parameters are only read when Reionization is True
         expected.Reion = type(expected.Reion)()
         expected.Reion.Reionization = False
+    elif expected.Reion.use_optical_depth:
+        # only one of the optical depth and redshift is read (the redshift is set from the optical depth in results)
+        expected.Reion.redshift = type(expected.Reion)().redshift
+    else:
+        expected.Reion.optical_depth = 0
+    if not expected.WantTransfer:
+        # only read for transfer functions, and set by the calculation (as in the parameters of results)
+        expected.Transfer.kmax = model.CAMBparams().Transfer.kmax
+    if any(window.source_type == "21cm" for window in expected.SourceWindows):
+        expected.Do21cm = True  # as set by the calculation
     if not expected.WantTensors and isinstance(expected.InitPower, InitialPowerLaw):
         # tensor parameters only read for tensors
         expected.InitPower.r = 0

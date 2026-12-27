@@ -65,5 +65,5 @@ most 4e-5 in TT and 1e-4 in EE, against 1e-3 and 7e-4 for method 1. Low-L BB wit
 is still limited by the truncation (few 1e-3), as before.
 
 Changing the default changes lensed spectra without `AccurateBB` by up to about 1e-4 at lmax 2500
-and 5e-4 (TT) at lmax 4500, and BB by a few 1e-3. The Fortran regression tests against the 2.0.6
+and 5e-4 (TT) at lmax 4500, and BB by a few 1e-3. The Fortran regression tests against the
 reference outputs pass.

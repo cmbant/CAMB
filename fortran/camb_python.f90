@@ -904,6 +904,7 @@
     type(EvolutionVars) :: EV
     type(TCustomSourceParams) :: Old
     logical :: want_tensors, want_vectors
+    type(TThermoState), allocatable :: Saved
 
     global_error_flag = 0
     outputs = 0
@@ -923,7 +924,13 @@
     end if
 
     taustart = min(times(1), GetTauStart(maxval(q)))
-    if (taustart < this%ThermoData%tauminn) call this%ThermoData%Init(this, taustart)
+    if (taustart < this%ThermoData%tauminn) then
+        ! Starting earlier changes the time steps and (slightly) everything else set from the thermal history, so
+        ! restore them afterwards: other results, and any saved time sources, are for the original ones
+        allocate(Saved)
+        call Saved%Save(this)
+        call this%ThermoData%Init(this, taustart)
+    end if
     ! Scalar modes only: with WantTensors, GetNumEqns would set up the tensor indices in the same EV,
     ! overwriting the scalar g_ix and r_ix (as in CAMB_TransfersToPowers)
     want_tensors = this%CP%WantTensors
@@ -950,6 +957,7 @@
     this%CP%WantTensors = want_tensors
     this%CP%WantVectors = want_vectors
     if (ncustomsources > 0) State%CP%CustomSources = Old
+    if (allocated(Saved)) call Saved%Restore(this)
     err = global_error_flag
 
     end function CAMB_TimeEvolution

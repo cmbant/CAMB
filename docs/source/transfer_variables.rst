@@ -42,7 +42,7 @@ The Newtonian-gauge potentials :math:`\psi` and :math:`\phi` are those of :mod:`
 for example at low redshift in standard cosmologies, Psi_N, Phi_N and Weyl coincide. The acceleration potential
 :math:`\psi` is the one that drives non-relativistic matter, whereas lensing depends on the Weyl potential.
 
-So for example, requesting var1='delta_b', var2='Weyl' or alternatively var1=model.Transfer_b, var2=model.Transfer_Weyl
+So for example, requesting var1='delta_baryon', var2='Weyl' or alternatively var1=model.Transfer_b, var2=model.Transfer_Weyl
 would get the power spectrum for the cross-correlation of the baryon density with the Weyl potential.
 All density variables :math:`\Delta_i` here are synchronous gauge.
 

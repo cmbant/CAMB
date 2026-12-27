@@ -3,7 +3,7 @@
     use constants, only: const_twopi
     implicit none
 
-    character(len=*), parameter :: version = '2.0.6'
+    character(len=*), parameter :: version = '2.1.0'
 
     ! Whether the library was built to need a CPU with AVX2 and FMA (checked by camb/baseconfig.py)
 #ifdef CAMB_AVX2

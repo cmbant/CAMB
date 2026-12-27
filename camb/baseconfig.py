@@ -420,11 +420,11 @@ def fortran_array(c_pointer, shape, dtype: type = np.float64, order="F", own_dat
 
 
 class CAMBError(Exception):
-    pass
+    """Error in a calculation, or parameters that a model does not support."""
 
 
 class CAMBValueError(ValueError):
-    pass
+    """Invalid value of an argument or parameter."""
 
 
 class CAMBUnknownArgumentError(ValueError):

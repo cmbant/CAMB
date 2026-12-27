@@ -33,6 +33,9 @@ For a standard non-editable installation use::
     pip install camb [--user]
 
 The --user is optional and only required if you don't have write permission to your main python installation.
+On Linux and Windows x86-64 the pre-compiled wheels need a CPU with AVX2 and FMA (most since about 2015); otherwise install
+from conda-forge or from source.
+
 To install from source, clone from github using::
 
     git clone --recursive https://github.com/cmbant/CAMB

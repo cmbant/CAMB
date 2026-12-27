@@ -2756,7 +2756,7 @@
     type(TSourceAdjoint), intent(inout), optional :: adj
     integer :: source_steps(nq)
     type(IntegrationVars) :: IV
-    integer :: i, j, jb, j1, j2, m, n, n1, n2, s_ix, llmax, nl_max, nsource, first_custom, nwin, j_win_need
+    integer :: i, j, jb, j1, j2, m, n, n1, s_ix, llmax, nl_max, nsource, first_custom, nwin, j_win_need
     integer :: ls(max_bessels_l_index)
     integer :: nl(nq) ! multipoles up to index nl contribute
     integer, dimension((max_bessels_l_index - 1)/bessel_block + 1, nq) :: n_start, n_start_win, n_end
@@ -4502,7 +4502,7 @@
 
     type(IntegrationVars) :: IV
     integer l, nIntSteps, nstart, nend, isgn, i, step_ix, nSubSteps, src_ix, last_ix, K
-    real(dl) nu, dtau, num1, num2, Deltachi, delchi, scalel
+    real(dl) nu, dtau, num1, num2, delchi, scalel
     real(dl) nu2, chi, chiDisp, chiDispTop
 
     real(dl) q_now, y1, ap1, sh, phi

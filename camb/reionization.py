@@ -67,6 +67,7 @@ class BaseTauWithHeReionization(ReionizationModel):
         ("max_redshift", c_double, "Maximum redshift allowed when mapping tau into reionization redshift"),
         ("__min_redshift", c_double, "Minimum redshift allowed when mapping tau into reionization redshift"),
         ("__fHe", c_double, "Helium fraction"),
+        ("__fraction_used", c_double, "Reionization fraction used, with the default for -1"),
         ("__state", f_pointer),
     )
 
@@ -202,4 +203,5 @@ class ExpReionization(BaseTauWithHeReionization):
 
     def write_ini(self, state) -> None:
         super().write_ini(state)
+        state.set("reionization_model", "ExpReionization")
         state.write_fields(self, names=("reion_redshift_complete", "reion_exp_power", "reion_exp_smooth_width"))

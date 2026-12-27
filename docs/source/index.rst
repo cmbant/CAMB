@@ -97,6 +97,7 @@ Other modules:
 
 * `Example notebook <https://camb.readthedocs.io/en/latest/CAMBdemo.html>`_
 * `CMB lensing and bispectrum notebook <https://camb.readthedocs.io/en/latest/CMBlensing.html>`_
+* `Change log <https://github.com/cmbant/CAMB/blob/master/CHANGELOG.md>`_
 * :ref:`genindex`
 
 ===================

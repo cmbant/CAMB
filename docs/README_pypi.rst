@@ -21,7 +21,7 @@ and background evolution. The code is in Python, with numerical code implemented
 See the `CAMB python example notebook <https://camb.readthedocs.io/en/latest/CAMBdemo.html>`_ for a
 quick introduction to how to use the CAMB Python package.
 
-To install the CAMB on your computer run::
+To install CAMB on your computer run::
 
     pip install camb [--user]
 
