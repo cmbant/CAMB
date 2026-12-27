@@ -420,7 +420,7 @@ class Generator:
         match node:
             case Num(text):
                 value = text.replace("d", "e")
-                if power or context.integers and value.isdigit():
+                if (power or context.integers) and value.isdigit():
                     return text
                 return f"{value}._dl" if value.isdigit() else f"{value}_dl"
             case Paren(x):

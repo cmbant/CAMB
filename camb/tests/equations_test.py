@@ -244,6 +244,12 @@ class EquationsGeneratorTest(unittest.TestCase):
         # no sign directly after an operator
         self.assertNotRegex(text, r"[*/] *[-+] *[\w(]")
 
+    def test_exponents_are_double_precision(self):
+        source = self.source.replace("clxc'   = -k*z", "clxc'   = -k*z + 0*k**1.1 + 0*k**3", 1)
+        text = self.generate(source)["equations_scalar.f90"]
+        self.assertIn("**1.1_dl", text)
+        self.assertIn("k**3\n", text)
+
     def test_no_integer_division_of_numbers(self):
         source = self.source.replace("if tau < tau0:", "if tau < tau0 and tau > 1/2:", 1)
         self.assertIn("tau > 1._dl/2._dl", self.generate(source)["equations_scalar.f90"])

@@ -271,7 +271,7 @@
                     aqdot = aq*adotoa
                     v = 1._dl/sqrt(1._dl + aq*aq)
                     B%v(nu, iq) = v
-                    vdot = -aq*aqdot/(1._dl + aq*aq)**1.5
+                    vdot = -aq*aqdot/(1._dl + aq*aq)**1.5_dl
                     B%vdot(nu, iq) = vdot
                 end do
                 B%nu_masses(nu) = State%nu_masses(nu)
