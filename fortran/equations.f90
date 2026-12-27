@@ -2267,6 +2267,7 @@
     real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
     ! Modes using the tight coupling equations
     logical, intent(in) :: tight(W)
+    logical, parameter :: share_slip = .true.
     ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
     real(dl), intent(out) :: pig_tc(W), pigdot_tc(W)
     real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)

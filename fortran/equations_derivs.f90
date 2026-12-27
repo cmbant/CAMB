@@ -419,7 +419,7 @@
     pig = D%pig
     pigdot = D%pigdot
     yprime = 0
-    call derivs_batch(D, batch_width*neq, tau, state, yprime)
+    call derivs_batch_shared(D, batch_width*neq, tau, state, yprime)
     D%pig = pig
     D%pigdot = pigdot
     shifted = state + shift*yprime
@@ -484,6 +484,7 @@
     type(EvolutionVars) :: EV
     integer, intent(in) :: neq
     integer, parameter :: W = batch_width
+    logical, parameter :: share_slip = .true.
     real(dl), intent(in) :: ay(W, neq), tau, k(W), k2(W)
     real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
     logical, intent(in) :: tight(W)
@@ -551,9 +552,7 @@
 
         do j = 2, State%TimeSteps%npoints
             tauend = times(j)
-            do m = 1, batch_width
-                skip(m) = SkipLateSources(B%lane(m)%q, tau, tauend)
-            end do
+            call SkipLateSources(B, tau, tauend, skip)
             if (all(skip)) then
                 do m = 1, B%nmodes
                     q_ix = B%lane(m)%q_ix

@@ -269,15 +269,20 @@
 
     end subroutine SetActiveModes
 
-    logical function SkipLateSources(q, tau, tauend) result(skip)
-    ! Whether the sources of wavenumber q are negligible at output time tauend (tau is the previous time)
-    real(dl), intent(in) :: q, tau, tauend
+    subroutine SkipLateSources(B, tau, tauend, skip)
+    ! Whether the sources of each mode of the batch are negligible at output time tauend (tau is the previous time)
+    type(TEvolutionBatch), intent(in) :: B
+    real(dl), intent(in) :: tau, tauend
+    logical, intent(out) :: skip(batch_width)
+    integer m
 
-    skip = .not. DebugEvolution .and. (q*tauend > max_etak_scalar .and. tauend > State%taurend) &
-        .and. .not. WantLateTime .and. (.not. CP%WantTransfer &
-        .or. tau > State%transfer_times(State%num_transfer_redshifts))
+    do m = 1, batch_width
+        skip(m) = .not. DebugEvolution .and. (B%lane(m)%q*tauend > max_etak_scalar .and. tauend > State%taurend) &
+            .and. .not. WantLateTime .and. (.not. CP%WantTransfer &
+            .or. tau > State%transfer_times(State%num_transfer_redshifts))
+    end do
 
-    end function SkipLateSources
+    end subroutine SkipLateSources
 
     subroutine SetModeLimits
     ! Module variables for the l and k*eta ranges of the active parameters
@@ -1580,9 +1585,7 @@
 
     do j = 2, State%TimeSteps%npoints
         tauend = State%TimeSteps%points(j)
-        do m = 1, batch_width
-            skip(m) = SkipLateSources(B%lane(m)%q, tau, tauend)
-        end do
+        call SkipLateSources(B, tau, tauend, skip)
         if (all(skip)) then
             do m = 1, B%nmodes
                 ThisSources%LinearSrc(B%lane(m)%q_ix, :, j) = 0
