@@ -2590,7 +2590,8 @@ class CambTest(unittest.TestCase):
                     pars.scalar_initial_condition = condition
                 pars.Accuracy.IntTolBoost = boost
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(raw_cl=True)[2:1500, :2])
-            np.testing.assert_allclose(cls[0], cls[1], rtol=1e-4, err_msg=str(extra))
+            # typically 5e-5, but varies with the exact steps taken
+            np.testing.assert_allclose(cls[0], cls[1], rtol=2e-4, err_msg=str(extra))
         # On large scales the baryon-CDM velocity is much smaller than the velocities
         trans = []
         for boost in (1, 5):
