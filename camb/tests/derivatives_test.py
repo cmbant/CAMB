@@ -196,6 +196,67 @@ class DerivativesTest(unittest.TestCase):
             with self.assertRaisesRegex(CAMBValueError, "covariance must be"):
                 camb.get_derivatives(["As", "ns"], covariance=bad, **params)
 
+    def test_neutrino_hierarchies(self):
+        def neighbours(derivs):
+            return [results.Params for _, results in derivs._neighbours["mnu"]]
+
+        def get_cls(results):
+            return np.log(results.get_lens_potential_cls(lmax=400)[2:, 0])
+
+        args = {key: value for key, value in params.items() if key != "H0"} | {"thetastar": 0.01041}
+        covariance = np.diag([0.05, 2e-4]) ** 2
+        # above the change in the number of eigenstates, just below it (at about the minimum mass), and well below it
+        for hierarchy, mnu, eigenstates, runs in (
+            ("normal", 0.07, 2, 2),
+            ("normal", 0.061, 2, 3),
+            ("normal", 0.06, 2, 3),
+            ("normal", 0.045, 1, 2),
+            ("inverted", 0.1, 2, 3),
+            ("inverted", 0.11, 2, 2),
+            ("degenerate", 0.1, 1, 2),
+        ):
+            with self.subTest(hierarchy=hierarchy, mnu=mnu):
+                model = args | {"mnu": mnu, "neutrino_hierarchy": hierarchy}
+                derivs = camb.get_derivatives(["mnu", "ombh2"], **model)
+                self.assertEqual([pars.nu_mass_eigenstates for pars in neighbours(derivs)], [eigenstates] * runs)
+                self.assertLessEqual(derivs.steps["mnu"], 0.02)
+                omnuh2 = derivs.diff(lambda results: results.Params.omnuh2, "mnu")
+                self.assertAlmostEqual(omnuh2 * 93.14, 1, delta=0.02)  # (the lightest are not quite non-relativistic)
+                # the same with a covariance
+                combined = camb.get_derivatives(["mnu", "ombh2"], covariance=covariance, **model)
+                self.assertEqual({pars.nu_mass_eigenstates for pars in neighbours(combined)}, {eigenstates})
+                expected = derivs.diff(get_cls, "mnu")
+                np.testing.assert_allclose(combined.diff(get_cls, "mnu"), expected, atol=0.02 * np.abs(expected).max())
+
+        # derivatives do not jump between just below and just above the change in the number of eigenstates
+        below, above = (
+            camb.get_derivatives("mnu", mnu=mnu, neutrino_hierarchy="normal", **args).diff(get_cls, "mnu")
+            for mnu in (0.0600, 0.0602)
+        )
+        np.testing.assert_allclose(below, above, atol=0.03 * np.abs(above).max())
+
+        # steps that are too large are reduced
+        derivs = camb.get_derivatives("mnu", steps={"mnu": 0.05}, mnu=0.08, neutrino_hierarchy="normal", **args)
+        self.assertEqual({pars.nu_mass_eigenstates for pars in neighbours(derivs)}, {2})
+        self.assertLess(derivs.steps["mnu"], 0.021)
+
+    def test_neutrino_momenta(self):
+        # the number of momenta changes between the two sides, so use the larger number for both
+        derivs = camb.get_derivatives(["mnu", "ombh2"], mnu=0.72, **params)
+        (_, plus), (_, minus) = derivs._neighbours["mnu"][:2]
+        self.assertGreater(minus.Params.Accuracy.neutrino_q_boost, 2)
+        self.assertEqual(plus.Params.Accuracy.neutrino_q_boost, 1)
+        for results in [derivs.results, *(results for _, results in derivs._neighbours["ombh2"][:2])]:
+            self.assertEqual(results.Params.Accuracy.neutrino_q_boost, 1)
+
+        def get_cls(results):
+            return np.log(results.get_cmb_power_spectra(spectra=["total"])["total"][30:, 0])
+
+        same = camb.CAMBparams()
+        same.Accuracy.neutrino_q_boost = 2.5
+        expected = camb.get_derivatives("mnu", params=same, mnu=0.72, **params).diff(get_cls, "mnu")
+        np.testing.assert_allclose(derivs.diff(get_cls, "mnu"), expected, atol=0.02 * np.abs(expected).max())
+
     def test_transfers_only(self):
         args = {
             "H0": 67.5,

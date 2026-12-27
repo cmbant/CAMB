@@ -10,6 +10,7 @@ from collections.abc import Callable, Collection, Sequence
 from inspect import Parameter
 from typing import Any
 
+from ._config import config
 from .baseconfig import CAMBError, CAMBParamRangeError, CAMBValueError, np
 from .camb import _get_setter_spec, get_results, get_transfer_functions, set_params
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
@@ -54,6 +55,14 @@ _default_steps: dict[str, tuple[float, bool] | Callable[[float], float]] = {
 _lower_bounds = dict.fromkeys(
     ("mnu", "omnuh2_active", "meffsterile", "omwdmh2", "omch2", "r", "tau", "zrei", "Alens"), 0.0
 )
+
+# If the neutrino eigenstates change this close to the base model (as a fraction of the step), use a one-sided difference
+# rather than reducing the step of a central one, since the numerical noise in the derivative is larger for small steps
+_min_step_fraction = 0.25
+
+# Neutrino masses (in units of the temperature) above which at least 4 and 5 momenta are used by default, and the values
+# of AccuracyBoost*neutrino_q_boost that give them. Must match massive_nu_transfer_q_boost_mass etc. in results.f90.
+_nu_momenta_switches = ((600.0, 1.001), (4300.0, 2.001))
 
 _theta_names = ("thetastar", "cosmomc_theta")
 
@@ -134,8 +143,9 @@ class DerivativeResults:
     :ivar results: :class:`~.results.CAMBdata` for the base model
     :ivar names: list of the names of the parameters
     :ivar values: dictionary of the base values of the parameters
-    :ivar steps: dictionary of the finite difference steps (the largest change of each parameter, if a covariance was
-        used to vary them in combination)
+    :ivar steps: dictionary of the finite difference steps used, which can be smaller than those asked for with the normal
+        and inverted neutrino hierarchies (the largest change of each parameter, if a covariance was used to vary them in
+        combination)
     """
 
     def __init__(
@@ -269,6 +279,25 @@ def _same_neutrino_content(base: CAMBparams, params: CAMBparams) -> bool:
     return (params.num_nu_massive, params.nu_mass_eigenstates) == (base.num_nu_massive, base.nu_mass_eigenstates)
 
 
+def _match_neutrino_momenta(models: list[CAMBparams]) -> None:
+    # Use the same number of neutrino momenta for all of the models that are differenced. By default the number depends on
+    # the largest neutrino mass, and changing it changes the results discontinuously.
+    if config.AccuracyTarget <= 0:
+        return
+    boosts = []
+    for pars in models:
+        boost = pars.Accuracy.AccuracyBoost * pars.Accuracy.neutrino_q_boost
+        if pars.num_nu_massive:
+            data = CAMBdata()
+            data.calc_background_no_thermo(pars)
+            max_mass = max(data.nu_masses[: pars.nu_mass_eigenstates])
+            boost = max([boost, *(needed for mass, needed in _nu_momenta_switches if max_mass > mass)])
+        boosts.append(boost)
+    for pars, boost in zip(models, boosts):
+        if boost < max(boosts):
+            pars.Accuracy.neutrino_q_boost = max(boosts) / pars.Accuracy.AccuracyBoost
+
+
 class _NeighbourModels:
     """
     The base model and the neighbouring models used for derivatives with respect to the named arguments of set_params.
@@ -293,9 +322,6 @@ class _NeighbourModels:
         set_params_args: dict,
         covariance: np.ndarray | None = None,
     ):
-        # A parameter whose central difference would change the neutrino species or eigenstates (mnu in the normal and
-        # inverted hierarchies), which changes the results discontinuously, takes a one-sided difference on a side
-        # that does not, if there is one (not with covariance)
         if isinstance(names, str):
             names = [names]
         if len(set(names)) != len(names) or not names:
@@ -366,13 +392,6 @@ class _NeighbourModels:
         if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
             quiet_args["silent"] = True
 
-        made: dict[tuple, CAMBparams] = {}
-
-        def neighbour_params(changed: dict[str, float]) -> CAMBparams:
-            if (key := tuple(sorted(changed.items()))) not in made:
-                made[key] = make_neighbour(changed)
-            return made[key]
-
         def make_neighbour(changed: dict[str, float]) -> CAMBparams:
             args = base_args | changed | quiet_args
             if not theta_name:
@@ -392,42 +411,77 @@ class _NeighbourModels:
             models.append({name: values[name] + moved * step_sizes[name] for name, moved in steps_moved.items()})
             return len(models) - 1
 
-        one_sided = [name for name in names if values[name] - step_sizes[name] < _lower_bounds.get(name, -np.inf)]
-        # side of the one-sided differences
-        sides = dict.fromkeys(one_sided, 1)
-        if covariance is None:
+        def neutrino_switch(name: str, side: int, reach: float) -> tuple[float, float] | None:
+            # Changes of the parameter just before and after the neutrino species or eigenstates become different from the
+            # base model (mnu in the normal and inverted hierarchies), or None if they are the same at a change of reach
+            args = (fixed_H0_args if theta_name else base_args) | quiet_args
 
-            def passes(name: str, moved: int) -> bool:
-                return _same_neutrino_content(
-                    base_params, neighbour_params({name: values[name] + moved * step_sizes[name]})
-                )
+            def same(change: float) -> bool:
+                return _same_neutrino_content(base_params, make_params(args | {name: values[name] + side * change}))
 
-            for name in names:
-                if name not in sides and not (passes(name, 1) and passes(name, -1)):
-                    for side in (1, -1):
-                        if passes(name, side) and passes(name, 2 * side):
-                            sides[name] = side
-                            break
-        two_sided = [name for name in names if name not in sides]
-        for name, side in sides.items():
-            for weight, moved in ((-1.5, 0), (2, 1), (-0.5, 2)):
-                index = add_model({name: side * moved}) if moved else 0
-                stencils[name].append((side * weight / step_sizes[name], index))
+            if same(reach):
+                return None
+            before, after = 0.0, reach
+            while after - before > 1e-6 * reach:
+                middle = (before + after) / 2
+                before, after = (middle, after) if same(middle) else (before, middle)
+            return before, after
+
+        # Changing the eigenstates changes the results discontinuously, so the models that are differenced should all have
+        # the same ones. A central difference uses a smaller step if needed. If the change is too close to the base model
+        # for that, the difference is one-sided, using only models with larger values. In the hierarchies these have the
+        # two eigenstates of the physical masses, even if the base model is at the minimum mass, where one is used.
+        one_sided_start: dict[str, float] = {}  # first change of the parameter in one-sided differences, in steps
+        for name in names:
+            step = step_sizes[name]
+            to_bound = values[name] - _lower_bounds.get(name, -np.inf)
+            if to_bound < step:
+                one_sided_start[name] = 0.0
+            if kinds[name] != "other" or name in _theta_names or not base_params.num_nu_massive:
+                continue
+            above = neutrino_switch(name, 1, 2 * step if to_bound < step else step)
+            below = neutrino_switch(name, -1, step) if to_bound >= step else None
+            if above is None and below is None:
+                continue
+            room = min([step, to_bound / 2, *(switch[0] for switch in (above, below) if switch)])
+            if room >= _min_step_fraction * step:
+                step_sizes[name] = room
+                one_sided_start.pop(name, None)
+            elif above and above[0] < _min_step_fraction * step:
+                one_sided_start[name] = above[1] / step
+            else:
+                one_sided_start[name] = 0.0
+                if above:
+                    step_sizes[name] = above[0] / 2
+
+        matched: list[list[int]] = []  # indices of models that should use the same neutrino momenta
+        two_sided = [name for name in names if name not in one_sided_start]
+        for name, start in one_sided_start.items():
+            # derivative at the base value of the quadratic through three equally spaced points
+            indices = [add_model({name: start + i}) if start + i else 0 for i in range(3)]
+            for weight, index in zip((-1.5 - start, 2 + 2 * start, -0.5 - start), indices):
+                stencils[name].append((weight / step_sizes[name], index))
+            if start:
+                matched.append(indices)
         if two_sided:
             directions = np.identity(len(two_sided))
             if covariance is not None:
-                indices = [names.index(name) for name in two_sided]
+                order = [names.index(name) for name in two_sided]
                 two_sided_steps = np.array([step_sizes[name] for name in two_sided])
-                directions = _rotated_directions(covariance[np.ix_(indices, indices)], two_sided_steps)
+                directions = _rotated_directions(covariance[np.ix_(order, order)], two_sided_steps)
             # directions are orthogonal, so each parameter's row of the inverse is its changes divided by squared lengths
             for direction in directions:
                 moved = {name: float(change) for name, change in zip(two_sided, direction) if change}
                 plus, minus = add_model(moved), add_model({name: -change for name, change in moved.items()})
+                matched.append([plus, minus])
                 for name, change in moved.items():
                     weight = change / (direction @ direction) / (2 * step_sizes[name])
                     stencils[name] += [(weight, plus), (-weight, minus)]
-        neighbour_pars = [None, *(neighbour_params(changed) for changed in models[1:])]
+        neighbour_pars = [None, *(make_neighbour(changed) for changed in models[1:])]
         model_kinds = [{kinds[name] for name in changed} for changed in models]
+        for indices in matched:
+            if "other" in model_kinds[indices[0]]:
+                _match_neutrino_momenta([neighbour_pars[index] for index in indices])
 
         # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
         if any(pars.WantTensors for pars in neighbour_pars if pars is not None):
@@ -487,7 +541,8 @@ def get_derivatives(
 
     Derivatives are calculated by central finite differences (one-sided near the physical boundaries of
     non-negative parameters such as mnu, r, tau and Alens). Parameters of the primordial power spectrum and
-    non-linear model re-use the transfer functions. The default steps are intended for default accuracy settings;
+    non-linear model re-use the transfer functions. In the normal and inverted neutrino hierarchies, the step for mnu is
+    reduced or the difference is one-sided if needed for the number of eigenstates to be fixed. The default steps are intended for default accuracy settings;
     for other choices check the convergence.
 
     If some parameters are nearly degenerate, small errors in the separate derivatives can give large errors in
@@ -501,6 +556,7 @@ def get_derivatives(
     :param params: optional :class:`~.model.CAMBparams` to use as the starting point for set_params (not modified).
         In this case the values of the named parameters must be in set_params_args.
     :param steps: optional dictionary of finite difference steps (absolute values), for some or all parameters
+        (for mnu in the normal and inverted neutrino hierarchies this is the largest step used)
     :param covariance: optional approximate covariance matrix of the parameters, in the order of names, used to vary
         them in uncorrelated combinations. Each combination is changed by one standard deviation, or less if needed
         for no parameter to change by more than its step. Parameters within a step of a physical boundary are still

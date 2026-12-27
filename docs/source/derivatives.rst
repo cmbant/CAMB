@@ -44,9 +44,7 @@ Method and accuracy
 -------------------
 
 Derivatives are central finite differences, or one-sided second-order differences within one step of the boundaries
-of non-negative parameters such as ``mnu``, ``r``, ``tau`` and ``Alens``. In the ``normal`` and ``inverted`` neutrino
-hierarchies, where the number of eigenstates used changes with ``mnu``, they are one-sided if needed to keep it
-fixed. There is a default step for each of the
+of non-negative parameters such as ``mnu``, ``r``, ``tau`` and ``Alens``. There is a default step for each of the
 common parameters, which can be changed using the ``steps`` argument, and must be given for other parameters.
 The default for ``mnu`` is 0.02 eV, or a third of the mass if that is smaller.
 
@@ -58,6 +56,18 @@ still relativistic when their effects arise, so the result is the average slope 
 it; at fixed theta the derivative with respect to ``mnu`` is also small, and only accurate to a few percent with
 default accuracy. At :math:`\ell<30`, the TT derivative with respect to ``omch2`` is only accurate to about one
 percent, and that with respect to ``mnu`` to about ten percent.
+
+In the ``normal`` and ``inverted`` neutrino hierarchies CAMB uses two mass eigenstates, but only one at about the
+minimum mass or below (:math:`\sum m_\nu\lesssim 0.06` and 0.1 eV). The differences never mix the two: the step for ``mnu``
+is reduced if needed or, if ``mnu`` is too close to the change, the difference is one-sided, using only larger masses
+with two eigenstates (with one extra run if ``mnu`` is at the minimum, as the base model is then not used). Very close to
+the minimum the derivative changes quickly with mass, since the lightest neutrinos are still relativistic, so as at
+``mnu=0`` the result depends on the step and is effectively an average over larger masses. The derivative is then also
+less accurate than the spectra because of the two-eigenstate approximation: for the normal hierarchy at 0.07 eV it differs
+by about 20% from that with three different masses.
+
+The number of neutrino momenta also depends on the largest mass (e.g. changing at about 0.72 eV), so models that are
+differenced use the larger of their numbers.
 
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).
