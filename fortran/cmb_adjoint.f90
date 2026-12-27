@@ -180,7 +180,7 @@
     ! line of sight integration). With non-linear lensing the non-linear ratio is applied as a fixed factor.
     type(CAMBdata), target :: State
     integer, intent(in) :: nsrc, nl, nq, nk, ntime
-    real(dl), intent(in) :: Delta_bar(nsrc, nl, nq)
+    real(dl), intent(in), target :: Delta_bar(nsrc, nl, nq)
     real(dl), intent(out) :: Source_bar(nk, nsrc, ntime)
     type(ClTransferData) :: CT
     type(TSourceAdjoint) :: adj
@@ -196,8 +196,7 @@
     ! (the integration wavenumbers are set up again, so leave the stored transfer functions alone)
     CT%ls = State%CLdata%CTransScal%ls
     CT%NumSources = nsrc
-    allocate(adj%Delta(nsrc, nl, nq))
-    adj%Delta = Delta_bar
+    adj%Delta => Delta_bar
     call TimeSourcesToCl(CT, adj)
     if (global_error_flag == 0) Source_bar = adj%Sources
 

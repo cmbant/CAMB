@@ -366,7 +366,7 @@
     real(dl), intent(inout), optional :: CPP_bar(0:State%CP%Max_l), Cl_bar(lmin:State%CP%Max_l, C_Temp:C_Cross)
     real(dl), intent(out), optional :: scale_bar
     integer :: l
-    real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale, template_tt, template_ee, r_cut
+    real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale, template_tt, template_ee, r_cut, shift
     real(dl) :: tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1), 3)
     real(dl) :: phi_tail(State%CP%Max_l + 1:max(lmax_phi, State%CP%Max_l + 1))
     logical :: fitted, phi_fitted, ee_from_tt
@@ -416,7 +416,7 @@
             ! short-range correlation-function lensing rings from any mismatch into the top few hundred
             ! output L. So fit the template to the model over the last few acoustic peaks (FitTemplateTail).
             template_l_scale = State%lensing_template_l_scale()
-            call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, fitted)
+            call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, fitted, ee_shift=shift)
             l = CP%Max_l
             if (.not. fitted) then
                 ! too few multipoles to fit, or the template is not usable for a fit: match amplitudes at CP%Max_l.
@@ -467,9 +467,9 @@
     contains
 
     subroutine TransposePrepare
-    real(dl), parameter :: dshift = 1e-3_dl, dscale = 1e-5_dl
+    real(dl), parameter :: dshift = 1e-3_dl, dscale = 1e-6_dl
     real(dl), allocatable :: phi_bar(:), tail_bar(:, :), shifted(:, :), Fit_bar(:, :)
-    real(dl) :: shift, shift_bar, total
+    real(dl) :: shift_bar, total
     integer :: l, l0, sgn, i
     logical :: ok
 
@@ -513,15 +513,15 @@
             tail_bar(l, 2) = CEE_bar(l)*sc
             tail_bar(l, 3) = CTE_bar(l)*sc
         end do
-        ! the dependence of the fit on the two l shifts by central differences
-        call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, ok, ee_shift=shift)
+        ! the dependence of the fit on the two l shifts by differences (one-sided for that of the template, which is
+        ! only used for the small dependence on the background)
         shift_bar = 0
         do sgn = -1, 1, 2
             call FitTemplateTail(CL, CP%Max_l, template_l_scale, shifted, ok, fixed_shift=shift + sgn*dshift)
             shift_bar = shift_bar + sgn*sum(tail_bar*shifted)/(2*dshift)
-            call FitTemplateTail(CL, CP%Max_l, template_l_scale + sgn*dscale, shifted, ok)
-            scale_bar = scale_bar + sgn*sum(tail_bar*shifted)/(2*dscale)
         end do
+        call FitTemplateTail(CL, CP%Max_l, template_l_scale + dscale, shifted, ok)
+        scale_bar = sum(tail_bar*(shifted - tail))/dscale
         l0 = max(200, CP%Max_l - 600)
         allocate(Fit_bar(l0:CP%Max_l, 3), source=0._dl)
         call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, ok, tail_bar=tail_bar, shift_bar=shift_bar, &
@@ -664,26 +664,29 @@
     do l = l0 - max_shift, lcut + max_shift
         log_template(l) = log(TemplateCl(l/s, 2))
     end do
-    best = huge(1._dl)
-    shift(2) = -max_shift
-    do i = -max_shift, max_shift
-        call LineFit(log_cl - log_template(l0 - i:lcut - i), c0(2), b(2), rss(0))
-        if (rss(0) < best) then
-            best = rss(0)
-            shift(2) = i
-        end if
-    end do
-    grid_shift = nint(shift(2))
     den = 0
-    if (abs(shift(2)) < max_shift) then
-        do i = -1, 1
-            k = grid_shift + i
-            call LineFit(log_cl - log_template(l0 - k:lcut - k), c0(2), b(2), rss(i))
+    if (present(fixed_shift)) then
+        shift(2) = fixed_shift
+    else
+        best = huge(1._dl)
+        shift(2) = -max_shift
+        do i = -max_shift, max_shift
+            call LineFit(log_cl - log_template(l0 - i:lcut - i), c0(2), b(2), rss(0))
+            if (rss(0) < best) then
+                best = rss(0)
+                shift(2) = i
+            end if
         end do
-        den = rss(-1) - 2*rss(0) + rss(1)
-        if (den > 0) shift(2) = shift(2) + (rss(-1) - rss(1))/(2*den)
+        grid_shift = nint(shift(2))
+        if (abs(shift(2)) < max_shift) then
+            do i = -1, 1
+                k = grid_shift + i
+                call LineFit(log_cl - log_template(l0 - k:lcut - k), c0(2), b(2), rss(i))
+            end do
+            den = rss(-1) - 2*rss(0) + rss(1)
+            if (den > 0) shift(2) = shift(2) + (rss(-1) - rss(1))/(2*den)
+        end if
     end if
-    if (present(fixed_shift)) shift(2) = fixed_shift
     if (present(ee_shift)) ee_shift = shift(2)
     do k = 1, 2
         do l = l0, lcut

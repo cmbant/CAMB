@@ -144,7 +144,7 @@
     ! windows or custom sources), used by cmb_adjoint
     type TSourceAdjoint
         ! input: cotangent of the transfer functions Delta_p_l_k (source, l sample, integration k)
-        real(dl), allocatable :: Delta(:, :, :)
+        real(dl), pointer, contiguous :: Delta(:, :, :) => null()
         ! output: cotangent of the linear sources ThisSources%LinearSrc (evolved k, source, time)
         real(dl), allocatable :: Sources(:, :, :)
         ! work: cotangent of the sources interpolated in k (time, source, evolved k) and of their second derivatives
@@ -345,7 +345,8 @@
     end if
 
     if (global_error_flag == 0) then
-        call InitSourceInterpolation
+        ! (the transpose does not use the interpolated sources)
+        if (.not. present(adj)) call InitSourceInterpolation
 
         max_bessels_l_index = ThisCT%ls%nl
         max_bessels_etak = maximum_qeta
@@ -1834,7 +1835,7 @@
     subroutine InitSourceAdjoint(ThisCT, adj)
     type(ClTransferData), intent(in) :: ThisCT
     type(TSourceAdjoint), intent(inout) :: adj
-    integer nq, nsrc, ntime
+    integer k, nq, nsrc, ntime
 
     nq = ThisSources%Evolve_q%npoints
     nsrc = ThisSources%SourceNum
@@ -1851,8 +1852,13 @@
         return
     end if
     if (allocated(adj%T)) deallocate(adj%T, adj%dd, adj%Sources)
-    allocate(adj%T(ntime, nsrc, nq), adj%dd(ntime, nsrc, nq), source=0._dl)
-    allocate(adj%Sources(nq, nsrc, ntime))
+    allocate(adj%T(ntime, nsrc, nq), adj%dd(ntime, nsrc, nq), adj%Sources(nq, nsrc, ntime))
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    do k = 1, nq
+        adj%T(:, :, k) = 0
+        adj%dd(:, :, k) = 0
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine InitSourceAdjoint
 
@@ -2103,10 +2109,12 @@
 
     end function LensingOnlyWindowsMinq
 
-    subroutine InterpolateSources(IV)
+    subroutine InterpolateSources(IV, steps_only)
+    ! Interpolate the sources to wavenumber IV%q, or with steps_only just set the number of time steps used
     implicit none
 
     type(IntegrationVars), intent(inout) :: IV
+    logical, intent(in), optional :: steps_only
 
     integer :: i, j
     integer :: klo, khi
@@ -2173,14 +2181,17 @@
         end if
     end do
 
+    IV%SourceSteps = step
+    if (present(steps_only)) then
+        if (steps_only) return
+    end if
+
     do j = 1, nsrc
         do i = 2, last
             IV%Source_q(i, j) = a0*ScaledSrcT(i, j, klo) + b0*ScaledSrcT(i, j, khi) + &
                 (a03*ddScaledSrcT(i, j, klo) + b03*ddScaledSrcT(i, j, khi))*ho2o6
         end do
     end do
-
-    IV%SourceSteps = step
 
     end subroutine InterpolateSources
 
@@ -2623,6 +2634,76 @@
 
     end subroutine IntegrateBlock2Transpose
 
+    pure subroutine IntegrateRangeTranspose(three, first, last, horner, bes_index, weight, sum_bar, src_bar)
+    ! Transpose of the integration of one block of multipoles over time steps first to last
+    logical, intent(in) :: three
+    integer, intent(in) :: first, last, bes_index(*)
+    real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
+    real(dl), intent(in) :: weight(*), sum_bar(bessel_block, 3)
+    real(dl), intent(inout) :: src_bar(3, *)
+
+    if (last < first) return
+    if (three) then
+        call IntegrateBlock3Transpose(last - first + 1, horner, bes_index(first), weight(first), sum_bar, &
+            src_bar(1, first))
+    else
+        call IntegrateBlock2Transpose(last - first + 1, horner, bes_index(first), weight(first), sum_bar, &
+            src_bar(1, first))
+    end if
+
+    end subroutine IntegrateRangeTranspose
+
+    pure subroutine IntegrateBlockPairTranspose(nsteps, horner1, horner2, bes_index, weight, sum_bar, src_bar, three)
+    ! As IntegrateBlock3Transpose, or IntegrateBlock2Transpose if not three, for two blocks of multipoles at the same
+    ! time steps: their products are added before summing over the multipoles
+    integer, intent(in) :: nsteps, bes_index(nsteps)
+    real(bessel_kind), intent(in) :: horner1(bessel_block, 4, *), horner2(bessel_block, 4, *)
+    real(dl), intent(in) :: weight(nsteps), sum_bar(bessel_block, 3, 2)
+    real(dl), intent(inout) :: src_bar(3, nsteps)
+    logical, intent(in) :: three
+    real(dl) :: x1, x2, x3
+    real(dl), dimension(bessel_block) :: t1, t2, t3
+    real(bessel_kind) :: a2, J1(bessel_block), J2(bessel_block)
+    integer :: n, m, ix
+
+    do n = 1, nsteps
+        ix = bes_index(n)
+        a2 = real(weight(n), bessel_kind)
+        !$OMP SIMD
+        do m = 1, bessel_block
+            J1(m) = horner1(m, 1, ix) + a2*(horner1(m, 2, ix) + a2*(horner1(m, 3, ix) + a2*horner1(m, 4, ix)))
+            J2(m) = horner2(m, 1, ix) + a2*(horner2(m, 2, ix) + a2*(horner2(m, 3, ix) + a2*horner2(m, 4, ix)))
+        end do
+        !$OMP SIMD
+        do m = 1, bessel_block
+            t1(m) = sum_bar(m, 1, 1)*J1(m) + sum_bar(m, 1, 2)*J2(m)
+            t2(m) = sum_bar(m, 2, 1)*J1(m) + sum_bar(m, 2, 2)*J2(m)
+        end do
+        x1 = 0
+        x2 = 0
+        !$OMP SIMD REDUCTION(+:x1, x2)
+        do m = 1, bessel_block
+            x1 = x1 + t1(m)
+            x2 = x2 + t2(m)
+        end do
+        src_bar(1, n) = src_bar(1, n) + x1
+        src_bar(2, n) = src_bar(2, n) + x2
+        if (three) then
+            !$OMP SIMD
+            do m = 1, bessel_block
+                t3(m) = sum_bar(m, 3, 1)*J1(m) + sum_bar(m, 3, 2)*J2(m)
+            end do
+            x3 = 0
+            !$OMP SIMD REDUCTION(+:x3)
+            do m = 1, bessel_block
+                x3 = x3 + t3(m)
+            end do
+            src_bar(3, n) = src_bar(3, n) + x3
+        end if
+    end do
+
+    end subroutine IntegrateBlockPairTranspose
+
     subroutine FlatSourceTransfers(ThisCT, q_first, nq, adj)
     ! Flat line of sight integration for nq consecutive wavenumbers, for all types of source.
     ! Sources 1 and 2 are the scalar temperature and E polarization, or tensor/vector sources, and source 3 if present
@@ -2803,45 +2884,63 @@
 
     subroutine TransposeBatch
     ! Transpose of the integration, of LimberSources and of InterpolateSources for this batch of wavenumbers
-    real(dl), allocatable :: Sbar(:, :), T(:, :, :), dd(:, :, :)
-    real(dl) :: cbar(bessel_block, 3), x, a0, b0, a03, b03, ho2o6, x1, x2
-    integer :: i, jb, j, j1, j2, m, n, n1, tn, s_ix, q_ix, klo, khi, k1, k2, nt
+    real(dl), allocatable :: Sbar(:, :, :), T(:, :, :), dd(:, :, :)
+    real(dl) :: cbar(bessel_block, 3, 2), x, a0, b0, a03, b03, ho2o6, x1, x2
+    integer :: i, jb, j, j1, j2, k, m, n, tn, s_ix, q_ix, klo, khi, k1, k2, nt, n1(2), n2(2), lo, hi
+    logical :: three
 
     nt = State%TimeSteps%npoints
     call SourceInterpolationWeights(ThisCT%q%points(q_first), k1, khi, a0, b0, a03, b03, ho2o6)
     call SourceInterpolationWeights(ThisCT%q%points(q_first + nq - 1), klo, k2, a0, b0, a03, b03, ho2o6)
-    allocate(Sbar(3, nt), T(nt, nsource, k1:k2), dd(nt, nsource, k1:k2))
+    allocate(Sbar(3, nt, nq), T(nt, nsource, k1:k2), dd(nt, nsource, k1:k2))
     T = 0
     dd = 0
+    Sbar = 0
+    ! (the loop over blocks, here pairs of blocks, outside that over wavenumbers as in the forward integration)
+    do jb = 1, (maxval(nl) - 1)/bessel_block + 1, 2
+        do i = 1, nq
+            q_ix = q_first + i - 1
+            ! cotangents of the sums of each block, and its range of time steps (empty if not used)
+            cbar = 0
+            three = .false.
+            do k = 1, 2
+                n1(k) = 1
+                n2(k) = 0
+                j1 = (jb + k - 2)*bessel_block + 1
+                j2 = min((jb + k - 1)*bessel_block, nl(i))
+                if (j1 > j2) cycle
+                if (.not. any(do_cmb(j1:j2, i))) cycle
+                n1(k) = n_start(jb + k - 1, i)
+                n2(k) = n_end(jb + k - 1, i)
+                if (nsource == 3) three = three .or. .not. all(limber_phi(j1:j2, i))
+                do j = j1, j2
+                    m = j - j1 + 1
+                    if (.not. do_cmb(j, i)) cycle
+                    if (l_sample_cmb(j)) cbar(m, 1:2, k) = adj%Delta(1:2, j, q_ix)
+                    if (nsource >= 3) then
+                        if (.not. limber_phi(j, i)) cbar(m, 3, k) = adj%Delta(3, j, q_ix)
+                    end if
+                end do
+            end do
+            ! time steps used by both blocks together, and then by one only
+            lo = max(n1(1), n1(2))
+            hi = min(n2(1), n2(2))
+            if (hi >= lo) call IntegrateBlockPairTranspose(hi - lo + 1, bessel_horner(1, 1, 1, jb), &
+                bessel_horner(1, 1, 1, jb + 1), bes_index(lo, i), left_weight(lo, i), cbar, Sbar(1, lo, i), three)
+            do k = 1, 2
+                call IntegrateRangeTranspose(three, n1(k), merge(min(n2(k), lo - 1), n2(k), hi >= lo), &
+                    bessel_horner(1, 1, 1, jb + k - 1), bes_index(1, i), left_weight(1, i), cbar(1, 1, k), &
+                    Sbar(1, 1, i))
+                if (hi >= lo) call IntegrateRangeTranspose(three, max(n1(k), hi + 1), n2(k), &
+                    bessel_horner(1, 1, 1, jb + k - 1), bes_index(1, i), left_weight(1, i), cbar(1, 1, k), &
+                    Sbar(1, 1, i))
+            end do
+        end do
+    end do
     do i = 1, nq
         q_ix = q_first + i - 1
-        Sbar = 0
-        do jb = 1, (nl(i) - 1)/bessel_block + 1
-            j1 = (jb - 1)*bessel_block + 1
-            j2 = min(jb*bessel_block, nl(i))
-            if (.not. any(do_cmb(j1:j2, i))) cycle
-            n1 = n_start(jb, i)
-            n = n_end(jb, i) - n1 + 1
-            if (n <= 0) cycle
-            cbar = 0
-            do j = j1, j2
-                m = j - j1 + 1
-                if (.not. do_cmb(j, i)) cycle
-                if (l_sample_cmb(j)) cbar(m, 1:2) = adj%Delta(1:2, j, q_ix)
-                if (nsource >= 3) then
-                    if (.not. limber_phi(j, i)) cbar(m, 3) = adj%Delta(3, j, q_ix)
-                end if
-            end do
-            if (nsource == 3 .and. .not. all(limber_phi(j1:j2, i))) then
-                call IntegrateBlock3Transpose(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
-                    cbar, Sbar(1, n1))
-            else
-                call IntegrateBlock2Transpose(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
-                    cbar, Sbar(1, n1))
-            end if
-        end do
         do tn = 1, nt
-            Sbar(:, tn) = Sbar(:, tn)*State%TimeSteps%dpoints(tn)
+            Sbar(:, tn, i) = Sbar(:, tn, i)*State%TimeSteps%dpoints(tn)
         end do
         ! Limber approximation, as LimberSources
         if (scalar_lens) then
@@ -2855,15 +2954,15 @@
                 end do
                 fac = (tau - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
                 x = adj%Delta(3, j, q_ix)*sqrt(const_pi/2/(ls(j) + 0.5_dl))/ThisCT%q%points(q_ix)
-                Sbar(3, n) = Sbar(3, n) + (1 - fac)*x
-                Sbar(3, n + 1) = Sbar(3, n + 1) + fac*x
+                Sbar(3, n, i) = Sbar(3, n, i) + (1 - fac)*x
+                Sbar(3, n + 1, i) = Sbar(3, n + 1, i) + fac*x
             end do
         end if
         ! interpolation in k, as InterpolateSources
         call SourceInterpolationWeights(ThisCT%q%points(q_ix), klo, khi, a0, b0, a03, b03, ho2o6)
         do s_ix = 1, nsource
             do tn = 2, source_steps(i)
-                x1 = Sbar(s_ix, tn)
+                x1 = Sbar(s_ix, tn, i)
                 x2 = ho2o6*x1
                 T(tn, s_ix, klo) = T(tn, s_ix, klo) + a0*x1
                 T(tn, s_ix, khi) = T(tn, s_ix, khi) + b0*x1
@@ -2887,7 +2986,7 @@
     call IntegrationVars_Init(IV)
     IV%q_ix = q_first + i - 1
     IV%q = ThisCT%q%points(IV%q_ix)
-    call InterpolateSources(IV)
+    call InterpolateSources(IV, steps_only=present(adj))
     if (nsource <= 3) return
 
     if (allocated(window_qmax)) then
