@@ -1839,8 +1839,8 @@ class CambTest(unittest.TestCase):
         ell = np.arange(100, 1801)
         self.assertLess(np.max(np.abs(flat[ell] - full[ell]) / scale(full)[ell]), 5e-3)
         # on the flat sky the channels depend only on v - u and the unlensed spectrum
-        np.testing.assert_array_equal(flat[:, 3], flat[:, 2])
-        np.testing.assert_array_equal(flat[:, 10], flat[:, 9])  # also at L=2 (no substitution on the flat sky)
+        np.testing.assert_allclose(flat[:, 3], flat[:, 2], rtol=1e-11)
+        np.testing.assert_allclose(flat[:, 10], flat[:, 9], rtol=1e-11)  # also at L=2 (no substitution on the flat sky)
         # L=2: spin +-3 channels replaced by the spin +-1 ones
         np.testing.assert_array_equal(full[2, [3, 4, 6, 7, 10, 11]], full[2, [2, 2, 5, 5, 8, 9]])
         self.assertEqual(np.max(np.abs(full[:2, 2:])), 0)

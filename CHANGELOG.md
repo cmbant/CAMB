@@ -139,8 +139,8 @@ Some models and options change by more:
   warning.
 - The current Intel compiler `ifx` can be used (`COMPILER=ifx python setup.py make`), and is used by default if there is no
   ifort or gfortran. The last versions of `ifort` work again: they failed to build, crashed with more than one thread, and
-  gave wrong correlations of the lensing potential with narrow windows. Building with only LLVM flang installed now works on
-  Linux.
+  gave wrong correlations of the lensing potential with narrow windows. Both are now about as fast as gfortran. Building with
+  only LLVM flang installed now works on Linux.
 - Building with MinGW gfortran 13 on Windows no longer crashes the compiler.
 - The PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an error on
   import without them. In that case install from conda-forge, or compile from source.

@@ -2374,6 +2374,7 @@
             J_l(m) = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
         end do
         J_all(:, n) = J_l
+        !$OMP SIMD
         do m = 1, bessel_block
             t1(m) = t1(m) + src(1, n)*J_l(m)
             t2(m) = t2(m) + src(2, n)*J_l(m)
@@ -2402,6 +2403,7 @@
     do n = 1, nsteps
         ix = bes_index(n)
         a2 = real(weight(n), bessel_kind)
+        !$OMP SIMD PRIVATE(J_l)
         do m = 1, bessel_block
             J_l = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
             t1(m) = t1(m) + src(1, n)*J_l
@@ -4353,11 +4355,8 @@
         if (CTrans%Limber_l_min(w_ix) /= 0) limber_min(w_ix) = CTrans%Limber_l_min(w_ix)
     end do
 
-#ifndef __INTEL_COMPILER
-    ! Can't use OpenMP here on ifort. Does not terminate.
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 1), PRIVATE(j, j1, j2, m, n, q_ix, w_ix, w_ix2), &
     !$OMP PRIVATE(weight, ell, ctnorm, dbletmp, delta, delta_lens_cmb, sums, fac, nscal, i, cl, cl_arr)
-#endif
     do j1 = 1, CTrans%ls%nl, l_block
         j2 = min(j1 + l_block - 1, CTrans%ls%nl)
         ! Integrate dk/k Delta_l_q**2 * Power(k)
@@ -4444,9 +4443,7 @@
             if (State%CP%Want_cl_2D_Array) iCl_Array(j, :, :) = cl_arr
         end do
     end do
-#ifndef __INTEL_COMPILER
     !$OMP END PARALLEL DO
-#endif
 
     contains
 

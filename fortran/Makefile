@@ -56,7 +56,14 @@ COMMON_FFLAGS = -fpp -openmp
 endif
 COMMON_FFLAGS += -gen-dep=$$*.d
 
-FFLAGS = -fp-model precise -W0 -WB $(COMMON_FFLAGS)
+ifeq ($(INTELF90),ifx)
+#(-fp-model precise turns off fused multiply-add in ifx, which is much slower. These are similar to the gfortran rules:
+# sums are not reordered and NaNs are handled)
+FPFLAGS = -fp-model fast -fhonor-nans -fhonor-infinities -fno-associative-math -fno-reciprocal-math -assume protect_parens
+else
+FPFLAGS = -fp-model precise
+endif
+FFLAGS = $(FPFLAGS) -W0 -WB $(COMMON_FFLAGS)
 DEBUGFLAGS =  -g -check all -check noarg_temp_created -traceback -fpe0 $(COMMON_FFLAGS)
 
 ifeq ($(shell uname -s),Darwin)
