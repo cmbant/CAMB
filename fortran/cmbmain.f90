@@ -152,7 +152,7 @@
     end type TSourceAdjoint
 
     public cmbmain, TimeSourcesToCl, ClTransferToCl, InitVars, GetTauStart, CAMBMain_Free ! InitVars for BAO hack
-    public TSourceAdjoint, ScaleScalarCl
+    public TSourceAdjoint, ScaleScalarCl, NonlinearScalarSources
 
     contains
 
@@ -1768,6 +1768,20 @@
     !$OMP END PARALLEL DO
 
     end subroutine MakeNonlinearSources
+
+    subroutine NonlinearScalarSources(Scaled)
+    ! The saved scalar time sources with the non-linear lensing ratio applied, for the active State
+    real(dl), intent(out) :: Scaled(:, :, :)
+
+    ThisSources => State%ScalarTimeSources
+    call MakeNonlinearSources
+    if (global_error_flag == 0) Scaled = ScaledSrc
+    if (associated(ScaledSrc)) then
+        if (.not. associated(ScaledSrc, ThisSources%LinearSrc)) deallocate(ScaledSrc)
+        nullify(ScaledSrc)
+    end if
+
+    end subroutine NonlinearScalarSources
 
     subroutine InitSourceInterpolation
     ! Get the second derivatives of the sources needed to interpolate them to other k-values.

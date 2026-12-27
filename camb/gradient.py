@@ -1,0 +1,406 @@
+r"""
+Gradients of functions of the CMB power spectra, such as log likelihoods, with respect to input parameters, using
+the transposes (adjoints) of the calculation, see :func:`get_gradient`.
+
+The cost of a gradient does not depend much on the number of parameters. Only parameters of the primordial power
+spectrum are supported at present: the others need the transposed perturbation evolution.
+"""
+
+import ctypes
+from collections.abc import Callable, Sequence
+
+from ._config import config
+from .baseconfig import CAMBError, CAMBValueError, lib_import, np
+from .camb import get_transfer_functions
+from .derivatives import _NeighbourModels
+from .model import CAMBparams, NonLinear_both, NonLinear_lens
+from .results import CAMBdata
+
+_unlensed_keys = ("unlensed_scalar", "unlensed_total")
+_spectra = ("total", *_unlensed_keys, "lensed_scalar", "lens_potential")
+
+
+def _int(value):
+    return ctypes.byref(ctypes.c_int(int(value)))
+
+
+def _zeros(*shape) -> np.ndarray:
+    return np.zeros(shape, order="F")
+
+
+def _call(module: str, name: str, *args) -> None:
+    """Call a Fortran module subroutine, passing numpy arrays by reference"""
+    args = [a.ctypes.data_as(ctypes.c_void_p) if isinstance(a, np.ndarray) else a for a in args]
+    lib_import(module, "", name)(*args)
+    config.check_global_error(name)
+
+
+class _Adjoint:
+    """
+    The Fortran transposes (fortran/cmb_adjoint.f90) applied to results that kept their time sources. Arrays are in
+    the units and layout of the Fortran.
+    """
+
+    def __init__(self, results: CAMBdata):
+        self.results = results
+        sizes = np.zeros(9, dtype=np.int32)
+        self._call("cmb_adjoint", "getadjointsizes", sizes)
+        self.nk, self.nsrc, self.nt, self.nl, self.nq, self.lmin, self.lmax, self.ncl, self.lmax_lensed = map(
+            int, sizes
+        )
+
+    def _call(self, module: str, name: str, *args) -> None:
+        _call(module, name, ctypes.byref(self.results), *args)
+
+    def source_grids(self) -> tuple[np.ndarray, np.ndarray]:
+        """Evolved wavenumbers and times of the time sources"""
+        k, tau = np.zeros(self.nk), np.zeros(self.nt)
+        self._call("cmb_adjoint", "getscalarsourcegrids", _int(self.nk), _int(self.nt), k, tau)
+        return k, tau
+
+    def scalar_cls(self) -> np.ndarray:
+        """The internal unlensed C_l[lmin:lmax, TT EE TE PP PT PE]"""
+        Cl = _zeros(self.lmax - self.lmin + 1, self.ncl)
+        self._call("cmb_adjoint", "getscalarcls", _int(self.lmin), _int(self.lmax), _int(self.ncl), Cl)
+        return Cl
+
+    def set_scalar_cls(self, Cl: np.ndarray) -> None:
+        Cl = np.asfortranarray(Cl)
+        self._call("cmb_adjoint", "setscalarcls", _int(self.lmin), _int(self.lmax), _int(self.ncl), Cl)
+
+    def lensing_adjoint(self, lensed_bar: np.ndarray) -> tuple[np.ndarray, float]:
+        """From d/d(lensed C_l[lmin:lmax_lensed, TT EE BB TE]) to d/d(unlensed C_l[lmin:lmax, TT EE TE PP])"""
+        lensed_bar = np.asfortranarray(lensed_bar)
+        Cl_bar = _zeros(self.lmax - self.lmin + 1, 4)
+        scale_bar = ctypes.c_double()
+        self._call(
+            "lensing",
+            "lensclsadjoint",
+            _int(self.lmin),
+            _int(self.lmax_lensed),
+            lensed_bar,
+            _int(self.lmax),
+            Cl_bar,
+            ctypes.byref(scale_bar),
+        )
+        return Cl_bar, scale_bar.value
+
+    def cl_adjoint(self, Cl_bar: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+        """From d/d(unlensed C_l) to Delta_bar[source, l, q], P_bar[q] and the template shift"""
+        Cl_bar = np.asfortranarray(Cl_bar)
+        Delta_bar = _zeros(self.nsrc, self.nl, self.nq)
+        P_bar = _zeros(self.nq)
+        scale_bar = ctypes.c_double()
+        self._call(
+            "cmb_adjoint",
+            "scalarcladjoint",
+            _int(self.lmin),
+            _int(self.lmax),
+            _int(self.ncl),
+            Cl_bar,
+            _int(self.nsrc),
+            _int(self.nl),
+            _int(self.nq),
+            Delta_bar,
+            P_bar,
+            ctypes.byref(scale_bar),
+        )
+        return Delta_bar, P_bar, scale_bar.value
+
+    def source_adjoint(self, Delta_bar: np.ndarray) -> np.ndarray:
+        """From Delta_bar to S_bar[evolved k, source, time]"""
+        Delta_bar = np.asfortranarray(Delta_bar)
+        S_bar = _zeros(self.nk, self.nsrc, self.nt)
+        self._call(
+            "cmb_adjoint",
+            "scalarsourceadjoint",
+            _int(self.nsrc),
+            _int(self.nl),
+            _int(self.nq),
+            Delta_bar,
+            _int(self.nk),
+            _int(self.nt),
+            S_bar,
+        )
+        return S_bar
+
+    def time_sources(self) -> np.ndarray:
+        """The saved linear time sources [evolved k, source, time]"""
+        S = _zeros(self.nk, self.nsrc, self.nt)
+        self._call("cmb_adjoint", "getscalartimesources", S)
+        return S
+
+    def nonlinear_sources(self, params: CAMBparams) -> np.ndarray:
+        """
+        The time sources with the non-linear lensing ratio for the primordial power of params. Call for the parameters
+        of the results themselves last, as this leaves the non-linear ratios cached for params.
+        """
+        S = _zeros(self.nk, self.nsrc, self.nt)
+        _call(
+            "cmb_adjoint",
+            "getnonlineartimesources",
+            ctypes.byref(self.results),
+            ctypes.byref(params),
+            _int(self.nk),
+            _int(self.nsrc),
+            _int(self.nt),
+            S,
+        )
+        return S
+
+    def source_angle_contraction(self, S_bar: np.ndarray) -> np.ndarray:
+        """Sum of S_bar times the change of the sources at fixed angle, for unit d(tau0) and d(ln D)"""
+        S_bar = np.asfortranarray(S_bar)
+        X = np.zeros(2)
+        self._call("cmb_adjoint", "sourceanglecontraction", _int(self.nk), _int(self.nsrc), _int(self.nt), S_bar, X)
+        return X
+
+
+def _primordial_power(params: CAMBparams, k: np.ndarray) -> np.ndarray:
+    power = np.zeros(len(k))
+    _call("cmb_adjoint", "scalarprimordialpower", ctypes.byref(params), _int(len(k)), k, power)
+    return power
+
+
+def _output_factors(adjoint: _Adjoint, lmax: int, CMB_unit, raw_cl: bool) -> tuple[np.ndarray, np.ndarray]:
+    # The output spectra are diagonal linear functions of the internal ones: get the factors by converting unit values
+    results = adjoint.results
+    Cl = adjoint.scalar_cls()
+    adjoint.set_scalar_cls(np.ones_like(Cl))
+    try:
+        cmb = results.get_unlensed_scalar_cls(lmax, CMB_unit=CMB_unit, raw_cl=raw_cl)
+        potential = None
+        if results.Params.DoLensing:
+            potential = results.get_lens_potential_cls(lmax, CMB_unit=CMB_unit, raw_cl=raw_cl)
+    finally:
+        adjoint.set_scalar_cls(Cl)
+    return cmb, potential
+
+
+def _spectrum_cotangents(
+    adjoint: _Adjoint, cotangents: dict[str, np.ndarray], CMB_unit, raw_cl: bool
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """
+    Convert the cotangents of output spectra to those of the internal unlensed C_l[lmin:lmax, ncl] and lensed
+    C_l[lmin:lmax_lensed, 4] (None if no lensed spectra are used)
+    """
+    results = adjoint.results
+    lensing = results.Params.DoLensing
+    if unknown := set(cotangents) - set(_spectra):
+        raise CAMBValueError(f"Gradients of {sorted(unknown)} are not supported: use {', '.join(_spectra)}")
+    lmin, lmax = adjoint.lmin, adjoint.lmax
+    cmb_factor, potential_factor = _output_factors(adjoint, lmax, CMB_unit, raw_cl)
+    lensed_factor = results._scale_cls(np.ones((lmax + 1, 4)), CMB_unit, raw_cl)
+    unlensed_bar = _zeros(lmax - lmin + 1, adjoint.ncl)
+    lensed_bar = None
+    for key, cotangent in cotangents.items():
+        cotangent = np.asarray(cotangent, dtype=np.float64)
+        ncol = 3 if key == "lens_potential" else 4
+        if cotangent.ndim != 2 or cotangent.shape[1] != ncol:
+            raise CAMBValueError(f"The cotangent of {key} must have shape (lmax+1, {ncol})")
+        if not np.isfinite(cotangent).all():
+            raise CAMBValueError(f"The cotangent of {key} must be finite")
+        if key in ("lensed_scalar", "lens_potential") and not lensing:
+            raise CAMBValueError(f"{key} needs a model with lensing")
+        lensed = key == "lensed_scalar" or (key == "total" and lensing)
+        # spectra above the computed l are returned as zero, so do not depend on the parameters
+        n = min(len(cotangent), (adjoint.lmax_lensed if lensed else lmax) + 1) - lmin
+        if n <= 0:
+            continue
+        cotangent = cotangent[lmin : lmin + n]
+        if lensed:
+            if lensed_bar is None:
+                lensed_bar = _zeros(adjoint.lmax_lensed - lmin + 1, 4)
+            lensed_bar[:n] += cotangent * lensed_factor[lmin : lmin + n]
+        elif key == "lens_potential":
+            # PP, PT, PE are internal columns 3 to 5
+            unlensed_bar[:n, 3:6] += cotangent * potential_factor[lmin : lmin + n]
+        else:
+            # TT, EE, TE (BB is zero) are internal columns 0 to 2
+            columns = [0, 1, 3]
+            unlensed_bar[:n, :3] += cotangent[:, columns] * cmb_factor[lmin : lmin + n][:, columns]
+    return unlensed_bar, lensed_bar
+
+
+def _nonlinear_ratio_terms(
+    adjoint: _Adjoint,
+    S_bar: np.ndarray,
+    base_params: CAMBparams,
+    stencils: dict[str, list[tuple[float, CAMBparams, CAMBdata | None]]],
+) -> dict[str, float]:
+    """
+    The part of dL/dp from the dependence of the non-linear lensing ratio on the primordial power parameters.
+    S_bar is dL/dS for the linear sources at fixed ratio.
+    """
+    scaled = {}
+    for stencil in stencils.values():
+        for _, params, _ in stencil:
+            if params is not base_params and id(params) not in scaled:
+                scaled[id(params)] = adjoint.nonlinear_sources(params)
+    base = adjoint.nonlinear_sources(base_params)
+    # dL/d(scaled source): the scaled sources are ratio*(linear sources)
+    bar = np.divide(S_bar * adjoint.time_sources(), base, out=np.zeros_like(base), where=base != 0)
+    return {
+        name: float(sum(weight * np.sum(bar * scaled.get(id(params), base)) for weight, params, _ in stencil))
+        for name, stencil in stencils.items()
+    }
+
+
+def _assemble_gradient(
+    adjoint: _Adjoint,
+    stencils: dict[str, list[tuple[float, CAMBparams, CAMBdata | None]]],
+    P_bar: np.ndarray,
+    scale_bar: float,
+    q: np.ndarray,
+    evolution: tuple[np.ndarray, np.ndarray, np.ndarray, Callable[[CAMBdata], np.ndarray]] | None = None,
+) -> dict[str, float]:
+    r"""
+    Assemble dL/dp from the cotangents of the base model and the neighbouring models.
+
+    :param adjoint: transposes of the base model
+    :param stencils: for each parameter, a list of (weight, CAMBparams, CAMBdata) of neighbouring models, so that
+        d(x)/dp is the weighted sum of x over them. CAMBdata (background and thermal history) is only needed for
+        parameters that change the background or evolution.
+    :param P_bar: dL/d(primordial power) at the integration wavenumbers q
+    :param scale_bar: dL/d(l shift of the C_l template)
+    :param evolution: for parameters that change the background: (S_bar, k_bar, B_bar, get_B), where S_bar is dL/dS
+        for the time sources, k_bar is dL/dk for each evolved wavenumber at fixed times and background, B_bar is
+        dL/dB for the background quantities B that the sources are computed from, at fixed times, and get_B returns
+        B for a neighbouring model at the times of the base model.
+
+    The calculation is at fixed angle (see SourceAngleContraction in fortran/cmb_adjoint.f90).
+    """
+    base = adjoint.results
+    if evolution:
+        S_bar, k_bar, B_bar, get_B = evolution
+        k = adjoint.source_grids()[0]
+        X = adjoint.source_angle_contraction(S_bar)
+        Z = np.sum(k_bar * k)
+        D0 = base.tau0 - base.tau_maxvis
+    gradient = {}
+    for name, stencil in stencils.items():
+        dP = np.zeros_like(P_bar)
+        dtau0 = dln_D = dscale = 0.0
+        dB = 0
+        for weight, params, data in stencil:
+            ratio = 1.0
+            if evolution:
+                data = base if data is None else data
+                D = data.tau0 - data.tau_maxvis
+                ratio = D / D0
+                dtau0 += weight * data.tau0
+                dln_D += weight * ratio
+                dscale += weight * data.lensing_template_l_scale()
+                dB = dB + weight * get_B(data)
+            dP += weight * _primordial_power(params, q / ratio)
+        result = np.sum(P_bar * dP)
+        if evolution:
+            result += scale_bar * dscale + dtau0 * X[0] + dln_D * (X[1] - Z) + np.sum(B_bar * dB)
+        gradient[name] = float(result)
+    return gradient
+
+
+class GradientResults:
+    """
+    Results of :func:`get_gradient`.
+
+    :ivar gradient: dictionary of dL/dp, indexed by parameter name
+    :ivar value: the value of L, if a function was given, otherwise None
+    :ivar results: :class:`~.results.CAMBdata` for the base model
+    """
+
+    def __init__(self, gradient: dict[str, float], value, results: CAMBdata):
+        self.gradient = gradient
+        self.value = value
+        self.results = results
+
+
+def get_gradient(
+    names: str | Sequence[str],
+    cotangents: dict[str, np.ndarray] | Callable,
+    params: CAMBparams | None = None,
+    steps: dict[str, float] | None = None,
+    CMB_unit=None,
+    raw_cl: bool = False,
+    **set_params_args,
+) -> GradientResults:
+    r"""
+    Gradient of a scalar function L of the CMB power spectra with respect to input parameters: the vector-Jacobian
+    product of the derivatives of the spectra with dL/d(spectra). E.g.::
+
+      def log_like(cls):
+          delta = cls["total"][2 : lmax + 1, 0] - data
+          value = -0.5 * np.sum(delta**2 / variance)
+          dcl = np.zeros_like(cls["total"])
+          dcl[2 : lmax + 1, 0] = -delta / variance
+          return value, {"total": dcl}
+
+
+      result = camb.get_gradient(
+          ["As", "ns"], log_like, CMB_unit="muK", H0=67.5, ombh2=0.022, omch2=0.12, As=2e-9, ns=0.965, lmax=2500
+      )
+      result.value, result.gradient["ns"]
+
+    The model and parameters are handled as in :func:`~.derivatives.get_derivatives`. Only parameters of the
+    primordial power spectrum (any of the arguments of the set_params method of the InitialPower class) are supported
+    so far, for flat scalar models without source windows or custom sources; others raise an error. The dependence of
+    the non-linear lensing correction on these parameters is included.
+
+    :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
+    :param cotangents: dictionary of dL/d(spectrum), with keys from "total", "unlensed_scalar", "unlensed_total",
+        "lensed_scalar", "lens_potential" and arrays with the layout of
+        :meth:`~.results.CAMBdata.get_cmb_power_spectra` (first index l from zero; it may be shorter than the computed
+        range). Or a function of such a dictionary of spectra that returns (L, dictionary of dL/d(spectrum)).
+    :param params: as for :func:`~.derivatives.get_derivatives`
+    :param steps: as for :func:`~.derivatives.get_derivatives`
+    :param CMB_unit: units of the spectra, as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
+    :param raw_cl: as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
+    :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
+    :return: :class:`GradientResults`
+    """
+    models = _NeighbourModels(names, params, steps, set_params_args)
+    base_params = models.base_params
+    if unsupported := [name for name in models.names if models.kinds[name] != "power"]:
+        raise CAMBError(
+            f"get_gradient does not yet support {', '.join(unsupported)}: only primordial power spectrum parameters "
+            "(others need the transposed perturbation evolution). Use get_derivatives."
+        )
+    if base_params.WantTensors or base_params.WantVectors:
+        raise CAMBError("get_gradient does not yet support tensor or vector spectra")
+    if not (base_params.WantCls and base_params.WantScalars):
+        raise CAMBError("get_gradient needs scalar C_l")
+
+    results = get_transfer_functions(base_params, only_time_sources=True)
+    results.power_spectra_from_transfer(silent=True)
+    results.OnlyTransfers = False
+    adjoint = _Adjoint(results)
+
+    value = None
+    if callable(cotangents):
+        lmax = set_params_args.get("lmax")
+        available = _spectra if results.Params.DoLensing else ("total", *_unlensed_keys)
+        value, cotangents = cotangents(
+            results.get_cmb_power_spectra(lmax=lmax, spectra=available, CMB_unit=CMB_unit, raw_cl=raw_cl)
+        )
+
+    unlensed_bar, lensed_bar = _spectrum_cotangents(adjoint, cotangents, CMB_unit, raw_cl)
+    scale_bar = 0.0
+    if lensed_bar is not None:
+        Cl_bar, scale_bar = adjoint.lensing_adjoint(lensed_bar)
+        unlensed_bar[:, :4] += Cl_bar
+    Delta_bar, P_bar, cl_scale_bar = adjoint.cl_adjoint(unlensed_bar)
+    result_params = results.Params
+    stencils = {
+        name: [
+            (weight, result_params if pars is None else pars, None)
+            for (weight, _), pars in zip(models.stencils[name], models.params[name])
+        ]
+        for name in models.names
+    }
+    q = np.ascontiguousarray(results.get_cmb_transfer_data().q)
+    gradient = _assemble_gradient(adjoint, stencils, P_bar, scale_bar + cl_scale_bar, q)
+    if base_params.DoLensing and base_params.NonLinear in (NonLinear_lens, NonLinear_both):
+        ratio_terms = _nonlinear_ratio_terms(adjoint, adjoint.source_adjoint(Delta_bar), result_params, stencils)
+        for name, term in ratio_terms.items():
+            gradient[name] += term
+    return GradientResults(gradient, value, results)

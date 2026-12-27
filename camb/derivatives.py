@@ -238,6 +238,117 @@ class DerivativeResults:
         return self.diff(lambda data: data.get_derived_params())
 
 
+class _NeighbourModels:
+    """
+    The base model and the neighbouring models used for derivatives with respect to the named arguments of set_params.
+    The arguments are those of :func:`get_derivatives`.
+
+    :ivar names: list of the parameter names
+    :ivar values: dictionary of the base values
+    :ivar step_sizes: dictionary of the finite difference steps
+    :ivar kinds: dictionary of which part of the calculation each parameter affects: "power" (primordial power only),
+        "nonlinear" (non-linear model only) or "other"
+    :ivar base_params: CAMBparams of the base model
+    :ivar stencils: dictionary of lists of (weight, parameter value) for each derivative; None is the base model
+    :ivar params: dictionary of the lists of CAMBparams of the neighbouring models in stencils (None for the base)
+    """
+
+    def __init__(
+        self,
+        names: str | Sequence[str],
+        params: CAMBparams | None,
+        steps: dict[str, float] | None,
+        set_params_args: dict,
+    ):
+        if isinstance(names, str):
+            names = [names]
+        if len(set(names)) != len(names) or not names:
+            raise CAMBValueError("names must be a non-empty list of different parameter names")
+        if "cp" in set_params_args:
+            raise CAMBValueError("Use params rather than cp to give the CAMBparams to start from")
+        if unused := set(steps or {}) - set(names):
+            raise CAMBValueError(f"steps given for parameters that are not in names: {sorted(unused)}")
+
+        theta_names = [name for name in _theta_names if set_params_args.get(name) is not None]
+        theta_name = theta_names[0] if theta_names else None
+        setters = _setter_info(params, set_params_args)
+        values: dict[str, float] = {}
+        kinds: dict[str, str] = {}
+        step_sizes: dict[str, float] = {}
+        for name in names:
+            matches = [(kind, spec[name]) for kind, spec in setters if name in spec]
+            kinds[name] = matches[0][0] if matches else "other"
+            value = set_params_args.get(name)
+            if value is None and name not in set_params_args and params is None and matches:
+                default = matches[0][1].default
+                value = None if default is Parameter.empty else default
+            if not isinstance(value, numbers.Real) or isinstance(value, bool):
+                raise CAMBValueError(f"No numerical value of {name}: give its value as a keyword argument")
+            values[name] = float(value)
+            if steps and name in steps:
+                step = steps[name]
+            elif name in _default_steps:
+                step, relative = _default_steps[name]
+                if relative:
+                    step *= abs(value)
+            else:
+                raise CAMBValueError(f"No default step for {name}: give one using steps={{'{name}': ...}}")
+            if not step > 0:
+                raise CAMBValueError(f"The step for {name} must be positive")
+            step_sizes[name] = step
+
+        setter_H0 = set_params_args.get("setter_H0")
+
+        def make_params(args: dict) -> CAMBparams:
+            return set_params(params.copy() if params is not None else None, **args)
+
+        # base values are passed explicitly, so that base and neighbouring models are set up in the same way
+        base_args = set_params_args | values
+        base_params = make_params(base_args)
+        if theta_name:
+            _solve_H0(base_params, theta_name, base_args[theta_name], setter_H0)
+            fixed_H0_args = {key: value for key, value in base_args.items() if key not in _theta_names}
+            fixed_H0_args["H0"] = base_params.H0
+
+        # messages from set_params were already shown for the base model
+        quiet_args = {"verbose": False}
+        if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
+            quiet_args["silent"] = True
+
+        def neighbour_params(name: str, value: float) -> CAMBparams:
+            args = base_args | {name: value} | quiet_args
+            if not theta_name:
+                return make_params(args)
+            pars = make_params(fixed_H0_args | quiet_args | ({} if name == theta_name else {name: value}))
+            if kinds[name] == "other":
+                _solve_H0(pars, theta_name, args[theta_name], setter_H0)
+            return pars
+
+        # for each parameter, the (weight, parameter value) of the neighbouring models; None for the base model
+        stencils: dict[str, list[tuple[float, float | None]]] = {}
+        for name in names:
+            value, step = values[name], step_sizes[name]
+            if value - step < _lower_bounds.get(name, -np.inf):
+                stencils[name] = [(-1.5 / step, None), (2 / step, value + step), (-0.5 / step, value + 2 * step)]
+            else:
+                stencils[name] = [(0.5 / step, value + step), (-0.5 / step, value - step)]
+        neighbour_pars = {
+            name: [None if value is None else neighbour_params(name, value) for _, value in stencil]
+            for name, stencil in stencils.items()
+        }
+
+        # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
+        if any(pars.WantTensors for pars_list in neighbour_pars.values() for pars in pars_list if pars is not None):
+            base_params.WantTensors = True
+        self.names = list(names)
+        self.values = values
+        self.step_sizes = step_sizes
+        self.kinds = kinds
+        self.base_params = base_params
+        self.stencils = stencils
+        self.params = neighbour_pars
+
+
 def get_derivatives(
     names: str | Sequence[str],
     params: CAMBparams | None = None,
@@ -267,87 +378,9 @@ def get_derivatives(
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`DerivativeResults` instance
     """
-    if isinstance(names, str):
-        names = [names]
-    if len(set(names)) != len(names) or not names:
-        raise CAMBValueError("names must be a non-empty list of different parameter names")
-    if "cp" in set_params_args:
-        raise CAMBValueError("Use params rather than cp to give the CAMBparams to start from")
-    if unused := set(steps or {}) - set(names):
-        raise CAMBValueError(f"steps given for parameters that are not in names: {sorted(unused)}")
-
-    theta_names = [name for name in _theta_names if set_params_args.get(name) is not None]
-    theta_name = theta_names[0] if theta_names else None
-    setters = _setter_info(params, set_params_args)
-    values: dict[str, float] = {}
-    kinds: dict[str, str] = {}
-    step_sizes: dict[str, float] = {}
-    for name in names:
-        matches = [(kind, spec[name]) for kind, spec in setters if name in spec]
-        kinds[name] = matches[0][0] if matches else "other"
-        value = set_params_args.get(name)
-        if value is None and name not in set_params_args and params is None and matches:
-            default = matches[0][1].default
-            value = None if default is Parameter.empty else default
-        if not isinstance(value, numbers.Real) or isinstance(value, bool):
-            raise CAMBValueError(f"No numerical value of {name}: give its value as a keyword argument")
-        values[name] = float(value)
-        if steps and name in steps:
-            step = steps[name]
-        elif name in _default_steps:
-            step, relative = _default_steps[name]
-            if relative:
-                step *= abs(value)
-        else:
-            raise CAMBValueError(f"No default step for {name}: give one using steps={{'{name}': ...}}")
-        if not step > 0:
-            raise CAMBValueError(f"The step for {name} must be positive")
-        step_sizes[name] = step
-
-    setter_H0 = set_params_args.get("setter_H0")
-
-    def make_params(args: dict) -> CAMBparams:
-        return set_params(params.copy() if params is not None else None, **args)
-
-    # base values are passed explicitly, so that base and neighbouring models are set up in the same way
-    base_args = set_params_args | values
-    base_params = make_params(base_args)
-    if theta_name:
-        _solve_H0(base_params, theta_name, base_args[theta_name], setter_H0)
-        fixed_H0_args = {key: value for key, value in base_args.items() if key not in _theta_names}
-        fixed_H0_args["H0"] = base_params.H0
-
-    # messages from set_params were already shown for the base model
-    quiet_args = {"verbose": False}
-    if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
-        quiet_args["silent"] = True
-
-    def neighbour_params(name: str, value: float) -> CAMBparams:
-        args = base_args | {name: value} | quiet_args
-        if not theta_name:
-            return make_params(args)
-        pars = make_params(fixed_H0_args | quiet_args | ({} if name == theta_name else {name: value}))
-        if kinds[name] == "other":
-            _solve_H0(pars, theta_name, args[theta_name], setter_H0)
-        return pars
-
-    # for each parameter, the (weight, parameter value) of the neighbouring models; None for the base model
-    stencils: dict[str, list[tuple[float, float | None]]] = {}
-    for name in names:
-        value, step = values[name], step_sizes[name]
-        if value - step < _lower_bounds.get(name, -np.inf):
-            stencils[name] = [(-1.5 / step, None), (2 / step, value + step), (-0.5 / step, value + 2 * step)]
-        else:
-            stencils[name] = [(0.5 / step, value + step), (-0.5 / step, value - step)]
-    neighbour_pars = {
-        name: [None if value is None else neighbour_params(name, value) for _, value in stencil]
-        for name, stencil in stencils.items()
-    }
-
-    # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
-    if any(pars.WantTensors for pars_list in neighbour_pars.values() for pars in pars_list if pars is not None):
-        base_params.WantTensors = True
-
+    models = _NeighbourModels(names, params, steps, set_params_args)
+    names, kinds, base_params = models.names, models.kinds, models.base_params
+    stencils, neighbour_pars = models.stencils, models.params
     reuse = [name for name in names if kinds[name] != "other"]
     # non-linear lensing depends on the primordial spectrum and non-linear model, so then keep the time sources
     time_sources = bool(
@@ -384,4 +417,4 @@ def get_derivatives(
             else:
                 data = from_transfers(pars, kinds[name])
             neighbours[name].append((weight, data))
-    return DerivativeResults(base, values, step_sizes, neighbours)
+    return DerivativeResults(base, models.values, models.step_sizes, neighbours)

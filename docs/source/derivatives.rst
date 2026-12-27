@@ -88,7 +88,22 @@ Each gradient evaluation is a single :func:`~camb.derivatives.get_derivatives` c
 supported. If CAMB fails (e.g. for unphysical parameter values), JAX raises a runtime error that includes the CAMB
 error message and the parameter values.
 
+Gradients from the transposed calculation
+-----------------------------------------
+
+:func:`~camb.gradient.get_gradient` gives the gradient of one function of the CMB power spectra, such as a log
+likelihood, by applying the transposes of the lensing, :math:`C_\ell` and line of sight calculations to the derivative
+of the function with respect to the spectra. So far only parameters of the primordial power spectrum are supported
+(others raise an error)::
+
+   result = camb.get_gradient(["As", "ns"], {"total": dlike_dcl}, CMB_unit="muK", H0=67.5, ombh2=0.022,
+                              omch2=0.12, As=2e-9, ns=0.965, lmax=2500)
+   result.gradient["ns"]
+
 .. automodule:: camb.derivatives
+   :members:
+
+.. automodule:: camb.gradient
    :members:
 
 .. automodule:: camb.jax_interface
