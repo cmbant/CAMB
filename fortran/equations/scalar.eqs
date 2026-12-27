@@ -241,7 +241,7 @@ if EV%evolve_baryon_cs:
         Delta_TM = Tg
     else:
         Delta_TM = clxg/4
-    delta_p_b = (barssc0*(1 - 0.75d0*State%CP%Yhe + (1 - State%CP%Yhe)*opacity*a2/State%akthom)
+    delta_p_b = (barssc0*(1 - 0.75*State%CP%Yhe + (1 - State%CP%Yhe)*opacity*a2/State%akthom)
         *Tmat*(clxb + Delta_TM))
 else:
     Delta_TM = clxg/4
@@ -556,7 +556,7 @@ if associated(OutputTransfer) or associated(OutputSources):
                 aq     = am_o/nu_q(iq)
                 aqdot  = aq*adotoa
                 v      = 1/sqrt(1 + aq*aq)
-                vdot   = -aq*aqdot/(1 + aq*aq)**1.5d0
+                vdot   = -aq*aqdot/(1 + aq*aq)**1.5
                 pi_int    = sum(stress_term)
                 pidot_int = sum(kernel(iq)*(Psi(iq, 2)'*v + Psi(iq, 2)*vdot))
             if want_clxnu:
@@ -674,7 +674,7 @@ if associated(OutputTransfer) or associated(OutputSources):
                 visibility'', exptau, Kf(1), Kf(2))
         if custom:
             call cs2_de = DarkEnergySoundSpeed()
-            grhov_nonzero = merge(grhov_t, 1, grhov_t /= 0)  # dark energy density can be set to zero early on
+            grhov_nonzero = where(grhov_t /= 0, grhov_t, 1)  # dark energy density can be set to zero early on
             call custom_sources_func = c_f_procpointer(CP%CustomSources%c_source_func)
             call custom_sources_func(CustomSources, tau, a, adotoa, grho, gpres, w_dark_energy_t, cs2_de, grhob_t,
                 grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, k, etak, etak', phi, phi', sigma, sigma', dgrho,

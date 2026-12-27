@@ -233,6 +233,17 @@ class EquationsGeneratorTest(unittest.TestCase):
                 text = adjoint.generate(path)["equations_adjoint.f90"]
                 self.assertEqual("could not be transposed" not in text, transposed)
 
+    def test_transposed_powers_are_standard_fortran(self):
+        adjoint = load_module(GENERATOR.with_name("adjoint.py"))
+        terms = " + ".join(f"0*k**{power}" for power in ("0", "1", "3", "0.5", "(-2)", "(-0.5)"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scalar.eqs"
+            path.write_text(self.source.replace("clxc'   = -k*z", f"clxc'   = -k*z + {terms}", 1), encoding="utf-8")
+            text = adjoint.generate(path)["equations_adjoint.f90"]
+        self.assertNotIn("could not be transposed", text)
+        # no sign directly after an operator
+        self.assertNotRegex(text, r"[*/] *[-+] *[\w(]")
+
     def test_no_integer_division_of_numbers(self):
         source = self.source.replace("if tau < tau0:", "if tau < tau0 and tau > 1/2:", 1)
         self.assertIn("tau > 1._dl/2._dl", self.generate(source)["equations_scalar.f90"])

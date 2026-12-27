@@ -357,17 +357,26 @@ class Adjoint:
                         out += self.back(b, negative(f"{times(seed, above)}/{below}**2"), pad, **context)
                     return out
                 if op == "**" and number_only(b):
+                    while isinstance(b, Paren):
+                        b = b.inner
                     base = self.value(a, **context)
                     if isinstance(b, Num):
                         power = b.text.replace("d", "e")
+                        if float(power) == 0:
+                            return out
                         lower = float(power) - 1
-                        if lower != 1:
-                            base += f"**{int(lower)}" if lower.is_integer() else f"**{lower}_dl"
+                        if lower != 1 and lower != 0:
+                            exponent = f"{int(lower)}" if lower.is_integer() else f"{lower}_dl"
+                            base += f"**({exponent})" if lower < 0 else f"**{exponent}"
                         factor = power + ("_dl" if "." in power or "e" in power else "._dl")
+                        base = None if lower == 0 else base
                     else:
                         factor = self.value(b, **context)
                         base += f"**({factor} - 1._dl)"
-                    return out + self.back(a, f"{factor}*{times(seed, base)}", pad, **context)
+                    # (a sign of the seed goes in front, as Fortran does not allow "*-")
+                    sign = "-" if seed.startswith("-") else ""
+                    product = times(seed.removeprefix("-"), f"{factor}*{base}" if base else factor)
+                    return out + self.back(a, sign + product, pad, **context)
                 raise FormatError(f"line {self.gen.line}: cannot transpose '{show(node)}'")
             case Ref("where", 0, [mask, a, b]):
                 return self.masked(a, b, seed, self.value(mask, **context), pad, **context)

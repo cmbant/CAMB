@@ -247,7 +247,7 @@
             else
                 Delta_TM = clxg/4._dl
             end if
-            delta_p_b = barssc0*(1._dl - 0.75e0_dl*State%CP%Yhe + (1._dl - &
+            delta_p_b = barssc0*(1._dl - 0.75_dl*State%CP%Yhe + (1._dl - &
                 State%CP%Yhe)*opacity*a2/State%akthom)*Tmat*(clxb + Delta_TM)
         else
             Delta_TM = clxg/4._dl
@@ -765,7 +765,7 @@
                         aq = am_o/State%NuPerturbations%nu_q(iq)
                         aqdot = aq*adotoa
                         v = 1._dl/sqrt(1._dl + aq*aq)
-                        vdot = -aq*aqdot/(1._dl + aq*aq)**1.5d0
+                        vdot = -aq*aqdot/(1._dl + aq*aq)**1.5
                         pi_int = pi_int + State%NuPerturbations%nu_int_kernel(iq)*ay(:, EV%nu_ix(nu) + (iq - &
                             1)*(EV%lmaxnu_tau(nu) + 1) + 2)*v
                         pidot_int = pidot_int + State%NuPerturbations%nu_int_kernel(iq)*(ayprime(:, EV%nu_ix(nu) + &
@@ -776,7 +776,7 @@
                         aq = am_o/State%NuPerturbations%nu_q(iq)
                         aqdot = aq*adotoa
                         v = 1._dl/sqrt(1._dl + aq*aq)
-                        vdot = -aq*aqdot/(1._dl + aq*aq)**1.5d0
+                        vdot = -aq*aqdot/(1._dl + aq*aq)**1.5
                         pi_int = pi_int + State%NuPerturbations%nu_int_kernel(iq)*(ay(:, EV%r_ix + 2) + &
                             (State%nu_masses(nu)/State%NuPerturbations%nu_q(iq))**2/2._dl*ay(:, EV%nu_pert_ix + 2))*v
                         pidot_int = pidot_int + State%NuPerturbations%nu_int_kernel(iq)*((ayprime(:, EV%r_ix + 2) + &

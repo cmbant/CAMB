@@ -29,13 +29,14 @@ _gradient_steps = {
     # (at small values not less than the noise of the non-linear lensing correction allows)
     "omch2": lambda omch2: max(3e-4, 0.0025 * abs(omch2)),
     "nnu": (0.0125, False),
+    # (the visibility and its derivatives at fixed time change quickly with the reionization redshift)
+    "tau": (5e-4, False),
+    "zrei": (0.05, False),
     # (for small masses not less than the noise of the non-linear lensing correction allows)
     "mnu": lambda mnu: min(0.01, max(0.0015, mnu / 12)) if mnu > 0 else 0.01,
 }
-# Largest slope |dx_e/dz| of the ionization history for which the default steps of tau and zrei are used (the default
-# reionization has about 1.1): for sharper transitions they are reduced, so that the transition of the neighbouring
-# models moves by a small fraction of its width. Above the second value derivatives are not accurate, and refused
-_step_ionization_slope = 1.2
+# Largest slope |dx_e/dz| of the ionization history for which derivatives are accurate (the default reionization has
+# about 1.1); sharper transitions are refused
 _max_ionization_slope = 12
 # Parameters whose effect on the non-linear lensing ratio at a given wavenumber and redshift is negligible
 _no_ratio_names = ("tau", "zrei", "YHe")
@@ -556,7 +557,8 @@ def get_gradient(
         :meth:`~.results.CAMBdata.get_cmb_power_spectra` (first index l from zero; it may be shorter than the computed
         range). Or a function of such a dictionary of spectra that returns (L, dictionary of dL/d(spectrum)).
     :param params: as for :func:`~.derivatives.get_derivatives`
-    :param steps: as for :func:`~.derivatives.get_derivatives`, with smaller default values for omch2, nnu and mnu
+    :param steps: as for :func:`~.derivatives.get_derivatives`, with different default values for omch2, nnu,
+        mnu, tau and zrei
     :param CMB_unit: units of the spectra, as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
     :param raw_cl: as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
     :param nonlinear_ratio_derivatives: with non-linear lensing, include the dependence of the non-linear correction
@@ -611,13 +613,6 @@ def get_gradient(
                     f"{slope:.3g}, e.g. reionization delta_redshift below about 0.05). Only primordial power spectrum "
                     "parameters are supported."
                 )
-            scaled = {
-                name: models.step_sizes[name] * _step_ionization_slope / slope
-                for name in ("tau", "zrei")
-                if name in evolution_names and name not in (steps or {}) and slope > _step_ionization_slope
-            }
-            if scaled:
-                models = _NeighbourModels(names, params, (steps or {}) | scaled, set_params_args, _gradient_steps)
         return _gradient(
             models,
             results,

@@ -90,13 +90,13 @@
 
     message = ''
     if (.not. CP%DarkEnergy%is_cosmological_constant) message = 'transposed equations do not support dark energy &
-        perturbations'
+    &perturbations'
     if (CP%Evolve_delta_xe) message = 'transposed equations do not support perturbed ionization fraction'
     if (CP%Do21cm) message = 'transposed equations do not support 21cm perturbations'
     if (State%num_redshiftwindows > 0) message = 'transposed equations do not support redshift windows'
     if (CP%CustomSources%num_custom_sources > 0) message = 'transposed equations do not support custom sources'
     if (CP%Num_Nu_massive > 0 .and. State%NuPerturbations%nqmax > max_nq) message = 'transposed equations do not &
-        support this many momenta'
+    &support this many momenta'
 
     end function ScalarAdjointUnsupported
 
@@ -271,7 +271,7 @@
                     aqdot = aq*adotoa
                     v = 1._dl/sqrt(1._dl + aq*aq)
                     B%v(nu, iq) = v
-                    vdot = -aq*aqdot/(1._dl + aq*aq)**1.5d0
+                    vdot = -aq*aqdot/(1._dl + aq*aq)**1.5
                     B%vdot(nu, iq) = vdot
                 end do
                 B%nu_masses(nu) = State%nu_masses(nu)
@@ -614,8 +614,7 @@
             Delta_TM_s1 = Delta_TM
             Delta_TM = clxg/4._dl
         end if
-        delta_p_b = barssc0*(1._dl - 0.75e0_dl*B%Yhe + (1._dl - B%Yhe)*B%opacity*B%a2/B%akthom)*B%Tmat*(clxb + &
-            Delta_TM)
+        delta_p_b = barssc0*(1._dl - 0.75_dl*B%Yhe + (1._dl - B%Yhe)*B%opacity*B%a2/B%akthom)*B%Tmat*(clxb + Delta_TM)
     else
         Delta_TM_s2 = Delta_TM
         Delta_TM = clxg/4._dl
@@ -1247,7 +1246,7 @@
                 Bb_visibility(:) = Bb_visibility(:) + sbar(:, 2)/(B%ang_dist**2*k2)*(15._dl/8._dl)*polter_s
                 polter_s_b = polter_s_b + sbar(:, 2)/(B%ang_dist**2*k2)*(15._dl/8._dl)*B%visibility
                 adj8 = -sbar(:, 2)*(B%visibility*polter_s*(15._dl/8._dl))/(B%ang_dist**2*k2)**2
-                Bb_ang_dist(:) = Bb_ang_dist(:) + 2._dl*adj8*k2*B%ang_dist
+                Bb_ang_dist(:) = Bb_ang_dist(:) + adj8*k2*2._dl*B%ang_dist
                 k2bar = k2bar + adj8*(B%ang_dist**2)
             end if
             ISW_b = ISW_b + sbar(:, 1)
@@ -1262,12 +1261,13 @@
             Bb_visibilitydot(:) = Bb_visibilitydot(:) + adj10*(6._dl*polter_sdot)
             adj11 = quadrupole_b/(k**2)*(5._dl/8._dl)
             adj12 = adj11*B%visibility
-            kbar = kbar + 2._dl*adj12*polter_s*k
+            kbar = kbar + adj12*polter_s*2._dl*k
             polter_s_b = polter_s_b + adj12*(k**2)
             polter_sddot_b = polter_sddot_b + adj11*B%visibility*3._dl
             Bb_visibility(:) = Bb_visibility(:) + adj11*(k**2*polter_s + 3._dl*polter_sddot)
-            kbar = kbar + 2._dl*-quadrupole_b*((5._dl/8._dl)*(3._dl*polter_s*B%visibilityddot + &
-                6._dl*polter_sdot*B%visibilitydot + (k**2*polter_s + 3._dl*polter_sddot)*B%visibility))/(k**2)**2*k
+            kbar = kbar - quadrupole_b*((5._dl/8._dl)*(3._dl*polter_s*B%visibilityddot + &
+                6._dl*polter_sdot*B%visibilitydot + (k**2*polter_s + &
+                3._dl*polter_sddot)*B%visibility))/(k**2)**2*2._dl*k
             quadrupole_b = 0
             adj13 = doppler_b/k
             sigma_b = sigma_b + adj13*B%visibilitydot
@@ -1461,8 +1461,8 @@
                     adj44 = pidot_int_b*State%NuPerturbations%nu_int_kernel(iq)
                     apbar(:, EV%r_ix + 2) = apbar(:, EV%r_ix + 2) + adj44*B%v(nu, iq)
                     adj45 = adj44*B%v(nu, iq)
-                    Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + 2._dl*adj45*ayprime(:, EV%nu_pert_ix + &
-                        2)/2._dl*((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
+                    Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + adj45*ayprime(:, EV%nu_pert_ix + 2)/2._dl*2._dl &
+                        *((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
                     apbar(:, EV%nu_pert_ix + 2) = apbar(:, EV%nu_pert_ix + 2) + &
                         adj45*(((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))**2/2._dl)
                     Bb_v(:, nu, iq) = Bb_v(:, nu, iq) + adj44*(ayprime(:, EV%r_ix + 2) + &
@@ -1470,8 +1470,8 @@
                     adj46 = pidot_int_b*State%NuPerturbations%nu_int_kernel(iq)
                     aybar(:, EV%r_ix + 2) = aybar(:, EV%r_ix + 2) + adj46*B%vdot(nu, iq)
                     adj47 = adj46*B%vdot(nu, iq)
-                    Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + 2._dl*adj47*ay(:, EV%nu_pert_ix + &
-                        2)/2._dl*((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
+                    Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + adj47*ay(:, EV%nu_pert_ix + 2)/2._dl*2._dl &
+                        *((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
                     aybar(:, EV%nu_pert_ix + 2) = aybar(:, EV%nu_pert_ix + 2) + &
                         adj47*(((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))**2/2._dl)
                     Bb_vdot(:, nu, iq) = Bb_vdot(:, nu, iq) + adj46*(ay(:, EV%r_ix + 2) + &
@@ -1479,8 +1479,8 @@
                     aybar(:, EV%r_ix + 2) = aybar(:, EV%r_ix + 2) + pi_int_b*B%v(nu, &
                         iq)*State%NuPerturbations%nu_int_kernel(iq)
                     adj48 = pi_int_b*B%v(nu, iq)*State%NuPerturbations%nu_int_kernel(iq)
-                    Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + 2._dl*adj48*ay(:, EV%nu_pert_ix + &
-                        2)/2._dl*((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
+                    Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + adj48*ay(:, EV%nu_pert_ix + 2)/2._dl*2._dl &
+                        *((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
                     aybar(:, EV%nu_pert_ix + 2) = aybar(:, EV%nu_pert_ix + 2) + &
                         adj48*(((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))**2/2._dl)
                     Bb_v(:, nu, iq) = Bb_v(:, nu, iq) + pi_int_b*(State%NuPerturbations%nu_int_kernel(iq)*(ay(:, &
@@ -1801,7 +1801,7 @@
                 clx_rate_b = clx_rate_b + f_clxdot_b
                 f_clxdot_b = 0
             end if
-            adj82 = merge(0._dl, 2._dl*-nu_static_b*min(1._dl, nu_fluid_max_rate*B%adotoa/nu_relax), 1._dl <= &
+            adj82 = merge(0._dl, -nu_static_b*2._dl*min(1._dl, nu_fluid_max_rate*B%adotoa/nu_relax), 1._dl <= &
                 (nu_fluid_max_rate*B%adotoa/nu_relax))
             Bb_adotoa(:) = Bb_adotoa(:) + adj82/nu_relax*nu_fluid_max_rate
             nu_relax_b = nu_relax_b - adj82*(nu_fluid_max_rate*B%adotoa)/nu_relax**2
@@ -1870,8 +1870,8 @@
             nu_relax_b = nu_relax_b - nu_damp_b
             nu_damp_b = 0
             kbar = kbar + nu_relax_b/(sqrt(B%am_f(nu)**2 + nu_fluid_relax_am2))*nu_fluid_relax
-            Bb_am_f(:, nu) = Bb_am_f(:, nu) + 2._dl*-nu_relax_b*(k*nu_fluid_relax)/(sqrt(B%am_f(nu)**2 + &
-                nu_fluid_relax_am2))**2/(2._dl*(sqrt(B%am_f(nu)**2 + nu_fluid_relax_am2)))*B%am_f(nu)
+            Bb_am_f(:, nu) = Bb_am_f(:, nu) - nu_relax_b*(k*nu_fluid_relax)/(sqrt(B%am_f(nu)**2 + &
+                nu_fluid_relax_am2))**2/(2._dl*(sqrt(B%am_f(nu)**2 + nu_fluid_relax_am2)))*2._dl*B%am_f(nu)
             nu_relax_b = 0
             adj98 = Hsigma_k_b/k
             Bb_adotoa(:) = Bb_adotoa(:) + adj98*sigma
@@ -1996,7 +1996,7 @@
             adj109 = adj108/(1._dl + B%xe + B%fHe)
             adj110 = adj109*B%xe
             Bb_a(:) = Bb_a(:) + adj110*(B%Trad**4)*Compton_CT
-            Bb_Trad(:) = Bb_Trad(:) + 4._dl*adj110*(B%a*Compton_CT)*B%Trad**3
+            Bb_Trad(:) = Bb_Trad(:) + adj110*(B%a*Compton_CT)*4._dl*B%Trad**3
             Bb_xe(:) = Bb_xe(:) + adj109*(B%a*Compton_CT*(B%Trad**4))
             Bb_xe(:) = Bb_xe(:) - adj108*(B%a*Compton_CT*(B%Trad**4)*B%xe)/(1._dl + B%xe + B%fHe)**2
             Bb_fHe(:) = Bb_fHe(:) - adj108*(B%a*Compton_CT*(B%Trad**4)*B%xe)/(1._dl + B%xe + B%fHe)**2
@@ -2316,13 +2316,13 @@
                 adj158 = pig_tc_b*(83._dl/18._dl*(3._dl*B%dln_tau_c*sigma_gdot + 2._dl*B%dln_tau_c**2*sigma_g + &
                     B%pb43*B%fb*k/4._dl*clxgdot) - 29._dl/70._dl*k2*Kf(:, 2)*sigma_g)
                 kbar = kbar + adj158*(B%tau_c**3)*(32._dl/45._dl)
-                Bb_tau_c(:) = Bb_tau_c(:) + 3._dl*adj158*(32._dl/45._dl*k)*B%tau_c**2
+                Bb_tau_c(:) = Bb_tau_c(:) + adj158*(32._dl/45._dl*k)*3._dl*B%tau_c**2
                 adj159 = pig_tc_b*(32._dl/45._dl*k*B%tau_c**3)
                 adj160 = adj159*(83._dl/18._dl)
                 Bb_dln_tau_c(:) = Bb_dln_tau_c(:) + adj160*sigma_gdot*3._dl
                 sigma_gdot_b = sigma_gdot_b + adj160*(3._dl*B%dln_tau_c)
                 adj161 = adj159*(83._dl/18._dl)
-                Bb_dln_tau_c(:) = Bb_dln_tau_c(:) + 2._dl*adj161*sigma_g*2._dl*B%dln_tau_c
+                Bb_dln_tau_c(:) = Bb_dln_tau_c(:) + adj161*sigma_g*2._dl*2._dl*B%dln_tau_c
                 sigma_g_b = sigma_g_b + adj161*(2._dl*B%dln_tau_c**2)
                 adj162 = adj159*(83._dl/18._dl)
                 adj163 = adj162*clxgdot/4._dl
@@ -2561,7 +2561,7 @@
     Delta_xe_b = 0
     if (EV%evolve_baryon_cs) then
         adj216 = delta_p_b_b*(clxb + Delta_TM)
-        Bb_Yhe(:) = Bb_Yhe(:) - adj216*B%Tmat*barssc0*0.75e0_dl
+        Bb_Yhe(:) = Bb_Yhe(:) - adj216*B%Tmat*barssc0*0.75_dl
         adj217 = adj216*B%Tmat*barssc0
         adj218 = adj217/B%akthom
         adj219 = adj218*B%a2
@@ -2569,10 +2569,10 @@
         Bb_opacity(:) = Bb_opacity(:) + adj219*(1._dl - B%Yhe)
         Bb_a2(:) = Bb_a2(:) + adj218*((1._dl - B%Yhe)*B%opacity)
         Bb_akthom(:) = Bb_akthom(:) - adj217*((1._dl - B%Yhe)*B%opacity*B%a2)/B%akthom**2
-        Bb_Tmat(:) = Bb_Tmat(:) + adj216*(barssc0*(1._dl - 0.75e0_dl*B%Yhe + (1._dl - B%Yhe)*B%opacity*B%a2/B%akthom))
-        clxb_b = clxb_b + delta_p_b_b*(barssc0*(1._dl - 0.75e0_dl*B%Yhe + (1._dl - &
+        Bb_Tmat(:) = Bb_Tmat(:) + adj216*(barssc0*(1._dl - 0.75_dl*B%Yhe + (1._dl - B%Yhe)*B%opacity*B%a2/B%akthom))
+        clxb_b = clxb_b + delta_p_b_b*(barssc0*(1._dl - 0.75_dl*B%Yhe + (1._dl - &
             B%Yhe)*B%opacity*B%a2/B%akthom)*B%Tmat)
-        Delta_TM_b = Delta_TM_b + delta_p_b_b*(barssc0*(1._dl - 0.75e0_dl*B%Yhe + (1._dl - &
+        Delta_TM_b = Delta_TM_b + delta_p_b_b*(barssc0*(1._dl - 0.75_dl*B%Yhe + (1._dl - &
             B%Yhe)*B%opacity*B%a2/B%akthom)*B%Tmat)
         delta_p_b_b = 0
         if (EV%evolve_TM) then
@@ -2802,14 +2802,14 @@
             do iq = State%NuPerturbations%nqmax, EV%nq(nu) + 1, -1
                 aybar(:, EV%r_ix + 1) = aybar(:, EV%r_ix + 1) + flux_int_b*State%NuPerturbations%nu_int_kernel(iq)
                 adj237 = flux_int_b*State%NuPerturbations%nu_int_kernel(iq)
-                Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + 2._dl*adj237*ay(:, EV%nu_pert_ix + &
-                    1)/2._dl*((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
+                Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + adj237*ay(:, EV%nu_pert_ix + &
+                    1)/2._dl*2._dl*((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
                 aybar(:, EV%nu_pert_ix + 1) = aybar(:, EV%nu_pert_ix + 1) + &
                     adj237*(((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))**2/2._dl)
                 aybar(:, EV%r_ix) = aybar(:, EV%r_ix) + clx_int_b*(sqrt(1._dl + B%aq(nu, iq)*B%aq(nu, &
                     iq)))*State%NuPerturbations%nu_int_kernel(iq)
                 adj238 = clx_int_b*(sqrt(1._dl + B%aq(nu, iq)*B%aq(nu, iq)))*State%NuPerturbations%nu_int_kernel(iq)
-                Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + 2._dl*adj238*ay(:, EV%nu_pert_ix)/2._dl &
+                Bb_nu_masses(:, nu) = Bb_nu_masses(:, nu) + adj238*ay(:, EV%nu_pert_ix)/2._dl*2._dl &
                     *((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))/State%NuPerturbations%nu_q(iq)
                 aybar(:, EV%nu_pert_ix) = aybar(:, EV%nu_pert_ix) + &
                     adj238*(((B%nu_masses(nu))/State%NuPerturbations%nu_q(iq))**2/2._dl)

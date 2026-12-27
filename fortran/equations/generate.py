@@ -1164,14 +1164,20 @@ class Generator:
             line, name = min(unused)
             raise FormatError(f"line {line}: '{name}' is assigned but never used")
 
+    def translate_all(self, statements: list[Statement], indent: int, state: str = "ay") -> list[str]:
+        """statements, repeated until it is settled which names are per mode, as that can depend on later ones"""
+        known = None
+        while known != (known := (len(self.vector), len(self.logical))):
+            self.reset()
+            self.state = state
+            body = self.statements(statements, indent)
+        return body
+
     def block(self) -> str:
         self.vector = set(self.per_mode) | set(self.outputs) | set(ADDRESSABLE)
         self.logical: set[str] = set()
         self.all_tight = ("atom", "EV%TightCoupling")
-        # repeated as whether a name is per mode can depend on later assignments
-        for _ in range(3):
-            self.reset()
-            body = self.statements(self.body, 2)
+        body = self.translate_all(self.body, 2)
         self.check_equations()
         self.check_used()
         head = [
@@ -1198,10 +1204,7 @@ class Generator:
         saved = self.time, self.supplied
         self.time = {"a"}
         self.supplied = self.supplied | {"EV", "y", "a", "nu"}
-        for _ in range(3):
-            self.reset()
-            self.state = "y"
-            body = self.statements(parsed, 1)
+        body = self.translate_all(parsed, 1, "y")
         for result in results:
             if result not in self.assigned:
                 raise FormatError(f"line {line.number}: '{result}' is not assigned")
@@ -1270,12 +1273,15 @@ def wrap(line: str) -> str:
         return line[:cut] + "\n" + wrap(f"{indent}! {line[cut + 1 :]}")
     indent += "    "
     result = []
+    quoted = False
     while len(line) > MAX_LINE:
         cut = line.rfind(" ", len(indent) + 20, MAX_LINE - 2)
         if cut < 0:
             raise FormatError(f"cannot break line: {line}")
+        quoted ^= line[:cut].count("'") % 2 == 1
+        # (in a string the blank before "&" is part of it, and the next line must then start with "&")
         result.append(line[:cut] + " &")
-        line = indent + line[cut + 1 :]
+        line = (indent[:-4] + "&" if quoted else indent) + line[cut + 1 :]
     return "\n".join(result + [line])
 
 

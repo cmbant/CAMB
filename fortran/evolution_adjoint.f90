@@ -435,7 +435,7 @@
     type(TEvolutionBatch), intent(inout) :: B
     integer m
 
-    B%tight = B%lane(:)%TightSwitchoffTime < base_tau0
+    B%tight = B%lane(:)%TightSwitchoffTime < base_tau0 + 1
     B%uniform = .true.
     do m = 2, W
         B%uniform = B%uniform .and. SameScalarVariables(B%lane(1), B%lane(m))
@@ -677,17 +677,30 @@
     end do
     if (S%kind == record_switch .and. S%sw%next == S%EV%TightSwitchoffTime) then
         ! The variables after tight coupling also depend on the photon anisotropic stress and its derivative
-        do i = 1, 2
+        ! (and on the wavenumber, through k/opacity multiplying them for l=3: the i = 3 probe)
+        do i = 1, 3
             EV = S%EV
             EV%pig = merge(1, 0, i == 1)
             EV%pigdot = merge(1, 0, i == 2)
             column = 0
             ind = 1
+            if (i == 3) then
+                EV%pig = S%EV%pig
+                EV%pigdot = S%EV%pigdot
+                EV%k_buf = 1
+            end if
             call ApplyScalarSwitch(EV, column, S%tau, S%sw, ind)
             if (i == 1) then
                 pig_bar(m) = dot_product(after, column)
-            else
+            else if (i == 2) then
                 pigdot_bar(m) = dot_product(after, column)
+            else
+                EV = S%EV
+                EV%k_buf = 0
+                shifted = 0
+                ind = 1
+                call ApplyScalarSwitch(EV, shifted, S%tau, S%sw, ind)
+                Sweep%kbar(m) = Sweep%kbar(m) + dot_product(after, column - shifted)
             end if
         end do
     end if

@@ -61,7 +61,8 @@ Header lines:
 - `momenta iq:`: a loop over all momenta, written as two loops, the second with each family replaced by its
   `not_evolved` value.
 - `x = sum(term)` or `x = start + sum(term)`, in a loop: `x` is set to `start` before the innermost loop, and the term
-  is added for each value of its index. Each integral is written once, as one sum over all momenta.
+  is added for each value of its index. Each integral is written once, as one sum over all momenta. So `x` is reset
+  by the innermost loop only: a sum cannot run over two nested loops.
 - `tight_modes sets x, y:`: the tight coupling approximation. The block sets the listed names for tightly coupled
   modes; other modes keep the value they had. (Tight coupling can end at different times for the modes of a batch; the
   generator handles that.)
@@ -94,7 +95,8 @@ happen, with a comment giving the reason:
     # SetupScalarEv sets evolve_baryon_cs if Do21cm
     assume not (State%CP%Do21cm and not EV%evolve_baryon_cs)
 
-These lines are trusted: check that they are true of the code. (An assumption about a test that is never made, or that
+These lines are trusted, not checked against the code: verify them, and again when the code that they
+describe changes. (An assumption about a test that is never made, or that
 contradicts the others, is an error.) With them, the generator checks, over all combinations of the tests, that:
 
 - wherever a name is used it has been assigned above (a value set by `tight_modes` counts outside it only when every
