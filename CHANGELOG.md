@@ -141,9 +141,11 @@ Some models and options change by more:
 
 - The scalar equations are now written in `fortran/equations/scalar.eqs`, from which
   `python fortran/equations/generate.py` writes the Fortran (`fortran/equations_scalar.f90`), compiled both for one mode
-  and for a group of modes. See `docs/source/modifying_code.rst` before changing them. Set `camb.config.batched_k_evolution = False` to evolve
-  all modes singly. `equations_scalar_nu.f90` is replaced by `equations_scalar_helpers.f90`; the massive neutrino
-  equations are in `scalar.eqs`.
+  and for a group of modes. See `docs/source/modifying_code.rst` before changing them. Set
+  `camb.config.batched_k_evolution = False` to evolve all modes singly. `equations_scalar_nu.f90` is replaced by
+  `equations_scalar_helpers.f90`; the massive neutrino equations are in `scalar.eqs`.
+  The one change of arithmetic: the massive neutrino density used when changing to fluid variables is now calculated
+  as in the equations (multiplying by `sqrt(1 + aq**2)`, not dividing by the velocity), a difference at rounding level.
 - Dark energy classes are evolved singly unless they define `SupportsBatchedEvolution`. The perturbation methods must then
   only use their own variables, and `PerturbedStressEnergyModes` and `PerturbationEvolveModes` can be defined to vectorize
   them.

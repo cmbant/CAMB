@@ -2191,8 +2191,8 @@
 
     subroutine derivs(EV, n, tau, ay, ayprime)
     ! Evaluate the time derivatives of the scalar perturbations of one mode (and the sources or transfer outputs if
-    ! EV%OutputSources or EV%OutputTransfer are associated). The equations are in equations_scalar.f90, included
-    ! here in derivs_modes with W = 1 (and in derivs_batch with W = batch_width).
+    ! EV%OutputSources or EV%OutputTransfer are associated). The equations are written in equations/scalar.eqs,
+    ! from which equations_scalar.f90 is generated, included here in derivs_modes with W = 1 (and in derivs_batch with W = batch_width).
     type(EvolutionVars) EV
     integer n
     real(dl) ay(n), ayprime(n)
@@ -2219,7 +2219,7 @@
         pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
-    ! The arguments supply the names used by the equations (see equations_scalar.f90).
+    ! The arguments supply the names used by the equations (see equations/scalar.eqs).
     use constants, only: barssc0, Compton_CT, line21_const
     use MassiveNu
     use Recombination, only: CB1
