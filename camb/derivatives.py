@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Sequence
 from inspect import Parameter
 from typing import Any
 
-from .baseconfig import CAMBParamRangeError, CAMBValueError, np
+from .baseconfig import CAMBError, CAMBParamRangeError, CAMBValueError, np
 from .camb import _get_setter_spec, get_results, get_transfer_functions, set_params
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
 from .results import CAMBdata
@@ -57,6 +57,10 @@ _lower_bounds = dict.fromkeys(
 
 _theta_names = ("thetastar", "cosmomc_theta")
 
+# Factors on the accuracy boosts for the neighbouring models with fast=True. lSampleBoost is not changed, since it would
+# change the lmax to which lensed spectra are calculated
+_fast_boosts = {"AccuracyBoost": 0.7, "lAccuracyBoost": 0.7}
+
 _class_names = (
     "dark_energy_model",
     "initial_power_model",
@@ -85,6 +89,15 @@ def _setter_info(template: CAMBparams | None, args: dict) -> list[tuple[str, dic
     return [(kind, _get_setter_spec(setter)) for kind, setter in setters]
 
 
+def _theta(data: CAMBdata, pars: CAMBparams, theta_name: str) -> float:
+    # thetastar or cosmomc_theta of the model, calculating no more than needed
+    data.calc_background_no_thermo(pars)
+    if theta_name == "cosmomc_theta":
+        return data.cosmomc_theta()
+    zstar = data.f_get_zstar()
+    return data.sound_horizon(zstar) / (data.angular_diameter_distance(zstar) * (1 + zstar))
+
+
 def _solve_H0(pars: CAMBparams, theta_name: str, target: float, setter_H0: Callable | None) -> None:
     # Set H0 to give the target theta, to much higher accuracy than set_params, so that the noise is negligible
     # compared to the changes between neighbouring models. Starts from the value of H0 already in pars.
@@ -95,11 +108,7 @@ def _solve_H0(pars: CAMBparams, theta_name: str, target: float, setter_H0: Calla
             setter_H0(pars, H0)
         else:
             pars.H0 = H0
-        data.calc_background_no_thermo(pars)
-        if theta_name == "cosmomc_theta":
-            return data.cosmomc_theta() - target
-        zstar = data.f_get_zstar()
-        return data.sound_horizon(zstar) / (data.angular_diameter_distance(zstar) * (1 + zstar)) - target
+        return _theta(data, pars, theta_name) - target
 
     H0 = pars.H0
     error = theta_error(H0)
@@ -444,11 +453,44 @@ class _NeighbourModels:
         self.params = {name: [neighbour_pars[index] for _, index in stencil] for name, stencil in stencils.items()}
 
 
+def _fix_angle(models: _NeighbourModels, setter_H0: Callable | None) -> None:
+    # Take the differences for the other parameters at fixed thetastar rather than H0, and convert the result using
+    # df/dp|H0 = df/dp|theta - (dH0/dp|theta) df/dH0. The separate errors then largely cancel along degeneracies of H0
+    # with e.g. w. This adds weights on the H0 neighbours to the stencils, so needs no more calculations.
+    theta = _theta(CAMBdata(), models.base_params, "thetastar")
+    for name in models.names:
+        if name == "H0" or models.kinds[name] != "other":
+            continue
+        stencil = models.stencils[name]
+        solved = {0: models.base_params}
+        try:
+            for _, index in stencil:
+                if index:
+                    solved[index] = models.model_params[index].copy()
+                    _solve_H0(solved[index], "thetastar", theta, setter_H0)
+        except CAMBError:
+            continue  # use the difference at fixed H0
+        for _, index in stencil:
+            if index:
+                models.model_params[index] = solved[index]
+        if dH0 := sum(weight * solved[index].H0 for weight, index in stencil):
+            stencil += [(-dH0 * weight, index) for weight, index in models.stencils["H0"]]
+
+
+def _lower_accuracy(params: CAMBparams) -> CAMBparams:
+    params = params.copy()
+    for boost, factor in _fast_boosts.items():
+        setattr(params.Accuracy, boost, getattr(params.Accuracy, boost) * factor)
+    return params
+
+
 def get_derivatives(
     names: str | Sequence[str],
     params: CAMBparams | None = None,
     steps: dict[str, float] | None = None,
     covariance: np.ndarray | None = None,
+    *,
+    fast: bool = False,
     **set_params_args,
 ) -> DerivativeResults:
     r"""
@@ -468,10 +510,11 @@ def get_derivatives(
     for other choices check the convergence.
 
     If some parameters are nearly degenerate, small errors in the separate derivatives can give large errors in
-    the constraints from a Fisher matrix. To avoid this, give an approximate covariance of the parameters (e.g. the
-    inverse of a first Fisher matrix): the differences are then taken along its uncorrelated directions, and
-    combined to give the derivatives with respect to each parameter. Where possible also avoid strong degeneracies
-    by using thetastar or cosmomc_theta rather than H0.
+    the constraints from a Fisher matrix. For the degeneracies of H0, e.g. with w, this is avoided automatically by
+    taking the differences for the other parameters at fixed theta and converting to derivatives at fixed H0.
+    For other degeneracies, give an approximate covariance of the parameters (e.g. the inverse of a first Fisher
+    matrix): the differences are then taken along its uncorrelated directions, and combined to give the derivatives
+    with respect to each parameter.
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param params: optional :class:`~.model.CAMBparams` to use as the starting point for set_params (not modified).
@@ -481,10 +524,18 @@ def get_derivatives(
         them in uncorrelated combinations. Each combination is changed by one standard deviation, or less if needed
         for no parameter to change by more than its step. Parameters within a step of a physical boundary are still
         varied separately.
+    :param fast: if True, calculate the neighbouring models at lower accuracy (AccuracyBoost and lAccuracyBoost
+        multiplied by 0.7), which typically saves about 30% of the time, with
+        somewhat larger errors. The base model (results) is calculated at the accuracy asked for.
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`DerivativeResults` instance
     """
     models = _NeighbourModels(names, params, steps, set_params_args, covariance=covariance)
+    theta_given = any(set_params_args.get(name) is not None for name in _theta_names)
+    if "H0" in models.names and covariance is None and not theta_given:
+        _fix_angle(models, set_params_args.get("setter_H0"))
+    if fast:
+        models.model_params[1:] = [_lower_accuracy(pars) for pars in models.model_params[1:]]
     base_params, neighbour_pars, model_kinds = models.base_params, models.model_params, models.model_kinds
     stencils = models.stencils
     reuse = any("other" not in changed_kinds for changed_kinds in model_kinds[1:])
@@ -518,5 +569,16 @@ def get_derivatives(
             results.append(get_results(pars))
         else:
             results.append(from_transfers(pars, changed_kinds))
+    if fast:
+        # one-sided differences with the base model need one of the same accuracy as their other models
+        low_base = [
+            name
+            for name, stencil in stencils.items()
+            if any(not index for _, index in stencil) and any("other" in model_kinds[index] for _, index in stencil)
+        ]
+        if low_base:
+            results.append(get_results(_lower_accuracy(base_params)))
+            for name in low_base:
+                stencils[name] = [(weight, index or len(results) - 1) for weight, index in stencils[name]]
     neighbours = {name: [(weight, results[index]) for weight, index in stencil] for name, stencil in stencils.items()}
     return DerivativeResults(base, models.values, models.step_sizes, neighbours)
