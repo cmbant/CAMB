@@ -467,11 +467,13 @@
     c0 = (sy - b*sx)/n
     jump = log(CPP(lcut)/highL_CL_template(lcut, C_Phi)) - c0
     b = max(-max_index, min(max_index, b))
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
     do l = lcut + 1, ubound(tail, 1)
         tail(l) = highL_CL_template(min(l, lmax_extrap_lensing), C_Phi)* &
             exp(c0 + b*log(min(real(l, dl)/lcut, far_fac)) &
             + min(b, max_far_index)*log(max(real(l, dl)/lcut, far_fac)/far_fac) + jump*exp(-(l - lcut)/blend_l))
     end do
+    !$OMP END PARALLEL DO
 
     end subroutine FitPhiTail
 
@@ -541,12 +543,6 @@
         jump(k) = log_cl(lcut) - c0(k)
         b(k) = max(-max_slope, min(max_slope, b(k)))
     end do
-    do l = lcut + 1, ubound(tail, 1)
-        w = exp(-(l - lcut)/blend_l)
-        do k = 1, 2
-            tail(l, k) = TemplateCl((l - shift(k))/s, k)*exp(c0(k) + b(k)*(l - lcut) + jump(k)*w)
-        end do
-    end do
 
     ! TE correlation coefficient, normal equations for the three basis functions
     A = 0
@@ -562,12 +558,19 @@
     call TEBasis((lcut - shift(2))/s, basis)
     r_jump = CL%Cl_scalar(lcut, C_Cross)/sqrt(CL%Cl_scalar(lcut, C_Temp)*CL%Cl_scalar(lcut, C_E)) &
         - dot_product(basis, coef)
+
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(k, w, basis, r_pred)
     do l = lcut + 1, ubound(tail, 1)
+        w = exp(-(l - lcut)/blend_l)
+        do k = 1, 2
+            tail(l, k) = TemplateCl((l - shift(k))/s, k)*exp(c0(k) + b(k)*(l - lcut) + jump(k)*w)
+        end do
         call TEBasis((l - shift(2))/s, basis)
-        r_pred = dot_product(basis, coef) + r_jump*exp(-(l - lcut)/blend_l)
+        r_pred = dot_product(basis, coef) + r_jump*w
         r_pred = max(-0.99_dl, min(0.99_dl, r_pred))
         tail(l, 3) = r_pred*sqrt(max(0._dl, tail(l, 1)*tail(l, 2)))
     end do
+    !$OMP END PARALLEL DO
 
     contains
 
@@ -1496,7 +1499,10 @@
     real(dl), intent(in) :: source(nchannels, 0:lmax_sum), Cphil3(lmin:lmax_phi)
     real(dl), intent(out) :: transforms(0:lmax_out, nchannels)
     integer, parameter :: nblock = 32 ! integration points processed together (vectorized)
-    integer :: l, i, j, c, n, p, k, s, ib, nblocks, npairs, npoints, imin, thread_ix
+    ! Largest number of groups of blocks, each summed separately. The groups do not depend on the number of threads, so
+    ! neither does the order of the sums, and they can be given to threads dynamically (cores may have different speeds).
+    integer, parameter :: max_groups = 64
+    integer :: l, i, j, c, n, p, k, s, ib, nblocks, ngroups, group, npairs, npoints, imin
     integer :: a, b, amax, nout, max_pairs, lmax_defl
     integer :: ix(-2:2), pair_ix(nchannels, -2:2), out_pair(nchannels)
     integer, allocatable :: pair_a(:), pair_b(:)
@@ -1611,132 +1617,132 @@
     amax = maxval(pair_a(1:npairs))
     nblocks = (npoints - imin + nblock)/nblock
 
-    thread_ix = 1
-    !$ thread_ix = OMP_GET_MAX_THREADS()
-    allocate(lens_contrib(0:lmax_out, nchannels, thread_ix), source=0._dl)
+    ngroups = min(nblocks, max_groups)
+    allocate(lens_contrib(0:lmax_out, nchannels, ngroups))
     if (DebugMsgs) call Timer%Start()
 
     ! Integration points are processed in blocks of nblock so that the recurrences vectorize over points;
     ! padding points at the end of the last block have zero weight.
     !$OMP PARALLEL DEFAULT(NONE), &
-    !$OMP PRIVATE(l, i, j, c, p, k, s, ib, thread_ix, w, ix, theta, taper, fac, d, chi, d11, dm11), &
+    !$OMP PRIVATE(l, i, j, c, p, k, s, ib, group, w, ix, theta, taper, fac, d, chi, d11, dm11), &
     !$OMP PRIVATE(x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2), &
-    !$OMP SHARED(nchannels, lmin, lmax_sum, lmax_defl, lmax_out, imin, npoints, nblocks, xvals, weights), &
+    !$OMP SHARED(nchannels, lmin, lmax_sum, lmax_defl, lmax_out, imin, npoints, nblocks, ngroups, xvals, weights), &
     !$OMP SHARED(Cphil3, sigma2_highl, lfacs, source, defl_x, defl_c, defl_b), &
     !$OMP SHARED(npairs, amax, pair_a, pair_b, pair_ix, pair_phase, pair_norm, rec_x, rec_c, rec_b), &
     !$OMP SHARED(nout, out_pair, lens_contrib, theta_max, apodize_theta_width, xtaper_start)
-    thread_ix = 1
-    !$ thread_ix = OMP_GET_THREAD_NUM() + 1
     ! d(:, p, mod(l, 2)) holds d^l_{ab}(x) for pair p, the other slot d^{l-1}_{ab}
     allocate(d(nblock, npairs, 0:1), chi(nblock, nchannels))
-    !$OMP DO SCHEDULE(STATIC)
-    do ib = 1, nblocks
-        do j = 1, nblock
-            i = min(imin + (ib - 1)*nblock + j - 1, npoints)
-            x(j) = xvals(i)
-            weight(j) = weights(i)
-            if (imin + (ib - 1)*nblock + j - 1 > npoints) weight(j) = 0._dl
-            if (apodize_theta_width > 0._dl .and. x(j) < xtaper_start) then
-                theta = acos(x(j))
-                taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
-                weight(j) = weight(j)*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
-            end if
-        end do
-        cos_half = sqrt((1._dl + x)/2)
-        sin_half = sqrt((1._dl - x)/2)
+    !$OMP DO SCHEDULE(DYNAMIC)
+    do group = 1, ngroups
+        lens_contrib(:, :, group) = 0
+        do ib = (group - 1)*nblocks/ngroups + 1, group*nblocks/ngroups
+            do j = 1, nblock
+                i = min(imin + (ib - 1)*nblock + j - 1, npoints)
+                x(j) = xvals(i)
+                weight(j) = weights(i)
+                if (imin + (ib - 1)*nblock + j - 1 > npoints) weight(j) = 0._dl
+                if (apodize_theta_width > 0._dl .and. x(j) < xtaper_start) then
+                    theta = acos(x(j))
+                    taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
+                    weight(j) = weight(j)*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
+                end if
+            end do
+            cos_half = sqrt((1._dl + x)/2)
+            sin_half = sqrt((1._dl - x)/2)
 
-        ! sigma^2 = C_gl(0) - C_gl(beta) and C_gl,2, from d^l_{11} and d^l_{1,-1} (seeded at l = 1)
-        d11(:, 0) = 0._dl
-        d11(:, 1) = (1._dl + x)/2
-        dm11(:, 0) = 0._dl
-        dm11(:, 1) = (1._dl - x)/2
-        sigma2 = sigma2_highl
-        Cg2 = 0._dl
-        do l = 1, lmax_defl
-            s = mod(l, 2)
-            if (l > 1) then
-                do j = 1, nblock
-                    d11(j, s) = (defl_x(l - 1)*x(j) + defl_c(l - 1))*d11(j, 1 - s) + defl_b(l - 1)*d11(j, s)
-                    dm11(j, s) = (defl_x(l - 1)*x(j) - defl_c(l - 1))*dm11(j, 1 - s) + defl_b(l - 1)*dm11(j, s)
-                end do
-            end if
-            if (l >= lmin) then
-                do j = 1, nblock
-                    sigma2(j) = sigma2(j) + (1._dl - d11(j, s))*Cphil3(l)
-                    Cg2(j) = Cg2(j) + dm11(j, s)*Cphil3(l)
-                end do
-            end if
-        end do
-
-        d = 0._dl
-        chi = 0._dl
-        expsig = exp(-sigma2)
-        expl = 1._dl
-        facexp = 1._dl ! exp(-l(l+1) sigma^2/2) by recurrence
-        do l = 0, lmax_sum
-            s = mod(l, 2)
-            if (l > 0) then
-                ! rec_* vanish for l <= a, so this keeps d^l_{ab} = 0 until it is seeded at l = a
-                ! (explicit loops over j: array syntax with d on both sides is several times slower)
-                do p = 1, npairs
+            ! sigma^2 = C_gl(0) - C_gl(beta) and C_gl,2, from d^l_{11} and d^l_{1,-1} (seeded at l = 1)
+            d11(:, 0) = 0._dl
+            d11(:, 1) = (1._dl + x)/2
+            dm11(:, 0) = 0._dl
+            dm11(:, 1) = (1._dl - x)/2
+            sigma2 = sigma2_highl
+            Cg2 = 0._dl
+            do l = 1, lmax_defl
+                s = mod(l, 2)
+                if (l > 1) then
                     do j = 1, nblock
-                        d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
-                            + rec_b(p, l - 1)*d(j, p, s)
-                    end do
-                end do
-                expl = expl*expsig
-                facexp = facexp*expl
-            end if
-            if (l <= amax) then
-                do p = 1, npairs
-                    if (l == pair_a(p)) d(:, p, s) = &
-                        pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
-                end do
-            end if
-            if (l >= lmin) then
-                do j = 1, nblock
-                    aniso(j) = lfacs(l)*Cg2(j)/2
-                    k0(j) = facexp(j)*(1._dl + aniso(j)**2/4) - 1._dl
-                    k1(j) = facexp(j)*aniso(j)/2
-                    k2(j) = facexp(j)*aniso(j)**2/8
-                end do
-                do c = 1, nchannels
-                    w = source(c, l)*pair_phase(c, :)
-                    ix = pair_ix(c, :)
-                    do j = 1, nblock
-                        chi(j, c) = chi(j, c) + k0(j)*w(0)*d(j, ix(0), s) &
-                            + k1(j)*(w(-1)*d(j, ix(-1), s) + w(1)*d(j, ix(1), s)) &
-                            + k2(j)*(w(-2)*d(j, ix(-2), s) + w(2)*d(j, ix(2), s))
-                    end do
-                end do
-            end if
-        end do
-
-        ! Back-transform: recompute the d^L_{uv} needed (cheaper than storing them for all L)
-        do c = 1, nchannels
-            chi(:, c) = chi(:, c)*weight*pair_phase(c, 0)
-        end do
-        d = 0._dl
-        do l = 0, lmax_out
-            s = mod(l, 2)
-            do k = 1, nout
-                p = out_pair(k)
-                if (l > 0) then
-                    do j = 1, nblock
-                        d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
-                            + rec_b(p, l - 1)*d(j, p, s)
+                        d11(j, s) = (defl_x(l - 1)*x(j) + defl_c(l - 1))*d11(j, 1 - s) + defl_b(l - 1)*d11(j, s)
+                        dm11(j, s) = (defl_x(l - 1)*x(j) - defl_c(l - 1))*dm11(j, 1 - s) + defl_b(l - 1)*dm11(j, s)
                     end do
                 end if
-                if (l == pair_a(p)) d(:, p, s) = pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
+                if (l >= lmin) then
+                    do j = 1, nblock
+                        sigma2(j) = sigma2(j) + (1._dl - d11(j, s))*Cphil3(l)
+                        Cg2(j) = Cg2(j) + dm11(j, s)*Cphil3(l)
+                    end do
+                end if
             end do
+
+            d = 0._dl
+            chi = 0._dl
+            expsig = exp(-sigma2)
+            expl = 1._dl
+            facexp = 1._dl ! exp(-l(l+1) sigma^2/2) by recurrence
+            do l = 0, lmax_sum
+                s = mod(l, 2)
+                if (l > 0) then
+                    ! rec_* vanish for l <= a, so this keeps d^l_{ab} = 0 until it is seeded at l = a
+                    ! (explicit loops over j: array syntax with d on both sides is several times slower)
+                    do p = 1, npairs
+                        do j = 1, nblock
+                            d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
+                                + rec_b(p, l - 1)*d(j, p, s)
+                        end do
+                    end do
+                    expl = expl*expsig
+                    facexp = facexp*expl
+                end if
+                if (l <= amax) then
+                    do p = 1, npairs
+                        if (l == pair_a(p)) d(:, p, s) = &
+                            pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
+                    end do
+                end if
+                if (l >= lmin) then
+                    do j = 1, nblock
+                        aniso(j) = lfacs(l)*Cg2(j)/2
+                        k0(j) = facexp(j)*(1._dl + aniso(j)**2/4) - 1._dl
+                        k1(j) = facexp(j)*aniso(j)/2
+                        k2(j) = facexp(j)*aniso(j)**2/8
+                    end do
+                    do c = 1, nchannels
+                        w = source(c, l)*pair_phase(c, :)
+                        ix = pair_ix(c, :)
+                        do j = 1, nblock
+                            chi(j, c) = chi(j, c) + k0(j)*w(0)*d(j, ix(0), s) &
+                                + k1(j)*(w(-1)*d(j, ix(-1), s) + w(1)*d(j, ix(1), s)) &
+                                + k2(j)*(w(-2)*d(j, ix(-2), s) + w(2)*d(j, ix(2), s))
+                        end do
+                    end do
+                end if
+            end do
+
+            ! Back-transform: recompute the d^L_{uv} needed (cheaper than storing them for all L)
             do c = 1, nchannels
-                p = pair_ix(c, 0)
-                fac = 0._dl
-                !$OMP SIMD REDUCTION(+:fac)
-                do j = 1, nblock
-                    fac = fac + chi(j, c)*d(j, p, s)
+                chi(:, c) = chi(:, c)*weight*pair_phase(c, 0)
+            end do
+            d = 0._dl
+            do l = 0, lmax_out
+                s = mod(l, 2)
+                do k = 1, nout
+                    p = out_pair(k)
+                    if (l > 0) then
+                        do j = 1, nblock
+                            d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
+                                + rec_b(p, l - 1)*d(j, p, s)
+                        end do
+                    end if
+                    if (l == pair_a(p)) d(:, p, s) = pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
                 end do
-                lens_contrib(l, c, thread_ix) = lens_contrib(l, c, thread_ix) + fac
+                do c = 1, nchannels
+                    p = pair_ix(c, 0)
+                    fac = 0._dl
+                    !$OMP SIMD REDUCTION(+:fac)
+                    do j = 1, nblock
+                        fac = fac + chi(j, c)*d(j, p, s)
+                    end do
+                    lens_contrib(l, c, group) = lens_contrib(l, c, group) + fac
+                end do
             end do
         end do
     end do
@@ -1744,7 +1750,11 @@
     deallocate(d, chi)
     !$OMP END PARALLEL
 
-    transforms = sum(lens_contrib, dim=3)
+    ! (not sum(lens_contrib, dim=3), which is slow as not in memory order)
+    transforms = 0
+    do group = 1, ngroups
+        transforms = transforms + lens_contrib(:, :, group)
+    end do
     if (DebugMsgs) call Timer%WriteTime('Time for lensed correlation transforms')
 
     contains

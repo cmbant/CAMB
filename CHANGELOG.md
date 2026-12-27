@@ -38,6 +38,7 @@ Fluid and PPF dark energy now take about the same time as a cosmological constan
 - **Lensing:** the default method is 2-3 times faster ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)).
 - **Bispectra:** lensing bispectra take less than a second for `lmax = 2000`, and local primordial bispectra about 2 seconds
   (four threads), with much less memory ([note](docs/changelog/2026-12-25-bispectra.md)).
+- **OpenMP:** less time is spent on serial steps, starting threads and allocating memory, mainly with many threads on Windows.
 - HMcode, background integrals, one-loop perturbation theory, and the post-Born and emission angle corrections are also
   faster.
 
@@ -132,6 +133,7 @@ Some models and options change by more:
   is close to 2, as perturbations can then grow resonantly ([note](docs/changelog/2026-12-13-early-dark-energy-review.md)).
 - RECFAST supports `YHe = 0`. The settings `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` are ignored, with a
   warning.
+- Building with MinGW gfortran 13 on Windows no longer crashes the compiler.
 - The PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an error on
   import without them. In that case install from conda-forge, or compile from source.
 

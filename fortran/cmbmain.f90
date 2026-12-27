@@ -127,7 +127,9 @@
     type(TTimeSources), allocatable, target :: TempSources
 
     real(dl), dimension(:, :, :), pointer :: ScaledSrc => null() ! linear source with optional non-linear scaling
-    ! Copy indexed (time, source, k), for unit stride in InterpolateSources, and its second derivatives in k
+    ! Copy indexed (time, source, k), for unit stride in InterpolateSources, and its second derivatives in k. These are
+    ! kept for the next calculation, so may be larger than needed (allocating new memory each time is slow, especially
+    ! with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
 
     ! Near-flat non-flat integration: chi = (tau0 - tau_n)/curvature_radius at the time steps, and the time
@@ -400,8 +402,6 @@
         if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for Integration')
     end if
 
-    if (allocated(ScaledSrcT)) deallocate(ScaledSrcT)
-    if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
     ! Always nullify: if ScaledSrc only points at LinearSrc it must not be left dangling, or a later call
     ! whose MakeNonlinearSources returns early on an error (before allocating ScaledSrc) deallocates it again.
     if (associated(ScaledSrc)) then
@@ -1125,8 +1125,8 @@
         call GlobalError('Sources requires too much memory to allocate', error_unsupported_params)
         return
     end if
-    ! (large, so the first use of the memory is slow)
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
+    ! (the first use of the memory is slow, but only faster in parallel if the array is large)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(size(ThisSources%LinearSrc) > 2000000)
     do i = 1, State%TimeSteps%npoints
         ThisSources%LinearSrc(:, :, i) = 0
     end do
@@ -1692,12 +1692,17 @@
     do while (State%TimeSteps%points(first_step) < State%transfer_times(1))
         first_step = first_step + 1
     end do
-    allocate(ScaledSrc, mold=ThisSources%LinearSrc)
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
-    do i = 1, State%TimeSteps%npoints
-        ScaledSrc(:, :, i) = ThisSources%LinearSrc(:, :, i)
-    end do
-    !$OMP END PARALLEL DO
+    if (State%HasScalarTimeSources) then
+        ! The linear sources are kept, to use again
+        allocate(ScaledSrc, mold=ThisSources%LinearSrc)
+        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(size(ScaledSrc) > 2000000)
+        do i = 1, State%TimeSteps%npoints
+            ScaledSrc(:, :, i) = ThisSources%LinearSrc(:, :, i)
+        end do
+        !$OMP END PARALLEL DO
+    else
+        ScaledSrc => ThisSources%LinearSrc
+    end if
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), &
     !$OMP PRIVATE(i, scaling, ddScaling, tf_lo, tf_hi, tau, ho, a0, b0, ascale)
@@ -1745,6 +1750,7 @@
     ! many points, so most of their error is removed by adding this to S (with S'''' from differences of S'').
     ! Closed models only use integer q*curvature_radius, for which the average is smaller by 1 - 1/h**4 in these units.
     use MathUtils, only: cubic_spline_second_derivs_rows
+    use, intrinsic :: iso_fortran_env, only: int64
     integer, parameter :: time_block = 64
     integer i, i1, i2, j, k, nq, nsrc, ntime
     real(dl) hm, hp, fac, wm, wp
@@ -1753,9 +1759,14 @@
     nsrc = ThisSources%SourceNum
     ntime = State%TimeSteps%npoints
 
-    if (allocated(ScaledSrcT)) deallocate(ScaledSrcT)
-    if (allocated(ddScaledSrcT)) deallocate(ddScaledSrcT)
-    allocate(ScaledSrcT(ntime, nsrc, nq), ddScaledSrcT(ntime, nsrc, nq))
+    if (allocated(ScaledSrcT)) then
+        ! (also do not keep much more memory than needed)
+        if (any(shape(ScaledSrcT) < [ntime, nsrc, nq]) .or. &
+            size(ScaledSrcT, kind=int64) > 4*int(ntime, int64)*nsrc*nq) deallocate(ScaledSrcT, ddScaledSrcT)
+    end if
+    ! (some margin, as the sampling changes slightly with parameters)
+    if (.not. allocated(ScaledSrcT)) allocate(ScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8), &
+        ddScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8))
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, hm, hp, fac, wm, wp)
     do j = 1, nsrc
@@ -1766,7 +1777,8 @@
                     ScaledSrcT(i, j, k) = ScaledSrc(k, j, i)
                 end do
             end do
-            call cubic_spline_second_derivs_rows(ThisSources%Evolve_q%points, nq, ntime*nsrc, i2 - i1 + 1, &
+            call cubic_spline_second_derivs_rows(ThisSources%Evolve_q%points, nq, &
+                size(ScaledSrcT, 1)*size(ScaledSrcT, 2), i2 - i1 + 1, &
                 ScaledSrcT(i1, j, 1), ddScaledSrcT(i1, j, 1))
             do k = 2, nq - 1
                 hm = ThisSources%Evolve_q%points(k) - ThisSources%Evolve_q%points(k - 1)
@@ -4581,12 +4593,10 @@
             ! multipoles they would have without redshift windows, so they do not depend on the window-only samples
             ! (ResolveWindowBAO); only window x window and lensing potential x window spectra use all samples
             lCMB = lSet%CMBSamples()
-            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC)
             do i = C_Temp, State%Scalar_C_last
                 call lCMB%InterpolateClArrTemplated(CMBSamples(iCl_scalar(:, i)), &
                     State%CLdata%Cl_scalar(lSet%lmin, i), lCMB%nl, i)
             end do
-            !$OMP END PARALLEL DO
 
             if (State%CLdata%CTransScal%NumSources > 2 .and. State%CP%Want_cl_2D_Array) then
                 do i = 1, 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
@@ -4649,6 +4659,7 @@
     if (allocated(iCl_tensor)) deallocate(iCl_tensor)
     if (allocated(iCl_Array)) deallocate(iCl_Array)
     if (allocated(TempSources)) deallocate(TempSources)
+    if (allocated(ScaledSrcT)) deallocate(ScaledSrcT, ddScaledSrcT)
     if (allocated(window_qmax)) deallocate(window_qmax)
     if (allocated(window_qmax_l)) deallocate(window_qmax_l)
     if (allocated(window_q_resolved)) deallocate(window_q_resolved)
