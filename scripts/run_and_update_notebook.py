@@ -19,12 +19,14 @@ def nbconvert(notebook, *args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("notebook", nargs="?", default="CAMBdemo", help="name of notebook in docs (default: CAMBdemo)")
+    parser.add_argument("notebook", nargs="?", default="CAMBdemo", help="name in docs, or path (default: CAMBdemo)")
     parser.add_argument("--timeout", type=int, default=600, help="maximum time for each cell in seconds (default: 600)")
     parser.add_argument("--no-html", action="store_true", help="do not make the .html version")
     args = parser.parse_args()
 
-    path = (Path(__file__).resolve().parents[1] / "docs" / args.notebook).with_suffix(".ipynb")
+    path = Path(args.notebook)
+    if not path.is_file():
+        path = (Path(__file__).resolve().parents[1] / "docs" / args.notebook).with_suffix(".ipynb")
     options = [f"--ExecutePreprocessor.timeout={args.timeout}", "--ExecutePreprocessor.record_timing=False"]
     nbconvert(path, "--to", "notebook", "--execute", "--inplace", *options)
     if not args.no_html:

@@ -51,7 +51,7 @@ With an ``output_root`` string (which can be empty) the slices are also written 
 
 Lensing bispectra use the lensed CMB power spectra, rather than the more accurate lensed gradient spectra, and only the
 linear-theory correlation of the CMB with the lensing potential. For squeezed triangles of the temperature the lensed spectra
-are accurate to about 1% for multipoles up to 1500, but 2% too large at 2000 and 9% at 3000. See
+are accurate to about 1% for multipoles up to 1500, but up to 2% too large at 2000 and 9% at 3000. See
 `arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_, which also describes the Fisher matrices, and the
 `CMB lensing notebook <https://camb.readthedocs.io/en/latest/CMBlensing.html>`_ for examples.
 
