@@ -135,7 +135,8 @@
     X2 = 0
     associate(S0 => State%ScalarTimeSources%LinearSrc, TimeSteps => State%TimeSteps)
         do s = 1, nsrc
-            ! The E polarization and lensing sources have factors 1/chi**2 and 1/chi, so S*chi**2 and S*chi are splined.
+            ! The E polarization and lensing sources have factors 1/chi**2 and 1/chi, so S*chi**2 and S*chi are splined
+            ! (these powers must match the ang_dist factors of the sources in equations/scalar.eqs)
             ! The last time step (chi = 0) is not used by the line of sight integration.
             npower = 0
             if (s == 2) npower = 2

@@ -529,6 +529,7 @@ if associated(OutputTransfer) or associated(OutputSources):
             octg_s' = 0
         elif not TightCoupling:
             read octg_s octg_s'
+        # (ApplyScalarSwitch in equations.f90 uses the same expansion, with l = 3 to higher order)
         tight_modes sets E2_s, octg_s, E3_s, E2_s', E3_s', octg_s':
             E2_s    = pig/4 - 5/8*pig'/opacity
             octg_s  = 3/7*k/opacity*pig

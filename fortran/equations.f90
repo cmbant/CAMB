@@ -573,7 +573,9 @@
         y(EV%g_ix + 2) = EV%pig
         call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
 
-        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs
+        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs.
+        ! The sources use the same E_2 during tight coupling, but l=3 to lower order (without pigdot): see the
+        ! tight_modes block setting E2_s, octg_s and E3_s in equations/scalar.eqs
         k_tau_c = EV%k_buf/opacity
         taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
         y(EV%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity

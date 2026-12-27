@@ -706,6 +706,7 @@
                     octg_s = ay(:, EV%g_ix + 3)
                     octg_sdot = ayprime(:, EV%g_ix + 3)
                 end if
+                ! (ApplyScalarSwitch in equations.f90 uses the same expansion, with l = 3 to higher order)
                 if (any(tight)) then
                     if (mixed) then
                         ! values of the modes without tight coupling, restored below

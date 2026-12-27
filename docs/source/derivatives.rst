@@ -165,8 +165,10 @@ percent.
 their errors largely cancel along degeneracies. In a forecast with ``H0`` and ``mnu`` (correlation -0.99) and linear
 lensing, the errors in the gradient were 0.001 to 0.02 in units of the posterior width.
 
-A gradient costs a few times an ordinary calculation, most of it in the backward evolution of the perturbations, and
-keeps a record of the evolution (some tens of megabytes at default accuracy).
+With ``lmax=2500`` at default accuracy, a gradient with respect to six parameters including ``H0``, ``ombh2`` and
+``omch2`` took about the time of six or seven ordinary calculations, with nine parameters about seven, and with only
+``As`` and ``ns`` about two (:func:`~camb.derivatives.get_derivatives` for six parameters: about nine). Most of it is
+in the backward evolution of the perturbations, a record of which is kept (some tens of megabytes).
 
 Reverse mode in JAX
 ^^^^^^^^^^^^^^^^^^^
