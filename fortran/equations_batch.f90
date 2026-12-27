@@ -536,7 +536,7 @@
 
     end subroutine derivs_modes
 
-    include "equations_scalar_nu.f90"
+    include "equations_scalar_helpers.f90"
 
     end subroutine derivs_batch
 
