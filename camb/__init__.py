@@ -47,6 +47,7 @@ from .camb import (
     write_ini,
 )
 from .dark_energy import DarkEnergyFluid, DarkEnergyPPF
+from .derivatives import DerivativeResults, get_derivatives
 from .initialpower import InitialPowerLaw, SplinedInitialPower
 from .mathutils import threej
 from .model import CAMBparams, TransferParams
