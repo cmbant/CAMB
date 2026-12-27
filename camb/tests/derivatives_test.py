@@ -1,0 +1,138 @@
+import unittest
+
+import numpy as np
+
+import camb
+from camb import CAMBUnknownArgumentError, CAMBValueError
+
+params = {
+    "H0": 67.5,
+    "ombh2": 0.022,
+    "omch2": 0.12,
+    "tau": 0.055,
+    "As": 2e-9,
+    "ns": 0.965,
+    "lmax": 400,
+    "lens_potential_accuracy": 1,
+}
+
+
+class DerivativesTest(unittest.TestCase):
+    def test_primordial_parameters(self):
+        args = params | {
+            "WantTransfer": True,
+            "kmax": 1.0,
+            "halofit_version": "mead2020_feedback",
+            "HMCode_logT_AGN": 7.8,
+        }
+        names = ["As", "ns", "HMCode_logT_AGN"]
+        derivs = camb.get_derivatives(names, **args)
+
+        cls = derivs.results.get_cmb_power_spectra(spectra=["unlensed_scalar"])["unlensed_scalar"]
+        dcls = derivs.get_cmb_power_spectra(spectra=["unlensed_scalar"])["As"]["unlensed_scalar"]
+        np.testing.assert_allclose(dcls[2:, :2], cls[2:, :2] / args["As"], rtol=1e-7)
+
+        k = np.array([0.001, 0.01, 0.1, 0.5])
+        pk = derivs.results.get_matter_power_interpolator(nonlinear=False, hubble_units=False, k_hunit=False).P(0, k)
+        dpk = derivs.get_matter_power(0, k, nonlinear=False, hubble_units=False, k_hunit=False)["ns"]
+        np.testing.assert_allclose(dpk, pk * np.log(k / 0.05), rtol=1e-3, atol=1e-4 * pk.max())
+
+        # re-using the transfer functions gives the same results as full calculations
+        def outputs(results):
+            cl = results.get_cmb_power_spectra(spectra=["total", "lens_potential"])
+            _, _, matter_power = results.get_matter_power_spectrum(maxkh=0.8, npoints=20, have_power_spectra=True)
+            return cl | {"pk": matter_power}
+
+        base = outputs(camb.get_results(camb.set_params(**args)))
+        for key, value in outputs(derivs.results).items():
+            np.testing.assert_allclose(value, base[key], rtol=1e-8)
+        for name in names:
+            step = derivs.steps[name]
+            plus, minus = (
+                outputs(camb.get_results(camb.set_params(**args | {name: args[name] + sign * step})))
+                for sign in (1, -1)
+            )
+            for key, value in derivs.diff(outputs, name).items():
+                full = (plus[key] - minus[key]) / (2 * step)
+                np.testing.assert_allclose(value, full, rtol=1e-6, atol=1e-8 * np.abs(base[key]).max() / step)
+        kh, z, dpk_h = derivs.get_matter_power_spectrum(maxkh=0.8, npoints=20)
+        self.assertEqual(dpk_h["As"].shape, (len(z), len(kh)))
+
+    def test_fixed_theta(self):
+        args = {key: value for key, value in params.items() if key != "H0"} | {"thetastar": 0.01041}
+        derivs = camb.get_derivatives(["ombh2", "thetastar"], **args)
+        derived = derivs.get_derived_params()
+        self.assertAlmostEqual(derivs.results.get_derived_params()["thetastar"], 1.041, 6)
+        self.assertAlmostEqual(derived["ombh2"]["thetastar"], 0, delta=1e-4)
+        self.assertAlmostEqual(derived["thetastar"]["thetastar"], 100, delta=1e-3)
+
+        # derivatives at fixed theta from those at fixed H0
+        H0 = derivs.results.Params.H0
+        steps = {"H0": 0.005 * H0, "ombh2": derivs.steps["ombh2"]}
+        fixed_H0 = camb.get_derivatives(["H0", "ombh2"], steps=steps, **params | {"H0": H0})
+        derived_H0 = fixed_H0.get_derived_params()
+        dH0 = -derived_H0["ombh2"]["thetastar"] / derived_H0["H0"]["thetastar"]
+        for name in ("rdrag", "DAstar", "age"):
+            combined = derived_H0["ombh2"][name] + dH0 * derived_H0["H0"][name]
+            self.assertAlmostEqual(derived["ombh2"][name] / combined, 1, delta=1e-3)
+
+        def get_cls(results):
+            return results.get_cmb_power_spectra(spectra=["total"], CMB_unit="muK")["total"][2:, 0]
+
+        combined = fixed_H0.diff(get_cls, "ombh2") + dH0 * fixed_H0.diff(get_cls, "H0")
+        direct = derivs.diff(get_cls, "ombh2")
+        np.testing.assert_allclose(direct, combined, atol=0.01 * np.abs(direct).max())
+
+    def test_boundaries_and_template(self):
+        pars = camb.CAMBparams()
+        pars.set_accuracy(AccuracyBoost=1.1)
+        args = params | {"r": 0, "mnu": 0}
+        derivs = camb.get_derivatives(["r", "mnu"], params=pars, **args)
+        self.assertEqual(pars.ombh2, 0)
+        self.assertFalse(pars.WantTensors)
+        self.assertEqual(derivs.results.Params.Accuracy.AccuracyBoost, 1.1)
+        for name in derivs.names:
+            for _, results in derivs._neighbours[name]:
+                self.assertGreaterEqual(results.Params.InitPower.r, 0)
+                self.assertGreaterEqual(results.Params.omnuh2, 0)
+
+        with_tensors = camb.set_params(pars.copy(), **args | {"r": 0.01})
+        tensors = camb.get_results(with_tensors).get_tensor_cls(300)
+        dcls = derivs.get_cmb_power_spectra(lmax=300, spectra=["total", "tensor"])["r"]
+        np.testing.assert_allclose(dcls["tensor"][2:, 2], tensors[2:, 2] / 0.01, rtol=0.01)
+        low_l = slice(2, 50)
+        np.testing.assert_allclose(dcls["total"][low_l, 2], dcls["tensor"][low_l, 2], rtol=1e-3)
+
+    def test_transfers_only(self):
+        args = {
+            "H0": 67.5,
+            "ombh2": 0.022,
+            "omch2": 0.12,
+            "ns": 0.965,
+            "WantCls": False,
+            "WantTransfer": True,
+            "kmax": 0.5,
+        }
+        derivs = camb.get_derivatives(["ns", "w"], **args)
+        dpk = derivs.get_matter_power(0, [0.01, 0.1], nonlinear=False, hubble_units=False, k_hunit=False)
+        pk = derivs.results.get_matter_power_interpolator(nonlinear=False, hubble_units=False, k_hunit=False)
+        np.testing.assert_allclose(dpk["ns"], pk.P(0, [0.01, 0.1]) * np.log(np.array([0.01, 0.1]) / 0.05), rtol=1e-4)
+        self.assertTrue(np.all(dpk["w"] < 0))
+        with self.assertRaisesRegex(CAMBValueError, "k must be between"):
+            derivs.get_matter_power(0, 10.0)
+
+    def test_errors(self):
+        with self.assertRaisesRegex(CAMBValueError, "No numerical value of H0"):
+            camb.get_derivatives(["H0"], thetastar=0.0104, ombh2=0.022, omch2=0.12)
+        with self.assertRaisesRegex(CAMBValueError, "No numerical value of ombh2"):
+            camb.get_derivatives(["ombh2"], params=camb.set_params(**params), H0=67.5)
+        with self.assertRaisesRegex(CAMBValueError, "No default step"):
+            camb.get_derivatives(["TCMB"], **params)
+        with self.assertRaisesRegex(CAMBValueError, "not in names"):
+            camb.get_derivatives(["ns"], steps={"As": 1e-11}, **params)
+        with self.assertRaises(CAMBUnknownArgumentError):
+            camb.get_derivatives(["not_a_parameter"], steps={"not_a_parameter": 1}, not_a_parameter=1, **params)
+
+
+if __name__ == "__main__":
+    unittest.main()

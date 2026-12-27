@@ -127,6 +127,8 @@ Some models and options change by more:
 
 ### New features and changed defaults
 
+- New `camb.get_derivatives` gives derivatives of the CMB and matter power spectra, derived parameters and other results with
+  respect to input parameters, at fixed `H0` or `theta`, by finite differences with chosen default steps.
 - New `PTHalofit` non-linear model (set `non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear scales
   and HMcode (or another `halofit_version`) on smaller scales. Compared to EuclidEmulator1, EuclidEmulator2 and BACCO
   (also used to fit its parameters, except for massive neutrinos and `w0, wa`), rms differences at `k < 0.2 h/Mpc` are 0.25-0.45%, compared to
