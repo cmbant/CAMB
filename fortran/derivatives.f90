@@ -1,12 +1,15 @@
     ! Virtual neighbouring models for parameter derivatives (see camb/derivatives.py).
-    ! The CMB transfer functions are linear in the line of sight sources, and depend on the background only through
-    ! the distance chi = tau0 - tau. So their derivative is the line of sight integral of the derivative of the
-    ! sources at fixed chi. The results for parameters p +- h are then the background of each neighbouring model,
-    ! with the base transfer functions +- h times their derivatives.
+    ! The results for parameters p +- h are the background of each neighbouring model, with the base transfer functions
+    ! +- h times their derivatives. Each neighbouring model is sampled at fixed angle rather than fixed wavenumber: at
+    ! wavenumbers k = k'/lambda and distances chi = tau0 - tau = lambda chi', where lambda = D(p)/D(base), with
+    ! D = tau0 - tau_maxvis, and k', chi' are on the grids of the base model. Then k chi = k' chi' and
+    !   Delta_l(k'/lambda; p) = lambda int dchi' S(k'/lambda, tau0(p) - lambda chi'; p) j_l(k' chi'),
+    ! so the derivative at fixed k' is the line of sight integral of the derivative of the sources at fixed angle,
+    ! and the large shifts of the phases of the Bessel functions with the parameters cancel.
     module DerivativeResponse
     use precision
     use results
-    use Transfer, only: Transfer_CacheNonLinRatios
+    use Transfer, only: Transfer_CacheNonLinRatios, Transfer_kh
     use CAMB, only: CAMB_TransfersToPowers
     use CAMBmain, only: TimeSourcesToCl, NonlinearSourceScaling
     use GaugeInterface, only: SetActiveState
@@ -44,17 +47,18 @@
     end subroutine TimeSourceArrays
 
     subroutine DerivativeNeighbours(Base, Plus, Minus, RatioPlus, RatioMinus, h, h_ratio, nq, nsrc, nt, ntrans, &
-        nk_transfer, nz, evolved, dS, dT, dtau0)
+        nk_transfer, nz, evolved, dS, dT, dtau0, dlnD)
     ! Base must have the saved time sources and transfer functions. Plus and Minus must have the background of the
     ! models at p +- h (with their initial power and non-linear model), and are filled with results from the base
     ! transfer functions +- h times the derivatives.
     ! RatioPlus and RatioMinus are models at p +- h_ratio (the background without thermal history is enough), used
     ! for the derivative of the non-linear correction to the lensing sources. They are changed, and not otherwise used.
-    ! dS and dT are derivatives of the sources at fixed conformal time, and of the transfer functions at fixed
-    ! redshift; dtau0 is the derivative of tau0. If not evolved, they are zero (parameters that only change the
-    ! initial power spectrum or non-linear model, when dS, dT and their dimensions are not used).
+    ! dS and dT are derivatives, at fixed k', of the sources at fixed conformal time and of the transfer functions at
+    ! fixed redshift; dtau0 is the derivative of tau0 and dlnD of ln(tau0 - tau_maxvis). If not evolved, they are zero
+    ! (parameters that only change the initial power spectrum or non-linear model, when dS, dT and their dimensions
+    ! are not used).
     type(CAMBdata), target :: Base, Plus, Minus, RatioPlus, RatioMinus
-    real(dl), intent(in) :: h, h_ratio, dtau0
+    real(dl), intent(in) :: h, h_ratio, dtau0, dlnD
     integer, intent(in) :: nq, nsrc, nt, ntrans, nk_transfer, nz
     logical, intent(in) :: evolved
     real(dl), intent(in) :: dS(nq, nsrc, nt), dT(ntrans, nk_transfer, nz)
@@ -88,8 +92,9 @@
         if (evolved .or. nonlinear_sources) then
             allocate(DSources, mold=Base%ScalarTimeSources%LinearSrc)
             DSources = 0
-            if (evolved) call FixedChiSources(Base, Base%ScalarTimeSources%LinearSrc, dS, dtau0, DSources)
-            if (nonlinear_sources) call NonlinearResponse(Base, RatioPlus, RatioMinus, h_ratio, evolved, dT, &
+            if (evolved) call FixedAngleSources(Base, Base%ScalarTimeSources%LinearSrc, dS, dtau0, dlnD, &
+                DSources)
+            if (nonlinear_sources) call NonlinearResponse(Base, RatioPlus, RatioMinus, h_ratio, evolved, dT, dlnD, &
                 DSources)
             if (global_error_flag /= 0) return
             call SetActiveState(Base)
@@ -128,6 +133,10 @@
     end if
     if (cmb) then
         call CopyTransfers(Base%CLdata%CTransScal, D%CLdata%CTransScal)
+        ! As for a full calculation, the template used to interpolate the C_l in L is shifted to the peaks of this model
+        associate(ls => D%CLdata%CTransScal%ls)
+            if (ls%use_spline_template) ls%template_l_scale = D%lensing_template_l_scale()
+        end associate
         if (have_response) then
             associate(CT => D%CLdata%CTransScal)
                 !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
@@ -150,11 +159,41 @@
             end associate
         end if
     end if
+    if (evolved) call ScaleWavenumbers(Base, D, 1 + step*dlnD)
     call CAMB_TransfersToPowers(D)
 
     end subroutine SetNeighbour
 
     end subroutine DerivativeNeighbours
+
+    subroutine ScaleWavenumbers(Base, D, lambda)
+    ! The transfer functions of D, a copy of those of Base, are at wavenumbers k'/lambda, where k' are the base ones
+    type(CAMBdata), intent(in) :: Base
+    type(CAMBdata) :: D
+    real(dl), intent(in) :: lambda
+    integer i, j
+
+    if (allocated(D%MT%TransferData)) then
+        D%MT%q_trans = Base%MT%q_trans/lambda
+        D%MT%TransferData(Transfer_kh, :, :) = real(Base%MT%TransferData(Transfer_kh, :, :)* &
+            (Base%CP%H0/(lambda*D%CP%H0)), kind(D%MT%TransferData))
+    end if
+    associate(CT => D%CLdata%CTransScal)
+        if (allocated(CT%Delta_p_l_k)) then
+            CT%q%points = CT%q%points/lambda
+            CT%q%dpoints = CT%q%dpoints/lambda
+        end if
+        if (allocated(CT%Limber_windows)) then
+            do j = 1, size(CT%Limber_windows, 2)
+                do i = lbound(CT%Limber_windows, 1), ubound(CT%Limber_windows, 1)
+                    if (allocated(CT%Limber_windows(i, j)%k)) &
+                        CT%Limber_windows(i, j)%k = CT%Limber_windows(i, j)%k/lambda
+                end do
+            end do
+        end if
+    end associate
+
+    end subroutine ScaleWavenumbers
 
     subroutine CopyTransfers(CT, Out)
     ! Copy the transfer functions CT to Out, filling the large arrays in parallel (most of the time is for the
@@ -194,12 +233,14 @@
 
     end subroutine CopyBaseSampling
 
-    subroutine FixedChiSources(State, S, dS, dtau0, DSources)
-    ! Derivative of the sources at fixed chi = tau0 - tau, dS|_tau + dtau0 dS/dtau, with dS/dtau from splines in tau.
+    subroutine FixedAngleSources(State, S, dS, dtau0, dlnD, DSources)
+    ! Derivative of lambda S at fixed angle, chi = lambda chi' with lambda = D(p)/D(base):
+    !   dS|_tau + (dtau0 - chi dlnD) dS/dtau + dlnD S,
+    ! with dS/dtau from splines in tau. (At last scattering dtau0 - chi dlnD is the small change of tau_maxvis.)
     ! The E polarization and lensing sources have factors 1/chi**2 and 1/chi, so S*chi**2 and S*chi are splined.
     ! The last time step (chi = 0) is not used by the line of sight integration.
     type(CAMBdata), intent(in) :: State
-    real(dl), intent(in) :: S(:, :, :), dS(:, :, :), dtau0
+    real(dl), intent(in) :: S(:, :, :), dS(:, :, :), dtau0, dlnD
     real(dl), intent(out) :: DSources(:, :, :)
     real(dl), allocatable :: tau(:), F(:), dF(:), chi(:)
     integer, allocatable :: starts(:)
@@ -235,8 +276,8 @@
                 F = 0
                 F(n - size(chi) + 1:) = S(q_ix, s_ix, first:nt - 1)*chi**npower
                 call RangeDerivative(tau, F, starts, dF)
-                DSources(q_ix, s_ix, first:nt - 1) = dS(q_ix, s_ix, first:nt - 1) + dtau0* &
-                    (dF(n - size(chi) + 1:) + npower*F(n - size(chi) + 1:)/chi)/chi**npower
+                DSources(q_ix, s_ix, first:nt - 1) = dS(q_ix, s_ix, first:nt - 1) + dlnD*S(q_ix, s_ix, first:nt - 1) + &
+                    (dtau0 - chi*dlnD)*(dF(n - size(chi) + 1:) + npower*F(n - size(chi) + 1:)/chi)/chi**npower
                 deallocate(F, dF)
             end do
             !$OMP END PARALLEL DO
@@ -244,7 +285,7 @@
     end associate
     DSources(:, :, nt) = 0
 
-    end subroutine FixedChiSources
+    end subroutine FixedAngleSources
 
     subroutine RangeDerivative(x, y, starts, dy)
     ! First derivative of y at the points x, from a separate cubic spline for each range starts(i):starts(i+1)-1,
@@ -264,13 +305,13 @@
 
     end subroutine RangeDerivative
 
-    subroutine NonlinearResponse(Base, Plus, Minus, h, evolved, dT, DSources)
-    ! The lensing and later sources are scaled by the non-linear ratio r(k, z), so their derivative at fixed chi is
-    ! r dS/dp + S dr/dp. The ratios of the neighbouring models are evaluated at times tau0(p +- h) - chi, from
-    ! the base transfer functions on their backgrounds. The choice of where to scale is that of the base model.
-    ! DSources on input is the derivative of the linear sources (zero if not evolved).
+    subroutine NonlinearResponse(Base, Plus, Minus, h, evolved, dT, dlnD, DSources)
+    ! The lensing and later sources are scaled by the non-linear ratio r(k, z), so their derivative at fixed angle is
+    ! r dS/dp + S dr/dp. The ratios of the neighbouring models are evaluated at wavenumbers k'/lambda and times
+    ! tau0(p +- h) - lambda chi', from their transfer functions on their backgrounds. The choice of where to scale is
+    ! that of the base model. DSources on input is the derivative of the linear sources (zero if not evolved).
     type(CAMBdata), target :: Base, Plus, Minus
-    real(dl), intent(in) :: h
+    real(dl), intent(in) :: h, dlnD
     logical, intent(in) :: evolved
     real(dl), intent(inout) :: DSources(:, :, :)
     real(dl), intent(in) :: dT(:, :, :)
@@ -317,12 +358,17 @@
     type(CAMBdata) :: D
     real(dl), intent(in) :: step
     real(dl), intent(out) :: D_ratio(:, :)
+    real(dl) lambda
 
     call CopyBaseSampling(Base, D)
+    lambda = 1 + step*dlnD
     D%MT = Base%MT
-    if (evolved) D%MT%TransferData = real(Base%MT%TransferData + step*dT, kind(D%MT%TransferData))
+    if (evolved) then
+        D%MT%TransferData = real(Base%MT%TransferData + step*dT, kind(D%MT%TransferData))
+        call ScaleWavenumbers(Base, D, lambda)
+    end if
     D%TimeSteps = Base%TimeSteps
-    D%TimeSteps%points = D%TimeSteps%points + (D%tau0 - Base%tau0)
+    D%TimeSteps%points = D%tau0 - lambda*(Base%tau0 - Base%TimeSteps%points)
     if (allocated(D%transfer_times)) deallocate(D%transfer_times)
     allocate(D%transfer_times(0:D%num_transfer_redshifts + 1), source=huge(1._dl))
     call D%TimeOfzArr(D%transfer_times(1:), D%transfer_redshifts, D%num_transfer_redshifts)

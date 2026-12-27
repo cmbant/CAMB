@@ -14,7 +14,7 @@ from inspect import Parameter
 from typing import Any
 
 from ._config import config
-from ._derivs import scalar_derivatives
+from ._derivs import scalar_derivatives, unsupported_reason
 from .baseconfig import CAMBParamRangeError, CAMBValueError, lib_import, np
 from .camb import _get_setter_spec, get_background, get_results, get_transfer_functions, set_params
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
@@ -67,9 +67,11 @@ _class_names = (
 
 def _evolution(base, plus, minus, steps):
     # Derivatives of the perturbations for parameters that change the background: dS[nq, nsources, ntimes, np] of the
-    # sources at fixed conformal time, dT[ntransfer, nk, nz, np] of the transfer functions at fixed redshift, dtau0[np]
+    # sources at fixed conformal time, dT[ntransfer, nk, nz, np] of the transfer functions at fixed redshift, both at
+    # fixed k' (the models at p are evaluated at wavenumbers k'/lambda, see fortran/derivatives.f90), dtau0[np] and
+    # dlnD[np], the derivatives of ln(tau0 - tau_maxvis)
     result = scalar_derivatives(base, plus, minus, steps)
-    return result.dS, result.dT, result.dtau0
+    return result.dS, result.dT, result.dtau0, result.dlnD
 
 
 # Non-linear corrections can have small jumps as functions of the parameters (e.g. HMcode), so the derivative of the
@@ -113,15 +115,15 @@ def _virtual_neighbours(
     ratio_minus: CAMBdata,
     step: float,
     ratio_step: float,
-    response: tuple[np.ndarray, np.ndarray, float] | None = None,
+    response: tuple[np.ndarray, np.ndarray, float, float] | None = None,
 ) -> None:
     # Fill plus and minus (backgrounds of the neighbouring models) with results from the base transfer functions
-    # +- step times their derivatives. response is (dS, dT, dtau0) for one parameter, or None if the perturbation
+    # +- step times their derivatives. response is (dS, dT, dtau0, dlnD) for one parameter, or None if the perturbation
     # sources and transfer functions do not depend on it (primordial power and non-linear model parameters).
     if response is None:
-        dS, dT, dtau0 = np.zeros((0, 0, 0)), np.zeros((0, 0, 0)), 0.0
+        dS, dT, dtau0, dlnD = np.zeros((0, 0, 0)), np.zeros((0, 0, 0)), 0.0, 0.0
     else:
-        dS, dT, dtau0 = response
+        dS, dT, dtau0, dlnD = response
     dS, dT = np.asfortranarray(dS, dtype=np.float64), np.asfortranarray(dT, dtype=np.float64)
     func = lib_import("derivativeresponse", "", "derivativeneighbours")
     func(
@@ -138,6 +140,7 @@ def _virtual_neighbours(
         dS.ctypes.data_as(POINTER(c_double)),
         dT.ctypes.data_as(POINTER(c_double)),
         byref(c_double(dtau0)),
+        byref(c_double(dlnD)),
     )
     config.check_global_error("derivatives")
     for data in (plus, minus):
@@ -479,9 +482,18 @@ def get_derivatives(
     if exact:
         backgrounds = {name: [get_background(pars) for pars in neighbour_pars[name]] for name in exact}
         evolved = [name for name in exact if kinds[name] == "other"]
+        for name in list(evolved):
+            # for example if the neighbouring models need different equations from the base one
+            reason = unsupported_reason(base, *([data] for data in backgrounds[name]))
+            if reason:
+                if method == "exact":
+                    raise CAMBValueError(f"Method exact is not supported for {name}: {reason}")
+                methods[name] = "difference"
+                exact.remove(name)
+                evolved.remove(name)
         if evolved:
             plus, minus = ([backgrounds[name][i] for name in evolved] for i in range(2))
-            dS, dT, dtau0 = _evolution(base, plus, minus, [step_sizes[name] for name in evolved])
+            dS, dT, dtau0, dlnD = _evolution(base, plus, minus, [step_sizes[name] for name in evolved])
         for name in exact:
             step = step_sizes[name]
             plus, minus = backgrounds[name]
@@ -498,7 +510,7 @@ def get_derivatives(
             response = None
             if kinds[name] == "other":
                 i = evolved.index(name)
-                response = dS[..., i], dT[..., i], dtau0[i]
+                response = dS[..., i], dT[..., i], dtau0[i], dlnD[i]
             _virtual_neighbours(base, plus, minus, *ratios, step, ratio_step, response)
             neighbours[name] = [(0.5 / step, plus), (-0.5 / step, minus)]
 

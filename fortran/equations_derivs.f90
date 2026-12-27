@@ -9,6 +9,9 @@
     ! every background number and thermal table of the displaced model is base + eps(p)*(Plus - Minus)/(2 h(p)).
     ! Nothing is solved at eps(p), so the neighbours' numerical noise (of order h(p) apart) is divided by h(p) only.
     !
+    ! The distance to last scattering D = tau0 - tau_maxvis changes with the parameters, so model p is evolved at
+    ! wavenumber k*(1 - eps(p)*dlnD/dp) for base wavenumber k: the derivatives are at fixed k*D, at which the phases of
+    ! the line of sight integral do not change (with layouts and approximations still those of wavenumber k).
     ! Sources are differentiated at fixed conformal time, transfer functions at fixed redshift.
     module GaugeInterfaceDerivs
     use precision
@@ -39,6 +42,7 @@
         class(CAMBdata), pointer :: Base => null()
         type(CAMBdata), allocatable :: displaced(:)
         real(dl), allocatable :: eps(:)
+        real(dl), allocatable :: k_scale(:) ! wavenumber of the displaced models relative to the base
         real(dl), allocatable :: tau_shift(:, :) ! eps*d tau/dp of each transfer redshift (redshift, parameter)
         real(dl), pointer :: S(:, :, :) => null(), dS(:, :, :, :) => null()
         real(dl), pointer :: T(:, :, :) => null(), dT(:, :, :, :) => null()
@@ -118,20 +122,21 @@
 
     end function SupportedDarkEnergy
 
-    subroutine ScalarDerivatives(Base, Plus, Minus, h, S, dS, T, dT, dtau0, dtau_maxvis, eps_frac)
+    subroutine ScalarDerivatives(Base, Plus, Minus, h, S, dS, T, dT, dtau0, dtau_maxvis, dlnD, eps_frac)
     ! Base: model with scalar time sources calculated (get_transfer_functions with only_time_sources), whose k and
     ! time grids are used. Plus(p), Minus(p): models at +-h(p) in parameter p, with background and thermal history.
     ! Output:
-    !   S(q, source, time), dS(q, source, time, p): sources of the base model and derivatives at fixed conformal time,
-    !       for the wavenumbers Base%ScalarTimeSources%Evolve_q and times Base%TimeSteps
+    !   S(q, source, time), dS(q, source, time, p): sources of the base model and derivatives at fixed conformal time
+    !       and fixed k' = q (that is at k = q*D_base/D(p), D = tau0 - tau_maxvis), for the wavenumbers Base%ScalarTimeSources%Evolve_q and times Base%TimeSteps
     !   T(entry, q, z), dT(entry, q, z, p): matter transfer outputs as Base%MT%TransferData and their derivatives at
-    !       fixed redshift, for the wavenumbers Base%MT%q_trans (empty if Base has no transfer data)
+    !       fixed redshift and fixed k', for the wavenumbers Base%MT%q_trans (empty if Base has no transfer data)
     !   dtau0(p), dtau_maxvis(p): derivatives of the conformal time today and at maximum visibility
+    !   dlnD(p): derivative of log(tau0 - tau_maxvis)
     class(CAMBdata), target :: Base
     type(TModelPointer), intent(in) :: Plus(:), Minus(:)
     real(dl), intent(in) :: h(:)
     real(dl), allocatable, target, intent(out) :: S(:, :, :), dS(:, :, :, :), T(:, :, :), dT(:, :, :, :)
-    real(dl), allocatable, intent(out) :: dtau0(:), dtau_maxvis(:)
+    real(dl), allocatable, intent(out) :: dtau0(:), dtau_maxvis(:), dlnD(:)
     real(dl), intent(in), optional :: eps_frac
     type(TDerivsRun), target :: Run
     integer, allocatable :: batch_first(:), batch_n(:), tbatch_first(:), tbatch_n(:)
@@ -153,7 +158,8 @@
     ! fac*(Plus - Minus) is the displacement
     fac = derivs_default_eps/2
     if (present(eps_frac)) fac = eps_frac/2
-    allocate(Run%eps(Run%np), Run%displaced(Run%np), dtau0(Run%np), dtau_maxvis(Run%np))
+    allocate(Run%eps(Run%np), Run%k_scale(Run%np), Run%displaced(Run%np), dtau0(Run%np), dtau_maxvis(Run%np), &
+        dlnD(Run%np))
     nq = Base%ScalarTimeSources%Evolve_q%npoints
     nsrc = size(Base%ScalarTimeSources%LinearSrc, 2)
     ntau = Base%TimeSteps%npoints
@@ -177,6 +183,8 @@
         Run%eps(p) = 2*fac*h(p)
         dtau0(p) = (Plus(p)%Data%tau0 - Minus(p)%Data%tau0)/(2*h(p))
         dtau_maxvis(p) = (Plus(p)%Data%tau_maxvis - Minus(p)%Data%tau_maxvis)/(2*h(p))
+        dlnD(p) = (dtau0(p) - dtau_maxvis(p))/(Base%tau0 - Base%tau_maxvis)
+        Run%k_scale(p) = 1 - Run%eps(p)*dlnD(p)
         if (nz > 0) then
             allocate(tau_plus(nz), tau_minus(nz))
             call Plus(p)%Data%TimeOfzArr(tau_plus, Base%transfer_redshifts, nz)
@@ -290,6 +298,7 @@
     allocate(B%displaced(Run%np))
     do p = 1, Run%np
         B%displaced(p)%model => Run%displaced(p)
+        B%displaced(p)%k_scale = Run%k_scale(p)
     end do
     allocate(y(batch_width, B%lane(1)%nvar, 0:Run%np), w(batch_width*B%lane(1)%nvar*(Run%np + 1), rk75_nwork))
     y = 0

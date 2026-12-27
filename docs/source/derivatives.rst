@@ -59,12 +59,14 @@ default accuracy.
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).
 
-With ``method="exact"`` the derivatives of the CMB transfer functions are calculated from the derivatives of the line
-of sight sources, instead of by differencing full calculations: only the backgrounds of the neighbouring models are
-calculated, and their results are the base transfer functions plus or minus the step times the derivatives.
-This is currently supported for parameters that only change the initial power spectrum or non-linear model (in flat
-models with scalar modes only); ``method="auto"`` uses finite differences for other parameters, and the method used
-for each is given by ``derivs.methods``.
+With ``method="exact"`` the derivatives of the perturbations are calculated by evolving the base model together with
+slightly displaced models, and the derivatives of the CMB transfer functions from those of the line of sight sources;
+only the backgrounds of the neighbouring models are calculated, and their results are the base transfer functions plus
+or minus the step times the derivatives. Each neighbouring model is sampled at fixed angle, that is at wavenumbers
+scaled inversely with its distance to last scattering, so that the acoustic peaks do not move relative to the sampling.
+This needs flat models with scalar modes and the CMB power spectra (and, for dark energy parameters, the fluid or PPF
+equations); ``method="auto"`` uses finite differences where it is not supported, and the method used for each
+parameter is given by ``derivs.methods``. The default steps should be used, as errors increase for large steps.
 
 .. automodule:: camb.derivatives
    :members:

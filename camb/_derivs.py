@@ -23,17 +23,23 @@ class ScalarDerivatives:
     """
     Sources and transfer functions of a model and their derivatives with respect to np parameters. Arrays are indexed
     in the Fortran order (wavenumber index first for sources).
+
+    Derivatives are at fixed k' = q (or q_trans): the model with the parameter changed is evaluated at wavenumber
+    k'*D(base)/D(model), D = tau0 - tau_maxvis, so that the phases in the line of sight integral do not change.
     """
 
     q: np.ndarray  #: source wavenumbers in Mpc^-1
     tau: np.ndarray  #: conformal time of the sources in Mpc
     S: np.ndarray  #: sources, S[q, source, time]
-    dS: np.ndarray  #: derivatives of the sources at fixed conformal time, dS[q, source, time, parameter]
+    dS: np.ndarray  #: derivatives of the sources at fixed conformal time and k', dS[q, source, time, parameter]
     q_trans: np.ndarray  #: transfer function wavenumbers in Mpc^-1
     T: np.ndarray  #: matter transfer outputs as in MatterTransferData, T[variable, q_trans, redshift index]
-    dT: np.ndarray  #: derivatives of the transfer outputs at fixed redshift, dT[variable, q_trans, redshift, parameter]
+    dT: (
+        np.ndarray
+    )  #: derivatives of the transfer outputs at fixed redshift and k', dT[variable, q_trans, redshift, parameter]
     dtau0: np.ndarray  #: derivatives of the conformal time today
     dtau_maxvis: np.ndarray  #: derivatives of the conformal time of maximum visibility
+    dlnD: np.ndarray  #: derivatives of log(tau0 - tau_maxvis)
     base_sources: np.ndarray  #: S as calculated by the ordinary evolution
 
 
@@ -97,6 +103,7 @@ def scalar_derivatives(
         dT=array(ntransfer, nqt, nz, npar),
         dtau0=array(npar),
         dtau_maxvis=array(npar),
+        dlnD=array(npar),
         base_sources=array(nq, nsrc, ntau),
     )
     h = np.array(steps, dtype=np.float64)
@@ -123,6 +130,7 @@ def scalar_derivatives(
                 result.dT,
                 result.dtau0,
                 result.dtau_maxvis,
+                result.dlnD,
                 result.base_sources,
             )
         ],

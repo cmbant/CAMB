@@ -72,19 +72,28 @@ class DerivsTest(unittest.TestCase):
         k = result.q_trans[iq_trans]
         iz = int(np.argmin(abs(np.array(base.transfer_redshifts)[: result.T.shape[2]] - 1)))
 
+        distance = base.tau0 - base.tau_maxvis
         for ip, name in enumerate(names):
             values = _base | extra
-            sources, transfers = [], []
+            sources, transfers, distances = [], [], []
             for sign in (1, -1):
                 params = _params(extra, **{name: values[name] + sign * _steps[name]})
                 params.Accuracy.IntTolBoost = 3
                 data = camb.get_background(params)
-                sources.append(data.get_time_evolution(result.q[iq], result.tau[times], _sources, lAccuracyBoost=1))
-                transfers.append(
-                    data.get_time_evolution(k, [data.conformal_time(1)], list(_transfers), lAccuracyBoost=1)[:, 0, :]
+                # derivatives are at fixed k' = k*D(model)/D(base)
+                distances.append(data.tau0 - data.tau_maxvis)
+                scale = distance / distances[-1]
+                sources.append(
+                    data.get_time_evolution(result.q[iq] * scale, result.tau[times], _sources, lAccuracyBoost=1)
                 )
+                transfer = data.get_time_evolution(
+                    k * scale, [data.conformal_time(1)], list(_transfers), lAccuracyBoost=1
+                )[:, 0, :]
+                transfers.append(transfer / (k * scale)[:, None] ** 2)
+            dlnD = (distances[0] - distances[1]) / (2 * _steps[name] * distance)
+            np.testing.assert_allclose(result.dlnD[ip], dlnD, rtol=1e-8, atol=1e-12)
             d_sources = (sources[0] - sources[1]) / (2 * _steps[name])
-            d_transfers = (transfers[0] - transfers[1]) / (2 * _steps[name]) / k[:, None] ** 2
+            d_transfers = (transfers[0] - transfers[1]) / (2 * _steps[name])
             for i, source in enumerate(_sources):
                 derivative = result.dS[:, i, :, ip][np.ix_(iq, times)]
                 nonzero = result.S[:, i][np.ix_(iq, times)] != 0
@@ -114,6 +123,35 @@ class DerivsTest(unittest.TestCase):
     def test_degenerate_neutrino_derivatives(self):
         # Differences of separate evolutions are noisy for heavy neutrinos, as their switch times depend on the mass
         self._check_derivatives({"mnu": 0.3, "num_massive_neutrinos": 3}, ["mnu"], (0.05, 0.05, 0.15), {"default": 0.2})
+
+    def test_fixed_angle(self):
+        # The same as the derivative at fixed k less dlnD/dp * dS/dlnk, with dS/dlnk from the model's own evolution
+        base, plus, minus, steps = _models({}, ["H0"])
+        result = _derivs.scalar_derivatives(base, plus, minus, steps)
+        iq = [int(np.argmin(abs(result.q - q))) for q in (0.002, 0.01, 0.03)]
+        times = np.flatnonzero((result.tau > 200) & (result.tau < result.tau[-1] - 3000))[::20]
+        k = result.q[iq]
+        dlnk = 0.002
+
+        def sources(data, wavenumbers):
+            return data.get_time_evolution(wavenumbers, result.tau[times], _sources, lAccuracyBoost=1)
+
+        def accurate(**changes):
+            params = _params({}, **changes)
+            params.Accuracy.IntTolBoost = 3
+            return camb.get_background(params)
+
+        h = steps[0]
+        fixed_k = (sources(accurate(H0=_base["H0"] + h), k) - sources(accurate(H0=_base["H0"] - h), k)) / (2 * h)
+        data = accurate()
+        slope = (sources(data, k * (1 + dlnk)) - sources(data, k * (1 - dlnk))) / (2 * dlnk)
+        expected = fixed_k - result.dlnD[0] * slope
+        for i, tol in enumerate((0.02, 0.005, 0.005)):
+            derivative = result.dS[:, i, :, 0][np.ix_(iq, times)]
+            error = np.linalg.norm(derivative - expected[:, :, i]) / np.linalg.norm(expected[:, :, i])
+            self.assertLess(error, tol, _sources[i])
+            # the change of wavenumber matters
+            self.assertGreater(np.linalg.norm(derivative - fixed_k[:, :, i]) / np.linalg.norm(derivative), 5 * error)
 
     def test_non_linear_lensing_transfers(self):
         # Transfer functions calculated only for non-linear lensing are also differentiated

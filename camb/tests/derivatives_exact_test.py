@@ -30,6 +30,7 @@ def substitute_evolution(source_scale=0.0, transfer_scale=0.0, dtau0=0.0, saved=
             np.stack([source_scale * sources] * len(steps), -1),
             np.stack([transfer_scale * transfers] * len(steps), -1),
             np.full(len(steps), dtau0),
+            np.zeros(len(steps)),
         )
 
     return evolve
@@ -44,7 +45,9 @@ class ExactDerivativesTest(unittest.TestCase):
 
     def test_source_and_transfer_response_is_linear(self):
         camb.derivatives._evolution = substitute_evolution(source_scale=1, transfer_scale=50)
-        args = linear_lensing | {"WantTransfer": True, "kmax": 0.5, "lens_potential_accuracy": 0}
+        # the interpolation in L uses a template shifted to the peaks of each neighbouring model, which the substitute
+        # derivatives do not move, so turn it off
+        args = linear_lensing | {"WantTransfer": True, "kmax": 0.5, "use_cl_spline_template": False}
         derivs = camb.get_derivatives("ombh2", method="exact", **args)
         self.assertEqual(derivs.methods, {"ombh2": "exact"})
         spectra = ["unlensed_scalar", "lens_potential"]
@@ -109,9 +112,43 @@ class ExactDerivativesTest(unittest.TestCase):
                         msg=f"source {source}, L={multipole}, q={base.q[iq]}",
                     )
 
+    def _check_against_differences(self, names, args, tolerance):
+        args = args | {"lmax": 1200, "mnu": 0.06}
+        exact = camb.get_derivatives(names, method="exact", **args)
+        difference = camb.get_derivatives(names, **args)
+        self.assertEqual(exact.methods, dict.fromkeys(names, "exact"))
+
+        def log_cls(results):
+            cls = results.get_cmb_power_spectra(spectra=["unlensed_scalar", "total", "lens_potential"], raw_cl=True)
+            spectra = [cls[name][2:1001, i] for name in ("unlensed_scalar", "total") for i in (0, 1)]
+            return np.log(np.stack(spectra + [cls["lens_potential"][2:1001, 0]]))
+
+        for name in names:
+            derivative, reference = exact.diff(log_cls, name), difference.diff(log_cls, name)
+            for start, stop, tol in ((28, None, tolerance), (0, 28, 0.02)):
+                error = np.linalg.norm((derivative - reference)[:, start:stop], axis=1)
+                error /= np.linalg.norm(reference[:, start:stop], axis=1)
+                # very small derivatives (of the lensing potential with respect to ombh2) are less accurate
+                self.assertLess(error.max(), tol, f"{name}, L from {start + 2}: {error}")
+
+    def test_accuracy_fixed_H0(self):
+        # The acoustic peaks move with these parameters, so errors are large if derivatives of the transfer functions
+        # are not taken at fixed angle
+        self._check_against_differences(["omch2", "H0"], params, 0.005)
+
+    def test_accuracy_fixed_theta(self):
+        fixed_theta = {key: value for key, value in params.items() if key != "H0"} | {"thetastar": 0.010411}
+        self._check_against_differences(["omch2", "ombh2"], fixed_theta, 0.006)
+
+    def test_unsupported_evolution_falls_back(self):
+        # w cannot be varied with the equations of a cosmological constant
+        derivs = camb.get_derivatives(["w", "omch2"], method="auto", **linear_lensing)
+        self.assertEqual(derivs.methods, {"w": "difference", "omch2": "exact"})
+        with self.assertRaisesRegex(CAMBValueError, "cosmological constant"):
+            camb.get_derivatives("w", method="exact", **linear_lensing)
+
     def test_primordial_and_nonlinear_parameters(self):
         # No evolution is needed, including for the derivative of non-linear lensing
-        camb.derivatives._evolution = None
         names = ["As", "ns"]
         spectra = ["total", "lens_potential"]
         args = params | {"lens_potential_accuracy": 1}
@@ -132,11 +169,9 @@ class ExactDerivativesTest(unittest.TestCase):
                     np.testing.assert_allclose(exact_power, difference.get_matter_power_spectrum()[2][name])
 
     def test_method_selection(self):
-        camb.derivatives._evolution = None
         derivs = camb.get_derivatives(["ns", "ombh2"], method="auto", **linear_lensing)
-        self.assertEqual(derivs.methods, {"ns": "exact", "ombh2": "difference"})
+        self.assertEqual(derivs.methods, {"ns": "exact", "ombh2": "exact"})
         for names, extra in (
-            (["ombh2"], {}),
             (["ns"], {"omk": 0.01}),
             (["r"], {"r": 0.05}),
             (["mnu"], {"mnu": 0}),

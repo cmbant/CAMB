@@ -78,6 +78,8 @@
         logical :: lockstep = .false. ! also for nmodes = 1, evaluate all lanes with derivs_batch
         type(TEvolutionBatch), pointer :: displaced(:) => null()
         class(CAMBdata), pointer :: model => null() ! of a displaced(p) batch
+        ! Displaced model batches are evolved at this multiple of the base wavenumbers
+        real(dl) :: k_scale = 1
         logical :: ExpandSlip(batch_width) = .false. ! the base model's choices, see EvolutionVars
     end type TEvolutionBatch
 
@@ -205,13 +207,13 @@
     end if
     do m = 1, batch_width
         if (B%lane(m)%nvar /= B%lane(1)%nvar) call MpiStop('InitialBatch: modes must have the same nvar')
+        call initial(B%lane(m), ylane, tau)
+        y(m, :, 0) = ylane
         do p = 1, B%np
             call DisplacedMode(B, m, p, EV)
             call initial(EV, ylane, tau)
             y(m, :, p) = ylane
         end do
-        call initial(B%lane(m), ylane, tau)
-        y(m, :, 0) = ylane
         if (B%np > 0) then
             B%lane(m)%ExpandSlip => B%ExpandSlip
             B%lane(m)%ExpandSlipLane = m
@@ -251,8 +253,27 @@
     EV%ThermoData => B%displaced(p)%model%ThermoData
     EV%pig = B%displaced(p)%pig(m)
     EV%pigdot = B%displaced(p)%pigdot(m)
+    call ScaleWavenumber(EV, B%displaced(p)%k_scale)
 
     end subroutine DisplacedMode
+
+    subroutine ScaleWavenumber(EV, scale)
+    ! Change the wavenumber of a mode (of a flat model, after initial), keeping its variables, approximations and
+    ! switch times
+    type(EvolutionVars), intent(inout) :: EV
+    real(dl), intent(in) :: scale
+
+    EV%q = scale*EV%q
+    EV%q2 = EV%q**2
+    EV%k_buf = EV%q
+    EV%k2_buf = EV%q2
+    associate(lmax => EV%MaxlNeeded)
+        EV%denlk(1:lmax) = scale*EV%denlk(1:lmax)
+        EV%denlk2(1:lmax) = scale*EV%denlk2(1:lmax)
+        EV%polfack(1:lmax) = scale*EV%polfack(1:lmax)
+    end associate
+
+    end subroutine ScaleWavenumber
 
     subroutine SyncDisplaced(B)
     ! Copy the layout and approximations of the base batch to the displaced model batches
@@ -266,17 +287,18 @@
                 D%lane(m)%State => D%model
                 D%lane(m)%ThermoData => D%model%ThermoData
                 D%lane(m)%UseBaseExpandSlip = .true.
+                call ScaleWavenumber(D%lane(m), D%k_scale)
+                D%k(m) = D%lane(m)%k_buf
+                D%k2(m) = D%lane(m)%k2_buf
             end do
             D%nmodes = B%nmodes
             D%lockstep = .true.
             D%uniform = B%uniform
             D%sw = B%sw
             D%tight = B%tight
-            D%k = B%k
-            D%k2 = B%k2
-            D%denlk = B%denlk
-            D%denlk2 = B%denlk2
-            D%polfack = B%polfack
+            D%denlk = D%k_scale*B%denlk
+            D%denlk2 = D%k_scale*B%denlk2
+            D%polfack = D%k_scale*B%polfack
             D%Kf = B%Kf
         end associate
     end do
