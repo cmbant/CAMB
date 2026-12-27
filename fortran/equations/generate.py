@@ -211,11 +211,17 @@ class Generator:
         if split is None:
             raise FormatError("no 'equations' line")
         self.header(lines[:split], assumptions)
+        # stored definitions are bracketed once, so they are right wherever they are expanded
+        for table in (self.defines, self.not_evolved):
+            table.update({name: self.bracket(value) for name, value in table.items()})
         rest = lines[split + 1 :]
         first_routine = next((i for i, x in enumerate(rest) if x.text.startswith("routine ")), len(rest))
         self.body = parse_statements(rest[:first_routine])
         self.routines = [x for x in rest[first_routine:] if x.text]
         self.supplied = self.time | self.per_mode | self.per_mode_l | self.constants | self.outputs
+        self.integers = self.limit_names(self.body) | {x for node in self.momenta for x in references(node)}
+        for _ in self.defines:
+            self.integers |= {x for name in self.integers & set(self.defines) for x in references(self.defines[name])}
         self.reset()
         self.assumptions = []
         for line in assumptions:
@@ -312,6 +318,39 @@ class Generator:
                 self.members[name] = (value.name, value.args[0].text)
             p.end()
 
+    def limit_names(self, statements: list[Statement]) -> set[str]:
+        """Names used as upper limits of loops, which are therefore integers"""
+        names: set[str] = set()
+        for s in statements:
+            if s.kind in ("for", "hierarchy", "add") and s.last:
+                names |= set(references(s.last))
+            for body in [s.body, *(x[3] for x in s.branches)]:
+                names |= self.limit_names(body)
+        return names
+
+    def integer(self, node: Node, context: Context) -> bool:
+        """Whether the Fortran of an expression is an integer"""
+        match node:
+            case Num(text):
+                return context.integers and text.isdigit()
+            case Ref(name, 0, _) if name in self.defines:
+                return self.integer(self.defines[name], context)
+            case Ref(name, 0, _):
+                return name in self.integers or name in LOOP_INDICES
+        parts = children(node)
+        return bool(parts) and not isinstance(node, Array) and all(self.integer(x, context) for x in parts)
+
+    def mode_dependent(self, node: Node) -> bool:
+        """Whether a test has a value for each mode"""
+        match node:
+            case Ref("any" | "size" | "associated", _, _):
+                return False
+            case Ref(name, _, _) if name in self.defines:
+                return self.mode_dependent(self.defines[name])
+            case Ref(name, primes, _) if name + "'" * primes in self.vector:
+                return True
+        return any(self.mode_dependent(x) for x in children(node))
+
     def assumption(self, line: Line):
         p = Parser(line.text, line.number)
         p.expect("assume")
@@ -331,7 +370,7 @@ class Generator:
                 return self.condition(a, number)
             case Ref(name, 0, None) if name in self.defines:
                 return self.condition(self.defines[name], number)
-        return ("atom", self.emit(node, set(), Context(number, integers=True)))
+        return ("atom", self.code(node, set(), Context(number, integers=True)))
 
     def element(self, ref: Ref, context: Context, names: set[str]) -> str:
         """Fortran for multipole (and momentum) ref.args of a variable"""
@@ -398,6 +437,8 @@ class Generator:
                     if context.index:
                         raise FormatError(f"line {number}: division of numbers in an index: {show(node)}")
                     operands = Context(**{**vars(context), "integers": False})
+                if op == "/" and self.integer(a, operands) and self.integer(b, operands):
+                    raise FormatError(f"line {number}: division of integers: {show(node)}")
                 left = self.emit(a, names, operands)
                 right = self.emit(b, names, operands, power=op == "**" and isinstance(b, Num))
                 spaced = f" .{op}. " if op in ("and", "or") else op if op in ("*", "/", "**") else f" {op} "
@@ -425,7 +466,8 @@ class Generator:
                 return self.apply(name, args, names, context)
             return self.emit(self.defines[name], names, context, whole=whole)
         if name == "l" and context.ell:
-            return context.ell
+            simple = re.fullmatch(r"[\w%]+(\(\w+\))?", context.ell)
+            return context.ell if simple else f"({context.ell})"
         if name in self.per_mode_l:
             names.add(name)
             first = "m" if context.mode else ":"
@@ -468,6 +510,8 @@ class Generator:
         match node:
             case Ref(name, primes, None) if name in self.defines:
                 value = self.defines[name]
+                while isinstance(value, Ref) and value.args is None and value.name in self.defines:
+                    value = self.defines[value.name]
                 top = value.op if isinstance(value, (Binary, Unary)) else ""
                 if not top:
                     return node
@@ -482,7 +526,7 @@ class Generator:
             case Array(items):
                 return Array([self.bracket(x) for x in items])
             case Unary(op, x):
-                return Unary(op, self.bracket(x, "*" if op == "neg" else op))
+                return Unary(op, self.bracket(x, op if op == "not" else "*"))
             case Binary(op, a, b):
                 return Binary(op, self.bracket(a, op), self.bracket(b, op, right=True))
         return node
@@ -685,6 +729,8 @@ class Generator:
                 names: set[str] = set()
                 code = self.code(test, names, Context(number, integers=True))
                 self.use(names, number)
+                if self.mode_dependent(test):
+                    self.fail("a test of values of each mode: use any(mask) or where(mask, a, b)")
                 condition = self.condition(test, number)
                 conditions.append(condition)
                 earlier.append(("not", condition))

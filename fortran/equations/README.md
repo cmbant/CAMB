@@ -44,7 +44,8 @@ Header lines:
   `read`. Where it is not read (an approximation replaces the variable), and inside `tight_modes`, it only defines the
   value `x'`. `g(l)' = ...` is always an equation of motion.
 - Numbers are real, so `1/2` is a half. They are integers only in exponents, indices and loop limits, and when compared
-  in tests; a division of numbers in an index is an error.
+  in tests; a division of numbers in an index is an error, as is a division of one integer (loop index or limit) by
+  another.
 - A name with an index, such as `wnu(nu)`, has one value for each eigenstate (at most `max_nu`, the same for all
   modes).
 
@@ -53,7 +54,8 @@ Header lines:
 - `name = expression`
 - `read x y'`: the values of variables, or of derivatives already set.
 - `call a, b = routine(args)`: a call, with the outputs passed after the arguments. `[x, y]` is an array argument.
-- `if test:`, `elif test:`, `else:`: tests of time only quantities, or `any(mask)`. Use `and`, `or`, `not`.
+- `if test:`, `elif test:`, `else:`: tests of time only quantities, or `any(mask)` (a test with a value for each
+  mode is an error). Use `and`, `or`, `not`.
 - `where(mask, a, b)`: a per mode choice. `tight` is the mask of tightly coupled modes.
 - `for nu = 1 .. n:`: a loop over eigenstates or (`for iq`) momenta.
 - `momenta iq:`: a loop over all momenta, written as two loops, the second with each family replaced by its
@@ -116,7 +118,9 @@ linear in the perturbation variables, so from cotangents of `ayprime` and of the
 cotangent of `ay`, of the inputs of each mode (`k`, `k2`, the hierarchy coefficients and `Kf`) and of the quantities
 that depend only on time. The latter are calculated from the current model by the generated `ScalarBackground`, and are
 not differentiated: their parameter derivatives come from neighbouring models. Nothing needs to be edited for the
-transpose when an equation changes, but:
+transpose when an equation changes. If the equations cannot be transposed, the other files are still written, with a
+warning, and `equations_adjoint.f90` is a stub that compiles and refuses every model, giving the reason (so
+`get_gradient` and its tests then fail). The limits of the transpose are:
 
 - tests are not differentiated, and a test of values of each mode counts as true (apart from `if test:` around
   sources);

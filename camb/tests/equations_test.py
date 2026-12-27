@@ -2,6 +2,9 @@
 run with python -m unittest camb.tests.equations_test, or python camb/tests/equations_test.py"""
 
 import importlib.util
+import math
+import operator
+import re
 import sys
 import tempfile
 import unittest
@@ -86,7 +89,50 @@ MISTAKES = [
         "lmaxg > 7",
         "not a test made",
     ),
+    ("integer division", "if tau < tau0:", "if tau < tau0 and lmaxg/eigenstates > 1:", "eigenstates > 1", "integers"),
+    ("test of each mode", "if tau < tau0:", "if tau < tau0 and k > 0:", "k > 0", "values of each mode"),
 ]
+
+# Definitions with sums, differences and signs, using each other; and the value for momenta not evolved
+PROBES = {"pa": "a - adotoa", "pb": "pa*grho", "pc": "pa", "pd": "-pa", "pe": "grho + adotoa"}
+NOT_EVOLVED = "pe - pc*l + l*l*pa"
+# (expression, value of l as Fortran): l is replaced textually in hierarchy equations such as last: and closed_end:
+EXPRESSIONS = [
+    ("grho*pb - a/pc", ""),
+    ("grho - pd + (-pc)", ""),
+    ("pa**2 - pe*pc/pd", ""),
+    ("grho - (+pa)", ""),
+    ("min(pb, pe)*sqrt(pc*pc) - pd", ""),
+    ("(l + 1)*pe - l*pc", "grho - a"),
+    ("grho*Psi(iq, l) - pa", ""),
+    ("grho*Psi(iq, l - 1) - pa/Psi(iq, l + 1)", ""),
+]
+
+
+def meaning(module, node, values: dict, ell: float) -> float:
+    """The value of a syntax tree, expanding definitions as the equations file means them"""
+
+    def of(x, at=ell):
+        return meaning(module, x, values, at)
+
+    match node:
+        case module.Num(text):
+            return float(text)
+        case module.Paren(x) | module.Unary("+", x):
+            return of(x)
+        case module.Unary("neg", x):
+            return -of(x)
+        case module.Binary(op, a, b):
+            operators = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv}
+            return (operators | {"**": operator.pow})[op](of(a), of(b))
+        case module.Ref("l"):
+            return ell
+        case module.Ref("Psi", _, [_, multipole]):
+            return of(values["not_evolved"], of(multipole))
+        case module.Ref("min" | "sqrt" as name, _, args):
+            return {"min": min, "sqrt": math.sqrt}[name](*map(of, args))
+        case module.Ref(name):
+            return of(values["defines"][name]) if name in values["defines"] else values[name]
 
 
 def load_module(path: Path):
@@ -137,6 +183,55 @@ class EquationsGeneratorTest(unittest.TestCase):
                 line = source[: source.index(marker)].count("\n") + 1
                 with self.assertRaisesRegex(self.generator.FormatError, f"^line {line}: .*{message}"):
                     self.generate(source)
+
+    def test_definitions_keep_their_meaning(self):
+        source = self.source.replace(
+            "momenta iq =", "".join(f"define {name} = {value}\n" for name, value in PROBES.items()) + "momenta iq =", 1
+        )
+        source = re.sub(r"not_evolved Psi\(iq, l\) = .*", f"not_evolved Psi(iq, l) = {NOT_EVOLVED}", source)
+        adjoint_module = load_module(GENERATOR.with_name("adjoint.py"))
+        adjoint = adjoint_module.Adjoint(GENERATOR.with_name("scalar.eqs"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scalar.eqs"
+            path.write_text(source, encoding="utf-8")
+            # (one set of modules, so that the syntax trees of both are of the same classes)
+            forward = adjoint_module.forward
+            generator = forward.Generator()
+            generator.read_file(path)
+        adjoint.gen.defines, adjoint.gen.not_evolved = generator.defines, generator.not_evolved
+        syntax = adjoint_module
+
+        def tree(text: str):
+            return syntax.parse_statements([forward.Line(1, f"x = {text}")])[0].value
+
+        values = {"a": 0.37, "adotoa": 1.9, "grho": 5.3, "l": 4.0}
+
+        def python(code: str) -> float:
+            return eval(code.replace("_dl", ""), {"min": min, "sqrt": math.sqrt}, values)
+
+        def check(code: str, expression: str, ell_code: str):
+            trees = {"defines": {k: tree(v) for k, v in PROBES.items()}, "not_evolved": tree(NOT_EVOLVED)}
+            ell = python(ell_code) if ell_code else values["l"]
+            expected = meaning(forward, tree(expression), values | trees, ell)
+            self.assertAlmostEqual(python(code), expected, delta=1e-12 * abs(expected), msg=f"{expression}: {code}")
+
+        for expression, ell in EXPRESSIONS:
+            node = tree(expression)
+            generator.unevolved = "Psi" in expression
+            check(generator.code(node, set(), forward.Context(1, ell=ell)), expression, ell)
+            adjoint.unevolved = generator.unevolved
+            if not ell:
+                check(adjoint.code(adjoint.localise(node)), expression, ell)
+
+    def test_transposes_are_optional(self):
+        adjoint = load_module(GENERATOR.with_name("adjoint.py"))
+        for term, transposed in (("0*k**(3/2)", True), ("0*CP%my_term(a)", False)):
+            with self.subTest(term), tempfile.TemporaryDirectory() as folder, mock.patch("sys.stderr"):
+                path = Path(folder) / "scalar.eqs"
+                path.write_text(self.source.replace("clxc'   = -k*z", f"clxc'   = -k*z + {term}", 1), encoding="utf-8")
+                self.assertIn(term.split("(")[0][2:], self.generator.generate(path)["equations_scalar.f90"])
+                text = adjoint.generate(path)["equations_adjoint.f90"]
+                self.assertEqual("could not be transposed" not in text, transposed)
 
     def test_no_integer_division_of_numbers(self):
         source = self.source.replace("if tau < tau0:", "if tau < tau0 and tau > 1/2:", 1)

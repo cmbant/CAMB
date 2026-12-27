@@ -15,8 +15,10 @@ more than once are saved and restored, and loop bodies are recomputed in the rev
 """
 
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import generate as forward
 from syntax import (
@@ -30,6 +32,7 @@ from syntax import (
     Statement,
     Unary,
     children,
+    number_only,
     parse_statements,
     read_lines,
     show,
@@ -353,13 +356,17 @@ class Adjoint:
                         above = self.value(a, **context)
                         out += self.back(b, negative(f"{times(seed, above)}/{below}**2"), pad, **context)
                     return out
-                if op == "**" and isinstance(b, Num):
-                    power = b.text.replace("d", "e")
-                    lower = float(power) - 1
+                if op == "**" and number_only(b):
                     base = self.value(a, **context)
-                    if lower != 1:
-                        base += f"**{int(lower)}" if lower.is_integer() else f"**{lower}_dl"
-                    factor = power + ("_dl" if "." in power or "e" in power else "._dl")
+                    if isinstance(b, Num):
+                        power = b.text.replace("d", "e")
+                        lower = float(power) - 1
+                        if lower != 1:
+                            base += f"**{int(lower)}" if lower.is_integer() else f"**{lower}_dl"
+                        factor = power + ("_dl" if "." in power or "e" in power else "._dl")
+                    else:
+                        factor = self.value(b, **context)
+                        base += f"**({factor} - 1._dl)"
                     return out + self.back(a, f"{factor}*{times(seed, base)}", pad, **context)
                 raise FormatError(f"line {self.gen.line}: cannot transpose '{show(node)}'")
             case Ref("where", 0, [mask, a, b]):
@@ -1043,9 +1050,10 @@ def substitute(node: Node, ell: Node, primes: int) -> Node:
     """The value of a variable that is not evolved, for multipole ell and derivative primes"""
     match node:
         case Ref("l", 0, None):
-            return ell
+            return Paren(ell) if isinstance(ell, (Binary, Unary)) else ell
         case Ref(name, _, args) if args is not None:
-            replaced = [substitute(x, ell, 0) for x in args]
+            # (an index that is just l needs no brackets)
+            replaced = [ell if show(x) == "l" else substitute(x, ell, 0) for x in args]
             return Ref(name, primes, replaced) if "l" in [x for a in args for x in names_in(a)] else node
         case Paren(x):
             return Paren(substitute(x, ell, primes))
@@ -1199,16 +1207,26 @@ def used_in(text: str, names) -> list[str]:
     return sorted((x for x in set(names) if x.lower() in words), key=str.lower)
 
 
-def module_text(adjoint: Adjoint) -> str:
-    gen = adjoint.gen
-    sweep, reverse, _ = adjoint.kernel()
+def module_text(adjoint: Adjoint | None, reason: str = "") -> str:
+    """The module of the transposed equations; with adjoint None, a stub that refuses every model, giving reason"""
+    if adjoint:
+        gen = adjoint.gen
+        sweep, reverse, _ = adjoint.kernel()
+    else:
+        gen, sweep, reverse = forward.Generator(), [], []
     body = "\n".join(sweep + reverse)
-    if len(adjoint.members) == 0:
-        raise FormatError("cannot transpose: no background quantities")
-    used = set(re.findall(r"B%(\w+)", body))
-    adjoint.members = {key: m for key, m in adjoint.members.items() if key in used}
-    members = dict(sorted(adjoint.members.items(), key=lambda x: (len(x[1]["dims"]), x[0].lower())))
-    background, declared = adjoint.background()
+    if adjoint:
+        if len(adjoint.members) == 0:
+            raise FormatError("cannot transpose: no background quantities")
+        used = set(re.findall(r"B%(\w+)", body))
+        adjoint.members = {key: m for key, m in adjoint.members.items() if key in used}
+        members = dict(sorted(adjoint.members.items(), key=lambda x: (len(x[1]["dims"]), x[0].lower())))
+        background, declared = adjoint.background()
+    else:
+        # (the members that the callers set themselves)
+        members = {name: {"dims": ()} for name in ("tau0", "tau_maxvis")}
+        background, declared = [], {}
+        adjoint = SimpleNamespace(vector=set(), given=set(), logical=set(), saves={}, bars={}, temporaries=0)
 
     bars = sorted(set(adjoint.bars.values()), key=str.lower)
     accumulators = [key for key in members if re.search(rf"\bBb_{key}\b", body)]
@@ -1283,6 +1301,9 @@ def module_text(adjoint: Adjoint) -> str:
     refused.append(("CP%Num_Nu_massive > 0 .and. State%NuPerturbations%nqmax > max_nq", "this many momenta"))
     for condition, why in refused:
         out.append(f"    if ({condition}) message = 'transposed equations do not support {why}'")
+    if reason:
+        reason = reason.replace("'", "''")
+        out.append(f"    message = 'the equations could not be transposed: {reason}'")
     out += ["", "    end function ScalarAdjointUnsupported", ""]
 
     out += [
@@ -1307,7 +1328,8 @@ def module_text(adjoint: Adjoint) -> str:
     out += initial
     out += ["", "    ! Values needed by the partial derivatives"]
     out += [x[4:] for x in sweep]
-    out += ["", "    ! Transposes of the statements, in reverse order", *start, *[x[4:] for x in reverse], *finish]
+    if not reason:
+        out += ["", "    ! Transposes of the statements, in reverse order", *start, *[x[4:] for x in reverse], *finish]
     out += ["", "    end subroutine ScalarAdjointKernel", ""]
 
     out += ["    pure integer function ScalarBackgroundSize(nnu, nq)",
@@ -1385,5 +1407,13 @@ def count_values(members: dict) -> str:
 
 
 def generate(equations: Path) -> dict[str, str]:
-    """The text of the generated file of the transposed equations, by name"""
-    return {"equations_adjoint.f90": module_text(Adjoint(equations))}
+    """
+    The text of the generated file of the transposed equations, by name. If they cannot be transposed it is a stub
+    that compiles and refuses every model, so that the equations can still be used.
+    """
+    try:
+        text = module_text(Adjoint(equations))
+    except Exception as error:  # noqa: BLE001 (the equations must still be written whatever fails)
+        print(f"warning: no transposed equations, so get_gradient will not work: {error}", file=sys.stderr)
+        text = module_text(None, str(error))
+    return {"equations_adjoint.f90": text}
