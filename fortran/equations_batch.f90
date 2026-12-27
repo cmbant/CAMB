@@ -81,6 +81,8 @@
         ! Displaced model batches are evolved at this multiple of the base wavenumbers
         real(dl) :: k_scale = 1
         logical :: ExpandSlip(batch_width) = .false. ! the base model's choices, see EvolutionVars
+        ! Lanes of the base batch changed since they were copied to the displaced batches (EVs are large)
+        logical :: lane_changed(batch_width) = .true.
     end type TEvolutionBatch
 
     public BatchedEvolutionSupported, ScalarBatchKey, MakeScalarBatches, InitialBatch, &
@@ -246,7 +248,7 @@
     ! The mode of lane m with its variables and approximations, for displaced model p
     type(TEvolutionBatch), intent(in) :: B
     integer, intent(in) :: m, p
-    type(EvolutionVars), intent(out) :: EV
+    type(EvolutionVars), intent(inout) :: EV ! not intent(out), which would initialize it first
 
     EV = B%lane(m)
     EV%State => B%displaced(p)%model
@@ -283,6 +285,7 @@
     do p = 1, B%np
         associate(D => B%displaced(p))
             do m = 1, batch_width
+                if (.not. B%lane_changed(m)) cycle
                 D%lane(m) = B%lane(m)
                 D%lane(m)%State => D%model
                 D%lane(m)%ThermoData => D%model%ThermoData
@@ -290,18 +293,19 @@
                 call ScaleWavenumber(D%lane(m), D%k_scale)
                 D%k(m) = D%lane(m)%k_buf
                 D%k2(m) = D%lane(m)%k2_buf
+                D%denlk(m, :) = D%k_scale*B%denlk(m, :)
+                D%denlk2(m, :) = D%k_scale*B%denlk2(m, :)
+                D%polfack(m, :) = D%k_scale*B%polfack(m, :)
+                D%Kf(m, :) = B%Kf(m, :)
             end do
             D%nmodes = B%nmodes
             D%lockstep = .true.
             D%uniform = B%uniform
             D%sw = B%sw
             D%tight = B%tight
-            D%denlk = D%k_scale*B%denlk
-            D%denlk2 = D%k_scale*B%denlk2
-            D%polfack = D%k_scale*B%polfack
-            D%Kf = B%Kf
         end associate
     end do
+    B%lane_changed = .false.
 
     end subroutine SyncDisplaced
 
@@ -383,6 +387,7 @@
                 y(m, :, p) = yout
             end do
             B%lane(m) = EVout
+            B%lane_changed(m) = .true.
         end if
     end do
 
@@ -393,7 +398,7 @@
     type(TEvolutionBatch) B
     real(dl), intent(in) :: y(batch_width, B%lane(1)%nvar)
     integer, intent(in) :: m
-    type(EvolutionVars), intent(out) :: EV
+    type(EvolutionVars), intent(inout) :: EV ! not intent(out), which would initialize it first
     real(dl), intent(out) :: ylane(B%lane(1)%nvar)
     real(dl) yfull(B%lane(1)%nvar)
 
@@ -509,6 +514,7 @@
                 if (ind_lane == 1) ind = 1
                 y(m, :, 0) = ylane
                 tau_lane(m) = tau
+                B%lane_changed(m) = .true.
             end if
         end do
         deallocate(ylane)
