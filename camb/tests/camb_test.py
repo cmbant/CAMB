@@ -681,6 +681,18 @@ class CambTest(unittest.TestCase):
         age = dt_dlna(edges[0]) / 2 + sum(quad(dt_dlna, *section, epsabs=0, epsrel=1e-11)[0] for section in sections)
         np.testing.assert_allclose(data.physical_time(0), age * constants.Mpc / constants.c / constants.Gyr, rtol=1e-8)
 
+    def testVisibilityPeak(self):
+        # tau_maxvis (the CMB lensing source distance) must vary smoothly, not in steps of the thermal history table
+        def tau_maxvis(ombh2, boost=1.0):
+            pars = camb.set_params(H0=67.5, ombh2=ombh2, omch2=0.12)
+            pars.Accuracy.BackgroundTimeStepBoost = boost
+            return camb.get_background(pars).tau_maxvis
+
+        for ombh2 in (0.018, 0.022, 0.026):
+            self.assertAlmostEqual(tau_maxvis(ombh2), tau_maxvis(ombh2, 10), delta=2e-3)
+        slopes = [(tau_maxvis(0.022 * (1 + h)) - tau_maxvis(0.022 * (1 - h))) / (2 * h) for h in (1e-4, 1e-2)]
+        self.assertAlmostEqual(slopes[0] / slopes[1], 1, delta=0.01)
+
     def testNuMassRoundTrip(self):
         def physical_mass_sum(pars, data, eigenstates=None):
             total = 0
