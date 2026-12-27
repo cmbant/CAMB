@@ -2,16 +2,20 @@ r"""
 Derivatives of CAMB results with respect to input parameters, see :func:`get_derivatives`.
 
 Each derivative is a weighted sum of a function evaluated on neighbouring :class:`~.results.CAMBdata` objects,
-in general central differences :math:`[f(p+h)-f(p-h)]/2h`.
+in general central differences :math:`[f(p+h)-f(p-h)]/2h`. With method "exact" the neighbouring objects have the
+background of the models at :math:`p\pm h`, but their perturbation results are the base results plus or minus
+:math:`h` times the exact derivatives, so no perturbations are evolved for them.
 """
 
 import numbers
 from collections.abc import Callable, Sequence
+from ctypes import POINTER, byref, c_double, c_int
 from inspect import Parameter
 from typing import Any
 
-from .baseconfig import CAMBParamRangeError, CAMBValueError, np
-from .camb import _get_setter_spec, get_results, get_transfer_functions, set_params
+from ._config import config
+from .baseconfig import CAMBParamRangeError, CAMBValueError, lib_import, np
+from .camb import _get_setter_spec, get_background, get_results, get_transfer_functions, set_params
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
 from .results import CAMBdata
 
@@ -58,6 +62,86 @@ _class_names = (
     "recombination_model",
     "reionization_model",
 )
+
+
+# For method "exact", calculates the derivatives of the perturbations for parameters that change the background.
+# Called as _evolution(base, plus, minus, steps), with base a CAMBdata with time sources, and plus and minus lists of
+# background CAMBdata at p +- step for each parameter. Returns dS[nq, nsources, ntimes, np], the derivatives of the
+# sources at fixed conformal time on the base grids, dT[ntransfer, nk, nz, np], of the matter transfer functions at
+# fixed redshift (needed whenever base has matter transfer functions, which non-linear lensing uses), and dtau0[np].
+# None if not available.
+_evolution: Callable | None = None
+
+# Non-linear corrections can have small jumps as functions of the parameters (e.g. HMcode), so the derivative of the
+# non-linear correction to the lensing sources uses at least this fractional step
+_ratio_step = 0.02
+
+
+def _exact_unsupported(pars: CAMBparams) -> str | None:
+    # Why the exact method cannot be used for models with these base parameters, or None if it can
+    if pars.omk:
+        return "non-flat models"
+    if pars.WantCls and (pars.WantTensors or pars.WantVectors or not pars.WantScalars):
+        return "tensor or vector modes"
+    if pars.scalar_initial_condition != "initial_adiabatic":
+        return "isocurvature initial conditions"
+    if pars.Do21cm or pars.Evolve_delta_xe or pars.Evolve_baryon_cs:
+        return "21cm or evolved recombination"
+    if len(pars.SourceWindows) or pars.CustomSources.num_custom_sources:
+        return "source windows and custom sources"
+    return None
+
+
+def _time_sources(base: CAMBdata) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # The saved time sources of base, S[nk, nsources, ntimes], with their wavenumbers and conformal times
+    func = lib_import("derivativeresponse", "", "timesourcearrays")
+    sizes = [c_int(0), c_int(0), c_int(0)]
+    empty = np.empty(1).ctypes.data_as(POINTER(c_double))
+    func(byref(base), *(byref(n) for n in sizes), empty, empty, empty)
+    nk, nsources, ntimes = (n.value for n in sizes)
+    sources = np.empty((nk, nsources, ntimes), order="F")
+    k, tau = np.empty(nk), np.empty(ntimes)
+    func(byref(base), *(byref(n) for n in sizes), *(a.ctypes.data_as(POINTER(c_double)) for a in (sources, k, tau)))
+    return sources, k, tau
+
+
+def _virtual_neighbours(
+    base: CAMBdata,
+    plus: CAMBdata,
+    minus: CAMBdata,
+    ratio_plus: CAMBdata,
+    ratio_minus: CAMBdata,
+    step: float,
+    ratio_step: float,
+    response: tuple[np.ndarray, np.ndarray, float] | None = None,
+) -> None:
+    # Fill plus and minus (backgrounds of the neighbouring models) with results from the base transfer functions
+    # +- step times their derivatives. response is (dS, dT, dtau0) for one parameter, or None if the perturbation
+    # sources and transfer functions do not depend on it (primordial power and non-linear model parameters).
+    if response is None:
+        dS, dT, dtau0 = np.zeros((0, 0, 0)), np.zeros((0, 0, 0)), 0.0
+    else:
+        dS, dT, dtau0 = response
+    dS, dT = np.asfortranarray(dS, dtype=np.float64), np.asfortranarray(dT, dtype=np.float64)
+    func = lib_import("derivativeresponse", "", "derivativeneighbours")
+    func(
+        byref(base),
+        byref(plus),
+        byref(minus),
+        byref(ratio_plus),
+        byref(ratio_minus),
+        byref(c_double(step)),
+        byref(c_double(ratio_step)),
+        *(byref(c_int(n)) for n in dS.shape),
+        *(byref(c_int(n)) for n in dT.shape),
+        byref(c_int(response is not None)),
+        dS.ctypes.data_as(POINTER(c_double)),
+        dT.ctypes.data_as(POINTER(c_double)),
+        byref(c_double(dtau0)),
+    )
+    config.check_global_error("derivatives")
+    for data in (plus, minus):
+        data.OnlyTransfers = False
 
 
 def _setter_info(template: CAMBparams | None, args: dict) -> list[tuple[str, dict[str, Parameter]]]:
@@ -124,6 +208,7 @@ class DerivativeResults:
     :ivar names: list of the names of the parameters
     :ivar values: dictionary of the base values of the parameters
     :ivar steps: dictionary of the finite difference steps
+    :ivar methods: dictionary of the method ("exact" or "difference") used for each parameter
     """
 
     def __init__(
@@ -132,11 +217,13 @@ class DerivativeResults:
         values: dict[str, float],
         steps: dict[str, float],
         neighbours: dict[str, list[tuple[float, CAMBdata]]],
+        methods: dict[str, str],
     ):
         self.results = results
         self.names = list(values)
         self.values = values
         self.steps = steps
+        self.methods = methods
         # for each parameter, the results and weights that give the derivative as a weighted sum
         self._neighbours = neighbours
 
@@ -242,6 +329,7 @@ def get_derivatives(
     names: str | Sequence[str],
     params: CAMBparams | None = None,
     steps: dict[str, float] | None = None,
+    method: str = "difference",
     **set_params_args,
 ) -> DerivativeResults:
     r"""
@@ -264,6 +352,9 @@ def get_derivatives(
     :param params: optional :class:`~.model.CAMBparams` to use as the starting point for set_params (not modified).
         In this case the values of the named parameters must be in set_params_args.
     :param steps: optional dictionary of finite difference steps (absolute values), for some or all parameters
+    :param method: "difference" for finite differences of full calculations; "exact" to use exact derivatives of the
+        perturbation results (only neighbouring backgrounds are calculated), which is an error if not supported for a
+        parameter or model; or "auto" to use "exact" where supported, and finite differences otherwise
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`DerivativeResults` instance
     """
@@ -271,6 +362,8 @@ def get_derivatives(
         names = [names]
     if len(set(names)) != len(names) or not names:
         raise CAMBValueError("names must be a non-empty list of different parameter names")
+    if method not in ("difference", "exact", "auto"):
+        raise CAMBValueError('method must be "difference", "exact" or "auto"')
     if "cp" in set_params_args:
         raise CAMBValueError("Use params rather than cp to give the CAMBparams to start from")
     if unused := set(steps or {}) - set(names):
@@ -348,14 +441,26 @@ def get_derivatives(
     if any(pars.WantTensors for pars_list in neighbour_pars.values() for pars in pars_list if pars is not None):
         base_params.WantTensors = True
 
-    reuse = [name for name in names if kinds[name] != "other"]
+    methods = dict.fromkeys(names, "difference")
+    if method != "difference":
+        unsupported = _exact_unsupported(base_params)
+        for name, stencil in stencils.items():
+            reason = unsupported
+            if not reason and (name in ("omk", "r") or len(stencil) != 2):
+                reason = "omk, r, or a parameter within a step of its boundary"
+            if not reason and kinds[name] == "other" and _evolution is None:
+                reason = "parameters that change the perturbation evolution"
+            if not reason:
+                methods[name] = "exact"
+            elif method == "exact":
+                raise CAMBValueError(f"Method exact is not supported for {name}: {reason}")
+
+    reuse = [name for name in names if kinds[name] != "other" and methods[name] == "difference"]
+    exact = [name for name in names if methods[name] == "exact"]
     # non-linear lensing depends on the primordial spectrum and non-linear model, so then keep the time sources
-    time_sources = bool(
-        reuse
-        and base_params.WantCls
-        and base_params.WantScalars
-        and base_params.NonLinear in (NonLinear_lens, NonLinear_both)
-    )
+    # (which method "exact" always needs)
+    nonlinear_lensing = base_params.NonLinear in (NonLinear_lens, NonLinear_both)
+    time_sources = bool(base_params.WantCls and base_params.WantScalars and (exact or reuse and nonlinear_lensing))
     if time_sources:
         transfers = get_transfer_functions(base_params, only_time_sources=True)
     else:
@@ -373,7 +478,37 @@ def get_derivatives(
         base = from_transfers()
 
     neighbours = {}
+    if exact:
+        backgrounds = {name: [get_background(pars) for pars in neighbour_pars[name]] for name in exact}
+        evolved = [name for name in exact if kinds[name] == "other"]
+        if evolved:
+            plus, minus = ([backgrounds[name][i] for name in evolved] for i in range(2))
+            dS, dT, dtau0 = _evolution(base, plus, minus, [step_sizes[name] for name in evolved])
+        for name in exact:
+            step = step_sizes[name]
+            plus, minus = backgrounds[name]
+            # backgrounds for the derivative of the non-linear correction, which may need a larger step
+            ratio_step = max(step, _ratio_step * abs(values[name]))
+            ratios = plus, minus
+            if time_sources and nonlinear_lensing and ratio_step != step:
+                ratios = tuple(
+                    get_background(neighbour_params(name, values[name] + sign * ratio_step)) for sign in (1, -1)
+                )
+            else:
+                ratio_step = step
+            response = None
+            if kinds[name] == "other":
+                i = evolved.index(name)
+                response = dS[..., i], dT[..., i], dtau0[i]
+            # the non-linear ratios are found from copies, since these are changed
+            if ratios[0] is plus:
+                ratios = plus.copy(), minus.copy()
+            _virtual_neighbours(base, plus, minus, *ratios, step, ratio_step, response)
+            neighbours[name] = [(0.5 / step, plus), (-0.5 / step, minus)]
+
     for name, stencil in stencils.items():
+        if name in neighbours:
+            continue
         neighbours[name] = []
         for (weight, _), pars in zip(stencil, neighbour_pars[name]):
             if pars is None:
@@ -384,4 +519,4 @@ def get_derivatives(
             else:
                 data = from_transfers(pars, kinds[name])
             neighbours[name].append((weight, data))
-    return DerivativeResults(base, values, step_sizes, neighbours)
+    return DerivativeResults(base, values, step_sizes, neighbours, methods)

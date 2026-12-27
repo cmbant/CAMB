@@ -139,6 +139,7 @@
     procedure(state_function), private :: dtauda
 
     public cmbmain, TimeSourcesToCl, ClTransferToCl, InitVars, GetTauStart, CAMBMain_Free ! InitVars for BAO hack
+    public NonlinearSourceScaling
 
     contains
 
@@ -303,9 +304,12 @@
 
     end subroutine SetWavenumberLimits
 
-    subroutine TimeSourcesToCl(ThisCT)
+    subroutine TimeSourcesToCl(ThisCT, LineSources)
     !$ use omp_lib, only: omp_get_max_threads
     type(ClTransferData) :: ThisCT
+    ! If present, only get the transfer functions of these sources (sampled as the saved time sources, which they
+    ! replace, and with any non-linear scaling already applied), e.g. for derivatives of the sources
+    real(dl), intent(in), target, optional :: LineSources(:, :, :)
     integer q_ix, nq
     real(dl) :: spline_bessels_etak
     type(TTimer) :: Timer
@@ -318,7 +322,9 @@
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%Start()
 
-    if (CP%WantScalars .and. WantLateTime &
+    if (present(LineSources)) then
+        ScaledSrc => LineSources
+    else if (CP%WantScalars .and. WantLateTime &
         .and. (CP%NonLinear == NonLinear_Lens .or. CP%NonLinear == NonLinear_both) .and. global_error_flag == 0) then
         call MakeNonlinearSources
         if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for NonLinear sources')
@@ -405,12 +411,13 @@
     ! Always nullify: if ScaledSrc only points at LinearSrc it must not be left dangling, or a later call
     ! whose MakeNonlinearSources returns early on an error (before allocating ScaledSrc) deallocates it again.
     if (associated(ScaledSrc)) then
-        if (.not. associated(ScaledSrc, ThisSources%LinearSrc)) deallocate(ScaledSrc)
+        if (.not. present(LineSources) .and. .not. associated(ScaledSrc, ThisSources%LinearSrc)) &
+            deallocate(ScaledSrc)
         nullify(ScaledSrc)
     end if
 
     ! Final calculations for CMB output unless want the Cl transfer functions only.
-    if (.not. State%OnlyTransfer .and. global_error_flag == 0) &
+    if (.not. State%OnlyTransfer .and. .not. present(LineSources) .and. global_error_flag == 0) &
         call ClTransferToCl(State)
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for final CL output')
@@ -1652,9 +1659,12 @@
 
     end subroutine GetTransfer
 
-    subroutine MakeNonlinearSources
+    subroutine MakeNonlinearSources(use_k, start_step)
     ! Scale lensing and any other source terms by non-linear scaling at each redshift and wavenumber
     use NonLinear
+    ! Which wavenumbers to scale and the first time step to scale, if not decided from the ratios of this model
+    logical, intent(in), optional :: use_k(:)
+    integer, intent(in), optional :: start_step
     integer i, ik, first_step
     real (dl) tau
     real(dl) scaling(State%num_transfer_redshifts), ddScaling(State%num_transfer_redshifts)
@@ -1688,10 +1698,14 @@
         end if
     end do
 
-    first_step = 1
-    do while (State%TimeSteps%points(first_step) < State%transfer_times(1))
-        first_step = first_step + 1
-    end do
+    if (present(start_step)) then
+        first_step = start_step
+    else
+        first_step = 1
+        do while (State%TimeSteps%points(first_step) < State%transfer_times(1))
+            first_step = first_step + 1
+        end do
+    end if
     allocate(ScaledSrc, mold=ThisSources%LinearSrc)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
     do i = 1, State%TimeSteps%npoints
@@ -1704,11 +1718,18 @@
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
             ScaledSrc(ik, 4:, :) = ScaledSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, 1)
-        else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
+        else
+            if (present(use_k)) then
+                if (.not. use_k(ik)) cycle
+            else
+                if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) <= CP%NonLinearModel%Min_kh_nonlinear) cycle
+            end if
             ! Interpolate non-linear scaling in conformal time
             ! Do not use an associate for scaling. It does not work.
             scaling = State%CAMB_PK%nonlin_ratio(ik, 1:State%num_transfer_redshifts)
-            if (all(abs(scaling - 1) < 5e-4)) cycle
+            if (.not. present(use_k)) then
+                if (all(abs(scaling - 1) < 5e-4)) cycle
+            end if
             call cubic_spline_second_derivs(State%transfer_times(1:State%num_transfer_redshifts), scaling, &
                 State%num_transfer_redshifts, ddScaling)
 
@@ -1738,6 +1759,30 @@
     !$OMP END PARALLEL DO
 
     end subroutine MakeNonlinearSources
+
+    subroutine NonlinearSourceScaling(ActiveState, Evolve_q, use_k, start_step, ratio)
+    ! The non-linear scaling that MakeNonlinearSources applies to the lensing sources, for the transfer functions
+    ! and initial power of ActiveState, at its TimeSteps and the wavenumbers Evolve_q. use_k and start_step
+    ! choose where it is applied, so that neighbouring models use the same choices as the base model.
+    type(CAMBdata) :: ActiveState
+    type(TRanges), intent(in) :: Evolve_q
+    logical, intent(in) :: use_k(:)
+    integer, intent(in) :: start_step
+    real(dl), intent(out) :: ratio(:, :)
+    type(TTimeSources), target :: Unit
+
+    call SetActiveState(ActiveState)
+    Unit%Evolve_q = Evolve_q
+    allocate(Unit%LinearSrc(Evolve_q%npoints, 3, State%TimeSteps%npoints), source=1._dl)
+    ThisSources => Unit
+    call MakeNonlinearSources(use_k, start_step)
+    if (associated(ScaledSrc)) then
+        ratio = ScaledSrc(:, 3, :)
+        deallocate(ScaledSrc)
+    end if
+    nullify(ThisSources)
+
+    end subroutine NonlinearSourceScaling
 
     subroutine InitSourceInterpolation
     ! Get the second derivatives of the sources needed to interpolate them to other k-values.

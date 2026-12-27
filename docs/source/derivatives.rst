@@ -59,5 +59,12 @@ default accuracy.
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).
 
+With ``method="exact"`` the derivatives of the CMB transfer functions are calculated from the derivatives of the line
+of sight sources, instead of by differencing full calculations: only the backgrounds of the neighbouring models are
+calculated, and their results are the base transfer functions plus or minus the step times the derivatives.
+This is currently supported for parameters that only change the initial power spectrum or non-linear model (in flat
+models with scalar modes only); ``method="auto"`` uses finite differences for other parameters, and the method used
+for each is given by ``derivs.methods``.
+
 .. automodule:: camb.derivatives
    :members:
