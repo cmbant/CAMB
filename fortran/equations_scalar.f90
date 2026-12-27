@@ -14,10 +14,12 @@
     !   k(W), k2(W), denlk, denlk2, polfack, Kf (W, max_l_evolve): data of each mode,
     !     EV%k_buf, EV%denlk etc. for a single mode
     !   tight(W): modes using the tight coupling equations
+    !   share_slip: named constant, set if the choices of EV%ExpandSlip must be recorded or used (lockstep evolution of
+    !     displaced models). Without it the code compiles as if there were no such thing.
     !   pig_tc, pigdot_tc (W): set if any mode is tightly coupled, the tight coupling photon anisotropic stress and
     !     its derivative (EV%pig, EV%pigdot)
-    !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :), or real(dl) for derivatives): if associated, the
-    !     sources or transfer outputs are calculated for each mode
+    !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :), or real(dl) for derivatives):
+    !     if associated, the sources or transfer outputs are calculated for each mode
     !   CustomSources (real(dl) pointer (W, :)): if associated (with OutputSources), where to put custom sources
     !   custom_sources_func: a procedure(TSource_func) pointer variable (declared there, as gfortran 13 fails
     !     to compile the block with it declared here)
@@ -324,8 +326,10 @@
             ! Displaced models use the base model's choice (recorded in EV%ExpandSlip at the end of its
             ! evaluation), as the equations must not differ discontinuously
             slip_max = slip_ep_boosted
-            if (EV%UseBaseExpandSlip) slip_max = merge(huge(1._dl), -1._dl, &
-                EV%ExpandSlip(EV%ExpandSlipLane:EV%ExpandSlipLane + W - 1))
+            if (share_slip) then
+                if (EV%UseBaseExpandSlip) slip_max = merge(huge(1._dl), -1._dl, &
+                    EV%ExpandSlip(EV%ExpandSlipLane:EV%ExpandSlipLane + W - 1))
+            end if
             expand_slip = tight .or. (k*tau_slip < slip_max .and. tau < EV%ThermoData%tight_tau)
             if (any(expand_slip)) then
                 ! Expansion in tau_c = 1/opacity, derived in docs/TightCoupling.ipynb. With slip = (vb - 3/4*qg)', the
@@ -929,7 +933,10 @@
                 end if
             end if
         end if
-        if (associated(EV%ExpandSlip)) then
-            if (.not. EV%UseBaseExpandSlip) EV%ExpandSlip(EV%ExpandSlipLane:EV%ExpandSlipLane + W - 1) = expand_slip
+        if (share_slip) then
+            if (associated(EV%ExpandSlip)) then
+                if (.not. EV%UseBaseExpandSlip) &
+                    EV%ExpandSlip(EV%ExpandSlipLane:EV%ExpandSlipLane + W - 1) = expand_slip
+            end if
         end if
     end block

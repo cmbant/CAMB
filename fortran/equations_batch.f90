@@ -80,11 +80,14 @@
         class(CAMBdata), pointer :: model => null() ! of a displaced(p) batch
         ! Displaced model batches are evolved at this multiple of the base wavenumbers
         real(dl) :: k_scale = 1
+        ! Time up to which the perturbations of a displaced model evolve exactly as the base's
+        real(dl) :: same_until = 0
         logical :: ExpandSlip(batch_width) = .false. ! the base model's choices, see EvolutionVars
     end type TEvolutionBatch
 
     public BatchedEvolutionSupported, ScalarBatchKey, MakeScalarBatches, InitialBatch, &
-        GaugeInterface_EvolveScalBatch, OutputBatch, OutTransfBatch, derivs_batch, TestBatchedDerivs, LaneView
+        GaugeInterface_EvolveScalBatch, OutputBatch, OutTransfBatch, derivs_batch, derivs_batch_shared, &
+        TestBatchedDerivs, LaneView
 
     contains
 
@@ -238,6 +241,15 @@
         B%polfack(m, 1:lmax) = B%lane(m)%polfack(1:lmax)
         B%Kf(m, 1:lmax) = B%lane(m)%Kf(1:lmax)
     end do
+    ! These do not change during the evolution
+    do p = 1, B%np
+        associate(D => B%displaced(p))
+            D%denlk(:, 1:lmax) = D%k_scale*B%denlk(:, 1:lmax)
+            D%denlk2(:, 1:lmax) = D%k_scale*B%denlk2(:, 1:lmax)
+            D%polfack(:, 1:lmax) = D%k_scale*B%polfack(:, 1:lmax)
+            D%Kf(:, 1:lmax) = B%Kf(:, 1:lmax)
+        end associate
+    end do
     call UpdateBatch(B, y)
 
     end subroutine InitialBatch
@@ -246,7 +258,7 @@
     ! The mode of lane m with its variables and approximations, for displaced model p
     type(TEvolutionBatch), intent(in) :: B
     integer, intent(in) :: m, p
-    type(EvolutionVars), intent(out) :: EV
+    type(EvolutionVars), intent(inout) :: EV ! not intent(out), which would initialize it first
 
     EV = B%lane(m)
     EV%State => B%displaced(p)%model
@@ -296,10 +308,6 @@
             D%uniform = B%uniform
             D%sw = B%sw
             D%tight = B%tight
-            D%denlk = D%k_scale*B%denlk
-            D%denlk2 = D%k_scale*B%denlk2
-            D%polfack = D%k_scale*B%polfack
-            D%Kf = B%Kf
         end associate
     end do
 
@@ -356,7 +364,7 @@
     do m = 1, batch_width
         call GetScalarSwitchTimes(B%lane(m), B%sw(m))
     end do
-    call SyncDisplaced(B)
+    if (B%np > 0) call SyncDisplaced(B)
 
     end subroutine UpdateBatch
 
@@ -366,34 +374,46 @@
     ! until their own switch time, when ApplyScalarSwitch sets the higher photon moments as usual.
     type(TEvolutionBatch) B
     real(dl) y(batch_width, B%lane(1)%nvar, 0:B%np)
-    real(dl) ylane(B%lane(1)%nvar), yout(B%lane(1)%nvar)
-    type(EvolutionVars) EVout, EV
+    type(EvolutionVars) EVout
+    type(EvolutionVars), allocatable :: EV ! for displaced models
     integer m, p
 
+    if (B%np > 0) allocate(EV)
     do m = 1, batch_width
         if (B%lane(m)%TightCoupling) then
             EVout = B%lane(m)
             EVout%TightCoupling = .false.
             call SetupScalarArrayIndices(EVout)
-            do p = 0, B%np
-                EV = B%lane(m)
-                if (p > 0) call DisplacedMode(B, m, p, EV)
-                ylane = y(m, :, p)
-                call CopyScalarVariableArray(ylane, yout, EV, EVout)
-                y(m, :, p) = yout
+            do p = 1, B%np
+                call DisplacedMode(B, m, p, EV)
+                call PromoteMode(EV, EVout, y(:, :, p), m)
             end do
+            call PromoteMode(B%lane(m), EVout, y(:, :, 0), m)
             B%lane(m) = EVout
         end if
     end do
 
     end subroutine PromoteTight
 
+    subroutine PromoteMode(EV, EVout, y, m)
+    ! Change the variables of the mode in lane m from those of EV to those of EVout
+    type(EvolutionVars) EV, EVout
+    real(dl) y(batch_width, EV%nvar)
+    integer, intent(in) :: m
+    real(dl) ylane(EV%nvar), yout(EV%nvar)
+
+    ylane = y(m, :)
+    call CopyScalarVariableArray(ylane, yout, EV, EVout)
+    y(m, :) = yout
+
+    end subroutine PromoteMode
+
     subroutine LaneView(B, y, m, EV, ylane)
     ! The state of mode m with the variables used when evolved alone (see PromoteTight)
     type(TEvolutionBatch) B
     real(dl), intent(in) :: y(batch_width, B%lane(1)%nvar)
     integer, intent(in) :: m
-    type(EvolutionVars), intent(out) :: EV
+    type(EvolutionVars), intent(inout) :: EV ! not intent(out), which would initialize it first
     real(dl), intent(out) :: ylane(B%lane(1)%nvar)
     real(dl) yfull(B%lane(1)%nvar)
 
@@ -454,9 +474,17 @@
     real(dl) ay(n/(B%np + 1), 0:B%np), ayprime(n/(B%np + 1), 0:B%np)
     integer p
 
-    call derivs_batch(B, n/(B%np + 1), tau, ay(:, 0), ayprime(:, 0))
+    call derivs_batch_shared(B, n/(B%np + 1), tau, ay(:, 0), ayprime(:, 0))
     do p = 1, B%np
-        call derivs_batch(B%displaced(p), n/(B%np + 1), tau, ay(:, p), ayprime(:, p))
+        associate(D => B%displaced(p))
+            if (tau < D%same_until) then
+                ayprime(:, p) = ayprime(:, 0)
+                D%pig = B%pig
+                D%pigdot = B%pigdot
+            else
+                call derivs_batch_shared(D, n/(B%np + 1), tau, ay(:, p), ayprime(:, p))
+            end if
+        end associate
     end do
 
     end subroutine derivs_lockstep
@@ -469,8 +497,7 @@
         tol1, tau, tauend
     integer ind
     real(dl) next_switch, tau_lane(batch_width)
-    real(dl), allocatable :: ylane(:)
-    type(EvolutionVars) EV
+    type(EvolutionVars), allocatable :: EV ! for displaced models; large, so not set up at every call
     integer m, p, ind_lane
 
     if (B%nmodes == 1 .and. .not. B%lockstep) then
@@ -490,28 +517,24 @@
             call ScalEvBatch(B, y, tau, next_switch, tol1, ind, rk, w)
             if (global_error_flag /= 0) return
         end if
-        allocate(ylane(B%lane(1)%nvar))
+        if (B%np > 0 .and. .not. allocated(EV)) allocate(EV)
         do m = 1, batch_width
             if (B%sw(m)%next == next_switch) then
+                ! Displaced models first, as the base's switch changes B%lane(m)
                 do p = 1, B%np
                     call DisplacedMode(B, m, p, EV)
-                    ylane = y(m, :, p)
                     ind_lane = ind
-                    call ApplyScalarSwitch(EV, ylane, tau, B%sw(m), ind_lane)
-                    y(m, :, p) = ylane
+                    call ApplyModeSwitch(EV, y(:, :, p), m, tau, B%sw(m), ind_lane)
                 end do
                 ! tight coupling values from the last derivatives, used when tight coupling ends
                 B%lane(m)%pig = B%pig(m)
                 B%lane(m)%pigdot = B%pigdot(m)
-                ylane = y(m, :, 0)
                 ind_lane = ind
-                call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m), ind_lane)
+                call ApplyModeSwitch(B%lane(m), y(:, :, 0), m, tau, B%sw(m), ind_lane)
                 if (ind_lane == 1) ind = 1
-                y(m, :, 0) = ylane
                 tau_lane(m) = tau
             end if
         end do
-        deallocate(ylane)
         call UpdateBatch(B, y)
         ! Equations or variables changed, so any saved first-stage derivative is stale
         call rk%Restart()
@@ -524,6 +547,22 @@
     end if
 
     end subroutine GaugeInterface_EvolveScalBatch
+
+    subroutine ApplyModeSwitch(EV, y, m, tau, sw, ind)
+    ! ApplyScalarSwitch for the mode in lane m, with state y(m, :)
+    type(EvolutionVars) EV
+    real(dl) y(batch_width, EV%nvar)
+    integer, intent(in) :: m
+    real(dl), intent(in) :: tau
+    type(TScalarSwitchTimes), intent(in) :: sw
+    integer, intent(inout) :: ind
+    real(dl) ylane(EV%nvar)
+
+    ylane = y(m, :)
+    call ApplyScalarSwitch(EV, ylane, tau, sw, ind)
+    y(m, :) = ylane
+
+    end subroutine ApplyModeSwitch
 
     subroutine derivs_lanes(B, neq, tau, ay, ayprime)
     ! Derivatives mode by mode with the scalar code, used when the modes have different variables. Lanes beyond
@@ -584,7 +623,11 @@
         if (num_custom_sources > 0) &
             B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
             State%CLdata%CTransScal%NumSources)
-        call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
+        if (B%lockstep) then
+            call derivs_batch_shared(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
+        else
+            call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
+        end if
         nullify(B%OutputSources, B%CustomSources)
     else
         ! Modes with different variables
@@ -630,6 +673,7 @@
     real(dl) tau
     real(dl) ay(batch_width, n/batch_width), ayprime(batch_width, n/batch_width)
     integer, parameter :: W = batch_width
+    logical, parameter :: share_slip = .false.
     real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
     real, pointer :: OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
@@ -654,6 +698,42 @@
     include "equations_scalar_nu.f90"
 
     end subroutine derivs_batch
+
+    subroutine derivs_batch_shared(B, n, tau, ay, ayprime)
+    ! derivs_batch for the base and displaced models in lockstep evolution, with the choices they share. A separate
+    ! compilation of the equations, so that the sharing costs ordinary runs nothing
+    use constants, only: barssc0, Compton_CT, line21_const
+    use Recombination, only: CB1
+    type(TEvolutionBatch) B
+    integer n
+    real(dl) tau
+    real(dl) ay(batch_width, n/batch_width), ayprime(batch_width, n/batch_width)
+    integer, parameter :: W = batch_width
+    logical, parameter :: share_slip = .true.
+    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
+    real, pointer :: OutputTransfer(:, :)
+    procedure(TSource_func), pointer :: custom_sources_func
+
+    if (.not. B%uniform) then
+        call derivs_lanes(B, n/batch_width, tau, ay, ayprime)
+        return
+    end if
+    OutputSources => B%OutputSources
+    CustomSources => B%CustomSources
+    nullify(OutputTransfer)
+    ! The names used by the equations
+    associate(EV => B%lane(1), k => B%k, k2 => B%k2, denlk => B%denlk, denlk2 => B%denlk2, polfack => B%polfack, &
+        Kf => B%Kf, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot)
+
+        include "equations_scalar.f90"
+
+    end associate
+
+    contains
+
+    include "equations_scalar_nu.f90"
+
+    end subroutine derivs_batch_shared
 
     subroutine TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes, batchable)
     ! Testing: consistency of the W = batch_width and W = 1 compilations of equations_scalar.f90. Checks

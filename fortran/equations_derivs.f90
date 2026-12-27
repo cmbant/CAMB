@@ -13,6 +13,10 @@
     ! wavenumber k*(1 - eps(p)*dlnD/dp) for base wavenumber k: the derivatives are at fixed k*D, at which the phases of
     ! the line of sight integral do not change (with layouts and approximations still those of wavenumber k).
     ! Sources are differentiated at fixed conformal time, transfer functions at fixed redshift.
+    !
+    ! A parameter like the reionization optical depth only changes the equations of motion at late times: until then
+    ! the displaced model's perturbations are those of the base, and its equations are not evaluated (the sources are,
+    ! as they depend on the optical depth to today).
     module GaugeInterfaceDerivs
     use precision
     use results
@@ -31,6 +35,8 @@
 
     ! Default displacement eps in units of the neighbour step h
     real(dl), parameter, public :: derivs_default_eps = 1.e-5_dl
+    ! Relative differences of the neighbouring models' numbers that are taken to be rounding
+    real(dl), parameter :: same_tol = 1.e-12_dl
 
     type, public :: TModelPointer
         class(CAMBdata), pointer :: Data => null()
@@ -43,6 +49,7 @@
         type(CAMBdata), allocatable :: displaced(:)
         real(dl), allocatable :: eps(:)
         real(dl), allocatable :: k_scale(:) ! wavenumber of the displaced models relative to the base
+        real(dl), allocatable :: same_until(:) ! see TEvolutionBatch
         real(dl), allocatable :: tau_shift(:, :) ! eps*d tau/dp of each transfer redshift (redshift, parameter)
         real(dl), pointer :: S(:, :, :) => null(), dS(:, :, :, :) => null()
         real(dl), pointer :: T(:, :, :) => null(), dT(:, :, :, :) => null()
@@ -143,7 +150,7 @@
     integer nbatch, ntbatch, ib, p, i, nq, nsrc, ntau, nqt, nz
     real(dl) fac
     real(dl), allocatable :: tau_plus(:), tau_minus(:)
-    logical want_transfer
+    logical want_transfer, same_background
     character(len=128) reason
 
     global_error_flag = 0
@@ -158,8 +165,8 @@
     ! fac*(Plus - Minus) is the displacement
     fac = derivs_default_eps/2
     if (present(eps_frac)) fac = eps_frac/2
-    allocate(Run%eps(Run%np), Run%k_scale(Run%np), Run%displaced(Run%np), dtau0(Run%np), dtau_maxvis(Run%np), &
-        dlnD(Run%np))
+    allocate(Run%eps(Run%np), Run%k_scale(Run%np), Run%same_until(Run%np), Run%displaced(Run%np), dtau0(Run%np), &
+        dtau_maxvis(Run%np), dlnD(Run%np))
     nq = Base%ScalarTimeSources%Evolve_q%npoints
     nsrc = size(Base%ScalarTimeSources%LinearSrc, 2)
     ntau = Base%TimeSteps%npoints
@@ -192,7 +199,12 @@
             Run%tau_shift(:, p) = fac*(tau_plus - tau_minus)
             deallocate(tau_plus, tau_minus)
         end if
-        call SetDisplaced(Run%displaced(p), Base, Plus(p)%Data, Minus(p)%Data, fac)
+        call SetDisplaced(Run%displaced(p), Base, Plus(p)%Data, Minus(p)%Data, fac, same_background)
+        Run%same_until(p) = 0
+        if (same_background .and. abs(Run%eps(p)*dlnD(p)) < same_tol) then
+            Run%k_scale(p) = 1
+            Run%same_until(p) = SameThermoUntil(Base, Plus(p)%Data, Minus(p)%Data)
+        end if
     end do
 
     ! Module variables may have been set for the neighbouring models
@@ -219,12 +231,38 @@
 
     end subroutine ScalarDerivatives
 
-    subroutine SetDisplaced(D, Base, Plus, Minus, fac)
-    ! D = Base + fac*(Plus - Minus), for the background numbers and thermal history
+    real(dl) function SameThermoUntil(Base, Plus, Minus) result(tau)
+    ! Time up to which the thermal history entering the equations of motion is that of both neighbouring models,
+    ! with a margin
+    class(CAMBdata), intent(in) :: Base, Plus, Minus
+    integer, parameter :: n = 4000
+    real(dl), parameter :: margin = 0.9_dl
+    real(dl) t, a1, a2, cs1, cs2, opacity1, opacity2
+    integer i
+
+    associate(tau_start => max(Base%ThermoData%tauminn, Plus%ThermoData%tauminn, Minus%ThermoData%tauminn), &
+        tau0 => min(Base%tau0, Plus%tau0, Minus%tau0))
+        do i = 0, n - 1
+            t = tau_start*(tau0/tau_start)**(real(i, dl)/n)
+            call Plus%ThermoData%Values(t, a1, cs1, opacity1)
+            call Minus%ThermoData%Values(t, a2, cs2, opacity2)
+            if (abs(a1 - a2) > same_tol*a1 .or. abs(cs1 - cs2) > same_tol*cs1 .or. &
+                abs(opacity1 - opacity2) > same_tol*opacity1) exit
+        end do
+    end associate
+    tau = margin*t
+
+    end function SameThermoUntil
+
+    subroutine SetDisplaced(D, Base, Plus, Minus, fac, same_background)
+    ! D = Base + fac*(Plus - Minus), for the background numbers and thermal history. same_background: whether the
+    ! neighbouring models have the same background numbers
     type(CAMBdata), target :: D
     class(CAMBdata), intent(in) :: Base, Plus, Minus
     real(dl), intent(in) :: fac
+    logical, intent(out) :: same_background
 
+    same_background = .true.
     select type (Base)
     type is (CAMBdata)
         D = Base
@@ -240,13 +278,14 @@
     call Add(D%grhornomass, Plus%grhornomass, Minus%grhornomass)
     D%grhormass = D%grhormass + fac*(Plus%grhormass - Minus%grhormass)
     D%nu_masses = D%nu_masses + fac*(Plus%nu_masses - Minus%nu_masses)
+    same_background = all(abs(Plus%grhormass - Minus%grhormass) <= same_tol*abs(D%grhormass)) .and. &
+        all(abs(Plus%nu_masses - Minus%nu_masses) <= same_tol*abs(D%nu_masses))
     call Add(D%Omega_de, Plus%Omega_de, Minus%Omega_de)
     call Add(D%adotrad, Plus%adotrad, Minus%adotrad)
     call Add(D%akthom, Plus%akthom, Minus%akthom)
     call Add(D%z_eq, Plus%z_eq, Minus%z_eq)
     call Add(D%grhom_early, Plus%grhom_early, Minus%grhom_early)
     call Add(D%tau0, Plus%tau0, Minus%tau0)
-    call Add(D%tau_maxvis, Plus%tau_maxvis, Minus%tau_maxvis)
     call Add(D%CP%H0, Plus%CP%H0, Minus%CP%H0)
     call Add(D%CP%ombh2, Plus%CP%ombh2, Minus%CP%ombh2)
     call Add(D%CP%omch2, Plus%CP%omch2, Minus%CP%omch2)
@@ -267,6 +306,9 @@
         end select
     end select
 
+    ! Does not enter the equations of motion, so does not count for same_background
+    D%tau_maxvis = D%tau_maxvis + fac*(Plus%tau_maxvis - Minus%tau_maxvis)
+
     call D%ThermoData%Displace(D, Base, Plus, Minus, fac)
 
     contains
@@ -276,6 +318,7 @@
     real(dl), intent(in) :: xp, xm
 
     x = x + fac*(xp - xm)
+    if (abs(xp - xm) > same_tol*abs(x)) same_background = .false.
 
     end subroutine Add
 
@@ -299,6 +342,7 @@
     do p = 1, Run%np
         B%displaced(p)%model => Run%displaced(p)
         B%displaced(p)%k_scale = Run%k_scale(p)
+        B%displaced(p)%same_until = Run%same_until(p)
     end do
     allocate(y(batch_width, B%lane(1)%nvar, 0:Run%np), w(batch_width*B%lane(1)%nvar*(Run%np + 1), rk75_nwork))
     y = 0
@@ -314,66 +358,153 @@
     real(dl) y(batch_width, B%lane(1)%nvar, 0:B%np)
     real(dl), intent(in) :: tau
     integer, intent(in) :: itf
-    real(dl) ylane(B%lane(1)%nvar), yprime(B%lane(1)%nvar), shift
-    real(dl) base_out(Transfer_max), out(Transfer_max)
+    real(dl) base_out(batch_width, Transfer_max), out(batch_width, Transfer_max)
+    real(dl) ylane(B%lane(1)%nvar)
     type(EvolutionVars) EV
-    integer m, p, q_ix
+    integer m, p, neq
 
-    do m = 1, B%nmodes
-        q_ix = B%lane(m)%q_ix
-        call LaneView(B, y(:, :, 0), m, EV, ylane)
-        ! as from the ordinary calculation
-        call outtransf(EV, ylane, tau, Run%Base%MT%TransferData(:, q_ix, itf))
-        call TransferOutputs(EV, ylane, tau, base_out)
-        Run%T(:, q_ix, itf) = base_out
-        do p = 1, Run%np
-            call LaneView(B%displaced(p), y(:, :, p), m, EV, ylane)
-            ! The redshift's time differs in the displaced model: move the state there
-            shift = Run%tau_shift(itf, p)
-            yprime = 0
-            call derivs(EV, EV%ScalEqsToPropagate, tau, ylane, yprime)
-            ylane = ylane + shift*yprime
-            call TransferOutputs(EV, ylane, tau + shift, out)
-            Run%dT(:, q_ix, itf, p) = (out - base_out)/Run%eps(p)
+    if (B%uniform) then
+        neq = B%lane(1)%ScalEqsToPropagate
+        call TransferOutputs(B%lane(1), neq, y(:, 1:neq, 0), tau, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
+            B%tight, base_out)
+        do m = 1, B%nmodes
+            call StoreBase(B%lane(m)%q_ix, base_out(m, :))
         end do
-    end do
+        do p = 1, Run%np
+            associate(D => B%displaced(p))
+                call ShiftedOutputs(D, p, D%lane(1), neq, y(:, 1:neq, p), D%k, D%k2, D%denlk, D%denlk2, &
+                    D%polfack, D%Kf, D%tight)
+            end associate
+            do m = 1, B%nmodes
+                Run%dT(:, B%lane(m)%q_ix, itf, p) = (out(m, :) - base_out(m, :))/Run%eps(p)
+            end do
+        end do
+    else
+        ! Modes with different variables: one at a time, in all the lanes
+        do m = 1, B%nmodes
+            call LaneView(B, y(:, :, 0), m, EV, ylane)
+            call ModeOutputs(EV, ylane, tau, base_out)
+            call StoreBase(EV%q_ix, base_out(1, :))
+            do p = 1, Run%np
+                call LaneView(B%displaced(p), y(:, :, p), m, EV, ylane)
+                call ModeOutputs(EV, ylane, tau, out, p)
+                Run%dT(:, B%lane(m)%q_ix, itf, p) = (out(1, :) - base_out(1, :))/Run%eps(p)
+            end do
+        end do
+    end if
+
+    contains
+
+    subroutine StoreBase(q_ix, outputs)
+    integer, intent(in) :: q_ix
+    real(dl), intent(in) :: outputs(Transfer_max)
+
+    Run%T(:, q_ix, itf) = outputs
+    Run%Base%MT%TransferData(:, q_ix, itf) = real(outputs)
+
+    end subroutine StoreBase
+
+    subroutine ShiftedOutputs(D, p, EV, neq, state, k, k2, denlk, denlk2, polfack, Kf, tight)
+    ! out for displaced model p. The redshift's time differs from the base's: first move the state there
+    type(TEvolutionBatch) D
+    integer, intent(in) :: p, neq
+    type(EvolutionVars) EV
+    real(dl), intent(in) :: state(batch_width, neq), k(batch_width), k2(batch_width)
+    real(dl), intent(in), dimension(batch_width, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    logical, intent(in) :: tight(batch_width)
+    real(dl) shifted(batch_width, neq), yprime(batch_width, neq), pig(batch_width), pigdot(batch_width), shift
+
+    shift = Run%tau_shift(itf, p)
+    ! the tight coupling values used at switches must stay those of the evolution
+    pig = D%pig
+    pigdot = D%pigdot
+    yprime = 0
+    call derivs_batch_shared(D, batch_width*neq, tau, state, yprime)
+    D%pig = pig
+    D%pigdot = pigdot
+    shifted = state + shift*yprime
+    call TransferOutputs(EV, neq, shifted, tau + shift, k, k2, denlk, denlk2, polfack, Kf, tight, out)
+
+    end subroutine ShiftedOutputs
+
+    subroutine ModeOutputs(EV, state, time, outputs, p)
+    ! Outputs of one mode (in the first lane), shifted in time as ShiftedOutputs if p is present
+    type(EvolutionVars) EV
+    real(dl), intent(in) :: state(EV%nvar), time
+    real(dl), intent(out) :: outputs(batch_width, Transfer_max)
+    integer, intent(in), optional :: p
+    real(dl) ylane(EV%nvar), yprime(EV%nvar), shift
+    real(dl) ay(batch_width, EV%ScalEqsToPropagate), k(batch_width), k2(batch_width)
+    real(dl), dimension(batch_width, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    logical tight(batch_width)
+    logical, pointer :: recorded(:)
+    logical, target :: slip(batch_width)
+    integer lane
+
+    ylane = state
+    shift = 0
+    if (present(p)) then
+        shift = Run%tau_shift(itf, p)
+        yprime = 0
+        call derivs(EV, EV%ScalEqsToPropagate, time, ylane, yprime)
+        ylane = ylane + shift*yprime
+    end if
+    ay = spread(ylane(1:EV%ScalEqsToPropagate), 1, batch_width)
+    k = EV%k_buf
+    k2 = EV%k2_buf
+    denlk = spread(EV%denlk, 1, batch_width)
+    denlk2 = spread(EV%denlk2, 1, batch_width)
+    polfack = spread(EV%polfack, 1, batch_width)
+    Kf = spread(EV%Kf, 1, batch_width)
+    tight = EV%TightCoupling
+    ! EV%ExpandSlip has an entry for each mode of the batch, but here all lanes are one mode
+    recorded => EV%ExpandSlip
+    lane = EV%ExpandSlipLane
+    if (associated(recorded)) then
+        slip = recorded(lane)
+        EV%ExpandSlip => slip
+        EV%ExpandSlipLane = 1
+    end if
+    call TransferOutputs(EV, EV%ScalEqsToPropagate, ay, time + shift, k, k2, denlk, denlk2, polfack, Kf, tight, &
+        outputs)
+    if (associated(recorded)) then
+        if (.not. EV%UseBaseExpandSlip) recorded(lane) = slip(1)
+    end if
+
+    end subroutine ModeOutputs
 
     end subroutine OutputTransfers
 
-    subroutine TransferOutputs(EV, y, tau, outputs)
-    ! outtransf in double precision, as needed to difference the models: the same equations, compiled here
-    ! with OutputTransfer in double precision
+    subroutine TransferOutputs(EV, neq, ay, tau, k, k2, denlk, denlk2, polfack, Kf, tight, outputs)
+    ! The transfer outputs of batch_width modes with the variables of EV, as outtransf but in double precision, as
+    ! needed to difference the models: the same equations, compiled here with OutputTransfer in double precision
     use constants, only: barssc0, Compton_CT, line21_const
     use MassiveNu
     use Recombination, only: CB1
     type(EvolutionVars) :: EV
-    real(dl), intent(in) :: tau, y(EV%nvar)
-    real(dl), target, intent(out) :: outputs(Transfer_max)
-    integer, parameter :: W = 1
-    real(dl) ay(W, EV%nvar), ayprime(W, EV%nvar), k(W), k2(W), pig_tc(W), pigdot_tc(W)
-    real(dl), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
-    logical tight(W)
+    integer, intent(in) :: neq
+    integer, parameter :: W = batch_width
+    logical, parameter :: share_slip = .true.
+    real(dl), intent(in) :: ay(W, neq), tau, k(W), k2(W)
+    real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    logical, intent(in) :: tight(W)
+    real(dl), target, intent(out) :: outputs(W, Transfer_max)
+    real(dl) ayprime(W, neq), pig_tc(W), pigdot_tc(W)
     real(dl), pointer :: OutputSources(:, :), CustomSources(:, :), OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
-    integer n
+    integer m, n
 
-    n = EV%ScalEqsToPropagate
-    ay(1, :) = y
+    n = neq
     ayprime = 0
     outputs = 0
-    k = EV%k_buf
-    k2 = EV%k2_buf
-    denlk(1, :) = EV%denlk
-    denlk2(1, :) = EV%denlk2
-    polfack(1, :) = EV%polfack
-    Kf(1, :) = EV%Kf
-    tight = EV%TightCoupling
     nullify(OutputSources, CustomSources)
-    OutputTransfer(1:1, 1:Transfer_max) => outputs
+    OutputTransfer => outputs
 
     include "equations_scalar.f90"
 
-    outputs(Transfer_kh + 1:Transfer_max) = outputs(Transfer_kh + 1:Transfer_max)/EV%k2_buf
+    do m = 1, W
+        outputs(m, Transfer_kh + 1:Transfer_max) = outputs(m, Transfer_kh + 1:Transfer_max)/k2(m)
+    end do
 
     contains
 
@@ -421,9 +552,7 @@
 
         do j = 2, State%TimeSteps%npoints
             tauend = times(j)
-            do m = 1, batch_width
-                skip(m) = SkipLateSources(B%lane(m)%q, tau, tauend)
-            end do
+            call SkipLateSources(B, tau, tauend, skip)
             if (all(skip)) then
                 do m = 1, B%nmodes
                     q_ix = B%lane(m)%q_ix
