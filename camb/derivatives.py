@@ -57,10 +57,6 @@ _lower_bounds = dict.fromkeys(
 
 _theta_names = ("thetastar", "cosmomc_theta")
 
-# Factors on the accuracy boosts for the neighbouring models with fast=True. lSampleBoost is not changed, since it would
-# change the lmax to which lensed spectra are calculated
-_fast_boosts = {"AccuracyBoost": 0.7, "lAccuracyBoost": 0.7}
-
 _class_names = (
     "dark_energy_model",
     "initial_power_model",
@@ -471,20 +467,11 @@ def _fix_angle(models: _NeighbourModels, setter_H0: Callable | None) -> None:
             stencil += [(-dH0 * weight, index) for weight, index in models.stencils["H0"]]
 
 
-def _lower_accuracy(params: CAMBparams) -> CAMBparams:
-    params = params.copy()
-    for boost, factor in _fast_boosts.items():
-        setattr(params.Accuracy, boost, getattr(params.Accuracy, boost) * factor)
-    return params
-
-
 def get_derivatives(
     names: str | Sequence[str],
     params: CAMBparams | None = None,
     steps: dict[str, float] | None = None,
     covariance: np.ndarray | None = None,
-    *,
-    fast: bool = False,
     **set_params_args,
 ) -> DerivativeResults:
     r"""
@@ -518,9 +505,6 @@ def get_derivatives(
         them in uncorrelated combinations. Each combination is changed by one standard deviation, or less if needed
         for no parameter to change by more than its step. Parameters within a step of a physical boundary are still
         varied separately.
-    :param fast: if True, calculate the neighbouring models at lower accuracy (AccuracyBoost and lAccuracyBoost
-        multiplied by 0.7), which typically saves about 30% of the time, with
-        somewhat larger errors. The base model (results) is calculated at the accuracy asked for.
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`DerivativeResults` instance
     """
@@ -528,8 +512,6 @@ def get_derivatives(
     theta_given = any(set_params_args.get(name) is not None for name in _theta_names)
     if "H0" in models.names and covariance is None and not theta_given:
         _fix_angle(models, set_params_args.get("setter_H0"))
-    if fast:
-        models.model_params[1:] = [_lower_accuracy(pars) for pars in models.model_params[1:]]
     base_params, neighbour_pars, model_kinds = models.base_params, models.model_params, models.model_kinds
     stencils = models.stencils
     reuse = any("other" not in changed_kinds for changed_kinds in model_kinds[1:])
@@ -563,16 +545,5 @@ def get_derivatives(
             results.append(get_results(pars))
         else:
             results.append(from_transfers(pars, changed_kinds))
-    if fast:
-        # one-sided differences with the base model need one of the same accuracy as their other models
-        low_base = [
-            name
-            for name, stencil in stencils.items()
-            if any(not index for _, index in stencil) and any("other" in model_kinds[index] for _, index in stencil)
-        ]
-        if low_base:
-            results.append(get_results(_lower_accuracy(base_params)))
-            for name in low_base:
-                stencils[name] = [(weight, index or len(results) - 1) for weight, index in stencils[name]]
     neighbours = {name: [(weight, results[index]) for weight, index in stencil] for name, stencil in stencils.items()}
     return DerivativeResults(base, models.values, models.step_sizes, neighbours)

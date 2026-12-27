@@ -58,11 +58,6 @@ class JaxInterfaceTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "CAMB failed for"):
             jax.block_until_ready(theory(x * [2, 1, 1]))
 
-        with mock.patch.object(camb.jax_interface, "get_derivatives", wraps=camb.get_derivatives) as calls:
-            fast = camb.jax_interface.get_jax_function(names, fast=True, **fiducial, **fixed)
-            np.testing.assert_allclose(jax.jacrev(fast)(x)[2:, 0, 2], derivs.diff(total, "As")[2:, 0], rtol=0.01)
-            self.assertTrue(calls.call_args.kwargs["fast"])
-
         keyed = camb.jax_interface.get_jax_function(names, spectra=["total"], **fiducial, **fixed)
         np.testing.assert_allclose(keyed(x)["total"], total(derivs.results), rtol=1e-10)
         with self.assertRaisesRegex(CAMBValueError, "func cannot be used"):

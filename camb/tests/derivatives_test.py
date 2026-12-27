@@ -103,15 +103,6 @@ class DerivativesTest(unittest.TestCase):
         combined = derivs.diff(get_cls, "w") + dH0 * derivs.diff(get_cls, "H0")
         np.testing.assert_allclose(combined, direct, atol=2e-3 * np.abs(direct).max())
 
-        # with neighbours of lower accuracy, and a parameter with a one-sided difference, which needs a base of the same
-        fast = camb.get_derivatives(["H0", "w", "Alens"], w=-1, Alens=0.0, fast=True, **params)
-        self.assertEqual(fast.results.Params.Accuracy.AccuracyBoost, derivs.results.Params.Accuracy.AccuracyBoost)
-        for name in ("H0", "w"):
-            expected = derivs.diff(get_cls, name)
-            np.testing.assert_allclose(fast.diff(get_cls, name), expected, atol=0.03 * np.abs(expected).max())
-        expected = camb.get_derivatives(["Alens"], w=-1, Alens=0.0, **params).diff(get_cls, "Alens")
-        np.testing.assert_allclose(fast.diff(get_cls, "Alens"), expected, atol=0.03 * np.abs(expected).max())
-
         # plain differences if H0 cannot be solved for
         plain = camb.get_derivatives(["H0"], w=-1, **params).diff(get_cls, "H0")
         with mock.patch.object(camb.derivatives, "_solve_H0", side_effect=camb.CAMBError("no solution")):

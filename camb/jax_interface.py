@@ -24,7 +24,6 @@ def get_jax_function(
     covariance: np.ndarray | None = None,
     *,
     spectra: str | Sequence[str] | None = None,
-    fast: bool = False,
     **set_params_args,
 ) -> Callable:
     r"""
@@ -48,7 +47,6 @@ def get_jax_function(
         to return :math:`D_\ell` in :math:`\mu{\rm K}^2` units (with the other conventions of that function), as an
         array for one name and a dictionary of arrays for a list. By default the array of "total" (lensed) TT, EE, BB
         and TE, [0:lmax+1, 0:4].
-    :param fast: as for :func:`~.derivatives.get_derivatives` (the value is not affected)
     :param set_params_args: arguments for :func:`~.camb.set_params`, including fiducial values of all of names (there
         is one CAMB run at these values here, to get the shape of the output)
     :return: function of a one-dimensional array of the values of names, in the same order
@@ -99,7 +97,7 @@ def get_jax_function(
         return as_arrays(func(get_results(pars)))
 
     def run_derivatives(values):
-        derivs = get_derivatives(names, params, steps, covariance, fast=fast, **arguments(values))
+        derivs = get_derivatives(names, params, steps, covariance, **arguments(values))
         value = as_arrays(func(derivs.results))
         derivatives = derivs.diff(func)
         jacobian = [as_arrays(derivatives[name]) for name in names]
