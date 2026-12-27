@@ -1,6 +1,7 @@
 """Write the Fortran of the scalar equations from scalar.eqs.
 
-With no arguments, rewrite fortran/equations_scalar.f90 and fortran/equations_scalar_integrals.f90 in place.
+With no arguments, rewrite fortran/equations_scalar.f90, fortran/equations_scalar_integrals.f90 and (the transposed
+equations, from adjoint.py) fortran/equations_adjoint.f90 in place.
 Otherwise: generate.py equations_file output_directory
 
 The format, and what is checked, are described in README.md. Every statement is parsed completely into expression
@@ -1252,8 +1253,10 @@ def main() -> None:
         equations, output = Path(sys.argv[1]), Path(sys.argv[2])
     else:
         sys.exit(__doc__)
+    import adjoint
+
     try:
-        files = generate(equations)
+        files = generate(equations) | adjoint.generate(equations)
     except FormatError as error:
         sys.exit(f"{equations}: {error}")
     for name, code in files.items():

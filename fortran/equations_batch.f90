@@ -72,7 +72,8 @@
     end type TEvolutionBatch
 
     public BatchedEvolutionSupported, ScalarBatchKey, MakeScalarBatches, InitialBatch, &
-        GaugeInterface_EvolveScalBatch, OutputBatch, OutTransfBatch, derivs_batch, TestBatchedDerivs
+        GaugeInterface_EvolveScalBatch, OutputBatch, OutTransfBatch, derivs_batch, TestBatchedDerivs, &
+        TestBatchSetup, BatchRegimes
 
     contains
 
@@ -599,16 +600,25 @@
             err_sources(it) = max(err_sources(it), maxval(abs(src(m, :) - src_lane)) &
                 /max(maxval(abs(src_lane)), tiny(1._dl)))
         end do
-        associate(EV1 => B%lane(1))
-            regimes(:, it) = merge(1, 0, [B%uniform, any(B%tight), any(B%tight) .and. .not. EV1%TightCoupling, &
-                EV1%high_ktau_neutrino_approx, EV1%no_nu_multpoles, EV1%no_phot_multpoles, &
-                any(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)), any(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)) .and. &
-                .not. all(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)), &
-                EV1%has_nu_relativistic, all(EV1%nu_nonrelativistic(1:CP%Nu_mass_eigenstates))])
-        end associate
+        regimes(:, it) = BatchRegimes(B)
     end do
 
     end subroutine TestBatchedDerivs
+
+    function BatchRegimes(B) result(regimes)
+    ! Which approximations the batch is using (1 if so), as returned by the tests
+    type(TEvolutionBatch), intent(in) :: B
+    integer regimes(test_num_regimes)
+
+    associate(EV1 => B%lane(1))
+        regimes = merge(1, 0, [B%uniform, any(B%tight), any(B%tight) .and. .not. EV1%TightCoupling, &
+            EV1%high_ktau_neutrino_approx, EV1%no_nu_multpoles, EV1%no_phot_multpoles, &
+            any(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)), any(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)) .and. &
+            .not. all(EV1%nu_fluid(1:CP%Nu_mass_eigenstates)), &
+            EV1%has_nu_relativistic, all(EV1%nu_nonrelativistic(1:CP%Nu_mass_eigenstates))])
+    end associate
+
+    end function BatchRegimes
 
     subroutine TestBatchSetup(B, q, taus, y, w, taustart, batchable)
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite

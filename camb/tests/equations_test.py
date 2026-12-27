@@ -89,12 +89,20 @@ MISTAKES = [
 ]
 
 
-def load_generator():
-    spec = importlib.util.spec_from_file_location("camb_equations_generate", GENERATOR)
+def load_module(path: Path):
+    spec = importlib.util.spec_from_file_location(f"camb_equations_{path.stem}", path)
     module = importlib.util.module_from_spec(spec)
-    with mock.patch.dict(sys.modules, {spec.name: module}):
+    # the modules of the generator import each other
+    with (
+        mock.patch.dict(sys.modules, {spec.name: module}),
+        mock.patch.object(sys, "path", [str(path.parent)] + sys.path),
+    ):
         spec.loader.exec_module(module)
     return module
+
+
+def load_generator():
+    return load_module(GENERATOR)
 
 
 @unittest.skipUnless(GENERATOR.exists(), "Fortran equations source not available (e.g. installed package)")
@@ -111,7 +119,9 @@ class EquationsGeneratorTest(unittest.TestCase):
             return self.generator.generate(path)
 
     def test_generated_files_up_to_date(self):
-        for name, code in self.generate(self.source).items():
+        adjoint = load_module(GENERATOR.with_name("adjoint.py"))
+        files = self.generate(self.source) | adjoint.generate(GENERATOR.with_name("scalar.eqs"))
+        for name, code in files.items():
             self.assertEqual(
                 (FORTRAN / name).read_text(encoding="utf-8"),
                 code,
