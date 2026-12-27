@@ -342,6 +342,29 @@ class GradientTest(unittest.TestCase):
             for name in half:
                 self.assertAlmostEqual(default[name] / halved[name], 1, delta=tolerance, msg=f"{name} {key}")
 
+    def test_dark_energy(self):
+        # w at a cosmological constant (where there are no dark energy perturbations), and w and wa with another
+        # background parameter in an evolving model, including the large scales where the perturbations matter
+        for extra, steps in (
+            ({"dark_energy_model": "fluid", "w": -1}, {"w": 0.04}),
+            ({"dark_energy_model": "ppf", "w": -0.9, "wa": 0.1}, {"wa": 0.1, "H0": 0.8}),
+        ):
+            args = model_args | extra | {"lmax": 500, "NonLinear": "NonLinear_none"}
+            cls = camb.get_results(camb.set_params(**args)).get_cmb_power_spectra(lmax=500, raw_cl=True)["total"]
+            weight = np.zeros_like(cls)
+            weight[2:30, 0] = 1 / cls[2:30, 0] / 28
+            weight[30:500, 1] = 1 / cls[30:500, 1] / 470
+            gradient = camb.get_gradient(list(steps), {"total": weight}, raw_cl=True, **args).gradient
+            for name, step in steps.items():
+                plus, minus = (
+                    camb.get_results(camb.set_params(**(args | {name: args[name] + d}))).get_cmb_power_spectra(
+                        lmax=500, raw_cl=True
+                    )["total"]
+                    for d in (step, -step)
+                )
+                difference = np.sum(weight * (plus - minus)) / 2 / step
+                self.assertAlmostEqual(gradient[name] / difference, 1, delta=0.02, msg=f"{extra} {name}")
+
     def test_nonlinear_ratio_derivatives(self):
         # the dependence of non-linear lensing on a background parameter
         args = model_args | {"lmax": 1000, "NonLinear": "NonLinear_lens"}
@@ -410,9 +433,9 @@ class GradientTest(unittest.TestCase):
 
     def test_unsupported_parameters(self):
         weights = {"total": np.ones((10, 4))}
-        for names in (["Alens"], ["w"], ["As", "w"]):
+        for names in (["Alens"], ["As", "Alens"]):
             with self.assertRaisesRegex(camb.CAMBError, "does not yet support"):
-                camb.get_gradient(names, weights, Alens=1, w=-1, **model_args)
+                camb.get_gradient(names, weights, Alens=1, **model_args)
         with self.assertRaisesRegex(camb.CAMBError, "tensor"):
             camb.get_gradient(["r"], weights, r=0.1, **model_args)
         with self.assertRaisesRegex(camb.CAMBError, "flat"):
@@ -420,7 +443,10 @@ class GradientTest(unittest.TestCase):
         with self.assertRaisesRegex(camb.CAMBError, "massive neutrinos"):
             camb.get_gradient(["mnu"], weights, **(model_args | {"mnu": 0}))
         with self.assertRaisesRegex(camb.CAMBError, "dark energy"):
-            camb.get_gradient(["ombh2"], weights, w=-0.9, **model_args)
+            axion = camb.set_params(
+                **model_args, dark_energy_model="AxionEffectiveFluid", fde_zc=0.05, zc=3000, w_n=1 / 2, theta_i=2
+            )
+            camb.get_gradient(["ombh2"], weights, params=axion, **model_args)
         sparse = camb.set_params(**model_args)
         sparse.Accuracy.AccurateReionization = sparse.Accuracy.AccuratePolarization = False
         with self.assertRaisesRegex(camb.CAMBError, "AccuratePolarization"):

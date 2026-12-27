@@ -121,9 +121,13 @@ transpose when an equation changes, but:
 - tests are not differentiated, and a test of values of each mode counts as true (apart from `if test:` around
   sources);
 - transfer outputs are not transposed;
-- models with dark energy perturbations, perturbed ionization, 21cm, redshift windows or custom sources are refused
+- models with perturbed ionization, 21cm, redshift windows, custom sources or dark energy models other than the
+  fluid and PPF are refused
   (`ScalarAdjointUnsupported`). The assumed values of the tests that define this scope are in `ASSUMED` in
   `adjoint.py`; a call with arguments of each mode in a supported case is reported as an error by the generator;
+- routines that are linear in the perturbations of each mode, listed in `LINEAR_CALLS` in `adjoint.py` (the dark
+  energy routines), are transposed by handwritten routines that find their coefficients by calling them
+  (`fortran/dark_energy_adjoint.f90`);
 - `HierarchyTail` is handwritten, so its transpose is too (`fortran/equations_adjoint_helpers.f90`).
 
 `camb/tests/adjoint_kernel_test.py` checks the transpose against the equations in each approximation regime.

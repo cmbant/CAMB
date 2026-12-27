@@ -21,6 +21,7 @@
     use GaugeInterface
     use GaugeInterfaceBatch
     use ScalarAdjointKernels
+    use DarkEnergyAdjoint
     use RungeKutta75Module, only: rk75_a, rk75_b, rk75_c, rk75_interp
     implicit none
     private
@@ -60,7 +61,8 @@
     integer :: num_nu = 0, num_q = 0
 
     public GetEvolutionSizes, SetBackgroundGrid, SetEvolutionRecording, FreeEvolutionRecord, ScalarEvolutionSweep, &
-        ScalarEvolutionContraction
+        ScalarEvolutionContraction, SetEvolutionDarkEnergyResponses, AddEvolutionDarkEnergyResponse, &
+        GetEvolutionDarkEnergyResponses
 
     contains
 
@@ -208,6 +210,72 @@
 
     end subroutine SetBackgroundGrid
 
+    subroutine SetEvolutionDarkEnergyResponses
+    ! Start a new list of the models whose dark energy terms ScalarEvolutionSweep evaluates
+    call ClearDarkEnergyResponses
+
+    end subroutine SetEvolutionDarkEnergyResponses
+
+    subroutine AddEvolutionDarkEnergyResponse(Base, Model, DEModel, background_of_model)
+    ! Add a model for the next backward sweep (after SetBackgroundGrid): the dark energy routines of DEModel, with the
+    ! background of Model if background_of_model is non-zero (otherwise that of Base), in place of those of Base
+    integer, intent(in) :: background_of_model
+    type(CAMBdata), target :: Base, Model, DEModel
+    real(dl), allocatable :: change(:, :), base_args(:, :)
+
+    if (Base%CP%DarkEnergy%is_cosmological_constant) return ! there are no dark energy perturbations
+    if (.not. allocated(node_u)) then
+        call GlobalError('Adjoint: the background grid has not been set', error_unsupported_params)
+        return
+    end if
+    num_nu = Base%CP%Nu_mass_eigenstates
+    num_q = Base%NuPerturbations%nqmax
+    allocate(change(5, size(node_u)), source=0._dl)
+    if (background_of_model /= 0) then
+        allocate(base_args, mold=change)
+        call SetBaseSwitchTimes(Base)
+        call BackgroundArguments(base_args)
+        call SetNeighbourState(Base, Model)
+        if (global_error_flag == 0) call BackgroundArguments(change)
+        call SetActiveState(Base)
+        change = change - base_args
+    end if
+    if (global_error_flag == 0) call AddDarkEnergyResponse(DEModel%CP%DarkEnergy, change)
+
+    contains
+
+    subroutine BackgroundArguments(args)
+    ! The background arguments of the dark energy routines at the grid nodes, for the active model
+    real(dl), intent(out) :: args(:, :)
+    type(EvolutionVars) EV
+    type(TScalarBackground) background
+    integer i
+
+    EV = EvolutionStore%batch(1)%final%lane(1)
+    EV%ThermoData => State%ThermoData
+    do i = 1, size(node_u)
+        call ScalarBackground(EV, exp(node_u(i)), .false., background)
+        args(:, i) = [background%a, background%adotoa, background%grho, background%gpres_noDE, background%grhov_t]
+    end do
+
+    end subroutine BackgroundArguments
+
+    end subroutine AddEvolutionDarkEnergyResponse
+
+    subroutine GetEvolutionDarkEnergyResponses(n, values)
+    ! For each response, in the order added, the sum over the last backward sweep of the cotangents times the change
+    ! of the outputs of the dark energy routines
+    integer, intent(in) :: n
+    real(dl), intent(out) :: values(n)
+    integer i
+
+    values = 0
+    do i = 1, min(n, DarkEnergyResponseCount())
+        values(i) = DarkEnergyResponseValue(i)
+    end do
+
+    end subroutine GetEvolutionDarkEnergyResponses
+
     subroutine ScalarEvolutionSweep(State, nk, nsrc, nt, S_bar, ngrid, nb, B_grid, k_bar)
     ! From S_bar = dL/dS for the time sources to B_grid = dL/dB and k_bar = dL/dk
     type(CAMBdata), target :: State
@@ -243,6 +311,7 @@
     !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Sweep, ib)
     allocate(Sweep)
     allocate(Sweep%grid(nb, ngrid), source=0._dl)
+    call ResetDarkEnergySums
     !$OMP DO SCHEDULE(DYNAMIC)
     do ib = 1, size(EvolutionStore%batch)
         call BatchSweep(Sweep, ib, nk, nsrc, nt, S_bar, k_bar)
@@ -250,6 +319,7 @@
     !$OMP END DO
     !$OMP CRITICAL
     B_grid = B_grid + Sweep%grid
+    call ReduceDarkEnergySums
     !$OMP END CRITICAL
     !$OMP END PARALLEL
 
@@ -563,8 +633,8 @@
     real(dl), intent(in), optional :: apbar(W, ne), sbar(W, 3), pig_bar(W), pigdot_bar(W)
     real(dl), intent(inout) :: aybar(W, ne)
     logical done(W), group(W), active(W)
-    integer m, r, neq
-    real(dl) ap(W, ne), sb(W, 3), pig(W), pigdot(W)
+    integer m, r, neq, node
+    real(dl) ap(W, ne), sb(W, 3), pig(W), pigdot(W), weights(4)
 
     active = .false.
     do m = 1, W
@@ -599,6 +669,10 @@
                 end if
             end do
             call ScalarBackground(B%lane(r), t, present(sbar), Sweep%background)
+            if (DarkEnergyResponseCount() > 0) then
+                call GridWeights(t, node, weights)
+                call SetDarkEnergyResponseTime(node, weights)
+            end if
             call ScalarAdjointKernel(B%lane(r), W*neq, t, Sweep%background, B%k, B%k2, B%denlk, B%denlk2, &
                 B%polfack, B%Kf, B%tight, present(sbar), y(:, 1:neq), ap(:, 1:neq), sb, pig, pigdot, &
                 aybar(:, 1:neq), Sweep%background_bar, Sweep%kbar, Sweep%k2bar, Sweep%denlkbar, Sweep%denlk2bar, &
@@ -613,10 +687,27 @@
     ! Move the background cotangent at time t to the grid, with cubic interpolation weights
     type(TSweep), intent(inout) :: Sweep
     real(dl), intent(in) :: t
-    real(dl) values(size(Sweep%grid, 1)), u, d(4), weights(4)
-    integer i, j, n
+    real(dl) values(size(Sweep%grid, 1)), weights(4)
+    integer i, j
 
     call ScalarBackgroundToArray(Sweep%background_bar, num_nu, num_q, values)
+    call GridWeights(t, i, weights)
+    do j = 1, 4
+        Sweep%grid(:, i + j - 1) = Sweep%grid(:, i + j - 1) + weights(j)*values
+    end do
+    values = 0
+    call ArrayToScalarBackground(Sweep%background_bar, num_nu, num_q, values)
+
+    end subroutine Deposit
+
+    subroutine GridWeights(t, i, weights)
+    ! The nodes i to i+3 of the background grid and their weights for cubic interpolation at t
+    real(dl), intent(in) :: t
+    integer, intent(out) :: i
+    real(dl), intent(out) :: weights(4)
+    real(dl) u, d(4)
+    integer n
+
     n = size(node_u)
     u = log(t)
     i = interval_node(max(1, min(size(interval_node), int((u - node_u(1))/grid_du) + 1)))
@@ -628,13 +719,8 @@
     i = max(1, min(n - 3, i - 1))
     d = u - node_u(i:i + 3)
     weights = node_weights(:, i)*[d(2)*d(3)*d(4), d(1)*d(3)*d(4), d(1)*d(2)*d(4), d(1)*d(2)*d(3)]
-    do j = 1, 4
-        Sweep%grid(:, i + j - 1) = Sweep%grid(:, i + j - 1) + weights(j)*values
-    end do
-    values = 0
-    call ArrayToScalarBackground(Sweep%background_bar, num_nu, num_q, values)
 
-    end subroutine Deposit
+    end subroutine GridWeights
 
     subroutine UndoChange(Sweep, nmodes, S, ybar)
     ! Transpose of the change of variables S of one mode: from the cotangent of the variables after it to that before.
