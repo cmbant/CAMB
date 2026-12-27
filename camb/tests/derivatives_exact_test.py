@@ -112,7 +112,7 @@ class ExactDerivativesTest(unittest.TestCase):
                         msg=f"source {source}, L={multipole}, q={base.q[iq]}",
                     )
 
-    def _check_against_differences(self, names, args, tolerance):
+    def _check_against_differences(self, names, args, tolerance, low_l_tolerance=0.02):
         args = args | {"lmax": 1200, "mnu": 0.06}
         exact = camb.get_derivatives(names, method="exact", **args)
         difference = camb.get_derivatives(names, **args)
@@ -125,7 +125,7 @@ class ExactDerivativesTest(unittest.TestCase):
 
         for name in names:
             derivative, reference = exact.diff(log_cls, name), difference.diff(log_cls, name)
-            for start, stop, tol in ((28, None, tolerance), (0, 28, 0.02)):
+            for start, stop, tol in ((28, None, tolerance), (0, 28, low_l_tolerance)):
                 error = np.linalg.norm((derivative - reference)[:, start:stop], axis=1)
                 error /= np.linalg.norm(reference[:, start:stop], axis=1)
                 # very small derivatives (of the lensing potential with respect to ombh2) are less accurate
@@ -134,7 +134,7 @@ class ExactDerivativesTest(unittest.TestCase):
     def test_accuracy_fixed_H0(self):
         # The acoustic peaks move with these parameters, so errors are large if derivatives of the transfer functions
         # are not taken at fixed angle
-        self._check_against_differences(["omch2", "H0"], params, 0.005)
+        self._check_against_differences(["omch2", "H0"], params, 0.005, 0.01)
 
     def test_accuracy_fixed_theta(self):
         fixed_theta = {key: value for key, value in params.items() if key != "H0"} | {"thetastar": 0.010411}
@@ -144,6 +144,7 @@ class ExactDerivativesTest(unittest.TestCase):
         # w cannot be varied with the equations of a cosmological constant
         derivs = camb.get_derivatives(["w", "omch2"], method="auto", **linear_lensing)
         self.assertEqual(derivs.methods, {"w": "difference", "omch2": "exact"})
+        self.assertEqual(derivs.steps["w"], 0.02)  # the finite difference step, not the smaller exact one
         with self.assertRaisesRegex(CAMBValueError, "cosmological constant"):
             camb.get_derivatives("w", method="exact", **linear_lensing)
 
@@ -171,6 +172,11 @@ class ExactDerivativesTest(unittest.TestCase):
     def test_method_selection(self):
         derivs = camb.get_derivatives(["ns", "ombh2"], method="auto", **linear_lensing)
         self.assertEqual(derivs.methods, {"ns": "exact", "ombh2": "exact"})
+        steps = camb.get_derivatives(["ombh2", "tau"], method="exact", **linear_lensing).steps
+        self.assertAlmostEqual(steps["ombh2"], 0.00022)
+        self.assertAlmostEqual(steps["tau"], 0.005 / 3)
+        derivs = camb.get_derivatives("tau", method="exact", steps={"tau": 0.004}, **linear_lensing)
+        self.assertEqual(derivs.steps["tau"], 0.004)
         for names, extra in (
             (["ns"], {"omk": 0.01}),
             (["r"], {"r": 0.05}),

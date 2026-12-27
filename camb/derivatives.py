@@ -49,6 +49,10 @@ _default_steps: dict[str, tuple[float, bool]] = {
     "HMCode_logT_AGN": (0.03, False),
 }
 
+# For these parameters the default step for method "exact" is a third of the one above, which reduces the truncation
+# error. For others smaller steps do not help, or (for matter and neutrino densities) amplify numerical noise at low L
+_small_exact_steps = ("tau", "zrei", "w", "wa", "meffsterile")
+
 # Parameters that cannot be below these values: derivatives closer to the boundary than the step are one-sided
 _lower_bounds = dict.fromkeys(
     ("mnu", "omnuh2_active", "meffsterile", "omwdmh2", "omch2", "r", "tau", "zrei", "Alens"), 0.0
@@ -348,13 +352,14 @@ def get_derivatives(
 
     Derivatives are calculated by central finite differences (one-sided near the physical boundaries of
     non-negative parameters such as mnu, r, tau and Alens). Parameters of the primordial power spectrum and
-    non-linear model re-use the transfer functions. The default steps are intended for default accuracy settings;
-    for other choices check the convergence.
+    non-linear model re-use the transfer functions. The default steps are intended for default accuracy settings
+    (and are smaller for some parameters with method "exact"); for other choices check the convergence.
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param params: optional :class:`~.model.CAMBparams` to use as the starting point for set_params (not modified).
         In this case the values of the named parameters must be in set_params_args.
-    :param steps: optional dictionary of finite difference steps (absolute values), for some or all parameters
+    :param steps: optional dictionary of finite difference steps (absolute values), for some or all parameters,
+        used whichever method is used
     :param method: "difference" for finite differences of full calculations; "exact" to use exact derivatives of the
         perturbation results (only neighbouring backgrounds are calculated), which is an error if not supported for a
         parameter or model; or "auto" to use "exact" where supported, and finite differences otherwise
@@ -427,18 +432,23 @@ def get_derivatives(
             _solve_H0(pars, theta_name, args[theta_name], setter_H0)
         return pars
 
-    # for each parameter, the (weight, parameter value) of the neighbouring models; None for the base model
+    # for each parameter, the (weight, parameter value) of the neighbouring models (None for the base model), and
+    # their CAMBparams
     stencils: dict[str, list[tuple[float, float | None]]] = {}
-    for name in names:
-        value, step = values[name], step_sizes[name]
+    neighbour_pars: dict[str, list[CAMBparams | None]] = {}
+
+    def set_step(name: str, step: float) -> None:
+        value = values[name]
+        step_sizes[name] = step
         if value - step < _lower_bounds.get(name, -np.inf):
             stencils[name] = [(-1.5 / step, None), (2 / step, value + step), (-0.5 / step, value + 2 * step)]
         else:
             stencils[name] = [(0.5 / step, value + step), (-0.5 / step, value - step)]
-    neighbour_pars = {
-        name: [None if value is None else neighbour_params(name, value) for _, value in stencil]
-        for name, stencil in stencils.items()
-    }
+        neighbour_pars[name] = [None if x is None else neighbour_params(name, x) for _, x in stencils[name]]
+
+    difference_steps = dict(step_sizes)
+    for name in names:
+        set_step(name, difference_steps[name])
 
     # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
     if any(pars.WantTensors for pars_list in neighbour_pars.values() for pars in pars_list if pars is not None):
@@ -453,6 +463,8 @@ def get_derivatives(
                 reason = "omk, r, or a parameter within a step of its boundary"
             if not reason:
                 methods[name] = "exact"
+                if name in _small_exact_steps and not (steps and name in steps):
+                    set_step(name, difference_steps[name] / 3)
             elif method == "exact":
                 raise CAMBValueError(f"Method exact is not supported for {name}: {reason}")
 
@@ -489,6 +501,7 @@ def get_derivatives(
                 if method == "exact":
                     raise CAMBValueError(f"Method exact is not supported for {name}: {reason}")
                 methods[name] = "difference"
+                set_step(name, difference_steps[name])
                 exact.remove(name)
                 evolved.remove(name)
         if evolved:
@@ -498,7 +511,7 @@ def get_derivatives(
             step = step_sizes[name]
             plus, minus = backgrounds[name]
             # backgrounds for the derivative of the non-linear correction, which may need a larger step
-            ratio_step = max(step, _ratio_step * abs(values[name]))
+            ratio_step = max(difference_steps[name], _ratio_step * abs(values[name]))
             if time_sources and nonlinear_lensing:
                 # these are changed by _virtual_neighbours, and do not need the thermal history
                 ratios = tuple(
