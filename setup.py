@@ -363,10 +363,15 @@ def make_library(cluster=False):
         if os.path.exists(lib_file) and not os.access(lib_file, os.W_OK):
             os.remove(lib_file)
         print("Compiling source...")
-        subprocess.call(
-            f"make python PYCAMB_OUTPUT_DIR={pycamb_path}/camb/ CLUSTER_SAFE={cluster_safe}",
-            shell=True,
-        )
+        if (
+            subprocess.call(
+                f"make python PYCAMB_OUTPUT_DIR={pycamb_path}/camb/ CLUSTER_SAFE={cluster_safe}",
+                shell=True,
+            )
+            != 0
+        ):
+            # (not using any existing library from a previous build)
+            sys.exit("Compilation failed")
 
         if os.path.isfile(lib_file):
             subprocess.call(f"chmod 755 {lib_file}", shell=True)

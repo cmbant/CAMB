@@ -447,6 +447,9 @@
 
     if (.not. calling_again) then
         this%ThermoData%HasThermoData = .false.
+        this%ThermoDerivedParams = 0
+        if (allocated(this%BackgroundOutputs%H)) deallocate(this%BackgroundOutputs%H, &
+            this%BackgroundOutputs%DA, this%BackgroundOutputs%rs_by_D_v)
         ! (lensing_template_l_scale uses z_star when set by the thermal history for these parameters)
         this%ThermoData%z_star = 0
         if (this%CP%Num_Nu_massive /= sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates))) then

@@ -1660,7 +1660,7 @@
     subroutine MakeNonlinearSources
     ! Scale lensing and any other source terms by non-linear scaling at each redshift and wavenumber
     use NonLinear
-    integer i, ik, first_step
+    integer i, ik, first_step, iz_21cm
     real (dl) tau
     real(dl) scaling(State%num_transfer_redshifts), ddScaling(State%num_transfer_redshifts)
     real(dl) ho, a0, b0, ascale
@@ -1676,11 +1676,14 @@
     call Transfer_CacheNonLinRatios(State)
     if (global_error_flag /= 0) return
 
+    ! 21cm windows are scaled at the (single) window redshift; matter power outputs can be at other redshifts
+    if (CP%Do21cm) iz_21cm = minloc(abs(State%transfer_redshifts - State%Redshift_W(1)%Redshift), dim=1)
+
     ! Non-linear models can give NaN outside their valid range (e.g. SPkNonLinear). This is allowed for the matter
     ! power spectrum, but would make the lensed or source window C_l NaN. Only check values that are used below.
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
-            valid = abs(State%CAMB_PK%nonlin_ratio(ik, 1)) <= huge(1._dl)
+            valid = abs(State%CAMB_PK%nonlin_ratio(ik, iz_21cm)) <= huge(1._dl)
         else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
             valid = all(abs(State%CAMB_PK%nonlin_ratio(ik, 1:State%num_transfer_redshifts)) <= huge(1._dl))
         else
@@ -1713,7 +1716,7 @@
     !$OMP PRIVATE(i, scaling, ddScaling, tf_lo, tf_hi, tau, ho, a0, b0, ascale)
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
-            ScaledSrc(ik, 4:, :) = ScaledSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, 1)
+            ScaledSrc(ik, 4:, :) = ScaledSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, iz_21cm)
         else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
             ! Interpolate non-linear scaling in conformal time
             ! Do not use an associate for scaling. It does not work.
@@ -4582,7 +4585,7 @@
 
     subroutine InterpolateCls
     implicit none
-    integer i, j
+    integer i, j, n
     integer, dimension(2, 2), parameter :: ind = reshape([1, 3, 3, 2], shape(ind))
     ! use verbose form above for gfortran consistency  [[1,3],[3,2]]
     type(lSamples) :: lCMB
@@ -4600,9 +4603,13 @@
                     State%CLdata%Cl_scalar(lSet%lmin, i), lCMB%nl, i)
             end do
 
-            if (State%CLdata%CTransScal%NumSources > 2 .and. State%CP%Want_cl_2D_Array) then
-                do i = 1, 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
-                    do j = i, 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
+            if (State%CP%Want_cl_2D_Array) then
+                ! (only T and E if there are no late-time sources)
+                n = 2
+                if (State%CLdata%CTransScal%NumSources > 2) &
+                    n = 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
+                do i = 1, n
+                    do j = i, n
                         if (i < 3 .and. j < 3) then
                             State%CLdata%Cl_Scalar_Array(:, i, j) = State%CLdata%Cl_scalar(:, ind(i, j))
                         else if (i < 3 .or. j == 3 .or. j > 3 + State%num_redshiftwindows) then

@@ -1182,12 +1182,15 @@ def compare_runs(
     derived_tolerance: float,
     mpk_tolerance: float | MatterPowerToleranceSpec,
 ) -> ComparisonResult:
-    return ComparisonResult(
+    comparison = ComparisonResult(
         derived_rows=compare_derived(standard, reference, derived_tolerance),
         cl_rows=compare_cls(standard, reference),
         lensing_rows=compare_lensing(standard, reference),
         mpk_rows=compare_matter_power(standard, reference, mpk_tolerance),
     )
+    if not comparison_rows(comparison):
+        raise ValueError("No CMB, lensing or matter power spectra to compare (source windows are not compared)")
+    return comparison
 
 
 def compare_params_accuracy(

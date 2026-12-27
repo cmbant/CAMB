@@ -179,6 +179,7 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
         for index, redshift in enumerate(params.Transfer.PK_redshifts[: params.Transfer.PK_num_redshifts], start=1):
             state.set(f"transfer_redshift({index})", redshift)
         state.set("transfer_21cm_cl", params.transfer_21cm_cl)
+        state.set("transfer_power_var", config.transfer_power_var)
 
     try:
         params.NonLinearModel.write_ini(state)

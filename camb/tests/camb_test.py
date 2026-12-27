@@ -345,6 +345,19 @@ class CambTest(unittest.TestCase):
                 f.writelines(lines)
             camb.read_ini(ini_file, no_validate=True)
             self.assertEqual(camb.config.lensing_method, camb.lensing_method_optimized)
+            # and the same for the matter power spectrum variable
+            self.addCleanup(setattr, camb.config, "transfer_power_var", camb.config.transfer_power_var)
+            camb.config.transfer_power_var = model.Transfer_nonu
+            pars.write_ini(ini_file)
+            camb.config.transfer_power_var = model.Transfer_tot
+            camb.read_ini(ini_file)
+            self.assertEqual(camb.config.transfer_power_var, model.Transfer_nonu)
+            with open(ini_file) as f:
+                lines = [line for line in f if not line.startswith("transfer_power_var")]
+            with open(ini_file, "w") as f:
+                f.writelines(lines)
+            camb.read_ini(ini_file, no_validate=True)
+            self.assertEqual(camb.config.transfer_power_var, model.Transfer_tot)
             self.assertAlmostEqual(round_tripped.NonLinearModel.HMCode_wiggle_max_fnu, 0.02)
             self.assertAlmostEqual(round_tripped.Accuracy.TimeStepBoost, 1.5)
             self.assertAlmostEqual(round_tripped.Accuracy.LensingBoost, 1.2)
@@ -3154,6 +3167,20 @@ class CambTest(unittest.TestCase):
             atol=2e-4,
         )
 
+    def testNonLinear21cmWindowRedshift(self):
+        # the non-linear scaling is at the window redshift, whatever the matter power redshifts
+        pars = camb.set_params(H0=67.5, mnu=0, lmax=70, max_eta_k=4000, DoLensing=False, Want_cl_2D_array=True)
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.0005)]
+        pars.SourceTerms.limber_windows = False
+        pars.NonLinearModel = camb.nonlinear.ExternalNonLinearRatio()
+        pars.NonLinearModel.set_ratio([1e-6, 0.2, 2], [0, 50, 100], np.outer([1, 2, 3], np.ones(3)))
+        cls = []
+        for redshifts in ([50], [100, 50, 0]):
+            pars.set_matter_power(redshifts=redshifts, kmax=1, silent=True)
+            pars.NonLinear = model.NonLinear_both
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(raw_cl=True)["W1xW1"][2:])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
+
     def testNonLinear21cmPower(self):
         # Density and velocity power at k = l/chi output with 21cm C_l from .ini file
         redshifts = [12, 8]
@@ -3738,11 +3765,29 @@ class CambTest(unittest.TestCase):
         results.calc_background(results.Params)
         self.assertEqual(len(results.get_sigma8()), 1)
         pars.set_matter_power(redshifts=[0, 1, 2], kmax=0.5)
-        results.calc_background(pars)
-        with self.assertRaises(CAMBError):
-            results.get_sigma8()
-        with self.assertRaises(CAMBError):
-            results.get_unlensed_scalar_cls(lmax=300)
+        for calc in (results.calc_background, results.calc_background_no_thermo):
+            results.calc_power_spectra(camb.set_params(H0=70, lmax=300, redshifts=[0], kmax=0.5, z_outputs=[0.3]))
+            self.assertEqual(results.get_background_outputs().shape, (1, 4))
+            pars.z_outputs = [0.5]
+            pars.WantDerivedParameters = False
+            calc(pars)
+            for get_result in (
+                results.get_sigma8,
+                results.get_unlensed_scalar_cls,
+                results.get_derived_params,
+                results.get_background_outputs,
+            ):
+                with self.assertRaises(CAMBError):
+                    get_result()
+
+    def testUnlensedArrayWithoutLensing(self):
+        # T and E are in the array when there are no lensing or other late-time sources
+        results = camb.get_results(camb.set_params(H0=67.5, lmax=300, DoLensing=False, Want_cl_2D_array=True))
+        cls = results.get_unlensed_scalar_cls()
+        arr = results.get_unlensed_scalar_array_cls()
+        self.assertGreater(cls[200, 0], 0)
+        for (i, j), col in {(0, 0): 0, (1, 1): 1, (0, 1): 3, (1, 0): 3}.items():
+            np.testing.assert_allclose(arr[i, j, 2:], cls[2:, col], rtol=1e-10)
 
     def testLensingBispectrum(self):
         from camb import bispectrum

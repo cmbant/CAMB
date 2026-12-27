@@ -753,7 +753,7 @@
         end if
 
         call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
-        power_var = transfer_power_var
+        power_var = Transfer_tot
         call Ini%Read('transfer_power_var', power_var)
         if (power_var < 1 .or. power_var > Transfer_max) then
             ErrMsg = 'transfer_power_var is not a valid transfer variable index'
@@ -901,8 +901,6 @@
 
     PK_WantTransfer = Ini%Read_Logical('get_transfer')
     if (PK_WantTransfer) then
-        call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
-        call Ini%Read('transfer_power_var', transfer_power_var)
         allocate(TransferFileNames(P%Transfer%PK_num_redshifts))
         allocate(MatterPowerFileNames(P%Transfer%PK_num_redshifts))
         allocate(TransferClFileNames(P%Transfer%PK_num_redshifts))

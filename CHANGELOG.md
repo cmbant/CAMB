@@ -185,12 +185,15 @@ CMB, lensing and source window spectra:
 - The time of peak visibility `tau_maxvis`, used as the source distance for CMB lensing, was rounded to a time step. The
   lensing potential now varies more smoothly with parameters, so numerical derivatives are more accurate.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, and the sharp-shell 21cm files, were wrong.
+- Non-linear 21cm window spectra used the scaling at the highest matter power redshift, rather than at the window.
+- `get_unlensed_scalar_array_cls` and `get_cmb_unlensed_scalar_array_dict` were zero without lensing or source windows.
 
 Results that depended on earlier calculations:
 
-- Time evolution outputs, spectra from saved time sources, and results after `calc_background` with new parameters could mix
-  old and new parameters.
+- Time evolution outputs, spectra from saved time sources, and results after `calc_background` or
+  `calc_background_no_thermo` with new parameters could mix old and new parameters.
 - Matter power spectra could use the previous non-linear model or `transfer_power_var` after changing them.
+- `transfer_power_var` is now saved by `write_ini`, and reset to total matter by `.ini` files that do not set it.
 - Changing `BesselBoost` by less than 0.01 could give large errors.
 
 Dark energy: `get_dark_energy_rho_w` gave unscaled densities for `EarlyQuintessence`, and critical redshifts below a few

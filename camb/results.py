@@ -1,6 +1,6 @@
 import ctypes
 import logging
-from ctypes import POINTER, byref, c_bool, c_double, c_float, c_int
+from ctypes import POINTER, addressof, byref, c_bool, c_double, c_float, c_int
 from typing import overload
 
 from scipy.interpolate import RectBivariateSpline, interp1d
@@ -280,6 +280,7 @@ class CAMBdata(F2003Class):
         ("get_zstar", [], c_double),
         ("lensing_template_l_scale", [], c_double),
         ("SetParams", [POINTER(CAMBparams), int_arg, int_arg, int_arg, int_arg]),
+        ("Free", []),
     )
 
     def __init__(self):
@@ -307,6 +308,8 @@ class CAMBdata(F2003Class):
                  whatever their mass. Only species as heavy as warm dark matter (more than 17 eV at the neutrino
                  temperature), which are cold well before equality, are counted as matter instead.
         """
+        if not self.ThermoDerivedParams[0]:
+            raise CAMBError("Derived parameters not calculated (needs thermal history and WantDerivedParameters)")
         return dict(zip(model.derived_names, self.ThermoDerivedParams))
 
     def get_background_outputs(self):
@@ -356,6 +359,9 @@ class CAMBdata(F2003Class):
         :param do_reion: whether to initialize the reionization model
         """
         self._check_params(params)
+        if addressof(params) != addressof(self.Params):
+            # transfer functions and power spectra from previous parameters are not valid for new ones
+            self.f_Free()
         self.f_SetParams(byref(params), None, byref(c_int(1 if do_reion else 0)), None, byref(c_int(1)))
         config.check_global_error("calc_background_no_thermo")
 
