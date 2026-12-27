@@ -65,9 +65,8 @@ Some models and options change by more:
   change by up to several 1e-3, and BB by a few percent ([note](docs/changelog/2026-12-16-lensing-template-tail-fit.md)).
   Including deflections from smaller-scale lenses decreases TT and EE at high `l` by up to 1e-3 (about 2e-3 for more extreme
   models), and increases BB near `lmax` ([note](docs/changelog/2026-12-25-lensing-small-scale-deflections.md)).
-- **`lmax` below about 1500:** lensed BB was too low at all `L`, by 3% for `lmax = 1000`, 6% for 500 and 10% for 200, as
-  the E modes it is generated from were cut off. It is now within about 0.5% for `lmax = 1000`, but still depends on
-  extrapolating the E modes, with errors of around 1-2% for `lmax = 500` and up to 6% for 300 for models near Planck.
+- **`lmax` below about 1500:** lensed BB was too low at all `L`, by 3% for `lmax = 1000` and 10% for 200. Use
+  `lmax >= 1000` for accurate BB, as the E modes that generate it are extrapolated above `lmax`.
 - **`lmax` above 5000:** lensed spectra had errors of 1% at `lmax = 6000` and 20-30% at 8000, which are now about 1e-3
   ([note](docs/changelog/2026-12-16-lensing-potential-above-template.md)).
 - **Models far from Planck:** interpolation in `l` is more accurate, changing EE by up to 3e-3 near minima for parameters
@@ -97,13 +96,9 @@ Some models and options change by more:
   Before, non-linear power with 5% of the dark matter in heavy sterile neutrinos was wrong by up to 2% with the default
   `mead2020`, and 8% with `mead2016` or `takahashi`. Changes are about 5e-3 for standard neutrinos with a total mass of 0.6
   eV, and 1% for 0.9 eV ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
-- **Normal and inverted neutrino hierarchies:** the two close masses are now approximated by their average, rather than
-  both having the mass of the lighter one with the difference added to the third. The normal hierarchy is also now used for
-  `mnu = 0.06`, which was approximated as one massive neutrino, down to the minimum of 0.0583 eV. The matter power for
-  `mnu = 0.06` is within 3e-4 of three separate masses, instead of 2.5e-3 (5e-4 at the minimum). The default degenerate
-  hierarchy is not changed.
-- **Post-Born field rotation B modes:** `get_field_rotation_BB` was too low for small `lmax` (half at `L = 85` for
-  `lmax = 100`).
+- **Normal and inverted neutrino hierarchies:** the two close masses are now approximated by their average, and the normal
+  hierarchy is also used for `mnu = 0.06`, where the matter power changes by 0.25%. The default degenerate hierarchy is
+  not changed.
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times, with little effect on the
   total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include
@@ -144,10 +139,8 @@ Some models and options change by more:
 - `ExpReionization` can be used from `.ini` files, with `reionization_model = ExpReionization`.
 - RECFAST supports `YHe = 0`. The settings `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` are ignored, with a
   warning.
-- The current Intel compiler `ifx` can be used (`COMPILER=ifx python setup.py make`), and is used by default if there is no
-  ifort or gfortran. The last versions of `ifort` work again: they failed to build, crashed with more than one thread, and
-  gave wrong correlations of the lensing potential with narrow windows. Both are now about as fast as gfortran. Building with
-  only LLVM flang installed now works on Linux.
+- The current Intel compiler `ifx` is supported (`COMPILER=ifx`), and recent versions of `ifort` work again. Both are about
+  as fast as gfortran.
 - Building with MinGW gfortran 13 on Windows no longer crashes the compiler.
 - The PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an error on
   import without them. In that case install from conda-forge, or compile from source.
@@ -200,22 +193,14 @@ CMB, lensing and source window spectra:
   lensing potential now varies more smoothly with parameters, so numerical derivatives are more accurate.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, and the sharp-shell 21cm files, were wrong.
 - Non-linear 21cm window spectra used the scaling at the highest matter power redshift, rather than at the window.
-  There is now a warning that the CMB lensing potential remains linear in these runs.
-- `get_unlensed_scalar_array_cls` and `get_cmb_unlensed_scalar_array_dict` were zero without lensing or source windows.
-- `get_time_evolution` outputs of `v_photon` and `v_neutrino` were zero at late times, and all outputs were zero before the
-  usual start time of each mode. `symbolic.Delta_nu` can be converted to other frames.
-- `get_DH` and `get_Y_p` did not allow for `TCMB`.
-- `MatterTransferData` has the `transfer_redshifts` of the transfer functions, which include those used for non-linear
-  lensing, and the `PK_redshifts_index` of those requested.
-- `set_params` sets `WantTensors` if tensors are set with nested parameters like `InitPower.r`.
+- `get_field_rotation_BB` was too low for small `lmax`, and `get_DH` and `get_Y_p` did not allow for `TCMB`.
+- `get_time_evolution` outputs of `v_photon` and `v_neutrino` were zero at late times.
 
 Results that depended on earlier calculations:
 
-- Time evolution outputs, spectra from saved time sources, and results after `calc_background` or
-  `calc_background_no_thermo` with new parameters could mix old and new parameters.
+- Time evolution outputs, spectra from saved time sources, and results after `calc_background` with new parameters could mix
+  old and new parameters.
 - Matter power spectra could use the previous non-linear model or `transfer_power_var` after changing them.
-- `transfer_power_var` is now saved by `write_ini`, and reset to total matter by `.ini` files that do not set it.
-  `.ini` files also no longer use `transfer_interp_matterpower` from an earlier file.
 - Changing `BesselBoost` by less than 0.01 could give large errors.
 
 Dark energy: `get_dark_energy_rho_w` gave unscaled densities for `EarlyQuintessence`, and critical redshifts below a few
@@ -223,11 +208,9 @@ hundred failed. Early dark energy that remains today changes `H(z=0)`, which giv
 1e-2.
 
 Many invalid or unusual settings now work, or give a clear error rather than a crash or wrong values. These include
-requesting results that were not calculated, `set_params` with `nonlinear` but not `lmax`, arrays for the `lsamp`
-argument of `camb.emission_angle` functions, unset or failing component models, very small `lmax`, unsorted
+requesting results that were not calculated, unset or failing component models, very small `lmax`, unsorted
 `Transfer.PK_redshifts`, and reionization starting before the end of recombination. Python views of parameters, such as
-`camb.set_params(...).InitPower`, could use freed memory, and there are several fixes to reading and writing `.ini`
-files.
+`camb.set_params(...).InitPower`, could use freed memory, and there are several fixes to reading and writing `.ini` files.
 
 ## Changes from 1.x to 2.0.5
 
