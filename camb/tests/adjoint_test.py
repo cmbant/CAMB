@@ -289,19 +289,47 @@ class GradientTest(unittest.TestCase):
                 stencils[name].append((weight, pars, camb.get_background(pars)))
                 expected[name] += weight * function(synthetic(pars))
         q = np.ascontiguousarray(a.results.get_cmb_transfer_data().q)
-        evolution = S_bar, k_bar, B_bar, lambda data: background(data, tau)
+        evolution = S_bar, k_bar, lambda data: np.sum(B_bar * background(data, tau))
         gradient = _assemble_gradient(a, stencils, P_bar, scale_bar + lens_scale_bar, q, evolution)
         for name in names:
             # limited by the differences between the grids of the neighbouring models
             self.assertAlmostEqual(gradient[name] / expected[name], 1, delta=1e-2, msg=name)
 
+    def test_evolution_gradient(self):
+        # Background and reionization parameters, which use the adjoint of the perturbation evolution. Without
+        # non-linear lensing, as its dependence on these parameters is not included
+        names = ["ombh2", "omch2", "mnu", "tau"]
+        args = model_args | {"mnu": 0.1, "NonLinear": "NonLinear_none"}
+        derivs = camb.get_derivatives(names, **args)
+        cls = derivs.results.get_cmb_power_spectra(lmax=500, CMB_unit="muK")
+        x = np.linspace(0, 1, len(cls["total"]))
+        weight = np.zeros_like(cls["total"])
+        weight[2:400, 0] = np.cos(3 * x[2:400]) / cls["total"][2:400, 0]
+        weight[2:400, 1] = np.sin(2 + 5 * x[2:400]) / cls["total"][2:400, 1]
+        result = camb.get_gradient(names, {"total": weight}, CMB_unit="muK", **args)
+        # the spectra are those of an ordinary calculation
+        ordinary = camb.get_results(result.results.Params).get_cmb_power_spectra(lmax=500, CMB_unit="muK")
+        forward = result.results.get_cmb_power_spectra(lmax=500, CMB_unit="muK")
+        np.testing.assert_array_equal(forward["total"], ordinary["total"])
+        derivatives = derivs.get_cmb_power_spectra(lmax=500, CMB_unit="muK")
+        for name in names:
+            terms = weight * derivatives[name]["total"]
+            # (error in units of the typical size of the terms, limited by the accuracy of both calculations)
+            self.assertLess(abs(result.gradient[name] - np.sum(terms)) / np.sqrt(np.sum(terms**2)), 0.08, msg=name)
+
     def test_unsupported_parameters(self):
         weights = {"total": np.ones((10, 4))}
-        for names in (["ombh2"], ["As", "H0"], ["Alens"]):
+        for names in (["Alens"], ["w"], ["As", "w"]):
             with self.assertRaisesRegex(camb.CAMBError, "does not yet support"):
-                camb.get_gradient(names, weights, Alens=1, **model_args)
+                camb.get_gradient(names, weights, Alens=1, w=-1, **model_args)
         with self.assertRaisesRegex(camb.CAMBError, "tensor"):
             camb.get_gradient(["r"], weights, r=0.1, **model_args)
+        with self.assertRaisesRegex(camb.CAMBError, "flat"):
+            camb.get_gradient(["ombh2"], weights, omk=0.01, **model_args)
+        with self.assertRaisesRegex(camb.CAMBError, "massive neutrinos"):
+            camb.get_gradient(["mnu"], weights, **(model_args | {"mnu": 0}))
+        with self.assertRaisesRegex(camb.CAMBError, "dark energy"):
+            camb.get_gradient(["ombh2"], weights, w=-0.9, **model_args)
 
 
 if __name__ == "__main__":

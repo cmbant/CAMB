@@ -12,6 +12,55 @@
     ! Number of columns of the workspace w(nw, rk75_nwork)
     integer, parameter, public :: rk75_nwork = 12
 
+    ! The tableau: stage i is evaluated at x + rk75_c(i)*h and y + h*sum_j rk75_a(i, j)*f_j, and the step is
+    ! y + h*sum_i rk75_b(i)*f_i
+    real(dl), parameter, public :: rk75_c(9) = [ &
+        0._dl, 4._dl/63, 2._dl/21, 1._dl/7, 7._dl/17, 13._dl/24, 7._dl/9, 91._dl/100, 1._dl]
+    real(dl), parameter, public :: rk75_a(9, 9) = reshape([ &
+        0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 4._dl/63, 0._dl, 0._dl, 0._dl, 0._dl, &
+        0._dl, 0._dl, 0._dl, 0._dl, 1._dl/42, 1._dl/14, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, &
+        1._dl/28, 0._dl, 3._dl/28, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, 12551._dl/19652, 0._dl, &
+        -48363._dl/19652, 10976._dl/4913, 0._dl, 0._dl, 0._dl, 0._dl, 0._dl, -36616931._dl/27869184, 0._dl, &
+        2370277._dl/442368, -255519173._dl/63700992, 226798819._dl/445906944, 0._dl, 0._dl, 0._dl, 0._dl, &
+        -10401401._dl/7164612, 0._dl, 47383._dl/8748, -4914455._dl/1318761, -1498465._dl/7302393, &
+        2785280._dl/3739203, 0._dl, 0._dl, 0._dl, 181002080831._dl/17500000000._dl, 0._dl, &
+        -14827049601._dl/400000000, 23296401527134463._dl/857600000000000._dl, &
+        2937811552328081._dl/949760000000000._dl, -243874470411._dl/69355468750._dl, &
+        2857867601589._dl/3200000000000._dl, 0._dl, 0._dl, -228380759._dl/19257212, 0._dl, 4828803._dl/113948, &
+        -331062132205._dl/10932626912._dl, -12727101935._dl/3720174304._dl, 22627205314560._dl/4940625496417._dl, &
+        -268403949._dl/461033608, 3600000000000._dl/19176750553961._dl, 0._dl], [9, 9], order=[2, 1])
+    real(dl), parameter, public :: rk75_b(9) = [ &
+        95._dl/2366, 0._dl, 0._dl, 3822231133._dl/16579123200._dl, 555164087._dl/2298419200._dl, &
+        1279328256._dl/9538891505._dl, 5963949._dl/25894400, 50000000000._dl/599799373173._dl, 28487._dl/712800]
+    ! Fifth order interpolation, as in the Python package extensisq (CFMR7osc):
+    !   y(x0 + theta*h) = y0 + h*sum_i theta**i sum_j interp(i, j)*f_j
+    ! with f_j the derivatives for stages 1, 4-9 and at the end of the step
+    real(dl), parameter, public :: rk75_interp(6, 8) = reshape([ &
+        1._dl, -6248._dl/1183, 12056._dl/1183, -1345._dl/182, 97._dl/169, 160._dl/169, &
+        0._dl, 661103345._dl/110527488, -12471420661._dl/828956160, 11535693337._dl/1105274880, &
+        2373818279._dl/1381593600, -823543._dl/287832, &
+        0._dl, 39338391._dl/20894720, -975441759._dl/114920960, 9504105153._dl/459683840._dl, &
+        -1803301911._dl/82086400, 417605._dl/51304, &
+        0._dl, -7599771648._dl/1907778301, 41855533056._dl/1907778301, -5870997504._dl/146752177, &
+        295068082176._dl/9538891505._dl, -1517322240._dl/173434391, &
+        0._dl, 684531._dl/517888, -11632653._dl/1294720, 14012109._dl/739840, -13714677._dl/924800, 2187._dl/578, &
+        0._dl, 16000000000._dl/18175738581._dl, -2410000000000._dl/599799373173._dl, &
+        10000000000._dl/2197067301._dl, -2000000000._dl/28561874913._dl, -4000000000._dl/3173541657._dl, &
+        0._dl, 28487._dl/23760, -199409._dl/35640, 370331._dl/47520, -199409._dl/59400, 0._dl, &
+        0._dl, -2._dl, 10._dl, -15._dl, 7._dl, 0._dl], [6, 8])
+
+    ! The accepted steps of an integration, as needed to repeat them: from x with y (kept in single precision) by h
+    ! to xend. y of step i is y(first(i) + 1:first(i) + n(i))
+    type, public :: TStepRecord
+        integer :: nstep = 0
+        integer :: ny = 0
+        integer, allocatable :: n(:), first(:)
+        real(dl), allocatable :: x(:), h(:), xend(:)
+        real, allocatable :: y(:)
+    contains
+    procedure :: Add => TStepRecord_Add
+    end type TStepRecord
+
     type, public :: TRungeKutta75
         ! Settings, which can be changed between calls
         real(dl) :: max_step_size = 20._dl
@@ -36,6 +85,8 @@
         ! The last step, from step_x0 to step_x1, is in w, with xend inside it
         logical :: step_valid = .false.
         real(dl) :: step_x0 = 0._dl, step_x1 = 0._dl
+        ! If associated, each accepted step is added to it
+        type(TStepRecord), pointer :: record => null()
     contains
     procedure :: Restart => TRungeKutta75_Restart
     end type TRungeKutta75
@@ -68,6 +119,59 @@
 
     end subroutine TRungeKutta75_Restart
 
+    subroutine TStepRecord_Add(this, x, h, xend, n, y)
+    class(TStepRecord) :: this
+    real(dl), intent(in) :: x, h, xend
+    integer, intent(in) :: n
+    real(dl), intent(in) :: y(n)
+    integer, allocatable :: itmp(:)
+    real(dl), allocatable :: rtmp(:)
+    real, allocatable :: ytmp(:)
+    integer size_steps, size_y
+
+    if (.not. allocated(this%x)) then
+        allocate(this%x(256), this%h(256), this%xend(256), this%n(256), this%first(256), this%y(256*n))
+    end if
+    size_steps = size(this%x)
+    if (this%nstep == size_steps) then
+        call Grow(this%x)
+        call Grow(this%h)
+        call Grow(this%xend)
+        allocate(itmp(2*size_steps))
+        itmp(1:size_steps) = this%n
+        call move_alloc(itmp, this%n)
+        allocate(itmp(2*size_steps))
+        itmp(1:size_steps) = this%first
+        call move_alloc(itmp, this%first)
+    end if
+    size_y = size(this%y)
+    if (this%ny + n > size_y) then
+        allocate(ytmp(max(2*size_y, this%ny + n)))
+        ytmp(1:this%ny) = this%y(1:this%ny)
+        call move_alloc(ytmp, this%y)
+    end if
+    this%nstep = this%nstep + 1
+    this%x(this%nstep) = x
+    this%h(this%nstep) = h
+    this%xend(this%nstep) = xend
+    this%n(this%nstep) = n
+    this%first(this%nstep) = this%ny
+    this%y(this%ny + 1:this%ny + n) = real(y)
+    this%ny = this%ny + n
+
+    contains
+
+    subroutine Grow(values)
+    real(dl), allocatable, intent(inout) :: values(:)
+
+    allocate(rtmp(2*size_steps))
+    rtmp(1:size_steps) = values
+    call move_alloc(rtmp, values)
+
+    end subroutine Grow
+
+    end subroutine TStepRecord_Add
+
     end module RungeKutta75Module
 
 
@@ -95,46 +199,25 @@
     ! as otherwise a rejected step ending at the limit could be repeated with the same size for ever
     real(dl), parameter :: stretch = 1.2_dl
     real(dl), parameter :: err_power = 1._dl/6, min_err = 1.e-9_dl
-    real(dl), parameter :: c2 = 4._dl/63, c3 = 2._dl/21, c4 = 1._dl/7, c5 = 7._dl/17, c6 = 13._dl/24, c7 = 7._dl/9, &
-        c8 = 91._dl/100
-    real(dl), parameter :: a21 = 4._dl/63
-    real(dl), parameter :: a31 = 1._dl/42, a32 = 1._dl/14
-    real(dl), parameter :: a41 = 1._dl/28, a43 = 3._dl/28
-    real(dl), parameter :: a51 = 12551._dl/19652, a53 = -48363._dl/19652, a54 = 10976._dl/4913
-    real(dl), parameter :: a61 = -36616931._dl/27869184, a63 = 2370277._dl/442368, a64 = -255519173._dl/63700992, &
-        a65 = 226798819._dl/445906944
-    real(dl), parameter :: a71 = -10401401._dl/7164612, a73 = 47383._dl/8748, a74 = -4914455._dl/1318761, &
-        a75 = -1498465._dl/7302393, a76 = 2785280._dl/3739203
-    real(dl), parameter :: a81 = 181002080831._dl/17500000000._dl, a83 = -14827049601._dl/400000000, &
-        a84 = 23296401527134463._dl/857600000000000._dl, a85 = 2937811552328081._dl/949760000000000._dl, &
-        a86 = -243874470411._dl/69355468750._dl, a87 = 2857867601589._dl/3200000000000._dl
-    real(dl), parameter :: a91 = -228380759._dl/19257212, a93 = 4828803._dl/113948, &
-        a94 = -331062132205._dl/10932626912._dl, a95 = -12727101935._dl/3720174304._dl, &
-        a96 = 22627205314560._dl/4940625496417._dl, a97 = -268403949._dl/461033608, &
-        a98 = 3600000000000._dl/19176750553961._dl
-    real(dl), parameter :: b1 = 95._dl/2366, b4 = 3822231133._dl/16579123200._dl, b5 = 555164087._dl/2298419200._dl, &
-        b6 = 1279328256._dl/9538891505._dl, b7 = 5963949._dl/25894400, b8 = 50000000000._dl/599799373173._dl, &
-        b9 = 28487._dl/712800
+    real(dl), parameter :: c2 = rk75_c(2), c3 = rk75_c(3), c4 = rk75_c(4), c5 = rk75_c(5), c6 = rk75_c(6), &
+        c7 = rk75_c(7), c8 = rk75_c(8)
+    real(dl), parameter :: a21 = rk75_a(2, 1)
+    real(dl), parameter :: a31 = rk75_a(3, 1), a32 = rk75_a(3, 2)
+    real(dl), parameter :: a41 = rk75_a(4, 1), a43 = rk75_a(4, 3)
+    real(dl), parameter :: a51 = rk75_a(5, 1), a53 = rk75_a(5, 3), a54 = rk75_a(5, 4)
+    real(dl), parameter :: a61 = rk75_a(6, 1), a63 = rk75_a(6, 3), a64 = rk75_a(6, 4), a65 = rk75_a(6, 5)
+    real(dl), parameter :: a71 = rk75_a(7, 1), a73 = rk75_a(7, 3), a74 = rk75_a(7, 4), a75 = rk75_a(7, 5), &
+        a76 = rk75_a(7, 6)
+    real(dl), parameter :: a81 = rk75_a(8, 1), a83 = rk75_a(8, 3), a84 = rk75_a(8, 4), a85 = rk75_a(8, 5), &
+        a86 = rk75_a(8, 6), a87 = rk75_a(8, 7)
+    real(dl), parameter :: a91 = rk75_a(9, 1), a93 = rk75_a(9, 3), a94 = rk75_a(9, 4), a95 = rk75_a(9, 5), &
+        a96 = rk75_a(9, 6), a97 = rk75_a(9, 7), a98 = rk75_a(9, 8)
+    real(dl), parameter :: b1 = rk75_b(1), b4 = rk75_b(4), b5 = rk75_b(5), b6 = rk75_b(6), b7 = rk75_b(7), &
+        b8 = rk75_b(8), b9 = rk75_b(9)
     ! Difference of the fifth and seventh order solutions (zero for the last stage)
     real(dl), parameter :: e1 = 1689248233._dl/50104356120._dl - b1, e4 = 1._dl/4 - b4, &
         e5 = 28320758959727._dl/152103780259200._dl - b5, e6 = 66180849792._dl/341834007515._dl - b6, &
         e7 = 31163653341._dl/152322513280._dl - b7, e8 = 36241511875000._dl/394222326561063._dl - b8
-    ! Fifth order interpolation, as in the Python package extensisq (CFMR7osc):
-    !   y(x0 + theta*h) = y0 + h*sum_i theta**i sum_j interp(i, j)*f_j
-    ! with f_j the derivatives for stages 1, 4-9 and at the end of the step
-    real(dl), parameter :: interp(6, 8) = reshape([ &
-        1._dl, -6248._dl/1183, 12056._dl/1183, -1345._dl/182, 97._dl/169, 160._dl/169, &
-        0._dl, 661103345._dl/110527488, -12471420661._dl/828956160, 11535693337._dl/1105274880, &
-        2373818279._dl/1381593600, -823543._dl/287832, &
-        0._dl, 39338391._dl/20894720, -975441759._dl/114920960, 9504105153._dl/459683840._dl, &
-        -1803301911._dl/82086400, 417605._dl/51304, &
-        0._dl, -7599771648._dl/1907778301, 41855533056._dl/1907778301, -5870997504._dl/146752177, &
-        295068082176._dl/9538891505._dl, -1517322240._dl/173434391, &
-        0._dl, 684531._dl/517888, -11632653._dl/1294720, 14012109._dl/739840, -13714677._dl/924800, 2187._dl/578, &
-        0._dl, 16000000000._dl/18175738581._dl, -2410000000000._dl/599799373173._dl, &
-        10000000000._dl/2197067301._dl, -2000000000._dl/28561874913._dl, -4000000000._dl/3173541657._dl, &
-        0._dl, 28487._dl/23760, -199409._dl/35640, 370331._dl/47520, -199409._dl/59400, 0._dl, &
-        0._dl, -2._dl, 10._dl, -15._dl, 7._dl, 0._dl], [6, 8])
     real(dl) h, err, err_i, err_sum, err_floor, limit, x_new, h_min
     integer i
 
@@ -226,6 +309,8 @@
             rk%step = max(rk%step, max_increase*h)
         end if
 
+        if (associated(rk%record)) call rk%record%Add(x, h, x_new, n, y)
+
         if (x_new > xend) then
             w(1:n, ix_y0) = y
             w(1:n, ix_y) = y + h*(b1*w(1:n, 1) + b4*w(1:n, 4) + b5*w(1:n, 5) + b6*w(1:n, 6) + b7*w(1:n, 7) &
@@ -249,14 +334,14 @@
 
     subroutine Interpolate
     ! Set x, y to xend and the solution there, from the stored step
-    real(dl) h, theta, b(size(interp, 2))
+    real(dl) h, theta, b(size(rk75_interp, 2))
     integer j
 
     h = rk%step_x1 - rk%step_x0
     theta = (xend - rk%step_x0)/h
     do j = 1, size(b)
-        b(j) = h*theta*(interp(1, j) + theta*(interp(2, j) + theta*(interp(3, j) + theta*(interp(4, j) &
-            + theta*(interp(5, j) + theta*interp(6, j))))))
+        b(j) = h*theta*(rk75_interp(1, j) + theta*(rk75_interp(2, j) + theta*(rk75_interp(3, j) &
+            + theta*(rk75_interp(4, j) + theta*(rk75_interp(5, j) + theta*rk75_interp(6, j))))))
     end do
     do j = 1, n
         y(j) = w(j, ix_y0) + b(1)*w(j, 1) + b(2)*w(j, 4) + b(3)*w(j, 5) + b(4)*w(j, 6) + b(5)*w(j, 7) &

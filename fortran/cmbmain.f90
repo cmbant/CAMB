@@ -1529,23 +1529,27 @@
     ntbatch = 0
     if (CP%WantTransfer) call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., &
         tbatch_first, tbatch_n, ntbatch)
+    if (EvolutionStore%active) then
+        if (allocated(EvolutionStore%batch)) deallocate(EvolutionStore%batch)
+        allocate(EvolutionStore%batch(nbatch))
+    end if
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
     do ib = 1, ntbatch + nbatch
         if (global_error_flag /= 0) cycle
         if (ib <= ntbatch) then
             call GetTransfer(n_source_points + tbatch_first(ib), tbatch_n(ib))
         else
-            call CalcScalarSources(batch_first(ib - ntbatch), batch_n(ib - ntbatch))
+            call CalcScalarSources(ib - ntbatch, batch_first(ib - ntbatch), batch_n(ib - ntbatch))
         end if
     end do
     !$OMP END PARALLEL DO
 
     end subroutine ScalarSources
 
-    subroutine CalcScalarSources(q_first, nmodes)
+    subroutine CalcScalarSources(ibatch, q_first, nmodes)
     ! Evolve the scalar modes with source wavenumbers q_first:q_first+nmodes-1 together, storing their sources and
     ! any transfer functions
-    integer, intent(in) :: q_first, nmodes
+    integer, intent(in) :: ibatch, q_first, nmodes
     type(TEvolutionBatch), allocatable :: B
     real(dl) tau, tol1, tauend, taustart
     integer j, ind, itf, m
@@ -1559,6 +1563,10 @@
     allocate(w(batch_width*B%lane(1)%nvar, rk75_nwork), y(batch_width*B%lane(1)%nvar))
     w = 0
     y = 0
+    if (EvolutionStore%active) then
+        B%record => EvolutionStore%batch(ibatch)%modes
+        rk%record => EvolutionStore%batch(ibatch)%modes%steps
+    end if
     call InitialBatch(B, y, taustart)
     if (global_error_flag /= 0) return
 
@@ -1635,6 +1643,16 @@
             end if
         end if
     end do ! time step loop
+
+    if (EvolutionStore%active) then
+        associate(rec => EvolutionStore%batch(ibatch))
+            nullify(B%record)
+            call move_alloc(B, rec%final)
+            rec%taustart = taustart
+            rec%q_first = q_first
+            rec%nmodes = nmodes
+        end associate
+    end if
 
     end subroutine CalcScalarSources
 

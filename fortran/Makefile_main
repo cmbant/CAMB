@@ -37,7 +37,7 @@ SOURCEFILES      = constants config classes MathUtils RungeKutta75 DarkAge21cm \
 	hyperspherical_bessels hyperspherical_bessels_airy hyperspherical_bessels_smallnu hyperspherical_bessels_olver \
         $(RECOMBINATION_FILES) $(DARKENERGY_FILES) equations equations_batch equations_adjoint \
         $(REIONIZATION_FILES) $(POWERSPECTRUM_FILES) $(NONLINEAR_FILES) \
-        lensing $(BISPECTRUM) cmbmain cmb_adjoint camb camb_python
+        lensing $(BISPECTRUM) cmbmain cmb_adjoint evolution_adjoint camb camb_python
 CAMB_DEPFILES = $(addsuffix .d,$(SOURCEFILES))
 CAMB_DRIVER_DEPFILES = $(CAMB_DEPFILES) $(DRIVER).d
 OUTPUT_LIBRARY_DEPFILES = $(addprefix $(OUTPUT_DIR)/,$(CAMB_DEPFILES))

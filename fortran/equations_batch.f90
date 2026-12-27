@@ -69,11 +69,30 @@
         real(dl), pointer :: CustomSources(:, :) => null()
         ! Workspace for derivatives when calculating sources
         real(dl), allocatable :: yprime(:)
+        ! If associated, the accepted steps and changes of variables are added to it, for the adjoint
+        type(TScalarRecord), pointer :: record => null()
     end type TEvolutionBatch
+
+    ! The evolution of a batch of source wavenumbers q_first:q_first+nmodes-1, kept for the adjoint: the record, and
+    ! the batch as it was at the end
+    type, public :: TBatchRecord
+        type(TScalarRecord) :: modes
+        type(TEvolutionBatch), allocatable :: final
+        real(dl) :: taustart = 0
+        integer :: q_first = 0, nmodes = 0
+    end type TBatchRecord
+
+    ! If active, the calculation of the scalar time sources keeps the evolution of each batch here
+    type, public :: TEvolutionStore
+        logical :: active = .false.
+        type(TBatchRecord), allocatable :: batch(:)
+    end type TEvolutionStore
+
+    type(TEvolutionStore), public, target :: EvolutionStore
 
     public BatchedEvolutionSupported, ScalarBatchKey, MakeScalarBatches, InitialBatch, &
         GaugeInterface_EvolveScalBatch, OutputBatch, OutTransfBatch, derivs_batch, TestBatchedDerivs, &
-        TestBatchSetup, BatchRegimes
+        TestBatchSetup, BatchRegimes, SameScalarVariables
 
     contains
 
@@ -225,55 +244,58 @@
     ! After a change of variables or approximation: whether the modes are uniform, and next switch times
     type(TEvolutionBatch) B
     real(dl) y(batch_width, B%lane(1)%nvar)
-    integer m, neig
-    logical same
+    integer m
 
-    neig = CP%Nu_mass_eigenstates
     B%tight = B%lane(:)%TightSwitchoffTime < State%tau0 + 1
     if (any(B%lane(:)%TightCoupling) .and. .not. all(B%lane(:)%TightCoupling)) call PromoteTight(B, y)
     B%uniform = .true.
-    associate(EV => B%lane(1))
-        do m = 2, batch_width
-            associate(EV2 => B%lane(m))
-                ! Variables used by derivs_batch, and flags determining the equations
-                same = EV2%ScalEqsToPropagate == EV%ScalEqsToPropagate .and. &
-                    (EV2%TightCoupling .eqv. EV%TightCoupling) .and. &
-                    (EV2%no_phot_multpoles .eqv. EV%no_phot_multpoles) .and. &
-                    (EV2%no_nu_multpoles .eqv. EV%no_nu_multpoles) .and. &
-                    (EV2%high_ktau_neutrino_approx .eqv. EV%high_ktau_neutrino_approx)
-                if (same .and. .not. EV%no_phot_multpoles) then
-                    same = EV2%g_ix == EV%g_ix
-                    if (.not. EV%TightCoupling) same = same .and. EV2%polind == EV%polind
-                end if
-                if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
-                same = same .and. EV2%w_ix == EV%w_ix
-                if (same .and. EV%evolve_baryon_cs) then
-                    ! Matter temperature, ionization fraction, spin temperature and 21cm multipoles
-                    same = (EV2%evolve_TM .eqv. EV%evolve_TM) .and. (EV2%saha .eqv. EV%saha)
-                    if (same .and. EV%evolve_TM) same = EV2%Tg_ix == EV%Tg_ix
-                    if (same .and. CP%Evolve_delta_xe .and. .not. EV%saha) same = EV2%xe_ix == EV%xe_ix
-                    if (same .and. CP%Evolve_delta_Ts) same = EV2%Ts_ix == EV%Ts_ix
-                    if (same .and. CP%Do21cm .and. CP%SourceTerms%line_reionization) &
-                        same = EV2%reion_line_ix == EV%reion_line_ix .and. EV2%lmaxline == EV%lmaxline
-                end if
-                if (same .and. CP%Num_Nu_massive /= 0) then
-                    same = all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig)) .and. &
-                        (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
-                        all(EV2%nq(1:neig) == EV%nq(1:neig)) .and. &
-                        all(EV2%lmaxnu_tau(1:neig) == EV%lmaxnu_tau(1:neig)) .and. &
-                        all(EV2%nu_fluid(1:neig) .eqv. EV%nu_fluid(1:neig))
-                    if (same .and. EV%has_nu_relativistic) same = EV2%nu_pert_ix == EV%nu_pert_ix .and. &
-                        EV2%lmaxnu_pert == EV%lmaxnu_pert
-                end if
-                B%uniform = B%uniform .and. same
-            end associate
-        end do
-    end associate
+    do m = 2, batch_width
+        B%uniform = B%uniform .and. SameScalarVariables(B%lane(1), B%lane(m))
+    end do
     do m = 1, batch_width
         call GetScalarSwitchTimes(B%lane(m), B%sw(m))
     end do
 
     end subroutine UpdateBatch
+
+    logical function SameScalarVariables(EV, EV2) result(same)
+    ! Whether two modes have the same variables and equations, so can be evaluated together
+    type(EvolutionVars), intent(in) :: EV, EV2
+    integer neig
+
+    neig = CP%Nu_mass_eigenstates
+    ! Variables used by derivs_batch, and flags determining the equations
+    same = EV2%ScalEqsToPropagate == EV%ScalEqsToPropagate .and. &
+        (EV2%TightCoupling .eqv. EV%TightCoupling) .and. &
+        (EV2%no_phot_multpoles .eqv. EV%no_phot_multpoles) .and. &
+        (EV2%no_nu_multpoles .eqv. EV%no_nu_multpoles) .and. &
+        (EV2%high_ktau_neutrino_approx .eqv. EV%high_ktau_neutrino_approx)
+    if (same .and. .not. EV%no_phot_multpoles) then
+        same = EV2%g_ix == EV%g_ix
+        if (.not. EV%TightCoupling) same = same .and. EV2%polind == EV%polind
+    end if
+    if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
+    same = same .and. EV2%w_ix == EV%w_ix
+    if (same .and. EV%evolve_baryon_cs) then
+        ! Matter temperature, ionization fraction, spin temperature and 21cm multipoles
+        same = (EV2%evolve_TM .eqv. EV%evolve_TM) .and. (EV2%saha .eqv. EV%saha)
+        if (same .and. EV%evolve_TM) same = EV2%Tg_ix == EV%Tg_ix
+        if (same .and. CP%Evolve_delta_xe .and. .not. EV%saha) same = EV2%xe_ix == EV%xe_ix
+        if (same .and. CP%Evolve_delta_Ts) same = EV2%Ts_ix == EV%Ts_ix
+        if (same .and. CP%Do21cm .and. CP%SourceTerms%line_reionization) &
+            same = EV2%reion_line_ix == EV%reion_line_ix .and. EV2%lmaxline == EV%lmaxline
+    end if
+    if (same .and. CP%Num_Nu_massive /= 0) then
+        same = all(EV2%nu_ix(1:neig) == EV%nu_ix(1:neig)) .and. &
+            (EV2%has_nu_relativistic .eqv. EV%has_nu_relativistic) .and. &
+            all(EV2%nq(1:neig) == EV%nq(1:neig)) .and. &
+            all(EV2%lmaxnu_tau(1:neig) == EV%lmaxnu_tau(1:neig)) .and. &
+            all(EV2%nu_fluid(1:neig) .eqv. EV%nu_fluid(1:neig))
+        if (same .and. EV%has_nu_relativistic) same = EV2%nu_pert_ix == EV%nu_pert_ix .and. &
+            EV2%lmaxnu_pert == EV%lmaxnu_pert
+    end if
+
+    end function SameScalarVariables
 
     subroutine PromoteTight(B, y)
     ! Give modes still tightly coupled the variables without tight coupling (zero above the photon dipole), as
@@ -292,6 +314,7 @@
             call SetupScalarArrayIndices(EVout)
             ylane = y(m, :)
             call CopyScalarVariableArray(ylane, yout, B%lane(m), EVout)
+            if (associated(B%record)) call B%record%AddSwitch(m, record_promote, -1._dl, B%sw(m), B%lane(m), ylane)
             y(m, :) = yout
             B%lane(m) = EVout
         end if
@@ -353,7 +376,7 @@
     integer m, ind_lane
 
     if (B%nmodes == 1) then
-        call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk, w)
+        call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk, w, B%record)
         return
     end if
     tau_lane = tau
@@ -375,6 +398,8 @@
                 B%lane(m)%pig = B%pig(m)
                 B%lane(m)%pigdot = B%pigdot(m)
                 ylane = y(m, :)
+                if (associated(B%record)) &
+                    call B%record%AddSwitch(m, record_switch, tau, B%sw(m), B%lane(m), ylane)
                 ind_lane = ind
                 call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m), ind_lane)
                 if (ind_lane == 1) ind = 1

@@ -2,8 +2,10 @@ r"""
 Gradients of functions of the CMB power spectra, such as log likelihoods, with respect to input parameters, using
 the transposes (adjoints) of the calculation, see :func:`get_gradient`.
 
-The cost of a gradient does not depend much on the number of parameters. Only parameters of the primordial power
-spectrum are supported at present: the others need the transposed perturbation evolution.
+The cost of a gradient does not depend much on the number of parameters. Parameters of the primordial power spectrum
+use the transposes of the power spectrum, lensing and line of sight calculations; background and reionization
+parameters also the adjoint of the perturbation evolution (fortran/evolution_adjoint.f90), with the derivatives of the
+background and thermal history from neighbouring models.
 """
 
 import ctypes
@@ -11,13 +13,17 @@ from collections.abc import Callable, Sequence
 
 from ._config import config
 from .baseconfig import CAMBError, CAMBValueError, lib_import, np
-from .camb import get_transfer_functions
+from .camb import get_background, get_transfer_functions
 from .derivatives import _NeighbourModels
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
 from .results import CAMBdata
 
 _unlensed_keys = ("unlensed_scalar", "unlensed_total")
 _spectra = ("total", *_unlensed_keys, "lensed_scalar", "lens_potential")
+# Parameters changing the background or thermal history that are supported (in flat models)
+_evolution_names = ("H0", "thetastar", "cosmomc_theta", "ombh2", "omch2", "mnu", "tau", "zrei", "YHe", "nnu")
+# Number of points of the grid in log(tau) used for the derivatives of the background quantities
+_background_grid = 4000
 
 
 def _int(value):
@@ -156,6 +162,95 @@ class _Adjoint:
         return X
 
 
+class _EvolutionAdjoint:
+    """
+    The adjoint of the perturbation evolution (fortran/evolution_adjoint.f90). The record of the evolution is made by
+    calculating the time sources within record(), and is kept until free() is called.
+    """
+
+    @staticmethod
+    def _call(name: str, *args) -> None:
+        _call("scalarevolutionadjoint", name, *args)
+
+    @classmethod
+    def record(cls, params: CAMBparams) -> CAMBdata:
+        cls._call("setevolutionrecording", _int(1))
+        try:
+            return get_transfer_functions(params, only_time_sources=True)
+        finally:
+            cls._call("setevolutionrecording", _int(0))
+
+    @classmethod
+    def free(cls) -> None:
+        cls._call("freeevolutionrecord")
+
+    def __init__(self, adjoint: _Adjoint):
+        self.adjoint = adjoint
+
+    def sizes(self) -> dict[str, int]:
+        sizes = np.zeros(4, dtype=np.int32)
+        self._call("getevolutionsizes", ctypes.byref(self.adjoint.results), sizes)
+        return dict(zip(("background", "batches", "steps", "record_MB"), map(int, sizes)))
+
+    def sweep(self, S_bar: np.ndarray, ngrid: int = _background_grid) -> tuple[np.ndarray, np.ndarray]:
+        """
+        From S_bar = dL/d(time sources) to the cotangents of the background quantities on a time grid, and of the
+        evolved wavenumbers, at fixed times and background
+        """
+        nb = self.sizes()["background"]
+        S_bar = np.asfortranarray(S_bar)
+        B_bar = _zeros(nb, ngrid)
+        k_bar = np.zeros(self.adjoint.nk)
+        self._call(
+            "scalarevolutionsweep",
+            ctypes.byref(self.adjoint.results),
+            _int(self.adjoint.nk),
+            _int(self.adjoint.nsrc),
+            _int(self.adjoint.nt),
+            S_bar,
+            _int(ngrid),
+            _int(nb),
+            B_bar,
+            k_bar,
+        )
+        self.B_bar = B_bar
+        return B_bar, k_bar
+
+    def contraction(self, model: CAMBdata) -> float:
+        """The terms of the last sweep that depend on the parameters, evaluated for a neighbouring model"""
+        nb, ngrid = self.B_bar.shape
+        B_bar = np.asfortranarray(self.B_bar)
+        value = ctypes.c_double()
+        self._call(
+            "scalarevolutioncontraction",
+            ctypes.byref(self.adjoint.results),
+            ctypes.byref(model),
+            _int(ngrid),
+            _int(nb),
+            B_bar,
+            ctypes.byref(value),
+        )
+        return value.value
+
+    def replay(self, model: CAMBdata, k_factor: float = 1.0) -> np.ndarray:
+        """
+        Testing: the time sources from the recorded steps of the base model with the equations of a neighbouring model
+        and the wavenumbers multiplied by k_factor
+        """
+        S = _zeros(self.adjoint.nk, self.adjoint.nsrc, self.adjoint.nt)
+        self._call(
+            "scalarevolutionreplay",
+            ctypes.byref(self.adjoint.results),
+            ctypes.byref(model),
+            ctypes.byref(ctypes.c_double(k_factor)),
+            _int(self.adjoint.nk),
+            _int(self.adjoint.nsrc),
+            _int(self.adjoint.nt),
+            S,
+        )
+        return S
+
+
 def _primordial_power(params: CAMBparams, k: np.ndarray) -> np.ndarray:
     power = np.zeros(len(k))
     _call("cmb_adjoint", "scalarprimordialpower", ctypes.byref(params), _int(len(k)), k, power)
@@ -252,7 +347,7 @@ def _assemble_gradient(
     P_bar: np.ndarray,
     scale_bar: float,
     q: np.ndarray,
-    evolution: tuple[np.ndarray, np.ndarray, np.ndarray, Callable[[CAMBdata], np.ndarray]] | None = None,
+    evolution: tuple[np.ndarray, np.ndarray, Callable[[CAMBdata], float]] | None = None,
 ) -> dict[str, float]:
     r"""
     Assemble dL/dp from the cotangents of the base model and the neighbouring models.
@@ -260,19 +355,22 @@ def _assemble_gradient(
     :param adjoint: transposes of the base model
     :param stencils: for each parameter, a list of (weight, CAMBparams, CAMBdata) of neighbouring models, so that
         d(x)/dp is the weighted sum of x over them. CAMBdata (background and thermal history) is only needed for
-        parameters that change the background or evolution.
+        parameters that change the background or evolution, and is None for the others (and may be None for the base
+        model).
     :param P_bar: dL/d(primordial power) at the integration wavenumbers q
     :param scale_bar: dL/d(l shift of the C_l template)
-    :param evolution: for parameters that change the background: (S_bar, k_bar, B_bar, get_B), where S_bar is dL/dS
-        for the time sources, k_bar is dL/dk for each evolved wavenumber at fixed times and background, B_bar is
-        dL/dB for the background quantities B that the sources are computed from, at fixed times, and get_B returns
-        B for a neighbouring model at the times of the base model.
+    :param evolution: for parameters that change the background: (S_bar, k_bar, contraction), where S_bar is dL/dS
+        for the time sources, k_bar is dL/dk for each evolved wavenumber at fixed times and background, and
+        contraction(data) is the sum of (cotangent)*(quantity) over the quantities that the evolution takes from the
+        model data at fixed times (background, thermal history, initial conditions), so that its derivative is the
+        contribution of these to dL/dp.
 
     The calculation is at fixed angle (see SourceAngleContraction in fortran/cmb_adjoint.f90).
     """
     base = adjoint.results
     if evolution:
-        S_bar, k_bar, B_bar, get_B = evolution
+        S_bar, k_bar, contraction = evolution
+        contractions: dict[int, float] = {}
         k = adjoint.source_grids()[0]
         X = adjoint.source_angle_contraction(S_bar)
         Z = np.sum(k_bar * k)
@@ -280,22 +378,24 @@ def _assemble_gradient(
     gradient = {}
     for name, stencil in stencils.items():
         dP = np.zeros_like(P_bar)
-        dtau0 = dln_D = dscale = 0.0
-        dB = 0
+        dtau0 = dln_D = dscale = dterms = 0.0
+        changes_background = evolution is not None and any(data is not None for _, _, data in stencil)
         for weight, params, data in stencil:
             ratio = 1.0
-            if evolution:
+            if changes_background:
                 data = base if data is None else data
                 D = data.tau0 - data.tau_maxvis
                 ratio = D / D0
                 dtau0 += weight * data.tau0
                 dln_D += weight * ratio
                 dscale += weight * data.lensing_template_l_scale()
-                dB = dB + weight * get_B(data)
+                if id(data) not in contractions:
+                    contractions[id(data)] = contraction(data)
+                dterms += weight * contractions[id(data)]
             dP += weight * _primordial_power(params, q / ratio)
         result = np.sum(P_bar * dP)
-        if evolution:
-            result += scale_bar * dscale + dtau0 * X[0] + dln_D * (X[1] - Z) + np.sum(B_bar * dB)
+        if changes_background:
+            result += scale_bar * dscale + dtau0 * X[0] + dln_D * (X[1] - Z) + dterms
         gradient[name] = float(result)
     return gradient
 
@@ -341,10 +441,15 @@ def get_gradient(
       )
       result.value, result.gradient["ns"]
 
-    The model and parameters are handled as in :func:`~.derivatives.get_derivatives`. Only parameters of the
-    primordial power spectrum (any of the arguments of the set_params method of the InitialPower class) are supported
-    so far, for flat scalar models without source windows or custom sources; others raise an error. The dependence of
-    the non-linear lensing correction on these parameters is included.
+    The model and parameters are handled as in :func:`~.derivatives.get_derivatives`. Supported parameters are those
+    of the primordial power spectrum (any of the arguments of the set_params method of the InitialPower class), and in
+    flat models with cosmological constant dark energy also H0 (or thetastar or cosmomc_theta), ombh2, omch2, mnu
+    (with massive neutrinos in the base model), tau, zrei, YHe and nnu. Tensor spectra, source windows and custom
+    sources are not supported; anything not supported raises an error.
+
+    The dependence of the non-linear lensing correction on primordial power spectrum parameters is included, but that
+    on the other parameters is neglected (this mostly affects derivatives of the lensing potential spectrum, by up to
+    about 10%, and about 30% for tau; see the documentation).
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param cotangents: dictionary of dL/d(spectrum), with keys from "total", "unlensed_scalar", "unlensed_total",
@@ -360,24 +465,58 @@ def get_gradient(
     """
     models = _NeighbourModels(names, params, steps, set_params_args)
     base_params = models.base_params
-    if unsupported := [name for name in models.names if models.kinds[name] != "power"]:
+    evolution_names = [name for name in models.names if models.kinds[name] != "power"]
+    if unsupported := [name for name in evolution_names if name not in _evolution_names]:
         raise CAMBError(
             f"get_gradient does not yet support {', '.join(unsupported)}: only primordial power spectrum parameters "
-            "(others need the transposed perturbation evolution). Use get_derivatives."
+            f"and {', '.join(_evolution_names)}. Use get_derivatives."
         )
     if base_params.WantTensors or base_params.WantVectors:
         raise CAMBError("get_gradient does not yet support tensor or vector spectra")
     if not (base_params.WantCls and base_params.WantScalars):
         raise CAMBError("get_gradient needs scalar C_l")
+    if evolution_names:
+        if base_params.omk != 0:
+            raise CAMBError("get_gradient only supports flat models for background parameters")
+        for name in evolution_names:
+            for pars in models.params[name]:
+                if pars is not None and (
+                    pars.num_nu_massive != base_params.num_nu_massive
+                    or pars.nu_mass_eigenstates != base_params.nu_mass_eigenstates
+                ):
+                    raise CAMBError(
+                        f"get_gradient: changing {name} changes the neutrino content of the model (mnu derivatives "
+                        "need massive neutrinos in the base model). Use get_derivatives."
+                    )
 
-    results = get_transfer_functions(base_params, only_time_sources=True)
+    try:
+        if evolution_names:
+            results = _EvolutionAdjoint.record(base_params)
+        else:
+            results = get_transfer_functions(base_params, only_time_sources=True)
+        return _gradient(models, results, evolution_names, cotangents, CMB_unit, raw_cl, set_params_args.get("lmax"))
+    finally:
+        if evolution_names:
+            _EvolutionAdjoint.free()
+
+
+def _gradient(
+    models: _NeighbourModels,
+    results: CAMBdata,
+    evolution_names: list[str],
+    cotangents: dict[str, np.ndarray] | Callable,
+    CMB_unit,
+    raw_cl: bool,
+    lmax: int | None,
+) -> GradientResults:
+    """get_gradient for the transfer functions results of the base model"""
+    base_params = models.base_params
     results.power_spectra_from_transfer(silent=True)
     results.OnlyTransfers = False
     adjoint = _Adjoint(results)
 
     value = None
     if callable(cotangents):
-        lmax = set_params_args.get("lmax")
         available = _spectra if results.Params.DoLensing else ("total", *_unlensed_keys)
         value, cotangents = cotangents(
             results.get_cmb_power_spectra(lmax=lmax, spectra=available, CMB_unit=CMB_unit, raw_cl=raw_cl)
@@ -398,9 +537,27 @@ def get_gradient(
         for name in models.names
     }
     q = np.ascontiguousarray(results.get_cmb_transfer_data().q)
-    gradient = _assemble_gradient(adjoint, stencils, P_bar, scale_bar + cl_scale_bar, q)
-    if base_params.DoLensing and base_params.NonLinear in (NonLinear_lens, NonLinear_both):
-        ratio_terms = _nonlinear_ratio_terms(adjoint, adjoint.source_adjoint(Delta_bar), result_params, stencils)
-        for name, term in ratio_terms.items():
-            gradient[name] += term
+    nonlinear = base_params.DoLensing and base_params.NonLinear in (NonLinear_lens, NonLinear_both)
+    S_bar = adjoint.source_adjoint(Delta_bar) if evolution_names or nonlinear else None
+    ratio_terms = {}
+    if nonlinear:
+        power_stencils = {name: stencils[name] for name in models.names if name not in evolution_names}
+        if power_stencils:
+            ratio_terms = _nonlinear_ratio_terms(adjoint, S_bar, result_params, power_stencils)
+
+    evolution = None
+    if evolution_names:
+        # (only after the above, as background calculations change the module state of the Fortran)
+        for name in evolution_names:
+            stencils[name] = [
+                (weight, results.Params if pars is None else pars, results if pars is None else get_background(pars))
+                for (weight, _), pars in zip(models.stencils[name], models.params[name])
+            ]
+        evolution_adjoint = _EvolutionAdjoint(adjoint)
+        k_bar = evolution_adjoint.sweep(S_bar)[1]
+        evolution = S_bar, k_bar, evolution_adjoint.contraction
+
+    gradient = _assemble_gradient(adjoint, stencils, P_bar, scale_bar + cl_scale_bar, q, evolution)
+    for name, term in ratio_terms.items():
+        gradient[name] += term
     return GradientResults(gradient, value, results)

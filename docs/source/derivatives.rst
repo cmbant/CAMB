@@ -92,13 +92,29 @@ Gradients from the transposed calculation
 -----------------------------------------
 
 :func:`~camb.gradient.get_gradient` gives the gradient of one function of the CMB power spectra, such as a log
-likelihood, by applying the transposes of the lensing, :math:`C_\ell` and line of sight calculations to the derivative
-of the function with respect to the spectra. So far only parameters of the primordial power spectrum are supported
-(others raise an error)::
+likelihood, by applying the transposes (adjoints) of the calculation to the derivative of the function with respect to
+the spectra. Unlike :func:`~camb.derivatives.get_derivatives`, its cost hardly depends on the number of parameters::
 
-   result = camb.get_gradient(["As", "ns"], {"total": dlike_dcl}, CMB_unit="muK", H0=67.5, ombh2=0.022,
-                              omch2=0.12, As=2e-9, ns=0.965, lmax=2500)
-   result.gradient["ns"]
+   result = camb.get_gradient(["H0", "ombh2", "omch2", "tau", "As", "ns"], {"total": dlike_dcl}, CMB_unit="muK",
+                              H0=67.5, ombh2=0.022, omch2=0.12, tau=0.055, As=2e-9, ns=0.965, lmax=2500)
+   result.gradient["omch2"]
+
+Supported parameters are those of the primordial power spectrum, ``H0`` (or ``thetastar`` / ``cosmomc_theta``),
+``ombh2``, ``omch2``, ``mnu``, ``tau``, ``zrei``, ``YHe`` and ``nnu``. Parameters other than those of the primordial
+power spectrum need a flat model with non-interacting cosmological constant dark energy, and ``mnu`` needs massive
+neutrinos in the base model. Tensor spectra, source windows and custom sources are not supported. Anything not
+supported raises an error.
+
+There is one approximation. The dependence of the non-linear lensing correction on the parameters is included for
+parameters of the primordial power spectrum, but neglected for the others. With non-linear lensing (the default) this
+changes the derivatives of the lensing potential spectrum with respect to those parameters by up to about 10%
+(up to about 30% for ``tau``), and those of the lensed CMB spectra much less. Use
+:func:`~camb.derivatives.get_derivatives` where that matters, e.g. for Fisher forecasts including CMB lensing. With
+linear lensing (``NonLinear="NonLinear_none"``) the two agree to the accuracy of the calculation, typically about a
+percent.
+
+A gradient costs a few times an ordinary calculation, most of it in the backward evolution of the perturbations, and
+keeps a record of the evolution (some tens of megabytes at default accuracy).
 
 .. automodule:: camb.derivatives
    :members:

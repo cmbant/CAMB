@@ -30,7 +30,7 @@
     use results
     use MassiveNu
     use DarkEnergyInterface
-    use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
+    use RungeKutta75Module, only: TRungeKutta75, TStepRecord, rk75_nwork
     use Transfer
     implicit none
     public
@@ -220,6 +220,30 @@
         real(dl) :: no_nu_multpoles, no_phot_multpoles, saha, evolve_TM
     end type TScalarSwitchTimes
 
+    ! Kinds of change of variables recorded for the adjoint: the switch sw of a mode (ApplyScalarSwitch), and giving
+    ! a mode still tightly coupled the variables without tight coupling (PromoteTight in equations_batch.f90)
+    integer, parameter, public :: record_switch = 1, record_promote = 2
+
+    ! A change of variables of one mode of a batch, after step steps%nstep, with the mode and its variables before it
+    type, public :: TScalarSwitchRecord
+        integer :: step = 0, lane = 0, kind = 0
+        real(dl) :: tau = 0
+        type(TScalarSwitchTimes) :: sw
+        type(EvolutionVars) :: EV
+        real(dl), allocatable :: y(:)
+        ! Set by the adjoint: the cotangent of the variables after the change
+        real(dl), allocatable :: ybar(:)
+    end type TScalarSwitchRecord
+
+    ! The record of the evolution of a batch of modes: its accepted steps and changes of variables
+    type, public :: TScalarRecord
+        type(TStepRecord) :: steps
+        integer :: nswitch = 0
+        type(TScalarSwitchRecord), allocatable :: switches(:)
+    contains
+    procedure :: AddSwitch => TScalarRecord_AddSwitch
+    end type TScalarRecord
+
     abstract interface
     subroutine TSource_func(sources, tau, a, adotoa, grho, gpres, w_lam, cs2_lam, &
         grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, &
@@ -302,6 +326,9 @@
 
     real(dl), allocatable :: nu_tau_notmassless(:, :)
     real(dl) nu_tau_nonrelativistic_physical(max_nu), nu_tau_nonrelativistic(max_nu)
+    ! Neutrino masses used to choose the number of multipoles. Set by GaugeInterface_Init, so that the adjoint can keep
+    ! the variables of the recorded model when using the equations of neighbouring ones
+    real(dl) nu_layout_masses(max_nu)
 
     procedure(state_function), private :: dtauda
 
@@ -635,11 +662,41 @@
 
     end subroutine ApplyScalarSwitch
 
-    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
+    subroutine TScalarRecord_AddSwitch(this, lane, kind, tau, sw, EV, y)
+    class(TScalarRecord) :: this
+    integer, intent(in) :: lane, kind
+    real(dl), intent(in) :: tau
+    type(TScalarSwitchTimes), intent(in) :: sw
+    type(EvolutionVars), intent(in) :: EV
+    real(dl), intent(in) :: y(EV%nvar)
+    type(TScalarSwitchRecord), allocatable :: tmp(:)
+
+    if (.not. allocated(this%switches)) allocate(this%switches(8))
+    if (this%nswitch == size(this%switches)) then
+        allocate(tmp(2*this%nswitch))
+        tmp(1:this%nswitch) = this%switches
+        call move_alloc(tmp, this%switches)
+    end if
+    this%nswitch = this%nswitch + 1
+    associate(S => this%switches(this%nswitch))
+        S%step = this%steps%nstep
+        S%lane = lane
+        S%kind = kind
+        S%tau = tau
+        S%sw = sw
+        S%EV = EV
+        S%y = y
+    end associate
+
+    end subroutine TScalarRecord_AddSwitch
+
+    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w, record)
     type(EvolutionVars) EV
     type(TRungeKutta75), intent(inout) :: rk
     real(dl) w(EV%nvar, rk75_nwork), y(EV%nvar), tol1, tau, tauend
     integer ind
+    ! If present, switches are added to it
+    type(TScalarRecord), intent(inout), optional :: record
     real(dl) next_switch, smallTime
     type(TScalarSwitchTimes) sw
 
@@ -655,11 +712,12 @@
             if (global_error_flag /= 0) return
         end if
 
+        if (present(record)) call record%AddSwitch(1, record_switch, tau, sw, EV, y)
         call ApplyScalarSwitch(EV, y, tau, sw, ind)
 
         ! Equations or variable layout changed, so any saved first-stage derivative is stale
         call rk%Restart()
-        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
+        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w, record)
         return
     end if
 
@@ -836,6 +894,7 @@
             if (allocated(nu_tau_notmassless)) deallocate(nu_tau_notmassless)
             allocate(nu_tau_notmassless(nqmax, max_nu))
             do nu_i = 1, CP%Nu_mass_eigenstates
+                nu_layout_masses(nu_i) = State%nu_masses(nu_i)
                 nu_mass = max(0.1_dl, State%nu_masses(nu_i))
                 a_mass = 1.e-1_dl/nu_mass/CP%Accuracy%lAccuracyBoost
                 time = State%DeltaTime(0._dl, State%NuPerturbations%nu_q(1)*a_mass)
@@ -969,7 +1028,7 @@
                 cycle
             end if
 
-            nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
+            nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(nu_layout_masses(nu_i), EV%q, &
                 nu_tau_nonrelativistic_physical(nu_i))
             if (EV%high_ktau_neutrino_approx) then
                 EV%lmaxnu_tau(nu_i) = int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor
@@ -979,7 +1038,7 @@
                 if (EV%nu_nonrelativistic(nu_i)) EV%lmaxnu_tau(nu_i) = &
                     min(EV%lmaxnu_tau(nu_i), nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
             end if
-            if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
+            if (nu_layout_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
             EV%tail_nu_tau(nu_i) = merge(EV%tail_nu, 0, EV%lmaxnu_tau(nu_i) > 4)
             if (EV%tail_nu_tau(nu_i) > 0) then

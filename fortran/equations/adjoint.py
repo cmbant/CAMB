@@ -1258,7 +1258,6 @@ def module_text(adjoint: Adjoint) -> str:
         "",
         "    integer, parameter :: W = batch_width",
         f"    integer, parameter :: max_nq = {MAX_NQ}",
-        f"    integer, parameter, public :: num_background = {' + '.join(str(x) for x in count_values(members))}",
         "",
         "    ! Time-only quantities used by the equations of each mode",
         "    type, public :: TScalarBackground",
@@ -1268,8 +1267,8 @@ def module_text(adjoint: Adjoint) -> str:
     out += [
         "    end type TScalarBackground",
         "",
-        "    public ScalarBackground, ScalarAdjointKernel, ScalarAdjointUnsupported, ScalarBackgroundToArray, &",
-        "        ArrayToScalarBackground, TestScalarAdjoint",
+        "    public ScalarBackground, ScalarAdjointKernel, ScalarAdjointUnsupported, ScalarBackgroundSize, &",
+        "        ScalarBackgroundToArray, ArrayToScalarBackground, TestScalarAdjoint",
         "",
         "    contains",
         "",
@@ -1311,22 +1310,32 @@ def module_text(adjoint: Adjoint) -> str:
     out += ["", "    ! Transposes of the statements, in reverse order", *start, *[x[4:] for x in reverse], *finish]
     out += ["", "    end subroutine ScalarAdjointKernel", ""]
 
+    out += ["    pure integer function ScalarBackgroundSize(nnu, nq)",
+            "    ! The length of the array of members of TScalarBackground with nnu eigenstates and nq momenta",
+            "    integer, intent(in) :: nnu, nq", "",
+            f"    ScalarBackgroundSize = {count_values(members)}", "",
+            "    end function ScalarBackgroundSize", ""]  # fmt: skip
+    sizes = {"nu": "nnu", "iq": "nq"}
     for name, store in (("ScalarBackgroundToArray", True), ("ArrayToScalarBackground", False)):
-        out += [f"    subroutine {name}(B, values)",
-                "    ! The members of B as an array of length num_background" if store else
+        out += [f"    subroutine {name}(B, nnu, nq, values)",
+                "    ! The members of B for nnu eigenstates and nq momenta as an array" if store else
                 "    ! The inverse of ScalarBackgroundToArray",
                 f"    type(TScalarBackground), intent({'in' if store else 'inout'}) :: B",
-                f"    real(dl), intent({'out' if store else 'in'}) :: values(num_background)",
+                "    integer, intent(in) :: nnu, nq",
+                f"    real(dl), intent({'out' if store else 'in'}) :: values(ScalarBackgroundSize(nnu, nq))",
                 "    integer i", "", "    i = 0"]  # fmt: skip
         for key, member in members.items():
-            size = count_values({key: member})[0]
-            if member["dims"]:
+            if dims := member["dims"]:
+                shape = [sizes[x] for x in dims]
+                section = f"B%{key}({', '.join('1:' + x for x in shape)})"
+                size = "*".join(shape)
                 part = f"values(i + 1:i + {size})"
                 if store:
-                    out.append(f"    {part} = reshape(B%{key}, [{size}])")
+                    source = f"reshape({section}, [{size}])" if len(shape) > 1 else section
+                    out.append(f"    {part} = {source}")
                 else:
-                    shape = ", ".join(BOUNDS[x] for x in member["dims"])
-                    out.append(f"    B%{key} = reshape({part}, [{shape}])")
+                    source = f"reshape({part}, [{', '.join(shape)}])" if len(shape) > 1 else part
+                    out.append(f"    {section} = {source}")
                 out.append(f"    i = i + {size}")
             else:
                 out += ["    i = i + 1", f"    values(i) = B%{key}" if store else f"    B%{key} = values(i)"]
@@ -1369,8 +1378,10 @@ def wrap_line(line: str) -> str:
         return re.sub(r"(?<=[\w)]) ([*/])(?=[\w(])", r"\1", wrapped)
 
 
-def count_values(members: dict) -> list:
-    return [{0: 1, 1: "max_nu", 2: "max_nq*max_nu"}[len(m["dims"])] for m in members.values()]
+def count_values(members: dict) -> str:
+    """Fortran expression for the number of members with nnu eigenstates and nq momenta"""
+    ranks = [len(m["dims"]) for m in members.values()]
+    return f"{ranks.count(0)} + nnu*({ranks.count(1)} + {ranks.count(2)}*nq)"
 
 
 def generate(equations: Path) -> dict[str, str]:

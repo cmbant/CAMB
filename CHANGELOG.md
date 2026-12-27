@@ -107,7 +107,9 @@ Some models and options change by more:
   parameters, at fixed `H0` or `theta`, by finite differences. `camb.jax_interface.get_jax_function` provides likelihood
   gradients with JAX, which is not a required dependency.
 - `camb.get_gradient` gives the gradient of a function of the CMB power spectra, such as a log likelihood, using transposes of
-  the line of sight and lensing calculations. So far only for parameters of the primordial power spectrum.
+  the whole calculation, including the perturbation equations, for parameters of the primordial power spectrum and `H0` or
+  `theta`, `ombh2`, `omch2`, `mnu`, `tau`, `zrei`, `YHe` and `nnu` in flat models. The dependence of the non-linear lensing
+  correction on parameters other than the primordial ones is neglected.
 - `PTHalofit` non-linear model (`non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear
   scales and HMcode on smaller scales. It agrees better than HMcode with emulators at `k < 0.2 h/Mpc` and for CMB lensing
   (they were also used to fit its parameters), and includes non-linear velocity spectra. `SecondOrderPK` is also much faster,

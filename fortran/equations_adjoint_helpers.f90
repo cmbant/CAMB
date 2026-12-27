@@ -76,7 +76,7 @@
     real(dl) kbar(W), k2bar(W), floor_value, g_scale
     real(dl), allocatable, dimension(:, :) :: denlkbar, denlk2bar, polfackbar, Kfbar
     real(dl), allocatable :: input_bar(:, :), input(:, :)
-    integer m, i, it, ind, neq, nvar, group, side
+    integer m, i, it, ind, neq, nvar, group, side, num_values
     integer(int64) :: t0, t1, rate
     logical sources
 
@@ -92,7 +92,9 @@
     B%lane(:)%tau_dense_limit = 0
     allocate(yprime(W, nvar), apbar(W, nvar), work(W, nvar), aybar(W, nvar), direction(W, max_l_evolve))
     allocate(denlkbar(W, max_l_evolve), denlk2bar(W, max_l_evolve), polfackbar(W, max_l_evolve), &
-        Kfbar(W, max_l_evolve), values(num_background), values_bar(num_background), shifted(num_background))
+        Kfbar(W, max_l_evolve))
+    num_values = ScalarBackgroundSize(max_nu, max_nq)
+    allocate(values(num_values), values_bar(num_values), shifted(num_values))
     call system_clock(count_rate=rate)
     ind = 1
     do it = 1, ntau
@@ -171,14 +173,14 @@
 
         ! the magnitude of the terms of g, the dot product differenced below
         g_scale = sum(scale) + sum(abs(aybar(:, 1:neq)*y(:, 1:neq)))
-        call ScalarBackgroundToArray(background, values)
-        call ScalarBackgroundToArray(background_bar, values_bar)
-        do i = 1, num_background
+        call ScalarBackgroundToArray(background, max_nu, max_nq, values)
+        call ScalarBackgroundToArray(background_bar, max_nu, max_nq, values_bar)
+        do i = 1, num_values
             if (values(i) == 0) cycle
             do side = 1, 2
                 shifted = values
                 shifted(i) = values(i)*(1 + merge(eps_background, -eps_background, side == 1))
-                call ArrayToScalarBackground(perturbed, shifted)
+                call ArrayToScalarBackground(perturbed, max_nu, max_nq, shifted)
                 call Transpose(.true., perturbed, keep=.false.)
                 g(side) = sum(work(:, 1:neq)*y(:, 1:neq))
             end do

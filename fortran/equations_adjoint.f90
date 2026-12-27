@@ -19,10 +19,6 @@
 
     integer, parameter :: W = batch_width
     integer, parameter :: max_nq = 100
-    integer, parameter, public :: num_background = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + &
-        1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + max_nu &
-        + max_nu + max_nu + max_nu + max_nu + max_nu + max_nu + max_nu + max_nu + max_nu + max_nq*max_nu + &
-        max_nq*max_nu + max_nq*max_nu
 
     ! Time-only quantities used by the equations of each mode
     type, public :: TScalarBackground
@@ -82,8 +78,8 @@
         real(dl) :: vdot(max_nu, max_nq) = 0
     end type TScalarBackground
 
-    public ScalarBackground, ScalarAdjointKernel, ScalarAdjointUnsupported, ScalarBackgroundToArray, &
-        ArrayToScalarBackground, TestScalarAdjoint
+    public ScalarBackground, ScalarAdjointKernel, ScalarAdjointUnsupported, ScalarBackgroundSize, &
+        ScalarBackgroundToArray, ArrayToScalarBackground, TestScalarAdjoint
 
     contains
 
@@ -2921,10 +2917,19 @@
 
     end subroutine ScalarAdjointKernel
 
-    subroutine ScalarBackgroundToArray(B, values)
-    ! The members of B as an array of length num_background
+    pure integer function ScalarBackgroundSize(nnu, nq)
+    ! The length of the array of members of TScalarBackground with nnu eigenstates and nq momenta
+    integer, intent(in) :: nnu, nq
+
+    ScalarBackgroundSize = 41 + nnu*(10 + 3*nq)
+
+    end function ScalarBackgroundSize
+
+    subroutine ScalarBackgroundToArray(B, nnu, nq, values)
+    ! The members of B for nnu eigenstates and nq momenta as an array
     type(TScalarBackground), intent(in) :: B
-    real(dl), intent(out) :: values(num_background)
+    integer, intent(in) :: nnu, nq
+    real(dl), intent(out) :: values(ScalarBackgroundSize(nnu, nq))
     integer i
 
     i = 0
@@ -3010,39 +3015,40 @@
     values(i) = B%xe
     i = i + 1
     values(i) = B%Yhe
-    values(i + 1:i + max_nu) = reshape(B%am_f, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%gpnu_o, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%grho_o, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%grhonu_i, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%nu_cs2, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%nu_masses, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%nu_pdot, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%rhonu, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%rhonudot, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nu) = reshape(B%wnu, [max_nu])
-    i = i + max_nu
-    values(i + 1:i + max_nq*max_nu) = reshape(B%aq, [max_nq*max_nu])
-    i = i + max_nq*max_nu
-    values(i + 1:i + max_nq*max_nu) = reshape(B%v, [max_nq*max_nu])
-    i = i + max_nq*max_nu
-    values(i + 1:i + max_nq*max_nu) = reshape(B%vdot, [max_nq*max_nu])
-    i = i + max_nq*max_nu
+    values(i + 1:i + nnu) = B%am_f(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%gpnu_o(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%grho_o(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%grhonu_i(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%nu_cs2(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%nu_masses(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%nu_pdot(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%rhonu(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%rhonudot(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu) = B%wnu(1:nnu)
+    i = i + nnu
+    values(i + 1:i + nnu*nq) = reshape(B%aq(1:nnu, 1:nq), [nnu*nq])
+    i = i + nnu*nq
+    values(i + 1:i + nnu*nq) = reshape(B%v(1:nnu, 1:nq), [nnu*nq])
+    i = i + nnu*nq
+    values(i + 1:i + nnu*nq) = reshape(B%vdot(1:nnu, 1:nq), [nnu*nq])
+    i = i + nnu*nq
 
     end subroutine ScalarBackgroundToArray
 
-    subroutine ArrayToScalarBackground(B, values)
+    subroutine ArrayToScalarBackground(B, nnu, nq, values)
     ! The inverse of ScalarBackgroundToArray
     type(TScalarBackground), intent(inout) :: B
-    real(dl), intent(in) :: values(num_background)
+    integer, intent(in) :: nnu, nq
+    real(dl), intent(in) :: values(ScalarBackgroundSize(nnu, nq))
     integer i
 
     i = 0
@@ -3128,32 +3134,32 @@
     B%xe = values(i)
     i = i + 1
     B%Yhe = values(i)
-    B%am_f = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%gpnu_o = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%grho_o = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%grhonu_i = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%nu_cs2 = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%nu_masses = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%nu_pdot = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%rhonu = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%rhonudot = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%wnu = reshape(values(i + 1:i + max_nu), [max_nu])
-    i = i + max_nu
-    B%aq = reshape(values(i + 1:i + max_nq*max_nu), [max_nu, max_nq])
-    i = i + max_nq*max_nu
-    B%v = reshape(values(i + 1:i + max_nq*max_nu), [max_nu, max_nq])
-    i = i + max_nq*max_nu
-    B%vdot = reshape(values(i + 1:i + max_nq*max_nu), [max_nu, max_nq])
-    i = i + max_nq*max_nu
+    B%am_f(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%gpnu_o(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%grho_o(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%grhonu_i(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%nu_cs2(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%nu_masses(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%nu_pdot(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%rhonu(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%rhonudot(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%wnu(1:nnu) = values(i + 1:i + nnu)
+    i = i + nnu
+    B%aq(1:nnu, 1:nq) = reshape(values(i + 1:i + nnu*nq), [nnu, nq])
+    i = i + nnu*nq
+    B%v(1:nnu, 1:nq) = reshape(values(i + 1:i + nnu*nq), [nnu, nq])
+    i = i + nnu*nq
+    B%vdot(1:nnu, 1:nq) = reshape(values(i + 1:i + nnu*nq), [nnu, nq])
+    i = i + nnu*nq
 
     end subroutine ArrayToScalarBackground
 
