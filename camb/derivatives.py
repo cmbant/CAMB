@@ -10,7 +10,7 @@ from collections.abc import Callable, Collection, Sequence
 from inspect import Parameter
 from typing import Any
 
-from .baseconfig import CAMBParamRangeError, CAMBValueError, np
+from .baseconfig import CAMBError, CAMBParamRangeError, CAMBValueError, np
 from .camb import _get_setter_spec, get_results, get_transfer_functions, set_params
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
 from .results import CAMBdata
@@ -85,6 +85,15 @@ def _setter_info(template: CAMBparams | None, args: dict) -> list[tuple[str, dic
     return [(kind, _get_setter_spec(setter)) for kind, setter in setters]
 
 
+def _theta(data: CAMBdata, pars: CAMBparams, theta_name: str) -> float:
+    # thetastar or cosmomc_theta of the model, calculating no more than needed
+    data.calc_background_no_thermo(pars)
+    if theta_name == "cosmomc_theta":
+        return data.cosmomc_theta()
+    zstar = data.f_get_zstar()
+    return data.sound_horizon(zstar) / (data.angular_diameter_distance(zstar) * (1 + zstar))
+
+
 def _solve_H0(pars: CAMBparams, theta_name: str, target: float, setter_H0: Callable | None) -> None:
     # Set H0 to give the target theta, to much higher accuracy than set_params, so that the noise is negligible
     # compared to the changes between neighbouring models. Starts from the value of H0 already in pars.
@@ -95,11 +104,7 @@ def _solve_H0(pars: CAMBparams, theta_name: str, target: float, setter_H0: Calla
             setter_H0(pars, H0)
         else:
             pars.H0 = H0
-        data.calc_background_no_thermo(pars)
-        if theta_name == "cosmomc_theta":
-            return data.cosmomc_theta() - target
-        zstar = data.f_get_zstar()
-        return data.sound_horizon(zstar) / (data.angular_diameter_distance(zstar) * (1 + zstar)) - target
+        return _theta(data, pars, theta_name) - target
 
     H0 = pars.H0
     error = theta_error(H0)
@@ -259,6 +264,209 @@ def _rotated_directions(covariance: np.ndarray, steps: np.ndarray) -> np.ndarray
     return (vectors * np.minimum(np.sqrt(variances), 1 / np.abs(vectors).max(axis=0))).T
 
 
+def _same_neutrino_content(base: CAMBparams, params: CAMBparams) -> bool:
+    """Whether the models have the same numbers of massive neutrino species and eigenstates"""
+    return (params.num_nu_massive, params.nu_mass_eigenstates) == (base.num_nu_massive, base.nu_mass_eigenstates)
+
+
+class _NeighbourModels:
+    """
+    The base model and the neighbouring models used for derivatives with respect to the named arguments of set_params.
+    The arguments are those of :func:`get_derivatives`.
+
+    :ivar names: list of the parameter names
+    :ivar values: dictionary of the base values
+    :ivar step_sizes: dictionary of the finite difference steps
+    :ivar kinds: dictionary of which part of the calculation each parameter affects: "power" (primordial power only),
+        "nonlinear" (non-linear model only) or "other"
+    :ivar base_params: CAMBparams of the base model
+    :ivar model_params: list of the CAMBparams of the models, starting with None for the base model
+    :ivar model_kinds: list of the sets of kinds of the parameters changed in each model
+    :ivar stencils: dictionary of lists of (weight, index of model) for each derivative
+    """
+
+    def __init__(
+        self,
+        names: str | Sequence[str],
+        params: CAMBparams | None,
+        steps: dict[str, float] | None,
+        set_params_args: dict,
+        covariance: np.ndarray | None = None,
+    ):
+        # A parameter whose central difference would change the neutrino species or eigenstates (mnu in the normal and
+        # inverted hierarchies), which changes the results discontinuously, takes a one-sided difference on a side
+        # that does not, if there is one (not with covariance)
+        if isinstance(names, str):
+            names = [names]
+        if len(set(names)) != len(names) or not names:
+            raise CAMBValueError("names must be a non-empty list of different parameter names")
+        if "cp" in set_params_args:
+            raise CAMBValueError("Use params rather than cp to give the CAMBparams to start from")
+        if unused := set(steps or {}) - set(names):
+            raise CAMBValueError(f"steps given for parameters that are not in names: {sorted(unused)}")
+
+        theta_names = [name for name in _theta_names if set_params_args.get(name) is not None]
+        theta_name = theta_names[0] if theta_names else None
+        setters = _setter_info(params, set_params_args)
+        values: dict[str, float] = {}
+        kinds: dict[str, str] = {}
+        step_sizes: dict[str, float] = {}
+        for name in names:
+            matches = [(kind, spec[name]) for kind, spec in setters if name in spec]
+            kinds[name] = matches[0][0] if matches else "other"
+            value = set_params_args.get(name)
+            if value is None and name not in set_params_args and params is None and matches:
+                default = matches[0][1].default
+                value = None if default is Parameter.empty else default
+            if not isinstance(value, numbers.Real) or isinstance(value, bool):
+                raise CAMBValueError(f"No numerical value of {name}: give its value as a keyword argument")
+            values[name] = float(value)
+            if steps and name in steps:
+                step = steps[name]
+            elif name in _default_steps:
+                if callable(default_step := _default_steps[name]):
+                    step = default_step(value)
+                else:
+                    step, relative = default_step
+                    if relative:
+                        step *= abs(value)
+            else:
+                raise CAMBValueError(f"No default step for {name}: give one using steps={{'{name}': ...}}")
+            if not step > 0:
+                raise CAMBValueError(f"The step for {name} must be positive")
+            step_sizes[name] = step
+
+        if covariance is not None:
+            covariance = np.asarray(covariance, dtype=np.float64)
+            if covariance.shape != (len(names), len(names)):
+                raise CAMBValueError(f"covariance must be a {len(names)} x {len(names)} matrix, in the order of names")
+            valid = np.isfinite(covariance).all() and np.all(np.diag(covariance) > 0)
+            if valid:
+                sigmas = np.sqrt(np.diag(covariance))
+                correlation = covariance / np.outer(sigmas, sigmas)
+                valid = np.allclose(correlation, correlation.T, atol=1e-6) and np.linalg.eigvalsh(correlation)[0] > 0
+            if not valid:
+                raise CAMBValueError("covariance must be a symmetric positive-definite matrix")
+
+        setter_H0 = set_params_args.get("setter_H0")
+
+        def make_params(args: dict) -> CAMBparams:
+            return set_params(params.copy() if params is not None else None, **args)
+
+        # base values are passed explicitly, so that base and neighbouring models are set up in the same way
+        base_args = set_params_args | values
+        base_params = make_params(base_args)
+        if theta_name:
+            _solve_H0(base_params, theta_name, base_args[theta_name], setter_H0)
+            fixed_H0_args = {key: value for key, value in base_args.items() if key not in _theta_names}
+            fixed_H0_args["H0"] = base_params.H0
+
+        # messages from set_params were already shown for the base model
+        quiet_args = {"verbose": False}
+        if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
+            quiet_args["silent"] = True
+
+        made: dict[tuple, CAMBparams] = {}
+
+        def neighbour_params(changed: dict[str, float]) -> CAMBparams:
+            if (key := tuple(sorted(changed.items()))) not in made:
+                made[key] = make_neighbour(changed)
+            return made[key]
+
+        def make_neighbour(changed: dict[str, float]) -> CAMBparams:
+            args = base_args | changed | quiet_args
+            if not theta_name:
+                return make_params(args)
+            fixed_theta = {name: value for name, value in changed.items() if name != theta_name}
+            pars = make_params(fixed_H0_args | fixed_theta | quiet_args)
+            if any(kinds[name] == "other" for name in changed):
+                _solve_H0(pars, theta_name, args[theta_name], setter_H0)
+            return pars
+
+        # the changed parameter values of each neighbouring model, starting with the base model
+        models: list[dict[str, float]] = [{}]
+        # for each parameter, the weight and index in models of each of the models giving its derivative
+        stencils: dict[str, list[tuple[float, int]]] = {name: [] for name in names}
+
+        def add_model(steps_moved: dict[str, float]) -> int:
+            models.append({name: values[name] + moved * step_sizes[name] for name, moved in steps_moved.items()})
+            return len(models) - 1
+
+        one_sided = [name for name in names if values[name] - step_sizes[name] < _lower_bounds.get(name, -np.inf)]
+        # side of the one-sided differences
+        sides = dict.fromkeys(one_sided, 1)
+        if covariance is None:
+
+            def passes(name: str, moved: int) -> bool:
+                return _same_neutrino_content(
+                    base_params, neighbour_params({name: values[name] + moved * step_sizes[name]})
+                )
+
+            for name in names:
+                if name not in sides and not (passes(name, 1) and passes(name, -1)):
+                    for side in (1, -1):
+                        if passes(name, side) and passes(name, 2 * side):
+                            sides[name] = side
+                            break
+        two_sided = [name for name in names if name not in sides]
+        for name, side in sides.items():
+            for weight, moved in ((-1.5, 0), (2, 1), (-0.5, 2)):
+                index = add_model({name: side * moved}) if moved else 0
+                stencils[name].append((side * weight / step_sizes[name], index))
+        if two_sided:
+            directions = np.identity(len(two_sided))
+            if covariance is not None:
+                indices = [names.index(name) for name in two_sided]
+                two_sided_steps = np.array([step_sizes[name] for name in two_sided])
+                directions = _rotated_directions(covariance[np.ix_(indices, indices)], two_sided_steps)
+            # directions are orthogonal, so each parameter's row of the inverse is its changes divided by squared lengths
+            for direction in directions:
+                moved = {name: float(change) for name, change in zip(two_sided, direction) if change}
+                plus, minus = add_model(moved), add_model({name: -change for name, change in moved.items()})
+                for name, change in moved.items():
+                    weight = change / (direction @ direction) / (2 * step_sizes[name])
+                    stencils[name] += [(weight, plus), (-weight, minus)]
+        neighbour_pars = [None, *(neighbour_params(changed) for changed in models[1:])]
+        model_kinds = [{kinds[name] for name in changed} for changed in models]
+
+        # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
+        if any(pars.WantTensors for pars in neighbour_pars if pars is not None):
+            base_params.WantTensors = True
+
+        self.names = list(names)
+        self.values = values
+        self.step_sizes = step_sizes
+        self.kinds = kinds
+        self.base_params = base_params
+        self.model_params = neighbour_pars
+        self.model_kinds = model_kinds
+        self.stencils = stencils
+
+
+def _fix_angle(models: _NeighbourModels, setter_H0: Callable | None) -> None:
+    # Take the differences for the other parameters at fixed thetastar rather than H0, and convert the result using
+    # df/dp|H0 = df/dp|theta - (dH0/dp|theta) df/dH0. The separate errors then largely cancel along degeneracies of H0
+    # with e.g. w. This adds weights on the H0 neighbours to the stencils, so needs no more calculations.
+    theta = _theta(CAMBdata(), models.base_params, "thetastar")
+    for name in models.names:
+        if name == "H0" or models.kinds[name] != "other":
+            continue
+        stencil = models.stencils[name]
+        solved = {0: models.base_params}
+        try:
+            for _, index in stencil:
+                if index:
+                    solved[index] = models.model_params[index].copy()
+                    _solve_H0(solved[index], "thetastar", theta, setter_H0)
+        except CAMBError:
+            continue  # use the difference at fixed H0
+        for _, index in stencil:
+            if index:
+                models.model_params[index] = solved[index]
+        if dH0 := sum(weight * solved[index].H0 for weight, index in stencil):
+            stencil += [(-dH0 * weight, index) for weight, index in models.stencils["H0"]]
+
+
 def get_derivatives(
     names: str | Sequence[str],
     params: CAMBparams | None = None,
@@ -283,10 +491,11 @@ def get_derivatives(
     for other choices check the convergence.
 
     If some parameters are nearly degenerate, small errors in the separate derivatives can give large errors in
-    the constraints from a Fisher matrix. To avoid this, give an approximate covariance of the parameters (e.g. the
-    inverse of a first Fisher matrix): the differences are then taken along its uncorrelated directions, and
-    combined to give the derivatives with respect to each parameter. Where possible also avoid strong degeneracies
-    by using thetastar or cosmomc_theta rather than H0.
+    the constraints from a Fisher matrix. For the degeneracies of H0, e.g. with w, this is avoided automatically by
+    taking the differences for the other parameters at fixed theta and converting to derivatives at fixed H0.
+    For other degeneracies, give an approximate covariance of the parameters (e.g. the inverse of a first Fisher
+    matrix): the differences are then taken along its uncorrelated directions, and combined to give the derivatives
+    with respect to each parameter.
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param params: optional :class:`~.model.CAMBparams` to use as the starting point for set_params (not modified).
@@ -299,120 +508,12 @@ def get_derivatives(
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`DerivativeResults` instance
     """
-    if isinstance(names, str):
-        names = [names]
-    if len(set(names)) != len(names) or not names:
-        raise CAMBValueError("names must be a non-empty list of different parameter names")
-    if "cp" in set_params_args:
-        raise CAMBValueError("Use params rather than cp to give the CAMBparams to start from")
-    if unused := set(steps or {}) - set(names):
-        raise CAMBValueError(f"steps given for parameters that are not in names: {sorted(unused)}")
-
-    theta_names = [name for name in _theta_names if set_params_args.get(name) is not None]
-    theta_name = theta_names[0] if theta_names else None
-    setters = _setter_info(params, set_params_args)
-    values: dict[str, float] = {}
-    kinds: dict[str, str] = {}
-    step_sizes: dict[str, float] = {}
-    for name in names:
-        matches = [(kind, spec[name]) for kind, spec in setters if name in spec]
-        kinds[name] = matches[0][0] if matches else "other"
-        value = set_params_args.get(name)
-        if value is None and name not in set_params_args and params is None and matches:
-            default = matches[0][1].default
-            value = None if default is Parameter.empty else default
-        if not isinstance(value, numbers.Real) or isinstance(value, bool):
-            raise CAMBValueError(f"No numerical value of {name}: give its value as a keyword argument")
-        values[name] = float(value)
-        if steps and name in steps:
-            step = steps[name]
-        elif name in _default_steps:
-            if callable(default_step := _default_steps[name]):
-                step = default_step(value)
-            else:
-                step, relative = default_step
-                if relative:
-                    step *= abs(value)
-        else:
-            raise CAMBValueError(f"No default step for {name}: give one using steps={{'{name}': ...}}")
-        if not step > 0:
-            raise CAMBValueError(f"The step for {name} must be positive")
-        step_sizes[name] = step
-
-    if covariance is not None:
-        covariance = np.asarray(covariance, dtype=np.float64)
-        if covariance.shape != (len(names), len(names)):
-            raise CAMBValueError(f"covariance must be a {len(names)} x {len(names)} matrix, in the order of names")
-        valid = np.isfinite(covariance).all() and np.all(np.diag(covariance) > 0)
-        if valid:
-            sigmas = np.sqrt(np.diag(covariance))
-            correlation = covariance / np.outer(sigmas, sigmas)
-            valid = np.allclose(correlation, correlation.T, atol=1e-6) and np.linalg.eigvalsh(correlation)[0] > 0
-        if not valid:
-            raise CAMBValueError("covariance must be a symmetric positive-definite matrix")
-
-    setter_H0 = set_params_args.get("setter_H0")
-
-    def make_params(args: dict) -> CAMBparams:
-        return set_params(params.copy() if params is not None else None, **args)
-
-    # base values are passed explicitly, so that base and neighbouring models are set up in the same way
-    base_args = set_params_args | values
-    base_params = make_params(base_args)
-    if theta_name:
-        _solve_H0(base_params, theta_name, base_args[theta_name], setter_H0)
-        fixed_H0_args = {key: value for key, value in base_args.items() if key not in _theta_names}
-        fixed_H0_args["H0"] = base_params.H0
-
-    # messages from set_params were already shown for the base model
-    quiet_args = {"verbose": False}
-    if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
-        quiet_args["silent"] = True
-
-    def neighbour_params(changed: dict[str, float]) -> CAMBparams:
-        args = base_args | changed | quiet_args
-        if not theta_name:
-            return make_params(args)
-        fixed_theta = {name: value for name, value in changed.items() if name != theta_name}
-        pars = make_params(fixed_H0_args | fixed_theta | quiet_args)
-        if any(kinds[name] == "other" for name in changed):
-            _solve_H0(pars, theta_name, args[theta_name], setter_H0)
-        return pars
-
-    # the changed parameter values of each neighbouring model, starting with the base model
-    models: list[dict[str, float]] = [{}]
-    # for each parameter, the weight and index in models of each of the models giving its derivative
-    stencils: dict[str, list[tuple[float, int]]] = {name: [] for name in names}
-
-    def add_model(steps_moved: dict[str, float]) -> int:
-        models.append({name: values[name] + moved * step_sizes[name] for name, moved in steps_moved.items()})
-        return len(models) - 1
-
-    one_sided = [name for name in names if values[name] - step_sizes[name] < _lower_bounds.get(name, -np.inf)]
-    two_sided = [name for name in names if name not in one_sided]
-    for name in one_sided:
-        for weight, moved in ((-1.5, 0), (2, 1), (-0.5, 2)):
-            stencils[name].append((weight / step_sizes[name], add_model({name: moved}) if moved else 0))
-    if two_sided:
-        directions = np.identity(len(two_sided))
-        if covariance is not None:
-            indices = [names.index(name) for name in two_sided]
-            two_sided_steps = np.array([step_sizes[name] for name in two_sided])
-            directions = _rotated_directions(covariance[np.ix_(indices, indices)], two_sided_steps)
-        # directions are orthogonal, so the inverse is the transpose divided by their squared lengths
-        for direction in directions:
-            moved = {name: float(change) for name, change in zip(two_sided, direction) if change}
-            plus, minus = add_model(moved), add_model({name: -change for name, change in moved.items()})
-            for name, change in moved.items():
-                weight = change / (direction @ direction) / (2 * step_sizes[name])
-                stencils[name] += [(weight, plus), (-weight, minus)]
-    neighbour_pars = [None, *(neighbour_params(changed) for changed in models[1:])]
-    model_kinds = [{kinds[name] for name in changed} for changed in models]
-
-    # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
-    if any(pars.WantTensors for pars in neighbour_pars if pars is not None):
-        base_params.WantTensors = True
-
+    models = _NeighbourModels(names, params, steps, set_params_args, covariance=covariance)
+    theta_given = any(set_params_args.get(name) is not None for name in _theta_names)
+    if "H0" in models.names and covariance is None and not theta_given:
+        _fix_angle(models, set_params_args.get("setter_H0"))
+    base_params, neighbour_pars, model_kinds = models.base_params, models.model_params, models.model_kinds
+    stencils = models.stencils
     reuse = any("other" not in changed_kinds for changed_kinds in model_kinds[1:])
     # non-linear lensing depends on the primordial spectrum and non-linear model, so then keep the time sources
     time_sources = bool(
@@ -445,4 +546,4 @@ def get_derivatives(
         else:
             results.append(from_transfers(pars, changed_kinds))
     neighbours = {name: [(weight, results[index]) for weight, index in stencil] for name, stencil in stencils.items()}
-    return DerivativeResults(base, values, step_sizes, neighbours)
+    return DerivativeResults(base, models.values, models.step_sizes, neighbours)

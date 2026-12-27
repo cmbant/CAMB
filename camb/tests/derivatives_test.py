@@ -1,10 +1,12 @@
 import contextlib
 import io
 import unittest
+from unittest import mock
 
 import numpy as np
 
 import camb
+import camb.derivatives
 from camb import CAMBUnknownArgumentError, CAMBValueError
 
 params = {
@@ -84,6 +86,29 @@ class DerivativesTest(unittest.TestCase):
         combined = fixed_H0.diff(get_cls, "ombh2") + dH0 * fixed_H0.diff(get_cls, "H0")
         direct = derivs.diff(get_cls, "ombh2")
         np.testing.assert_allclose(direct, combined, atol=0.01 * np.abs(direct).max())
+
+    def test_H0_at_fixed_theta(self):
+        def get_cls(results):
+            return results.get_cmb_power_spectra(spectra=["total"], CMB_unit="muK")["total"][2:, 0]
+
+        derivs = camb.get_derivatives(["H0", "w"], w=-1, **params)
+        self.assertEqual(derivs.results.Params.H0, params["H0"])
+        fixed_theta = {key: value for key, value in params.items() if key != "H0"}
+        theta = derivs.results.get_derived_params()["thetastar"] / 100
+        at_theta = camb.get_derivatives(["thetastar", "w"], thetastar=theta, w=-1, **fixed_theta)
+        # the difference at fixed theta is recovered from the derivatives at fixed H0, so the large parts that cancel
+        # along the degeneracy are consistent
+        dH0 = at_theta.diff(lambda results: results.Params.H0, "w")
+        direct = at_theta.diff(get_cls, "w")
+        combined = derivs.diff(get_cls, "w") + dH0 * derivs.diff(get_cls, "H0")
+        np.testing.assert_allclose(combined, direct, atol=2e-3 * np.abs(direct).max())
+
+        # plain differences if H0 cannot be solved for
+        plain = camb.get_derivatives(["H0"], w=-1, **params).diff(get_cls, "H0")
+        with mock.patch.object(camb.derivatives, "_solve_H0", side_effect=camb.CAMBError("no solution")):
+            fallback = camb.get_derivatives(["H0", "w"], w=-1, **params)
+        np.testing.assert_array_equal(fallback.diff(get_cls, "H0"), plain)
+        self.assertGreater(np.abs(fallback.diff(get_cls, "w") - derivs.diff(get_cls, "w")).max(), 0)
 
     def test_boundaries_and_template(self):
         pars = camb.CAMBparams()

@@ -58,6 +58,11 @@ class JaxInterfaceTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "CAMB failed for"):
             jax.block_until_ready(theory(x * [2, 1, 1]))
 
+        keyed = camb.jax_interface.get_jax_function(names, spectra=["total"], **fiducial, **fixed)
+        np.testing.assert_allclose(keyed(x)["total"], total(derivs.results), rtol=1e-10)
+        with self.assertRaisesRegex(CAMBValueError, "func cannot be used"):
+            camb.jax_interface.get_jax_function(names, lambda results: 0.0, spectra="total", **fiducial, **fixed)
+
         jax.config.update("jax_enable_x64", False)
         with self.assertRaisesRegex(CAMBValueError, "double precision"):
             theory(x)

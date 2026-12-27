@@ -44,7 +44,9 @@ Method and accuracy
 -------------------
 
 Derivatives are central finite differences, or one-sided second-order differences within one step of the boundaries
-of non-negative parameters such as ``mnu``, ``r``, ``tau`` and ``Alens``. There is a default step for each of the
+of non-negative parameters such as ``mnu``, ``r``, ``tau`` and ``Alens``. In the ``normal`` and ``inverted`` neutrino
+hierarchies, where the number of eigenstates used changes with ``mnu``, they are one-sided if needed to keep it
+fixed. There is a default step for each of the
 common parameters, which can be changed using the ``steps`` argument, and must be given for other parameters.
 The default for ``mnu`` is 0.02 eV, or a third of the mass if that is smaller.
 
@@ -66,20 +68,29 @@ Correlated parameters
 Along a direction in which several parameters are nearly degenerate, the separate derivatives almost cancel, so small
 errors in each of them can become large errors in what remains, and hence in Fisher matrix constraints.
 
-**Avoid using** ``H0`` **as a parameter together with parameters that change the distance to last scattering, in
-particular** ``w``. Use ``thetastar`` or ``cosmomc_theta`` instead. For example, in a forecast from TT, TE and EE at
-:math:`30\le\ell\le 4000`, ``H0`` and ``w`` are 99.96% anticorrelated. The separate derivatives are accurate to about
-0.1%, but the error on ``w`` is 33% too large. Changing the steps does not solve this reliably, since numerical noise
-takes over for small steps. Using ``thetastar`` the error on ``w`` is correct to better than 1%, as are those
-on ``As`` and ``tau``, which are also strongly correlated.
+With ``H0`` as a parameter the worst degeneracies, such as that with ``w``, are dealt with automatically. When
+``H0`` is varied together with other parameters, their differences are taken at fixed theta, and converted using
 
-If a strongly correlated set of parameters is needed, calculate a first Fisher matrix, and use its inverse as the
-``covariance`` argument to repeat the calculation with the parameters varied along uncorrelated directions::
+.. math::
+
+   \left.\frac{\partial f}{\partial p}\right|_{H_0} = \left.\frac{\partial f}{\partial p}\right|_\theta
+   - \left.\frac{\partial H_0}{\partial p}\right|_\theta \left.\frac{\partial f}{\partial H_0}\right|_p
+
+which needs no more calculations. The results are still derivatives at fixed ``H0``. This is not done if a
+``covariance`` is given. For example, in a forecast from TT, TE, EE and lensing to :math:`\ell=2500` with
+``H0``, ``ombh2``, ``omch2``, ``tau``, ``As``, ``ns`` and ``w``, the largest error in a parameter's error bar was 0.2%
+(5% with all differences at fixed ``H0``). With ``mnu``, ``omk``, or ``nnu`` and ``YHe`` in place of ``w`` it was 0.6%,
+0.2% and 0.2%. With no noise to :math:`\ell=4000`, which is more demanding, the error with ``w`` was 1% (33% with all
+differences at fixed ``H0``).
+
+For other strong degeneracies, calculate a first Fisher matrix, and use its inverse as the ``covariance`` argument to
+repeat the calculation with the parameters varied along uncorrelated directions::
 
    import numpy as np
 
-   names = ["H0", "ombh2", "omch2", "tau", "As", "ns", "w"]
-   model = dict(H0=67, ombh2=0.0224, omch2=0.12, tau=0.055, As=2.1e-9, ns=0.965, w=-1, mnu=0.06, lmax=2500)
+   names = ["thetastar", "ombh2", "omch2", "tau", "As", "ns", "nnu", "YHe"]
+   model = dict(thetastar=0.01041, ombh2=0.0224, omch2=0.12, tau=0.055, As=2.1e-9, ns=0.965, nnu=3.044, YHe=0.245,
+                mnu=0.06, lmax=2500)
 
    def data_vector(results):
        return results.get_cmb_power_spectra(lmax=2500, spectra=["total"], CMB_unit="muK")["total"][30:, 0]
@@ -94,14 +105,12 @@ If a strongly correlated set of parameters is needed, calculate a first Fisher m
 
    covariance = get_covariance(camb.get_derivatives(names, **model))
    derivs = camb.get_derivatives(names, covariance=covariance, **model)
-   covariance = get_covariance(derivs)
 
-The results are still derivatives with respect to each of the parameters. The covariance only has to be approximate. The
-change along each direction is one standard deviation, or less if needed for no parameter to change by more than its
-step (as set by ``steps``), since the dependence on weakly constrained combinations can be very non-linear. In the
-forecast above this reduces the error in the constraint on ``w`` from 33% to 2%. It does not help if the separate derivatives are already accurate enough, and the constraints can still depend on
-the steps, so check the effect of changing them. The calculation takes two runs for each parameter, since the
-combinations generally all change the transfer functions.
+The covariance only has to be approximate. The change along each direction is one standard deviation, or less if needed
+for no parameter to change by more than its step (as set by ``steps``), since the dependence on weakly constrained
+combinations can be very non-linear. It does not help if the separate derivatives are already accurate enough, and the
+constraints can still depend on the steps, so check the effect of changing them. The calculation takes two runs for
+each parameter, since the combinations generally all change the transfer functions.
 
 JAX interface
 -------------
