@@ -31,6 +31,9 @@ _gradient_steps = {
     "wa": (0.02, False),
     "mnu": lambda mnu: min(0.01, mnu / 12) if mnu > 0 else 0.01,
 }
+# Smallest mnu step (eV) of the neighbouring model for the non-linear ratio term: numerical noise in the ratio
+# dominates differences over smaller steps
+_min_ratio_mnu_step = 0.0015
 # Largest slope |dx_e/dz| of the ionization history for which the default steps of tau and zrei are used (the default
 # reionization has about 1.1): for sharper transitions they are reduced, so that the transition of the neighbouring
 # models moves by a small fraction of its width. Above the second value derivatives are not accurate, and refused
@@ -397,12 +400,30 @@ def _nonlinear_ratio_terms(
     }
 
 
+def _mnu_ratio_neighbour(
+    models: _NeighbourModels, params: CAMBparams | None, set_params_args: dict
+) -> tuple[float, CAMBparams] | None:
+    """
+    For a small mnu step, the (change of mnu, params) of a model for the non-linear ratio term with a larger mnu and the
+    same neutrino eigenstates, or None to use the usual neighbouring model.
+    """
+    if "mnu" not in models.names or models.step_sizes["mnu"] >= _min_ratio_mnu_step:
+        return None
+    wider = _NeighbourModels(["mnu"], params, {"mnu": _min_ratio_mnu_step}, set_params_args, _gradient_steps)
+    for values, pars in zip(wider.model_values[1:], wider.model_params[1:]):
+        delta = values["mnu"] - wider.values["mnu"]
+        if delta > 0 and _same_neutrino_content(wider.base_params, pars):
+            return delta, pars
+    return None
+
+
 def _nonlinear_evolution_terms(
     adjoint: _Adjoint,
     S_bar: np.ndarray,
     models: _NeighbourModels,
     stencils: dict[str, list[tuple[float, CAMBparams, CAMBdata]]],
     names: list[str],
+    mnu_neighbour: tuple[float, CAMBparams] | None = None,
 ) -> dict[str, float]:
     r"""
     The part of dL/dp from the dependence of the non-linear lensing ratio R on the parameters that change the linear
@@ -415,7 +436,7 @@ def _nonlinear_evolution_terms(
 
     dR = (R1 - R) - ln(lambda) dR/dln(k) - chi (lambda/f - 1) dR/dtau.
 
-    R1 - R is taken to one neighbouring model for each parameter.
+    R1 - R is taken to one neighbouring model for each parameter (that of mnu_neighbour for mnu, if given).
     """
     base = adjoint.results
     S = adjoint.time_sources()[:, 2, :]
@@ -455,6 +476,8 @@ def _nonlinear_evolution_terms(
             (index, params) for (_, index), params in zip(models.stencils[name], models.params[name]) if index
         )
         delta = models.model_values[index][name] - models.values[name]
+        if name == "mnu" and mnu_neighbour:
+            delta, params = mnu_neighbour
         changed[name] = delta, adjoint.matter_transfers(params)
     for name, (delta, data) in changed.items():
         neighbour = adjoint.nonlinear_neighbour_sources(data)[:, 2, :]
@@ -630,6 +653,14 @@ def get_gradient(
                         "smaller step with steps, or use get_derivatives."
                     )
 
+    mnu_neighbour = None
+    if (
+        nonlinear_ratio_derivatives
+        and base_params.DoLensing
+        and base_params.NonLinear in (NonLinear_lens, NonLinear_both)
+    ):
+        mnu_neighbour = _mnu_ratio_neighbour(models, params, set_params_args)
+
     try:
         if evolution_names:
             results = _EvolutionAdjoint.record(base_params)
@@ -659,6 +690,7 @@ def get_gradient(
             raw_cl,
             set_params_args.get("lmax"),
             nonlinear_ratio_derivatives,
+            mnu_neighbour,
         )
     finally:
         if evolution_names:
@@ -681,6 +713,7 @@ def _gradient(
     raw_cl: bool,
     lmax: int | None,
     nonlinear_ratio_derivatives: bool,
+    mnu_neighbour: tuple[float, CAMBparams] | None,
 ) -> GradientResults:
     """get_gradient for the transfer functions results of the base model"""
     base_params = models.base_params
@@ -750,7 +783,7 @@ def _gradient(
             gradient[name] += float(plus - minus) / (2 * step)
     if nonlinear and evolution_names and nonlinear_ratio_derivatives:
         # (at the end, as these calculations change the module state of the Fortran)
-        ratio_terms |= _nonlinear_evolution_terms(adjoint, S_bar, models, stencils, evolution_names)
+        ratio_terms |= _nonlinear_evolution_terms(adjoint, S_bar, models, stencils, evolution_names, mnu_neighbour)
     for name, term in ratio_terms.items():
         gradient[name] += term
     return GradientResults(gradient, value, results)

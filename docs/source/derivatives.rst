@@ -196,7 +196,8 @@ depends on the number of parameters. The function returns CMB power spectra (:ma
    value, gradient = jax.jit(jax.value_and_grad(log_likelihood))(x)
 
 The supported parameters, models and approximation are those of :func:`~camb.gradient.get_gradient`; anything else
-raises an error when the function is made. Only reverse-mode derivatives of this function exist: use it for gradients
+raises an error when the function is made. ``nonlinear_ratio_derivatives=False`` costs about 1.3 runs less per gradient
+and is enough for samplers with an exact accept step. Only reverse-mode derivatives of this function exist: use it for gradients
 of scalars, and the default ``mode="forward"`` for Jacobians (``jax.jacfwd`` fails, and ``jax.jacrev`` would calculate
 one gradient for every element of the output). ``jax.vmap`` works, one point at a time.
 

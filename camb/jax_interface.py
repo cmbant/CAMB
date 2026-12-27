@@ -27,6 +27,7 @@ def get_jax_function(
     *,
     mode: str = "forward",
     spectra: str | Sequence[str] | None = None,
+    nonlinear_ratio_derivatives: bool = True,
     **set_params_args,
 ) -> Callable:
     r"""
@@ -61,6 +62,8 @@ def get_jax_function(
         array for one name and a dictionary of arrays for a list. By default the array of "total" (lensed) TT, EE, BB
         and TE, [0:lmax+1, 0:4]. For reverse mode the names must be from "total", "unlensed_scalar",
         "unlensed_total", "lensed_scalar" and "lens_potential".
+    :param nonlinear_ratio_derivatives: for reverse mode, as for :func:`~.gradient.get_gradient`; False costs about 1.3
+        ordinary runs less per gradient, and is enough for samplers with an exact accept step
     :param set_params_args: arguments for :func:`~.camb.set_params`, including fiducial values of all of names (there
         is one CAMB run at these values here, to get the shape of the output)
     :return: function of a one-dimensional array of the values of names, in the same order
@@ -82,6 +85,8 @@ def get_jax_function(
     reverse = mode == "reverse"
     if reverse and covariance is not None:
         raise CAMBValueError("covariance is only used with mode='forward'")
+    if not reverse and not nonlinear_ratio_derivatives:
+        raise CAMBValueError("nonlinear_ratio_derivatives is only used with mode='reverse'")
     if func is not None and (reverse or spectra is not None):
         raise CAMBValueError("func cannot be used with mode='reverse' or with spectra: it defines the output itself")
     # a single array if spectra is None or a name, otherwise a dictionary
@@ -127,7 +132,15 @@ def get_jax_function(
         if not callable(cotangents):
             cotangents = {keys[0]: cotangents} if single else cotangents
             cotangents = as_arrays(cotangents)
-        return get_gradient(names, cotangents, params, steps, CMB_unit="muK", **arguments(values))
+        return get_gradient(
+            names,
+            cotangents,
+            params,
+            steps,
+            CMB_unit="muK",
+            nonlinear_ratio_derivatives=nonlinear_ratio_derivatives,
+            **arguments(values),
+        )
 
     def run_vjp(values, cotangent):
         gradient = run_gradient(values, cotangent).gradient

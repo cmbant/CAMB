@@ -133,6 +133,11 @@ class JaxInterfaceTest(unittest.TestCase):
             camb.jax_interface.get_jax_function(names, mode="reverse", spectra="tensor", **args)
         with self.assertRaisesRegex(CAMBValueError, "covariance is only used"):
             camb.jax_interface.get_jax_function(names, mode="reverse", covariance=np.identity(3), **args)
+        with self.assertRaisesRegex(CAMBValueError, "nonlinear_ratio_derivatives"):
+            camb.jax_interface.get_jax_function(names, nonlinear_ratio_derivatives=False, **args)
+        with mock.patch.object(camb.jax_interface, "get_gradient", wraps=camb.jax_interface.get_gradient) as called:
+            camb.jax_interface.get_jax_function(names, mode="reverse", nonlinear_ratio_derivatives=False, **args)
+            self.assertFalse(called.call_args.kwargs["nonlinear_ratio_derivatives"])
         with self.assertRaisesRegex(CAMBValueError, "func cannot be used"):
             camb.jax_interface.get_jax_function(names, lambda results: 0.0, mode="reverse", **args)
 

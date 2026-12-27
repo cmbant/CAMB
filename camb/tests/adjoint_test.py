@@ -342,6 +342,19 @@ class GradientTest(unittest.TestCase):
             for name in half:
                 self.assertAlmostEqual(default[name] / halved[name], 1, delta=tolerance, msg=f"{name} {key}")
 
+    def test_small_neutrino_mass(self):
+        # the derivative is proportional to mnu near zero, which numerical noise in the non-linear correction ratio must
+        # not hide when the finite difference steps are small
+        args = model_args | {"lmax": 500}
+        cls = camb.get_results(camb.set_params(**(args | {"mnu": 0.06}))).get_cmb_power_spectra(lmax=500, raw_cl=True)
+        weight = np.zeros_like(cls["lens_potential"])
+        weight[8:400, 0] = 1 / cls["lens_potential"][8:400, 0] / 392
+        small, larger = (
+            camb.get_gradient(["mnu"], {"lens_potential": weight}, raw_cl=True, **(args | {"mnu": mnu})).gradient["mnu"]
+            for mnu in (1e-4, 1e-3)
+        )
+        self.assertLess(abs(small - larger / 10), abs(larger) / 10)
+
     def test_dark_energy(self):
         # w at a cosmological constant (where there are no dark energy perturbations), and w and wa with another
         # background parameter in an evolving model, including the large scales where the perturbations matter
