@@ -454,8 +454,11 @@ class Adjoint:
                     family, ell = gen.members[base]
                     array = "ayprime" if name != base else "ay"
                     index = gen.families[family].at(ell)
-                    out.append(Op("read", [f"{forward.fortran_name(name)} = {array}(:, {index})"], {name},
-                                  {token(family, len(name) - len(base))} - {""}, name, place=f"{array}(:, {index})"))  # fmt: skip
+                    place = f"{array}(:, {index})"
+                    reads = {token(family, len(name) - len(base))} - {""}
+                    out.append(
+                        Op("read", [f"{forward.fortran_name(name)} = {place}"], {name}, reads, name, place=place)
+                    )
             elif s.kind == "assign":
                 out += self.assignment(s)
             elif s.kind == "source":

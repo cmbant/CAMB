@@ -5,7 +5,8 @@ equations, from adjoint.py) fortran/equations_adjoint.f90 in place.
 Otherwise: generate.py equations_file output_directory
 
 The format, and what is checked, are described in README.md. Every statement is parsed completely into expression
-trees (syntax.py), which are written out token for token, so that order and brackets, and hence the arithmetic, are as written.
+trees (syntax.py), which are written out token for token, so that order and brackets, and hence the arithmetic, are as
+written.
 """
 
 import functools

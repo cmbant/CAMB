@@ -101,9 +101,10 @@ If a strongly correlated set of parameters is needed, calculate a first Fisher m
 The results are still derivatives with respect to each of the parameters. The covariance only has to be approximate. The
 change along each direction is one standard deviation, or less if needed for no parameter to change by more than its
 step (as set by ``steps``), since the dependence on weakly constrained combinations can be very non-linear. In the
-forecast above this reduces the error in the constraint on ``w`` from 33% to 2%. It does not help if the separate derivatives are already accurate enough, and the constraints can still depend on
-the steps, so check the effect of changing them. The calculation takes two runs for each parameter, since the
-combinations generally all change the transfer functions.
+forecast above this reduces the error in the constraint on ``w`` from 33% to 2%. It does not help if the separate
+derivatives are already accurate enough, and the constraints can still depend on the steps, so check the effect of
+changing them. The calculation takes two runs for each parameter, since the combinations generally all change the
+transfer functions.
 
 JAX interface
 -------------
@@ -146,11 +147,18 @@ the spectra. Unlike :func:`~camb.derivatives.get_derivatives`, its cost hardly d
    result.gradient["omch2"]
 
 Supported parameters are those of the primordial power spectrum, ``H0`` (or ``thetastar`` / ``cosmomc_theta``),
-``ombh2``, ``omch2``, ``mnu``, ``tau``, ``zrei``, ``YHe`` and ``nnu``. Parameters other than those of the primordial
-power spectrum need a flat model with non-interacting cosmological constant dark energy, and ``mnu`` needs massive
-neutrinos in the base model. Tensor spectra, source windows and custom sources are not supported, nor background
-parameters with ``AccurateReionization`` and ``AccuratePolarization`` both off, or with reionization much sharper
-than the default (``delta_redshift`` below about 0.05). Anything not supported raises an error.
+``ombh2``, ``omch2``, ``mnu``, ``tau``, ``zrei``, ``YHe`` and ``nnu``. The model must be flat (also for ``As``, ``ns``
+and the other primordial parameters). Parameters other than the primordial ones need non-interacting cosmological
+constant dark energy, and ``mnu`` needs massive neutrinos in the base model. Tensor spectra, source windows and custom
+sources are not supported, nor background parameters with ``AccurateReionization`` and ``AccuratePolarization`` both
+off, or with reionization much sharper than the default (``delta_redshift`` below about 0.05). Anything not supported
+raises an error. The calculation uses CAMB's global state, so do not run other CAMB calculations from other threads at
+the same time.
+
+With a neutrino mass just above the minimum of the chosen hierarchy the derivative with respect to ``mnu`` changes
+quickly with the mass, so finite steps and gradient-based samplers may not describe it well. With non-linear lensing,
+for ``omch2`` below about 0.003 numerical noise makes derivatives of the lensing potential spectrum unreliable
+(as are finite differences of ordinary runs).
 
 Gradients agree with finite differences to the accuracy of the calculation, typically about a percent. With non-linear
 lensing (the default) this includes the dependence of the non-linear correction on the parameters, which takes about
@@ -165,10 +173,10 @@ their errors largely cancel along degeneracies. In a forecast with ``H0`` and ``
 in the gradient were 0.001 to 0.02 in units of the posterior width.
 
 With ``lmax=2500`` at default accuracy, a gradient with respect to six parameters including ``H0``, ``ombh2`` and
-``omch2`` took about the time of eight ordinary calculations (six or seven with ``nonlinear_ratio_derivatives=False``),
-and with only ``As`` and ``ns`` about two. For the same six parameters :func:`~camb.derivatives.get_derivatives` took 9
-to 11. Most of the time is in the backward evolution of the perturbations, a record of which is kept (some tens of
-megabytes).
+``omch2`` took about the time of 5.5 to 8 ordinary calculations, of which the dependence of the non-linear correction
+is 1.3 to 2.6 (not needed with ``nonlinear_ratio_derivatives=False``), and with only ``As`` and ``ns`` about two. For
+the same six parameters :func:`~camb.derivatives.get_derivatives` took 9 to 11. Most of the time is in the backward
+evolution of the perturbations, a record of which is kept (some tens of megabytes).
 
 Reverse mode in JAX
 ^^^^^^^^^^^^^^^^^^^
@@ -188,10 +196,10 @@ depends on the number of parameters. The function returns CMB power spectra (:ma
    value, gradient = jax.jit(jax.value_and_grad(log_likelihood))(x)
 
 The supported parameters, models and approximation are those of :func:`~camb.gradient.get_gradient`; anything else
-raises an error when the function is made. ``nonlinear_ratio_derivatives=False`` costs about 1.3 runs less per gradient
-and is enough for samplers with an exact accept step. Only reverse-mode derivatives of this function exist: use it for gradients
-of scalars, and the default ``mode="forward"`` for Jacobians (``jax.jacfwd`` fails, and ``jax.jacrev`` would calculate
-one gradient for every element of the output). ``jax.vmap`` works, one point at a time.
+raises an error when the function is made. ``nonlinear_ratio_derivatives=False`` costs 1.3 to 2.6 runs less per
+gradient and is enough for samplers with an exact accept step. Only reverse-mode derivatives of this function exist:
+use it for gradients of scalars, and the default ``mode="forward"`` for Jacobians (``jax.jacfwd`` fails, and
+``jax.jacrev`` would calculate one gradient for every element of the output). ``jax.vmap`` works, one point at a time.
 
 The value and gradient are calculated separately: an ordinary run for the value, then one
 :func:`~camb.gradient.get_gradient` call, which repeats the run while recording the evolution. So nothing is kept

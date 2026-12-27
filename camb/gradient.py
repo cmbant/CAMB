@@ -9,6 +9,7 @@ background and thermal history from neighbouring models.
 """
 
 import ctypes
+import threading
 from collections.abc import Callable, Sequence
 
 from ._config import config
@@ -25,7 +26,8 @@ _evolution_names = ("H0", "thetastar", "cosmomc_theta", "ombh2", "omch2", "mnu",
 # Default steps of the neighbouring models where they differ from those of get_derivatives: only backgrounds and thermal
 # histories are differenced, which have no numerical noise at these sizes but visible curvature at larger ones
 _gradient_steps = {
-    "omch2": (0.0025, True),
+    # (at small values not less than the noise of the non-linear lensing correction allows)
+    "omch2": lambda omch2: max(3e-4, 0.0025 * abs(omch2)),
     "nnu": (0.0125, False),
     # (for small masses not less than the noise of the non-linear lensing correction allows)
     "mnu": lambda mnu: min(0.01, max(0.0015, mnu / 12)) if mnu > 0 else 0.01,
@@ -39,6 +41,10 @@ _max_ionization_slope = 12
 _no_ratio_names = ("tau", "zrei", "YHe")
 # Number of points of the grid in log(tau) used for the derivatives of the background quantities
 _background_grid = 4000
+
+
+# Set while the cotangents function of get_gradient is running
+_thread = threading.local()
 
 
 def _int(value):
@@ -537,9 +543,10 @@ def get_gradient(
     of the primordial power spectrum (any of the arguments of the set_params method of the InitialPower class), and in
     flat models with cosmological constant dark energy also H0 (or thetastar or cosmomc_theta), ombh2, omch2, mnu
     (with massive neutrinos in the base model), tau, zrei, YHe and nnu. Tensor spectra, source windows and custom
-    sources are not supported; anything not supported raises an error.
+    sources, and curved models, are not supported; anything not supported raises an error. Do not run other CAMB
+    calculations from other threads at the same time.
 
-    With non-linear lensing, about a sixth of the time for six parameters is for the dependence of the non-linear
+    With non-linear lensing, a fifth to a third of the time for six parameters is for the dependence of the non-linear
     correction on the parameters other than the primordial ones. For samplers that only need an approximate gradient, it
     can be neglected with nonlinear_ratio_derivatives=False; see the documentation.
 
@@ -560,6 +567,8 @@ def get_gradient(
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`GradientResults`
     """
+    if getattr(_thread, "in_cotangents", False):
+        raise CAMBError("get_gradient cannot be called from the cotangents function of another get_gradient call")
     models = _NeighbourModels(names, params, steps, set_params_args, _gradient_steps)
     base_params = models.base_params
     evolution_names = [name for name in models.names if models.kinds[name] != "power"]
@@ -585,8 +594,8 @@ def get_gradient(
                     raise CAMBError(
                         f"get_gradient: changing {name} by its step changes the number of massive neutrino species or "
                         "eigenstates on both sides of the base model (mnu derivatives need massive neutrinos, and in "
-                        "the normal and inverted hierarchies a mass away from the changes of the approximation): give a "
-                        "smaller step with steps, or use get_derivatives."
+                        "the normal and inverted hierarchies a mass away from the changes of the approximation): "
+                        "give a smaller step with steps, or use get_derivatives."
                     )
 
     try:
@@ -650,9 +659,12 @@ def _gradient(
     value = None
     if callable(cotangents):
         available = _spectra if results.Params.DoLensing else ("total", *_unlensed_keys)
-        value, cotangents = cotangents(
-            results.get_cmb_power_spectra(lmax=lmax, spectra=available, CMB_unit=CMB_unit, raw_cl=raw_cl)
-        )
+        spectra = results.get_cmb_power_spectra(lmax=lmax, spectra=available, CMB_unit=CMB_unit, raw_cl=raw_cl)
+        _thread.in_cotangents = True
+        try:
+            value, cotangents = cotangents(spectra)
+        finally:
+            _thread.in_cotangents = False
 
     unlensed_bar, lensed_bar = _spectrum_cotangents(adjoint, cotangents, CMB_unit, raw_cl)
     scale_bar = 0.0
