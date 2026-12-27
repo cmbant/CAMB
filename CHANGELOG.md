@@ -98,9 +98,10 @@ Some models and options change by more:
   `mead2020`, and 8% with `mead2016` or `takahashi`. Changes are about 5e-3 for standard neutrinos with a total mass of 0.6
   eV, and 1% for 0.9 eV ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
 - **Normal and inverted neutrino hierarchies:** the two close masses are now approximated by their average, rather than
-  both having the mass of the lighter one with the difference added to the third. The matter power is within 2e-4 of three
-  separate masses, instead of 1.2e-3 for the minimum normal mass (`mnu = 0.06`) and 3e-4 for 0.08 eV. The default
-  degenerate hierarchy is not changed.
+  both having the mass of the lighter one with the difference added to the third. The normal hierarchy is also now used for
+  `mnu = 0.06`, which was approximated as one massive neutrino, down to the minimum of 0.0583 eV. The matter power for
+  `mnu = 0.06` is within 3e-4 of three separate masses, instead of 2.5e-3 (5e-4 at the minimum). The default degenerate
+  hierarchy is not changed.
 - **Post-Born field rotation B modes:** `get_field_rotation_BB` was too low for small `lmax` (half at `L = 85` for
   `lmax = 100`).
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times, with little effect on the

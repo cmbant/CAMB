@@ -74,7 +74,7 @@
     real(dl), parameter :: delta_mnu21 = 7.54e-5_dl ! eV^2 Particle Data Group 2015 (-0.22, + 0.26)
     real(dl), parameter :: delta_mnu31 = 2.46e-3_dl ! eV^2 Particle Data Group 2015 (+- 0.06)
     ! Round up to 0.06, so consistent with cosmomc's 1 neutrino default
-    real(dl), parameter :: mnu_min_normal = 0.06_dl ! sqrt(delta_mnu31)+sqrt(delta_mnu21)
+    real(dl), parameter :: mnu_min_normal = sqrt(delta_mnu31) + sqrt(delta_mnu21) ! 0.0583 eV
 
     ! This constant initially was in inifile.f90.
     integer, parameter :: Ini_max_string_len = 1024

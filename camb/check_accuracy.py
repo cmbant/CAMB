@@ -1182,6 +1182,9 @@ def compare_runs(
     derived_tolerance: float,
     mpk_tolerance: float | MatterPowerToleranceSpec,
 ) -> ComparisonResult:
+    params = standard.params
+    if params.WantCls and params.WantVectors and not (params.WantScalars or params.WantTensors):
+        raise ValueError("Vector mode spectra are not compared")
     comparison = ComparisonResult(
         derived_rows=compare_derived(standard, reference, derived_tolerance),
         cl_rows=compare_cls(standard, reference),

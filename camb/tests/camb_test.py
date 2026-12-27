@@ -3228,13 +3228,14 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(abs(newt - sync) / abs(delta), 1, delta=0.05)
 
     def testNeutrinoHierarchyMasses(self):
-        # two close masses are approximated by their average
-        d21, d31 = 7.54e-5, 2.46e-3
-        for hierarchy, mnu in (("normal", 0.08), ("inverted", 0.12)):
+        # two close masses are approximated by their average (values from solving for the lightest mass)
+        for hierarchy, mnu, masses in (
+            ("normal", 0.06, [0.005189, 0.049623]),
+            ("normal", 0.08, [0.014357, 0.051285]),
+            ("inverted", 0.12, [0.052297, 0.015407]),
+        ):
             pars = camb.set_params(H0=67, mnu=mnu, neutrino_hierarchy=hierarchy)
-            close, isolated = np.array(pars.nu_mass_fractions[:2]) * mnu / [2, 1]
-            m1 = np.sqrt(isolated**2 + d31) if hierarchy == "inverted" else np.sqrt(isolated**2 - d31)
-            self.assertAlmostEqual(close, (m1 + np.sqrt(m1**2 + d21)) / 2, delta=1e-4)
+            np.testing.assert_allclose(np.array(pars.nu_mass_fractions[:2]) * mnu / [2, 1], masses, atol=1e-4)
 
     def testSetParamsTensors(self):
         for params, tensors in (
