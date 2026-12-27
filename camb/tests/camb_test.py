@@ -3707,12 +3707,18 @@ class CambTest(unittest.TestCase):
 
         pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, ns=0.965, As=2e-9, lmax=300)
         results = camb.get_results(pars)
-        cls = results.get_lensed_scalar_cls(CMB_unit="muK", raw_cl=True)
-        CMB = np.array([[cls[:, 0], cls[:, 3]], [cls[:, 3], cls[:, 1]]])
+        grads = results.get_lensed_gradient_cls(CMB_unit="muK", raw_cl=True, full_sky=True).T
+        TT, EE, BB, PP_perp, TE, TP_perp = grads[:6]
+        CMB = np.array([[TT, TE], [TE, EE]])
+        # Terms from the perpendicular part of the gradient when the first field is lensed. Make sure they are tested by
+        # checking that they are large enough to matter
+        perp = np.array([[0 * TP_perp, 0 * TP_perp], [TP_perp, PP_perp / 2]])
+        self.assertGreater(np.max(np.abs(PP_perp[2:300] / EE[2:300])), 1e-4)
         cross = results.get_lens_potential_cls(CMB_unit="muK", raw_cl=True)[:, 1:3].T
 
         def reduced_bispectrum(ls, fields):
-            # arXiv:1101.2234; the correlation of E with the lensing potential is neglected at l > 40
+            # arXiv:1101.2234; the correlation of E with the lensing potential is neglected at l > 40.
+            # Field i is lensed by the potential correlated with field j, so depends on the gradient of field k
             total = 0
             for i, j, k in itertools.permutations(range(3)):
                 if fields[j] == 1 and ls[j] > 40:
@@ -3728,7 +3734,23 @@ class CambTest(unittest.TestCase):
                     * cross[fields[j], ls[j]]
                     * CMB[fields[i], fields[k], ls[k]]
                 )
+                if fields[i] == 1:
+                    total += (
+                        perp_factor(ls[j], ls[k], ls[i], -2)
+                        / threej_pt(*(ls[j], ls[k], ls[i]), 0, 0, 0)
+                        * cross[fields[j], ls[j]]
+                        * perp[1, fields[k], ls[k]]
+                    )
             return total
+
+        def perp_factor(L, l_grad, l_lensed, s):
+            # The spin s + 1 and s - 1 parts of the gradient have perpendicular spectra with opposite signs
+            total = 0
+            for sign in (1, -1):
+                k2 = l_grad * (l_grad + 1) - s * (s + sign)
+                if k2 > 0:
+                    total += sign * np.sqrt(k2) * threej_pt(L, l_grad, l_lensed, sign, -s - sign, s)
+            return total * np.sqrt(L * (L + 1)) / 2
 
         # Terms with one B are for odd l1 + l2 + l3
         options = {"Slice_Base_L": 12, "deltas": [1, 2], "do_parity_odd": True}
@@ -3751,16 +3773,27 @@ class CambTest(unittest.TestCase):
                 expected = reduced_bispectrum((12, l2, l2 + 2), fields)
                 scale = np.max(np.abs(even[(slice(max(l2 - 5, 12), l2 + 6), *fields)]))
                 self.assertAlmostEqual(even[l2][fields] / scale, expected / scale, delta=1e-5)
-        # Eq. 23 of arXiv:1101.2234 with B first, and i, j the other two; odd under permutations of (l, field)
+        # Eq. 23 of arXiv:1101.2234 with B first, and i, j the other two; odd under permutations of (l, field). Also
+        # including lensing of the gradient of B, and the perpendicular part of the gradients
         ls = (12, 100, 101)
         for p, i, j, sign in ((0, 1, 2, 1), (1, 0, 2, -1), (2, 0, 1, 1)):
             for f_i, f_j in itertools.product(range(2), repeat=2):
                 expected = 0
                 for a, f_a, b, f_b, spin in ((i, f_i, j, f_j, (2, 0, -2)), (j, f_j, i, f_i, (2, -2, 0))):
                     if f_a == 0 or ls[a] <= 40:
-                        expected += threej_pt(ls[p], ls[i], ls[j], *spin) * cross[f_a, ls[a]] * CMB[1, f_b, ls[b]]
-                expected *= sign * np.sqrt(np.prod(2 * np.array(ls) + 1) / (4 * np.pi)) / 2
-                expected *= ls[i] * (ls[i] + 1) + ls[j] * (ls[j] + 1) - ls[p] * (ls[p] + 1)
+                        lam_p, lam_a, lam_b = (ls[x] * (ls[x] + 1) for x in (p, a, b))
+                        term = threej_pt(ls[p], ls[i], ls[j], *spin) / 2
+                        response = (lam_a + lam_b - lam_p) * term * CMB[1, f_b, ls[b]]
+                        # the sign relative to the 3j symbol above, for (l_a, l_b, l_p)
+                        order = -1 if a == i else 1
+                        response += order * perp_factor(ls[a], ls[b], ls[p], -2) * perp[1, f_b, ls[b]]
+                        if f_b == 1:
+                            response += (lam_a + lam_p - lam_b) * term * BB[ls[p]]
+                            response -= order * perp_factor(ls[a], ls[p], ls[b], 2) * PP_perp[ls[p]] / 2
+                        else:
+                            response -= order * perp_factor(ls[a], ls[p], ls[b], 0) * TP_perp[ls[p]]
+                        expected += response * cross[f_a, ls[a]]
+                expected *= sign * np.sqrt(np.prod(2 * np.array(ls) + 1) / (4 * np.pi))
                 fields = [2, 2, 2]
                 fields[i], fields[j] = f_i, f_j
                 np.testing.assert_allclose(
@@ -3782,8 +3815,8 @@ class CambTest(unittest.TestCase):
         result = bispectrum.get_bispectrum(pars, bpars, output_root=None)
         # Reference values are from summing over every l1, rather than interpolating
         self.assertEqual(result.lmax, 650)
-        np.testing.assert_allclose(result.fisher, [[2.04364e-2, -6.8547e-3], [-6.8547e-3, 19.4822]], rtol=2e-3)
-        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.1674e-3, 15.3881], rtol=2e-3)
+        np.testing.assert_allclose(result.fisher, [[2.04364e-2, -6.9845e-3], [-6.9845e-3, 19.4930]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.2724e-3, 15.3948], rtol=2e-3)
         np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
         np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
         self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)

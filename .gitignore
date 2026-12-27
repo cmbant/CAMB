@@ -44,6 +44,7 @@ camb/HighLExtrapTemplate_lenspotentialCls.dat
 testfile*
 *.ipynb
 !CAMBdemo.ipynb
+!CMBlensing.ipynb
 !ScalEqs.ipynb
 !InitialConditionSeries.ipynb
 !docs/SPk_demo.ipynb

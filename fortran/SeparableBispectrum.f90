@@ -1,9 +1,8 @@
     ! First version AL October 2010
 
     ! Calculates primordial (local, equilateral and orthogonal) and CMB lensing bispectra
-    ! CMB lensing bispectra are calculated in the approximation in which the first-order
-    ! result is used replacing the unlensed with the lensing power spectra
-    ! This is non-perturbatively correct to about 1%
+    ! CMB lensing bispectra are to first order in the correlation of the CMB with the lensing potential, but
+    ! non-perturbative in the lensing power, using the lensed gradient power spectra
     ! Note the lensing bispectrum only includes the linear potentials, no Rees-Sciama or SZ
     ! See Lewis, Challinor & Hanson 2010 for details
 
@@ -18,6 +17,7 @@
     module Bispectrum
     use results
     use InitialPower
+    use lensing, only: GetFullSkyCGrads
     use SpherBessels
     use constants
     use MathUtils, only: GetThreeJs
@@ -92,8 +92,12 @@
         integer :: local_ix = 0, equil_ix = 0, ortho_ix = 0, lens_ix = 0
         real(dl) :: shape(num_shape_terms, max_bispectra) = 0 ! for each primordial bispectrum
         character(len=26) :: names(max_bispectra)
-        ! C^{phi phi}, C^{T phi}, C^{E phi} and CMB spectra
-        real(dl), allocatable :: CPhi(:, :), CForLensing(:, :, :)
+        real(dl), allocatable :: CPhi(:, :) ! C^{phi phi}, C^{T phi} and C^{E phi}
+        ! Lensed gradient spectra C^{X grad Y} for T and E, and C^{B grad B}. Assumes C^{E grad T} = C^{T grad E}, and
+        ! similarly for the perpendicular spectra below, which is only exact on the flat sky (but very accurate)
+        real(dl), allocatable :: CGrad(:, :, :), CGradB(:)
+        ! Spectra of the perpendicular part of the gradient: (l, 2, 1) is C^{TP_perp}, and (l, 2, 2) is C^{PP_perp}/2
+        real(dl), allocatable :: CPerp(:, :, :)
         real(dl), allocatable :: ll(:), sqrt_ll(:), sqrt_ll2(:) ! l(l+1), its square root, and sqrt((l+2)(l-1))
         type(TRadialFunctions) :: Radial
     end type TBispectrumCalc
@@ -181,10 +185,16 @@
     class(CAMBdata) :: State
     integer l
     real(dl) fac
+    real(dl), allocatable :: CGrads(:, :)
+
+    allocate(CGrads(8, 0:this%lmax))
+    call GetFullSkyCGrads(State, this%lmax, CGrads)
+    if (global_error_flag /= 0) return
 
     associate(lmin => this%lmin, lmax => this%lmax)
         allocate(this%CPhi(3, lmin:lmax), source=0._dl)
-        allocate(this%CForLensing(lmin:lmax, 2, 2))
+        allocate(this%CGrad(lmin:lmax, 2, 2), this%CGradB(lmin:lmax))
+        allocate(this%CPerp(lmin:lmax, 2, 2), source=0._dl)
         allocate(this%ll(lmin:lmax), this%sqrt_ll(lmin:lmax), this%sqrt_ll2(lmin:lmax))
         do l = lmin, lmax
             this%CPhi(1, l) = State%CLdata%Cl_scalar(l, C_Phi)/real(l, dl)**4*InternalScale
@@ -194,10 +204,13 @@
             if (l <= lmax_lensing_corrE) &
                 this%CPhi(3, l) = State%CLdata%Cl_scalar(l, C_PhiE)/real(l, dl)**3*InternalScale
             fac = InternalScale*const_twopi/(l*(l + 1._dl))
-            this%CForLensing(l, 1, 1) = State%CLdata%Cl_lensed(l, CT_Temp)*fac
-            this%CForLensing(l, 1, 2) = State%CLdata%Cl_lensed(l, CT_Cross)*fac
-            this%CForLensing(l, 2, 1) = this%CForLensing(l, 1, 2)
-            this%CForLensing(l, 2, 2) = State%CLdata%Cl_lensed(l, CT_E)*fac
+            this%CGrad(l, 1, 1) = CGrads(1, l)*fac
+            this%CGrad(l, 1, 2) = CGrads(5, l)*fac
+            this%CGrad(l, 2, 1) = this%CGrad(l, 1, 2)
+            this%CGrad(l, 2, 2) = CGrads(2, l)*fac
+            this%CGradB(l) = CGrads(3, l)*fac
+            this%CPerp(l, 2, 1) = CGrads(6, l)*fac
+            this%CPerp(l, 2, 2) = CGrads(4, l)*fac/2
             this%ll(l) = l*(l + 1._dl)
             this%sqrt_ll(l) = sqrt(this%ll(l))
             this%sqrt_ll2(l) = sqrt((l + 2._dl)*(l - 1._dl))
@@ -208,6 +221,8 @@
 
     subroutine GetLensingShell(this, l1, b, kernel)
     ! Lensing reduced bispectra b(:, field3, field2, field1) for given l1.
+    ! For each pair of l, one field is changed by lensing of the gradient of the other. The part of the lensed gradient
+    ! perpendicular to its wavevector only contributes when the changed field is polarization.
     ! kernel is what multiplies CPhi(1 + field1, l1), giving the bispectrum if l1 is much smaller than l2 and l3
     class(TBispectrumCalc), intent(in) :: this
     integer, intent(in) :: l1
@@ -216,14 +231,19 @@
     ! Half the ratio of 3j symbols with spin -2 and 2 for pairs of l (1 = l1, etc), and zero for the other l, to the
     ! symbol with zero m, for each field
     real(dl), dimension(this%lmax/2 + 1, 2) :: g12, g13, g23
+    ! The same for the perpendicular part of the gradient
+    real(dl), dimension(this%lmax/2 + 1, 2) :: p12, p13, p23
     real(dl), dimension(this%lmax/2 + 1) :: w1, w2, w3
     integer l2, l3, i, n, ix, first, field1, field2, field3
 
     g12(:, 1) = 0.5_dl
     g13(:, 1) = 0.5_dl
     g23(:, 1) = 0.5_dl
+    p12(:, 1) = 0
+    p13(:, 1) = 0
+    p23(:, 1) = 0
     ix = 0
-    associate(ll => this%ll, CPhi => this%CPhi, C => this%CForLensing)
+    associate(ll => this%ll, CPhi => this%CPhi, C => this%CGrad, D => this%CPerp)
         do l2 = max(this%lmin, l1), this%lmax
             n = CountL3(l1, l2, this%lmax, .false.)
             first = FirstL3(l1, l2, .false.) - 2
@@ -239,6 +259,9 @@
                     g12(i, 2) = HalfSpinRatio(-w3(i), l1, l2)
                     g13(i, 2) = HalfSpinRatio(-w2(i), l1, l3)
                     g23(i, 2) = HalfSpinRatio(-w1(i), l2, l3)
+                    p12(i, 2) = PerpRatio(-w3(i), l1, l2, g12(i, 2))
+                    p13(i, 2) = PerpRatio(-w2(i), l1, l3, g13(i, 2))
+                    p23(i, 2) = PerpRatio(-w1(i), l2, l3, g23(i, 2))
                 end do
             end if
             do field1 = 1, this%nfields
@@ -247,12 +270,15 @@
                         do i = 1, n
                             l3 = first + 2*i
                             b(ix + i, field3, field2, field1) = &
-                                w1(i)*(g13(i, field1)*CPhi(1 + field2, l2)*C(l3, field1, field3) + &
-                                g12(i, field1)*CPhi(1 + field3, l3)*C(l2, field1, field2)) + &
-                                w2(i)*(g12(i, field2)*CPhi(1 + field3, l3)*C(l1, field2, field1) + &
-                                g23(i, field2)*CPhi(1 + field1, l1)*C(l3, field2, field3)) + &
-                                w3(i)*(g23(i, field3)*CPhi(1 + field1, l1)*C(l2, field3, field2) + &
-                                g13(i, field3)*CPhi(1 + field2, l2)*C(l1, field3, field1))
+                                CPhi(1 + field1, l1)*( &
+                                w2(i)*g23(i, field2)*C(l3, field2, field3) + p23(i, field2)*D(l3, field2, field3) + &
+                                w3(i)*g23(i, field3)*C(l2, field3, field2) + p23(i, field3)*D(l2, field3, field2)) + &
+                                CPhi(1 + field2, l2)*( &
+                                w1(i)*g13(i, field1)*C(l3, field1, field3) + p13(i, field1)*D(l3, field1, field3) + &
+                                w3(i)*g13(i, field3)*C(l1, field3, field1) + p13(i, field3)*D(l1, field3, field1)) + &
+                                CPhi(1 + field3, l3)*( &
+                                w1(i)*g12(i, field1)*C(l2, field1, field2) + p12(i, field1)*D(l2, field1, field2) + &
+                                w2(i)*g12(i, field2)*C(l1, field2, field1) + p12(i, field2)*D(l1, field2, field1))
                         end do
                     end do
                 end do
@@ -262,8 +288,9 @@
                     do field3 = 1, this%nfields
                         do i = 1, n
                             l3 = first + 2*i
-                            kernel(ix + i, field3, field2) = w2(i)*g23(i, field2)*C(l3, field2, field3) + &
-                                w3(i)*g23(i, field3)*C(l2, field3, field2)
+                            kernel(ix + i, field3, field2) = &
+                                w2(i)*g23(i, field2)*C(l3, field2, field3) + p23(i, field2)*D(l3, field2, field3) + &
+                                w3(i)*g23(i, field3)*C(l2, field3, field2) + p23(i, field3)*D(l2, field3, field2)
                         end do
                     end do
                 end do
@@ -286,6 +313,19 @@
 
     end function HalfSpinRatio
 
+    pure real(dl) function PerpRatio(diff, la, lb, half_ratio)
+    ! Factor for the perpendicular part of the gradient, with diff and half_ratio as in HalfSpinRatio. The gradient of a
+    ! spin-s field is spin s + 1 and s - 1 parts, with opposite signs of C_perp. This is
+    ! sqrt(lc(lc+1))/2*(k_+ (la lb lc; -s, s+1, -1) - k_- (la lb lc; -s, s-1, 1))/(la lb lc; 0 0 0), with s = -2 and
+    ! k_+- = sqrt(lb(lb+1) - s(s+-1)), and is symmetric in la and lb
+    real(dl), intent(in) :: diff, half_ratio
+    integer, intent(in) :: la, lb
+
+    PerpRatio = (diff + 4)*half_ratio - &
+        diff*this%sqrt_ll2(la)*this%sqrt_ll2(lb)/(2*this%sqrt_ll(la)*this%sqrt_ll(lb))
+
+    end function PerpRatio
+
     end subroutine GetLensingShell
 
     subroutine GetOddLensingShell(this, l1, b)
@@ -295,21 +335,27 @@
     class(TBispectrumCalc), intent(in) :: this
     integer, intent(in) :: l1
     real(dl), intent(out) :: b(:, :, :, :)
-    real(dl) g(0:2*this%lmax + 1, 3) ! 3j symbols with spins at l1 and l3, at l2 and l3, and at l1 and l2
-    real(dl) w1, w2, w3
+    ! 3j symbols with spins at l1 and l3, at l2 and l3, and at l1 and l2; spins are 2 and -2 for g, 1 and -1 for h
+    real(dl), dimension(0:2*this%lmax + 1, 3) :: g, h
+    real(dl) w1, w2, w3, fac
     integer l2, l3, i, n, ix, field1, field2, field3
 
     b = 0
     ix = 0
-    associate(ll => this%ll, CPhi => this%CPhi, C => this%CForLensing)
+    associate(ll => this%ll, CPhi => this%CPhi)
         do l2 = max(this%lmin, l1), this%lmax
             n = CountL3(l1, l2, this%lmax, .true.)
             call GetThreeJs(g(max(2, l2 - l1), 1), l1, l2, 2, 0)
             call GetThreeJs(g(max(2, l2 - l1), 2), l1, l2, 0, 2)
             call GetThreeJs(g(l2 - l1, 3), l1, l2, 2, -2)
+            call GetThreeJs(h(max(1, l2 - l1), 1), l1, l2, 1, 0)
+            call GetThreeJs(h(max(1, l2 - l1), 2), l1, l2, 0, 1)
+            call GetThreeJs(h(l2 - l1, 3), l1, l2, 1, -1)
             do i = 1, n
                 l3 = FirstL3(l1, l2, .true.) + 2*(i - 1)
-                g(l3, :) = g(l3, :)*0.5_dl*sqrt((2*l1 + 1._dl)*(2*l2 + 1)*(2*l3 + 1)/const_fourpi)
+                fac = 0.5_dl*sqrt((2*l1 + 1._dl)*(2*l2 + 1)*(2*l3 + 1)/const_fourpi)
+                g(l3, :) = g(l3, :)*fac
+                h(l3, :) = h(l3, :)*fac
             end do
             do i = 1, n
                 l3 = FirstL3(l1, l2, .true.) + 2*(i - 1)
@@ -318,27 +364,47 @@
                 w3 = -ll(l3) + ll(l1) + ll(l2)
                 do field2 = 1, 2
                     do field3 = 1, 2
-                        b(ix + i, field3, field2, 3) = w1*( &
-                            g(l3, 1)*CPhi(1 + field2, l2)*C(l3, 2, field3) + &
-                            g(l3, 3)*CPhi(1 + field3, l3)*C(l2, 2, field2))
+                        b(ix + i, field3, field2, 3) = &
+                            CPhi(1 + field2, l2)*BPair(l1, l3, w1, w3, w2, g(l3, 1), h(l3, 1), field3) + &
+                            CPhi(1 + field3, l3)*BPair(l1, l2, w1, w2, w3, g(l3, 3), h(l3, 3), field2)
                     end do
                 end do
                 do field1 = 1, 2
                     do field3 = 1, 2
-                        b(ix + i, field3, 3, field1) = w2*( &
-                            -g(l3, 3)*CPhi(1 + field3, l3)*C(l1, 2, field1) + &
-                            g(l3, 2)*CPhi(1 + field1, l1)*C(l3, 2, field3))
+                        b(ix + i, field3, 3, field1) = &
+                            -CPhi(1 + field3, l3)*BPair(l2, l1, w2, w1, w3, g(l3, 3), h(l3, 3), field1) + &
+                            CPhi(1 + field1, l1)*BPair(l2, l3, w2, w3, w1, g(l3, 2), h(l3, 2), field3)
                     end do
                     do field2 = 1, 2
-                        b(ix + i, 3, field2, field1) = w3*( &
-                            -g(l3, 2)*CPhi(1 + field1, l1)*C(l2, 2, field2) - &
-                            g(l3, 1)*CPhi(1 + field2, l2)*C(l1, 2, field1))
+                        b(ix + i, 3, field2, field1) = &
+                            -CPhi(1 + field1, l1)*BPair(l3, l2, w3, w2, w1, g(l3, 2), h(l3, 2), field2) - &
+                            CPhi(1 + field2, l2)*BPair(l3, l1, w3, w1, w2, g(l3, 1), h(l3, 1), field1)
                     end do
                 end do
             end do
             ix = ix + n
         end do
     end associate
+
+    contains
+
+    pure real(dl) function BPair(lB, l, wB, w, w_lens, g2, g1, field)
+    ! Response to a lens of B at lB and field (T or E) at l, for 3j symbols g2 and g1 with spins 2 and 1. The w are for
+    ! each l of the triangle. From lensing of the gradient of the field, and of the gradient of B if B is itself lensed.
+    integer, intent(in) :: lB, l, field
+    real(dl), intent(in) :: wB, w, w_lens, g2, g1
+    real(dl) perp
+
+    ! As PerpRatio, for odd parity
+    perp = (4 - w_lens)*g2 - 2*this%sqrt_ll2(lB)*this%sqrt_ll2(l)*g1
+    BPair = wB*g2*this%CGrad(l, 2, field) + perp*this%CPerp(l, 2, field)
+    if (field == 1) then
+        BPair = BPair - 2*this%sqrt_ll(lB)*this%sqrt_ll(l)*g1*this%CPerp(lB, 2, 1)
+    else
+        BPair = BPair + w*g2*this%CGradB(lB) - perp*this%CPerp(lB, 2, 2)
+    end if
+
+    end function BPair
 
     end subroutine GetOddLensingShell
 
@@ -1064,7 +1130,10 @@
         full_output = ThisParams%FullOutputFile /= ''
         if (ThisParams%DoFisher) call GetSampleL(CP%Accuracy%AccuracyBoost, Calc%lmax, SampleL)
 
-        if (Calc%lens_ix > 0) call InitLensingSpectra(Calc, State)
+        if (Calc%lens_ix > 0) then
+            call InitLensingSpectra(Calc, State)
+            if (global_error_flag /= 0) return
+        end if
         if (HasPrimordial(ThisParams)) then
             if (DebugMsgs) call Timer%Start()
             call GetRadialFunctions(Calc, State, CTrans)
