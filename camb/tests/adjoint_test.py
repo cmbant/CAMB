@@ -15,10 +15,8 @@ try:
 except ImportError:
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
     import camb
-from camb._config import config
-from camb.baseconfig import lib_import
 from camb.derivatives import _NeighbourModels
-from camb.gradient import _Adjoint, _assemble_gradient
+from camb.gradient import _Adjoint, _assemble_gradient, _call
 
 
 def int_arg(value):
@@ -27,9 +25,7 @@ def int_arg(value):
 
 def call(module, name, results, *args):
     """Call a Fortran module subroutine whose first argument is CAMBdata"""
-    args = [a.ctypes.data_as(ctypes.c_void_p) if isinstance(a, np.ndarray) else a for a in args]
-    lib_import(module, "", name)(ctypes.byref(results), *args)
-    config.check_global_error(name)
+    _call(module, name, ctypes.byref(results), *args)
 
 
 class Adjoint(_Adjoint):
@@ -316,6 +312,22 @@ class GradientTest(unittest.TestCase):
             terms = weight * derivatives[name]["total"]
             # (error in units of the typical size of the terms, limited by the accuracy of both calculations)
             self.assertLess(abs(result.gradient[name] - np.sum(terms)) / np.sqrt(np.sum(terms**2)), 0.08, msg=name)
+
+    def test_default_steps(self):
+        # The default steps of the neighbouring models are small enough: halving them hardly changes the gradient of
+        # low multipoles, which are the most sensitive (get_derivatives' step for mnu gives a 16% error here)
+        args = model_args | {"NonLinear": "NonLinear_none", "lens_potential_accuracy": 1}
+        cls = camb.get_results(camb.set_params(**args)).get_cmb_power_spectra(lmax=500, raw_cl=True)
+        half = {"mnu": 0.0025, "omch2": 0.00015, "nnu": 0.00625}
+        for key, lmin, lmax, tolerance in (("lens_potential", 2, 30, 0.02), ("total", 30, 100, 1.5e-3)):
+            weight = np.zeros_like(cls[key])
+            weight[lmin:lmax, 0] = 1 / cls[key][lmin:lmax, 0]
+            default, halved = (
+                camb.get_gradient(list(half), {key: weight}, raw_cl=True, steps=steps, **args).gradient
+                for steps in (None, half)
+            )
+            for name in half:
+                self.assertAlmostEqual(default[name] / halved[name], 1, delta=tolerance, msg=f"{name} {key}")
 
     def test_unsupported_parameters(self):
         weights = {"total": np.ones((10, 4))}

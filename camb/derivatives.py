@@ -15,8 +15,14 @@ from .camb import _get_setter_spec, get_results, get_transfer_functions, set_par
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
 from .results import CAMBdata
 
-# Default finite difference steps, as (step, is_relative), chosen for default accuracy settings
-_default_steps: dict[str, tuple[float, bool]] = {
+
+def _mnu_step(mnu: float) -> float:
+    """Default step for mnu: a fixed step, but only a fraction of a small mass"""
+    return min(0.02, mnu / 3) if mnu > 0 else 0.02
+
+
+# Default finite difference steps, as (step, is_relative) or a function of the value, chosen for default accuracy settings
+_default_steps: dict[str, tuple[float, bool] | Callable[[float], float]] = {
     "H0": (0.005, True),
     "ombh2": (0.01, True),
     "omch2": (0.01, True),
@@ -29,7 +35,7 @@ _default_steps: dict[str, tuple[float, bool]] = {
     "nrun": (0.005, False),
     "nrunrun": (0.005, False),
     "r": (0.01, False),
-    "mnu": (0.02, False),
+    "mnu": _mnu_step,
     "omnuh2_active": (0.0002, False),
     "meffsterile": (0.02, False),
     "omwdmh2": (0.001, False),
@@ -259,6 +265,7 @@ class _NeighbourModels:
         params: CAMBparams | None,
         steps: dict[str, float] | None,
         set_params_args: dict,
+        default_steps: dict | None = None,
     ):
         if isinstance(names, str):
             names = [names]
@@ -275,6 +282,7 @@ class _NeighbourModels:
         values: dict[str, float] = {}
         kinds: dict[str, str] = {}
         step_sizes: dict[str, float] = {}
+        defaults = _default_steps | (default_steps or {})
         for name in names:
             matches = [(kind, spec[name]) for kind, spec in setters if name in spec]
             kinds[name] = matches[0][0] if matches else "other"
@@ -287,10 +295,13 @@ class _NeighbourModels:
             values[name] = float(value)
             if steps and name in steps:
                 step = steps[name]
-            elif name in _default_steps:
-                step, relative = _default_steps[name]
-                if relative:
-                    step *= abs(value)
+            elif name in defaults:
+                if callable(default_step := defaults[name]):
+                    step = default_step(value)
+                else:
+                    step, relative = default_step
+                    if relative:
+                        step *= abs(value)
             else:
                 raise CAMBValueError(f"No default step for {name}: give one using steps={{'{name}': ...}}")
             if not step > 0:

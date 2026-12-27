@@ -12,7 +12,7 @@ import ctypes
 from collections.abc import Callable, Sequence
 
 from ._config import config
-from .baseconfig import CAMBError, CAMBValueError, lib_import, np
+from .baseconfig import CAMBError, CAMBValueError, camblib, lib_import, np
 from .camb import get_background, get_transfer_functions
 from .derivatives import _NeighbourModels
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
@@ -22,6 +22,13 @@ _unlensed_keys = ("unlensed_scalar", "unlensed_total")
 _spectra = ("total", *_unlensed_keys, "lensed_scalar", "lens_potential")
 # Parameters changing the background or thermal history that are supported (in flat models)
 _evolution_names = ("H0", "thetastar", "cosmomc_theta", "ombh2", "omch2", "mnu", "tau", "zrei", "YHe", "nnu")
+# Default steps of the neighbouring models where they differ from those of get_derivatives: only backgrounds and thermal
+# histories are differenced, which have no numerical noise at these sizes but visible curvature at larger ones
+_gradient_steps = {
+    "omch2": (0.0025, True),
+    "nnu": (0.0125, False),
+    "mnu": lambda mnu: min(0.01, mnu / 12) if mnu > 0 else 0.01,
+}
 # Number of points of the grid in log(tau) used for the derivatives of the background quantities
 _background_grid = 4000
 
@@ -37,7 +44,8 @@ def _zeros(*shape) -> np.ndarray:
 def _call(module: str, name: str, *args) -> None:
     """Call a Fortran module subroutine, passing numpy arrays by reference"""
     args = [a.ctypes.data_as(ctypes.c_void_p) if isinstance(a, np.ndarray) else a for a in args]
-    lib_import(module, "", name)(*args)
+    # A separate function object, without the argtypes that other callers may have set for the same routine
+    camblib[lib_import(module, "", name).__name__](*args)
     config.check_global_error(name)
 
 
@@ -457,13 +465,13 @@ def get_gradient(
         :meth:`~.results.CAMBdata.get_cmb_power_spectra` (first index l from zero; it may be shorter than the computed
         range). Or a function of such a dictionary of spectra that returns (L, dictionary of dL/d(spectrum)).
     :param params: as for :func:`~.derivatives.get_derivatives`
-    :param steps: as for :func:`~.derivatives.get_derivatives`
+    :param steps: as for :func:`~.derivatives.get_derivatives`, with smaller default values for omch2, nnu and mnu
     :param CMB_unit: units of the spectra, as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
     :param raw_cl: as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`GradientResults`
     """
-    models = _NeighbourModels(names, params, steps, set_params_args)
+    models = _NeighbourModels(names, params, steps, set_params_args, _gradient_steps)
     base_params = models.base_params
     evolution_names = [name for name in models.names if models.kinds[name] != "power"]
     if unsupported := [name for name in evolution_names if name not in _evolution_names]:
