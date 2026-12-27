@@ -105,6 +105,64 @@ class DerivativesTest(unittest.TestCase):
         low_l = slice(2, 50)
         np.testing.assert_allclose(dcls["total"][low_l, 2], dcls["tensor"][low_l, 2], rtol=1e-3)
 
+    def test_covariance(self):
+        def inputs(results):
+            pars = results.Params
+            dark_energy, power = pars.DarkEnergy, pars.InitPower
+            return {"H0": pars.H0, "ombh2": pars.ombh2, "w": dark_energy.w, "As": power.As, "ns": power.ns}
+
+        def get_cls(results):
+            return results.get_cmb_power_spectra(spectra=["total"])["total"][2:, 0]
+
+        args = params | {"w": -0.95, "mnu": 0}
+        names = ["mnu", *inputs(camb.CAMBdata())]
+        sigmas = np.array([0.1, 10, 2e-4, 0.3, 3e-11, 0.004])
+        correlation = np.identity(6)
+        correlation[1, 3] = correlation[3, 1] = -0.999
+        correlation[2, 5] = correlation[5, 2] = 0.6
+        covariance = correlation * np.outer(sigmas, sigmas)
+        derivs = camb.get_derivatives(names, covariance=covariance, **args)
+
+        # derivatives are still with respect to the separate parameters
+        for name, derivative in derivs.diff(inputs).items():
+            for key, value in derivative.items():
+                self.assertAlmostEqual(value * derivs.steps[name] / derivs.steps[key], float(name == key), 7)
+        separate = camb.get_derivatives(names, **args)
+        for name, derivative in derivs.diff(get_cls).items():
+            expected = separate.diff(get_cls, name)
+            np.testing.assert_allclose(derivative, expected, atol=0.02 * np.abs(expected).max())
+
+        # H0 and w are changed together, by up to one step, and mnu is not decreased from zero
+        changes = []
+        for _, results in derivs._neighbours["w"]:
+            values = inputs(results)
+            self.assertEqual(results.Params.omnuh2, 0)
+            changes.append([(values[name] - args[name]) / derivs.steps[name] for name in names[1:]])
+        self.assertLess(np.abs(changes).max(), 1 + 1e-7)
+        self.assertTrue(any(min(abs(change[0]), abs(change[2])) > 0.1 for change in changes))
+
+        # functions are only evaluated once for each model
+        calls = []
+        derivs.diff(lambda results: calls.append(results) or 0.0)
+        self.assertEqual(len(calls), len({id(results) for results in calls}))
+        self.assertEqual(len(calls), 1 + 2 * len(names))
+
+        # combinations of primordial parameters
+        power = camb.get_derivatives(["As", "ns"], covariance=covariance[np.ix_([4, 5], [4, 5])], **params)
+        cls = power.results.get_cmb_power_spectra(spectra=["unlensed_scalar"])["unlensed_scalar"]
+        dcls = power.get_cmb_power_spectra(spectra=["unlensed_scalar"])["As"]["unlensed_scalar"]
+        np.testing.assert_allclose(dcls[2:, 0], cls[2:, 0] / params["As"], rtol=1e-4)
+
+        fixed_theta = {key: value for key, value in params.items() if key != "H0"} | {"thetastar": 0.01041, "w": -0.95}
+        derivs = camb.get_derivatives(["thetastar", "w"], covariance=[[1e-10, 5e-7], [5e-7, 1e-2]], **fixed_theta)
+        derived = derivs.get_derived_params()
+        self.assertAlmostEqual(derived["w"]["thetastar"], 0, delta=1e-4)
+        self.assertAlmostEqual(derived["thetastar"]["thetastar"], 100, delta=1e-3)
+
+        for bad in (np.identity(3), np.array([[1, 0.5], [0, 1]]), np.diag([1, 0]), np.diag([1, np.nan])):
+            with self.assertRaisesRegex(CAMBValueError, "covariance must be"):
+                camb.get_derivatives(["As", "ns"], covariance=bad, **params)
+
     def test_transfers_only(self):
         args = {
             "H0": 67.5,

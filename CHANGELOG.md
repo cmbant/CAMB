@@ -104,8 +104,9 @@ Some models and options change by more:
 ### New features and changed defaults
 
 - `camb.get_derivatives` gives derivatives of the power spectra, derived parameters and other results with respect to input
-  parameters, at fixed `H0` or `theta`, by finite differences. `camb.jax_interface.get_jax_function` provides likelihood
-  gradients with JAX, which is not a required dependency.
+  parameters, at fixed `H0` or `theta`, by finite differences. Nearly degenerate parameters can be varied in uncorrelated
+  combinations. `camb.jax_interface.get_jax_function` provides likelihood gradients with JAX, which is not a required
+  dependency.
 - `PTHalofit` non-linear model (`non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear
   scales and HMcode on smaller scales. It agrees better than HMcode with emulators at `k < 0.2 h/Mpc` and for CMB lensing
   (they were also used to fit its parameters), and includes non-linear velocity spectra. `SecondOrderPK` is also much faster,

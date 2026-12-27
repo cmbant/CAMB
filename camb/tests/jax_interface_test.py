@@ -49,6 +49,12 @@ class JaxInterfaceTest(unittest.TestCase):
             np.testing.assert_allclose(theory(x), total(derivs.results), rtol=1e-10)
             self.assertEqual((derivative_calls.call_count, runs.call_count), (1, 1))
 
+        # vary the parameters in combination
+        covariance = np.outer(x, x) * [[1e-8, 0, 0], [0, 1e-4, 5e-5], [0, 5e-5, 1e-4]]
+        combined = camb.jax_interface.get_jax_function(names, covariance=covariance, **fiducial, **fixed)
+        derivs = camb.get_derivatives(names, covariance=covariance, **fiducial, **fixed)
+        np.testing.assert_allclose(jax.jacrev(combined)(x)[..., 1], derivs.diff(total, "ombh2"), rtol=1e-8, atol=1e-6)
+
         with self.assertRaisesRegex(Exception, "CAMB failed for"):
             jax.block_until_ready(theory(x * [2, 1, 1]))
 

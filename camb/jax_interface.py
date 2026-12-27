@@ -17,6 +17,7 @@ def get_jax_function(
     func: Callable[[CAMBdata], np.ndarray] | None = None,
     params: CAMBparams | None = None,
     steps: dict[str, float] | None = None,
+    covariance: np.ndarray | None = None,
     **set_params_args,
 ) -> Callable:
     r"""
@@ -32,6 +33,7 @@ def get_jax_function(
         :math:`\mu{\rm K}^2`, as an array [0:lmax+1, 0:4].
     :param params: as for :func:`~.derivatives.get_derivatives`
     :param steps: as for :func:`~.derivatives.get_derivatives`
+    :param covariance: as for :func:`~.derivatives.get_derivatives`
     :param set_params_args: arguments for :func:`~.camb.set_params`, including fiducial values of all of names (there
         is one CAMB run at these values here, to get the shape of the output)
     :return: function of a one-dimensional array of the values of names, in the same order
@@ -68,9 +70,10 @@ def get_jax_function(
         return np.asarray(func(get_results(pars)), dtype=np.float64)
 
     def run_derivatives(values):
-        derivs = get_derivatives(names, params, steps, **arguments(values))
+        derivs = get_derivatives(names, params, steps, covariance, **arguments(values))
         value = np.asarray(func(derivs.results), dtype=np.float64)
-        return value, np.stack([np.asarray(derivs.diff(func, name), dtype=np.float64) for name in names], axis=-1)
+        jacobian = derivs.diff(func)
+        return value, np.stack([np.asarray(jacobian[name], dtype=np.float64) for name in names], axis=-1)
 
     def callback(function):
         def wrapped(values):
