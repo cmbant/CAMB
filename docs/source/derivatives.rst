@@ -152,29 +152,23 @@ neutrinos in the base model. Tensor spectra, source windows and custom sources a
 parameters with ``AccurateReionization`` and ``AccuratePolarization`` both off, or with reionization much sharper
 than the default (``delta_redshift`` below about 0.05). Anything not supported raises an error.
 
-The dependence of the non-linear lensing correction on the parameters is included for parameters of the primordial
-power spectrum, but by default neglected for the others. With non-linear lensing (the default) neglecting it changes
-the derivatives of the lensing potential spectrum with respect to those parameters by up to about 10%, and those of
-the lensed CMB spectra much less (the relative error for ``tau`` can be 30%, but the lensing potential hardly depends
-on it). This can matter a lot along degeneracies: in a forecast with lensing and ``H0`` and ``mnu``, errors in the
-gradient were up to 0.6 of the posterior width. Set ``nonlinear_ratio_derivatives=True`` to include it (or use
-:func:`~camb.derivatives.get_derivatives`)::
-
-  result = camb.get_gradient(names, log_like, nonlinear_ratio_derivatives=True, **model_args)
-
-The gradient then agrees with finite differences about as well as with linear lensing
-(``NonLinear="NonLinear_none"``), where the two agree to the accuracy of the calculation, typically about a percent.
-It takes about half the time of an ordinary calculation more for each parameter other than those of the primordial
-power spectrum, ``tau``, ``zrei`` and ``YHe``.
+Gradients agree with finite differences to the accuracy of the calculation, typically about a percent. With non-linear
+lensing (the default) this includes the dependence of the non-linear correction on the parameters, which takes about
+half the time of an ordinary calculation for each parameter other than those of the primordial power spectrum,
+``tau``, ``zrei`` and ``YHe``. A sampler with an exact accept step only needs an approximate gradient, and can use
+``nonlinear_ratio_derivatives=False`` to neglect it for those parameters. This changes derivatives of the lensing
+potential spectrum by up to about 10%, and those of the lensed CMB spectra much less. In a forecast with lensing, ``H0``
+and ``mnu``, errors in the gradient were then up to 0.6 in units of the posterior width.
 
 :func:`~camb.gradient.get_gradient` does not take a ``covariance``: it calculates the derivatives at fixed angle, so
-their errors largely cancel along degeneracies. In a forecast with ``H0`` and ``mnu`` (correlation -0.99) and linear
-lensing, the errors in the gradient were 0.001 to 0.02 in units of the posterior width.
+their errors largely cancel along degeneracies. In a forecast with ``H0`` and ``mnu`` (correlation -0.99), the errors
+in the gradient were 0.001 to 0.02 in units of the posterior width.
 
 With ``lmax=2500`` at default accuracy, a gradient with respect to six parameters including ``H0``, ``ombh2`` and
-``omch2`` took about the time of six or seven ordinary calculations, with nine parameters about seven, and with only
-``As`` and ``ns`` about two (:func:`~camb.derivatives.get_derivatives` for six parameters: about nine). Most of it is
-in the backward evolution of the perturbations, a record of which is kept (some tens of megabytes).
+``omch2`` took about the time of eight ordinary calculations (six or seven with ``nonlinear_ratio_derivatives=False``),
+and with only ``As`` and ``ns`` about two. For the same six parameters :func:`~camb.derivatives.get_derivatives` took 9
+to 11. Most of the time is in the backward evolution of the perturbations, a record of which is kept (some tens of
+megabytes).
 
 Reverse mode in JAX
 ^^^^^^^^^^^^^^^^^^^
@@ -201,7 +195,7 @@ one gradient for every element of the output). ``jax.vmap`` works, one point at 
 The value and gradient are calculated separately: an ordinary run for the value, then one
 :func:`~camb.gradient.get_gradient` call, which repeats the run while recording the evolution. So nothing is kept
 between the two, and ``value_and_grad`` costs about one ordinary run more than :func:`~camb.gradient.get_gradient`
-(7 to 9 ordinary runs in total for six parameters at ``lmax=2500`` on one or two threads). CAMB calculations made
+(about 9 ordinary runs in total for six parameters at ``lmax=2500``). CAMB calculations made
 through JAX functions are run one at a time; do not run other CAMB calculations from other threads at the same time.
 
 .. automodule:: camb.derivatives

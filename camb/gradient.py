@@ -512,7 +512,7 @@ def get_gradient(
     steps: dict[str, float] | None = None,
     CMB_unit=None,
     raw_cl: bool = False,
-    nonlinear_ratio_derivatives: bool = False,
+    nonlinear_ratio_derivatives: bool = True,
     **set_params_args,
 ) -> GradientResults:
     r"""
@@ -538,10 +538,9 @@ def get_gradient(
     (with massive neutrinos in the base model), tau, zrei, YHe and nnu. Tensor spectra, source windows and custom
     sources are not supported; anything not supported raises an error.
 
-    The dependence of the non-linear lensing correction on primordial power spectrum parameters is included. That on
-    the other parameters is neglected unless nonlinear_ratio_derivatives is True (neglecting it mostly affects
-    derivatives of the lensing potential spectrum, by up to about 10% (more for tau, whose effect on it is very small);
-    see the documentation).
+    With non-linear lensing, about a sixth of the time for six parameters is for the dependence of the non-linear
+    correction on the parameters other than the primordial ones. For samplers that only need an approximate gradient, it
+    can be neglected with nonlinear_ratio_derivatives=False; see the documentation.
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param cotangents: dictionary of dL/d(spectrum), with keys from "total", "unlensed_scalar", "unlensed_total",
@@ -552,10 +551,11 @@ def get_gradient(
     :param steps: as for :func:`~.derivatives.get_derivatives`, with smaller default values for omch2, nnu and mnu
     :param CMB_unit: units of the spectra, as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
     :param raw_cl: as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
-    :param nonlinear_ratio_derivatives: with non-linear lensing, also include the dependence of the non-linear
-        correction on the parameters other than the primordial ones. This calculates the matter transfer functions of
-        one neighbouring model for each parameter except tau, zrei and YHe (about half the time of an ordinary
-        calculation each).
+    :param nonlinear_ratio_derivatives: with non-linear lensing, include the dependence of the non-linear correction
+        on the parameters other than the primordial ones. This calculates the matter transfer functions of one
+        neighbouring model for each parameter except tau, zrei and YHe (about half the time of an ordinary
+        calculation each). Neglecting it mostly affects derivatives of the lensing potential spectrum, by up to about
+        10%.
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`GradientResults`
     """

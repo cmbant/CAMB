@@ -364,6 +364,7 @@ class GradientTest(unittest.TestCase):
         self.assertAlmostEqual(gradient[0] / expected, 1, delta=0.01)
         self.assertGreater(abs(gradient[1] / expected - 1), 0.03)
 
+    def test_sharp_reionization(self):
         # Low multipoles with sharp transitions in the ionization history, which need a finer grid for the background
         # quantities than the rest of the evolution, and smaller steps for tau
         args = {"H0": 67.4, "ombh2": 0.02237, "omch2": 0.12, "tau": 0.055, "mnu": 0.06, "As": 2.1e-9, "ns": 0.965}
