@@ -4,28 +4,40 @@ With no arguments, rewrite fortran/equations_scalar.f90 and fortran/equations_sc
 Otherwise: generate.py equations_file output_directory
 
 The format, and what is checked, are described in README.md. Every statement is parsed completely into expression
-trees, which are written out token for token, so that order and brackets, and hence the arithmetic, are as written.
+trees (syntax.py), which are written out token for token, so that order and brackets, and hence the arithmetic, are as written.
 """
 
 import functools
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
-TOKEN = re.compile(
-    r"(?P<num>\d+\.(?!\.)\d*(?:[ed][+-]?\d+)?|\d+(?:[ed][+-]?\d+)?|\.\d+(?:[ed][+-]?\d+)?)"
-    r"|(?P<name>[A-Za-z_]\w*(?:%[A-Za-z_]\w*)*)"
-    r"|(?P<op>\*\*|==|/=|<=|>=|\.\.|[-+*/(),<>=:'\[\]])"
-    r"|(?P<space>\s+)"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from syntax import (
+    PRECEDENCE,
+    Array,
+    Binary,
+    FormatError,
+    Line,
+    Node,
+    Num,
+    Paren,
+    Parser,
+    Ref,
+    Statement,
+    Unary,
+    children,
+    number_only,
+    parse_statements,
+    read_lines,
+    show,
 )
+
 # Fortran intrinsics, and functions of the module, that expressions may call
 FUNCTIONS = {"sqrt", "exp", "log", "log10", "sin", "cos", "tan", "sinh", "cosh", "tanh", "atan", "abs", "min", "max"}
 FUNCTIONS |= {"merge", "any", "size", "associated", "f_K"}
 LOOP_INDICES = {"l", "iq", "nu"}
-# Precedence of the operators, lowest first ("neg" is a sign)
-PRECEDENCE = {"or": 1, "and": 2, "not": 3, "==": 4, "/=": 4, "<": 4, ">": 4, "<=": 4, ">=": 4}
-PRECEDENCE |= {"+": 5, "-": 5, "neg": 5, "*": 6, "/": 6, "**": 7}
 ADDRESSABLE = ("ay", "ayprime", "OutputSources", "CustomSources")
 MAX_LINE = 118
 
@@ -66,246 +78,6 @@ BLOCK_HEADER = """\
     ! In a batch, modes end tight coupling at their own times: in between, all modes have the variables without tight
     ! coupling but some still use the tight coupling equations (mixed is true).
 """
-
-
-class FormatError(Exception):
-    pass
-
-
-@dataclass
-class Line:
-    number: int
-    text: str
-    comment: str = ""
-    block: list["Line"] = field(default_factory=list)
-
-
-def read_lines(path: Path) -> list[Line]:
-    """The file as a tree of statements by indentation. A statement continues onto the next lines while brackets
-    are open. Comments are kept, in place"""
-    root: list[Line] = []
-    stack: list[tuple[int, list[Line]]] = [(0, root)]
-    pending: Line | None = None
-    depth = 0
-    with open(path, encoding="utf-8") as file:
-        for number, raw in enumerate(file, 1):
-            raw = raw.rstrip()
-            if len(raw) > 120:
-                raise FormatError(f"line {number}: longer than 120 columns")
-            code, _, comment = raw.partition("#")
-            change = sum(code.count(x) for x in "([") - sum(code.count(x) for x in ")]")
-            if pending:
-                pending.text += " " + code.strip()
-                if comment:
-                    pending.comment = (pending.comment + " " + comment.strip()).strip()
-                depth += change
-                if depth <= 0:
-                    pending = None
-                continue
-            indent = len(code) - len(code.lstrip())
-            if not code.strip():
-                if comment:
-                    while len(raw) - len(raw.lstrip()) < stack[-1][0]:
-                        stack.pop()
-                    stack[-1][1].append(Line(number, "", comment.strip()))
-                continue
-            closed = False
-            while indent < stack[-1][0]:
-                stack.pop()
-                closed = True
-            if indent > stack[-1][0]:
-                parents = [x for x in stack[-1][1] if x.text]
-                if closed or not parents:
-                    raise FormatError(f"line {number}: unexpected indentation")
-                parent = parents[-1]
-                # comments between a statement and its indented block belong to the block
-                while stack[-1][1][-1] is not parent:
-                    parent.block.insert(0, stack[-1][1].pop())
-                stack.append((indent, parent.block))
-            line = Line(number, code.strip(), comment.strip())
-            stack[-1][1].append(line)
-            if change > 0:
-                pending, depth = line, change
-    if pending:
-        raise FormatError(f"line {pending.number}: unclosed bracket")
-    return root
-
-
-# -------------------------------------------------------------------------------------------------- expression trees
-
-
-@dataclass
-class Num:
-    text: str
-
-
-@dataclass
-class Ref:
-    """A name, with primes for time derivatives, and the arguments or indices if it has brackets"""
-
-    name: str
-    primes: int = 0
-    args: list | None = None
-
-
-@dataclass
-class Paren:
-    """Brackets as written"""
-
-    inner: "Node"
-
-
-@dataclass
-class Array:
-    items: list
-
-
-@dataclass
-class Unary:
-    op: str  # "neg", "+" or "not"
-    operand: "Node"
-
-
-@dataclass
-class Binary:
-    op: str
-    left: "Node"
-    right: "Node"
-
-
-Node = Num | Ref | Paren | Array | Unary | Binary
-
-
-def children(node: Node) -> list:
-    match node:
-        case Ref(args=args):
-            return args or []
-        case Paren(x) | Unary(_, x):
-            return [x]
-        case Array(items):
-            return items
-        case Binary(_, a, b):
-            return [a, b]
-    return []
-
-
-def number_only(node: Node) -> bool:
-    return isinstance(node, Num) or (not isinstance(node, Ref) and all(number_only(x) for x in children(node)))
-
-
-def show(node: Node) -> str:
-    """An expression as in the equations file"""
-    match node:
-        case Num(text):
-            return text
-        case Ref(name, primes, args):
-            return name + ("" if args is None else f"({', '.join(map(show, args))})") + "'" * primes
-        case Paren(x):
-            return f"({show(x)})"
-        case Array(items):
-            return f"[{', '.join(map(show, items))}]"
-        case Unary(op, x):
-            return ("not " if op == "not" else "-" if op == "neg" else "+") + show(x)
-        case Binary(op, a, b):
-            return f"{show(a)} {op} {show(b)}"
-
-
-class Parser:
-    """The tokens of one statement"""
-
-    def __init__(self, text: str, number: int):
-        self.number = number
-        self.tokens: list[tuple[str, str]] = []
-        position = 0
-        while position < len(text):
-            match = TOKEN.match(text, position)
-            if not match:
-                self.fail(f"cannot read '{text[position:]}'")
-            if match.lastgroup != "space":
-                self.tokens.append((match.lastgroup, match.group()))
-            position = match.end()
-        self.at = 0
-
-    def fail(self, message: str):
-        raise FormatError(f"line {self.number}: {message}")
-
-    def peek(self, ahead: int = 0) -> str:
-        return self.tokens[self.at + ahead][1] if self.at + ahead < len(self.tokens) else ""
-
-    def accept(self, *words: str) -> str:
-        word = self.peek()
-        if word and word in words:
-            self.at += 1
-            return word
-        return ""
-
-    def expect(self, *words: str) -> str:
-        word = self.accept(*words)
-        if not word:
-            self.fail(f"expected '{words[0]}' " + (f"before '{self.peek()}'" if self.peek() else "at the end"))
-        return word
-
-    def end(self) -> None:
-        if self.peek():
-            self.fail(f"unexpected '{self.peek()}'")
-
-    def name(self) -> str:
-        if self.at >= len(self.tokens) or self.tokens[self.at][0] != "name":
-            self.fail(f"expected a name, not '{self.peek() or 'the end of the line'}'")
-        self.at += 1
-        return self.tokens[self.at - 1][1]
-
-    def primed_name(self) -> str:
-        name = self.name()
-        while self.accept("'"):
-            name += "'"
-        return name
-
-    def expressions(self) -> list[Node]:
-        items = [self.expression()]
-        while self.accept(","):
-            items.append(self.expression())
-        return items
-
-    def expression(self, level: int = 1) -> Node:
-        """An expression of operators of at least this precedence"""
-        if level <= 3 and self.accept("not"):
-            node = Unary("not", self.expression(3))
-        elif level <= 5 and (sign := self.accept("-", "+")):
-            node = Unary("neg" if sign == "-" else "+", self.expression(6))
-        else:
-            node = self.primary()
-        while (op := self.peek()) in PRECEDENCE and op != "not" and PRECEDENCE[op] >= level:
-            self.at += 1
-            # ** associates to the right, the others to the left
-            node = Binary(op, node, self.expression(PRECEDENCE[op] + (op != "**")))
-        return node
-
-    def primary(self) -> Node:
-        kind, word = self.tokens[self.at] if self.at < len(self.tokens) else ("", "")
-        if not kind:
-            self.fail("an expression is incomplete")
-        self.at += 1
-        if kind == "num":
-            return Num(word)
-        if word == "(":
-            node = Paren(self.expression())
-            self.expect(")")
-            return node
-        if word == "[":
-            node = Array(self.expressions())
-            self.expect("]")
-            return node
-        if kind != "name" or word in ("and", "or", "not"):
-            self.fail(f"unexpected '{word}'")
-        args = None
-        if self.accept("("):
-            args = [] if self.peek() == ")" else self.expressions()
-            self.expect(")")
-        primes = 0
-        while self.accept("'"):
-            primes += 1
-        return Ref(word, primes, args)
 
 
 def fortran_name(name: str) -> str:
@@ -440,7 +212,7 @@ class Generator:
         self.header(lines[:split], assumptions)
         rest = lines[split + 1 :]
         first_routine = next((i for i, x in enumerate(rest) if x.text.startswith("routine ")), len(rest))
-        self.body = rest[:first_routine]
+        self.body = parse_statements(rest[:first_routine])
         self.routines = [x for x in rest[first_routine:] if x.text]
         self.supplied = self.time | self.per_mode | self.per_mode_l | self.constants | self.outputs
         self.reset()
@@ -827,55 +599,26 @@ class Generator:
 
     # ---------------------------------------------------------------------------------------------- statements
 
-    def statements(self, lines: list[Line], indent: int) -> list[str]:
+    def statements(self, statements: list[Statement], indent: int) -> list[str]:
         out: list[str] = []
         pad = "    " * indent
-        i = 0
-        while i < len(lines):
-            line = lines[i]
-            i += 1
-            number = self.line = line.number
-            if line.comment:
-                out.append(f"{pad}! {line.comment}")
-            if not line.text:
+        for s in statements:
+            number = self.line = s.number
+            if s.comment and s.kind != "if":
+                out.append(f"{pad}! {s.comment}")
+            if s.kind == "comment":
                 continue
-            p = Parser(line.text, number)
-            word = p.peek()
-            blocks = ("if", "for", "momenta", "tight_modes", "hierarchy", "sources", "transfers")
-            if line.block and word not in blocks:
-                p.fail("this is not a statement that has an indented block")
-            if not line.block and word in blocks:
-                p.fail(f"'{word}' needs an indented block")
-            # names used as keywords can also be assigned
-            keyword = "" if p.peek(1) in ("=", "(", "'") and word not in ("if", "elif") else word
-            if keyword == "if":
-                chain = [line]
-                while True:
-                    j = i
-                    while j < len(lines) and not lines[j].text:
-                        j += 1
-                    if j == len(lines) or not re.match(r"(elif\b|else\b)", lines[j].text):
-                        break
-                    notes = " ".join(x.comment for x in [*lines[i:j], lines[j]])
-                    chain.append(Line(lines[j].number, lines[j].text, notes.strip(), lines[j].block))
-                    i = j + 1
-                    if lines[j].text.startswith("else"):
-                        break
-                out += self.branches(chain, indent)
-            elif keyword in ("elif", "else"):
-                p.fail(f"'{word}' without 'if'")
-            elif keyword == "read":
-                p.expect("read")
-                while True:
-                    out.append(pad + self.read(p.primed_name(), number))
-                    if not p.peek():
-                        break
-            elif keyword == "tight_modes":
-                out += self.tight_modes(p, line, indent)
-            elif keyword == "absent_in_tight_coupling":
-                p.expect(word)
+            if s.kind == "if":
+                if s.comment:
+                    out.append(f"{pad}! {s.comment}")
+                out += self.branches(s.branches, indent)
+            elif s.kind == "read":
+                out += [pad + self.read(name, number) for name in s.names]
+            elif s.kind == "tight_modes":
+                out += self.tight_modes(s, indent)
+            elif s.kind == "absent_in_tight_coupling":
                 out.append(f"{pad}if (mixed) then")
-                for family, first, last in self.ranges(p, derivative=False):
+                for family, first, last in self.ranges(s):
                     if isinstance(first, Num):
                         self.absent[family] = min(int(first.text), self.absent.get(family, int(first.text)))
                     low, high = (self.limit(family, x, number) for x in (first, last))
@@ -885,70 +628,59 @@ class Generator:
                         f"{pad}    end do",
                     ]
                 out.append(f"{pad}end if")
-            elif keyword == "hierarchy":
-                out += self.hierarchy(p, line, indent)
-            elif keyword in ("for", "momenta"):
-                out += self.loop(p, line, indent)
-            elif keyword == "add":
-                out += self.add(p, indent)
-            elif keyword == "zero":
-                p.expect("zero")
-                for family, first, last in self.ranges(p, derivative=True):
+            elif s.kind == "hierarchy":
+                out += self.hierarchy(s, indent)
+            elif s.kind in ("for", "momenta"):
+                out += self.loop(s, indent)
+            elif s.kind == "add":
+                out += self.add(s, indent)
+            elif s.kind == "zero":
+                for family, first, last in self.ranges(s):
                     low, high = (self.limit(family, x, number) for x in (first, last))
                     self.equation(family, int(first.text) if isinstance(first, Num) else None, None, number)
                     out.append(f"{pad}ayprime(:, {low}:{high}) = 0")
-            elif keyword == "damped_modes":
-                out += self.damped_modes(p, indent)
-            elif keyword in ("sources", "transfers"):
-                p.expect(word)
-                p.expect(":")
-                p.end()
-                array = "OutputSources" if word == "sources" else "OutputTransfer"
+            elif s.kind == "damped_modes":
+                out += self.damped_modes(s, indent)
+            elif s.kind in ("sources", "transfers"):
+                array = "OutputSources" if s.kind == "sources" else "OutputTransfer"
                 out.append(f"{pad}if (associated({array})) then")
                 if array == "OutputSources":
                     out.append(f"{pad}    {array} = 0")
                 self.path.append(("atom", f"associated({array})"))
-                out += self.statements(line.block, indent + 1)
+                out += self.statements(s.body, indent + 1)
                 self.path.pop()
                 out.append(f"{pad}end if")
-            elif keyword in ("source", "transfer"):
-                p.expect(word)
-                which = p.expression()
-                wanted = f"associated(Output{'Sources' if word == 'source' else 'Transfer'})"
-                if ("atom", wanted) not in self.path or not isinstance(which, Num if word == "source" else Ref):
-                    p.fail(f"'{word} which = value' belongs in the '{word}s:' block")
-                p.expect("=")
-                value = p.expression()
-                p.end()
-                self.assign(f"{word} {show(which)}", number, True)
-                self.assigned[f"{word} {show(which)}"][-1].used = True
+            elif s.kind in ("source", "transfer"):
+                wanted = f"associated(Output{'Sources' if s.kind == 'source' else 'Transfer'})"
+                if ("atom", wanted) not in self.path or not isinstance(s.target, Num if s.kind == "source" else Ref):
+                    self.fail(f"'{s.kind} which = value' belongs in the '{s.kind}s:' block")
+                which = show(s.target)
+                self.assign(f"{s.kind} {which}", number, True)
+                self.assigned[f"{s.kind} {which}"][-1].used = True
                 names: set[str] = set()
-                code = self.code(value, names, Context(number))
+                code = self.code(s.value, names, Context(number))
                 self.use(names, number)
-                which = show(which)
-                target = f"OutputSources(:, {which})" if word == "source" else f"OutputTransfer(:, Transfer_{which})"
+                target = f"OutputSources(:, {which})" if s.kind == "source" else f"OutputTransfer(:, Transfer_{which})"
                 out.append(f"{pad}{target} = {code}")
-            elif keyword == "call":
-                out += self.call(p, indent)
+            elif s.kind == "call":
+                out += self.call(s, indent)
             else:
-                out += self.assignment(p, indent)
+                out += self.assignment(s, indent)
         return out
 
-    def branches(self, chain: list[Line], indent: int) -> list[str]:
+    def fail(self, message: str):
+        raise FormatError(f"line {self.line}: {message}")
+
+    def branches(self, branches: list[tuple], indent: int) -> list[str]:
         pad = "    " * indent
         out: list[str] = []
         earlier: list = []  # negations of the tests already failed
-        for j, branch in enumerate(chain):
-            number = self.line = branch.number
-            p = Parser(branch.text, number)
-            word = p.expect("if", "elif", "else")
-            if not branch.block:
-                p.fail(f"'{word}' needs an indented block")
-            if j and branch.comment:
-                out.append(f"{pad}    ! {branch.comment}")
+        for j, (number, comment, test, body) in enumerate(branches):
+            self.line = number
+            if j and comment:
+                out.append(f"{pad}    ! {comment}")
             conditions = list(earlier)
-            if word != "else":
-                test = p.expression()
+            if test is not None:
                 names: set[str] = set()
                 code = self.code(test, names, Context(number, integers=True))
                 self.use(names, number)
@@ -960,10 +692,8 @@ class Generator:
                 out.append(f"{pad}{'if' if j == 0 else 'else if'} ({code}) then")
             else:
                 out.append(f"{pad}else")
-            p.expect(":")
-            p.end()
             self.path += conditions
-            out += self.statements(branch.block, indent + 1)
+            out += self.statements(body, indent + 1)
             del self.path[len(self.path) - len(conditions) :]
         out.append(f"{pad}end if")
         return out
@@ -983,17 +713,11 @@ class Generator:
         self.requirements.append((family, int(ell), tuple(self.path), number))
         return f"{fortran_name(name)} = {array}(:, {index})"
 
-    def tight_modes(self, p: Parser, line: Line, indent: int) -> list[str]:
+    def tight_modes(self, s: Statement, indent: int) -> list[str]:
         pad = "    " * indent
-        p.expect("tight_modes")
-        p.expect("sets")
-        listed = [p.primed_name()]
-        while p.accept(","):
-            listed.append(p.primed_name())
-        p.expect(":")
-        p.end()
+        listed = s.names
         if self.in_tight_block:
-            p.fail("tight_modes inside tight_modes")
+            self.fail("tight_modes inside tight_modes")
         saved = [x for x in listed if x in self.assigned]
         self.vector.update(listed)
         out = [f"{pad}if (any(tight)) then", f"{pad}    if (mixed) then"]
@@ -1005,12 +729,12 @@ class Generator:
         self.before_tight = before
         self.in_tight_block, self.tight_sets = True, set(listed)
         self.path.append(("atom", "any(tight)"))
-        out += self.statements(line.block, indent + 1)
+        out += self.statements(s.body, indent + 1)
         self.path.pop()
         self.in_tight_block, self.tight_sets = False, set()
         for name in listed:
             if len(self.assigned.get(name, [])) == before[name]:
-                raise FormatError(f"line {line.number}: tight_modes sets '{name}' but does not assign it")
+                raise FormatError(f"line {s.number}: tight_modes sets '{name}' but does not assign it")
         out.append(f"{pad}    if (mixed) then")
         out += [
             f"{pad}        {fortran_name(x)} = merge({fortran_name(x)}, {fortran_name(x)}_free, tight)" for x in saved
@@ -1018,24 +742,11 @@ class Generator:
         out += [f"{pad}    end if", f"{pad}end if"]
         return out
 
-    def ranges(self, p: Parser, derivative: bool) -> list[tuple[str, Node, Node]]:
-        """F(a .. b), G(c .. d), with primes if derivatives"""
-        result = []
-        while True:
-            family = p.name()
+    def ranges(self, s: Statement) -> list[tuple[str, Node, Node]]:
+        for family, _, _ in s.ranges:
             if family not in self.families:
-                p.fail(f"'{family}' is not a variable")
-            p.expect("(")
-            first = p.expression()
-            p.expect("..")
-            last = p.expression()
-            p.expect(")")
-            if derivative:
-                p.expect("'")
-            result.append((family, first, last))
-            if not p.accept(","):
-                p.end()
-                return result
+                self.fail(f"'{family}' is not a variable")
+        return s.ranges
 
     def limit(self, family: str, node: Node, number: int) -> str:
         names: set[str] = set()
@@ -1043,20 +754,11 @@ class Generator:
         self.use(names, number)
         return self.families[family].at(code)
 
-    def add(self, p: Parser, indent: int) -> list[str]:
-        number, pad = p.number, "    " * indent
-        for word in ("add", "l", "="):
-            p.expect(word)
-        first = p.expression()
-        p.expect("..")
-        last = p.expression()
-        p.expect(":")
-        target = p.expression()
-        p.expect("=")
-        term = p.expression()
-        p.end()
+    def add(self, s: Statement, indent: int) -> list[str]:
+        number, pad = s.number, "    " * indent
+        first, last, target, term = s.first, s.last, s.target, s.value
         if not (isinstance(target, Ref) and target.name in self.families and target.primes == 1):
-            p.fail('expected "add l = a .. b: x(i)\' = term"')
+            self.fail('expected "add l = a .. b: x(i)\' = term"')
         names: set[str] = set()
         limits = Context(number, integers=True, index=True)
         low, high = self.code(first, names, limits), self.code(last, names, limits)
@@ -1067,21 +769,11 @@ class Generator:
         added = f" - {code[1:]}" if code.startswith("-") else f" + {code}"
         return [f"{pad}do l = {low}, {high}", f"{pad}    {lhs} = {lhs}{added}", f"{pad}end do"]
 
-    def damped_modes(self, p: Parser, indent: int) -> list[str]:
-        number, pad = p.number, "    " * indent
-        p.expect("damped_modes")
-        target = p.expression()
-        p.expect(":")
-        count = p.expression()
-        p.expect("modes")
-        modes = p.name()
-        p.expect("scattering")
-        scattering = p.expression()
-        p.expect("coupling")
-        coupling = p.expression()
-        p.end()
+    def damped_modes(self, s: Statement, indent: int) -> list[str]:
+        number, pad = s.number, "    " * indent
+        target, (count, modes, scattering, coupling) = s.target, s.damped
         if not (isinstance(target, Ref) and target.name in self.families and target.args and not target.primes):
-            p.fail("expected 'damped_modes x(l): ...'")
+            self.fail("expected 'damped_modes x(l): ...'")
         names: set[str] = set()
         index = self.limit(target.name, target.args[-1], number)
         count, scattering, coupling = (self.code(x, names, Context(number)) for x in (count, scattering, coupling))
@@ -1092,14 +784,11 @@ class Generator:
             f"{pad}    {self.state}(1, {index}), ayprime(1, {index}))",
         ]
 
-    def assignment(self, p: Parser, indent: int) -> list[str]:
-        number, pad = p.number, "    " * indent
-        target = p.expression()
-        p.expect("=")
-        value = p.expression()
-        p.end()
+    def assignment(self, s: Statement, indent: int) -> list[str]:
+        number, pad = s.number, "    " * indent
+        target, value = s.target, s.value
         if not isinstance(target, Ref):
-            p.fail("expected 'name = expression'")
+            self.fail("expected 'name = expression'")
         while isinstance(value, Paren):
             value = value.inner
         base, primes, index = target.name, "'" * target.primes, target.args
@@ -1111,14 +800,14 @@ class Generator:
                 total = term
         if total is not None:
             if not self.loops or index is not None:
-                p.fail("a sum needs a loop and a name without indices")
+                self.fail("a sum needs a loop and a name without indices")
             return self.sum(base + primes, start, total, number, indent)
         mode = any(x in self.mode_by_mode for x in references(value))
         context = Context(number, mode=mode)
         names: set[str] = set()
         if index is not None and base in self.families:  # an equation of motion for one multipole
             if primes != "'":
-                p.fail("only derivatives of variables can be assigned")
+                self.fail("only derivatives of variables can be assigned")
             lhs = self.element(target, context, names)
             code = self.code(value, names, context)
             self.use(names, number)
@@ -1129,9 +818,9 @@ class Generator:
         else:
             name = base + primes
             if index is None and base in self.families and base not in self.members:
-                p.fail(f"'{name}' is a family of multipoles: give one of them, {base}(l)' = ...")
+                self.fail(f"'{name}' is a family of multipoles: give one of them, {base}(l)' = ...")
             if index is not None and not (len(index) == 1 and show(index[0]) in ("nu", "iq")):
-                p.fail("only values for each eigenstate, x(nu), can have an index")
+                self.fail("only values for each eigenstate, x(nu), can have an index")
             code = self.code(value, names, context)
             self.use(names, number)
             if re.search(r"<|>|==|/=|\.or\.|\.and\.", code) and "merge(" not in code:
@@ -1186,25 +875,17 @@ class Generator:
         target = fortran_name(name)
         return [f"{'    ' * indent}{target} = {target} + {code}"]
 
-    def loop(self, p: Parser, line: Line, indent: int) -> list[str]:
-        number, pad = p.number, "    " * indent
+    def loop(self, s: Statement, indent: int) -> list[str]:
+        number, pad, index = s.number, "    " * indent, s.index
         names: set[str] = set()
         context = Context(number, integers=True, index=True)
-        if p.accept("for"):
-            index = p.expect("nu", "iq")
-            p.expect("=")
-            p.expect("1")
-            p.expect("..")
-            ranges = [("1", self.code(p.expression(), names, context), False)]
+        if s.kind == "for":
+            ranges = [("1", self.code(s.last, names, context), False)]
         else:
-            p.expect("momenta")
-            index = p.expect("iq")
             if not self.momenta:
-                p.fail("there is no 'momenta' declaration")
+                self.fail("there is no 'momenta' declaration")
             evolved, every = (self.code(x, names, context) for x in self.momenta)
             ranges = [("1", evolved, False), (f"{evolved} + 1", every, True)]
-        p.expect(":")
-        p.end()
         self.use(names, number)
         self.loops.append({"path": tuple(self.path), "scope": self.scope, "sums": {}, "lines": {}})
         loops = []
@@ -1217,7 +898,7 @@ class Generator:
                 loops.append(f"{pad}!DIR$ LOOP COUNT MIN({typical}), AVG({typical})")
             loops.append(f"{pad}do {index} = {low}, {high}")
             self.path.append(("atom", f"loop over {index} up to {high}"))
-            loops += self.statements(line.block, indent + 1)
+            loops += self.statements(s.body, indent + 1)
             self.path.pop()
             loops.append(f"{pad}end do")
         self.unevolved = False
@@ -1225,30 +906,22 @@ class Generator:
         self.scope = loop["scope"]
         return [f"{pad}{x}" for x in loop["sums"].values()] + loops
 
-    def call(self, p: Parser, indent: int) -> list[str]:
-        number, pad = p.number, "    " * indent
-        p.expect("call")
-        results = p.expressions()
-        if p.accept("="):
-            routine = p.expression()
-            while isinstance(routine, Paren):
-                routine = routine.inner
-        else:
-            routine, results = (results[0], []) if len(results) == 1 else (None, [])
-        p.end()
+    def call(self, s: Statement, indent: int) -> list[str]:
+        number, pad = s.number, "    " * indent
+        results, routine = s.results, s.value
         if not isinstance(routine, Ref) or routine.args is None or routine.primes:
-            p.fail("expected 'call a, b = routine(arguments)'")
+            self.fail("expected 'call a, b = routine(arguments)'")
         name = routine.name
         mode = name in self.mode_by_mode
         if not (mode or "%" in name or name in self.routines_called):
-            p.fail(f"unknown routine '{name}'")
+            self.fail(f"unknown routine '{name}'")
         names: set[str] = set()
         arguments = self.arguments(routine.args, names, Context(number, mode=mode))
         self.use(names, number)
         targets = []
         for result in results:
             if not isinstance(result, Ref):
-                p.fail("the outputs of a call are names")
+                self.fail("the outputs of a call are names")
             target = result.name + "'" * result.primes
             index = f"({', '.join(map(show, result.args))})" if result.args is not None else ""
             if index:
@@ -1262,68 +935,20 @@ class Generator:
             return [f"{pad}do m = 1, W", "    " + code, f"{pad}end do"]
         return [code]
 
-    def hierarchy(self, p: Parser, line: Line, indent: int) -> list[str]:
-        number = p.number
-        p.expect("hierarchy")
-        name = p.name()
-        momentum = bool(p.accept("("))
-        if momentum:
-            p.expect("iq")
-            p.expect(")")
-        for word in (",", "l", "="):
-            p.expect(word)
-        start = p.expression()
-        p.expect("..")
-        top = p.expression()
-        p.expect(":")
-        p.end()
+    def hierarchy(self, s: Statement, indent: int) -> list[str]:
+        number, name, momentum, parts, tail = s.number, s.name, s.momentum, s.parts, s.tail
+        start, top = s.first, s.last
         if name not in self.families or self.families[name].momentum != momentum:
-            p.fail(f"'{name}' is not a family with these indices")
+            self.fail(f"'{name}' is not a family with these indices")
         if not (isinstance(start, Num) and start.text.isdigit()):
-            p.fail("a hierarchy starts from a number")
+            self.fail("a hierarchy starts from a number")
         first, family = int(start.text), self.families[name]
         names: set[str] = set()
         lmax = self.code(top, names, Context(number, integers=True, index=True))
-        parts: dict[str, tuple[Node, Node, int]] = {}
-        tail = None
-        for entry in line.block:
-            if not entry.text:
-                continue
-            q = Parser(entry.text, entry.number)
-            if q.accept("tail"):
-                count = q.expression()
-                q.expect("modes")
-                modes = q.name()
-                speed = q.expression() if q.accept("speed") else Ref("k")
-                q.expect("scattering")
-                scattering = q.expression()
-                q.expect("coupling")
-                coupling = q.expression()
-                q.expect(":")
-                q.end()
-                equation = [x for x in entry.block if x.text]
-                if tail or len(equation) != 1 or equation[0].block:
-                    q.fail("one tail, with one equation")
-                tail = (count, modes, speed, scattering, coupling)
-                key, entry = "start", equation[0]
-                q = Parser(entry.text, entry.number)
-            elif entry.block:
-                raise FormatError(f"line {entry.block[0].number}: unexpected indentation")
-            elif q.peek(1) == ":":
-                key = q.expect("last", "closed_end")
-                q.expect(":")
-            else:
-                key = "general"
-            left = q.expression()
-            q.expect("=")
-            right = q.expression()
-            q.end()
-            if key in parts:
-                q.fail(f"second '{key}' equation of this hierarchy")
-            parts[key] = (left, right, entry.number)
         for key in ("general", "last", "start" if tail else "general"):
             if key not in parts:
-                p.fail(f"the hierarchy has no {'recursion' if key == 'general' else key + ' equation'}")
+                self.line = number
+                self.fail(f"the hierarchy has no {'recursion' if key == 'general' else key + ' equation'}")
 
         def equation(key: str, ell: str, anchor: str, origin: str) -> str:
             left, right, where = parts[key]
@@ -1380,14 +1005,15 @@ class Generator:
 
         pad = "    " * indent
         inner = pad + "    "
-        out = [f"{pad}! {x.comment}" for x in line.block if x.comment]
+        out = [f"{pad}! {x.comment}" for x in s.body]
         count = expression(tail[0]) if tail else ""
         damped = ("atom", f"{count} > 0") if tail else ("not", True)
         undamped = ("not", damped)
         if first < 3:
             # The recursion also holds below the multipole where the damped modes start
             if not tail:
-                p.fail("a hierarchy starting below l = 3 needs a tail")
+                self.line = number
+                self.fail("a hierarchy starting below l = 3 needs a tail")
             out += loop(pad, f"merge(2, {lmax} - 1, {count} > 0)")
             out += [f"{pad}if ({count} > 0) then", *under(damped, lambda: tail_call(pad)), f"{pad}else"]
             out += [*under(undamped, lambda: last(inner)), f"{pad}end if"]
@@ -1520,13 +1146,14 @@ class Generator:
         if not match or not line.block:
             raise FormatError(f"line {line.number}: expected 'routine name(EV, y, a, nu) gives x, y:' and a block")
         name, results = match[1], match[2].split(", ")
+        parsed = parse_statements(line.block)
         saved = self.time, self.supplied
         self.time = {"a"}
         self.supplied = self.supplied | {"EV", "y", "a", "nu"}
         for _ in range(3):
             self.reset()
             self.state = "y"
-            body = self.statements(line.block, 1)
+            body = self.statements(parsed, 1)
         for result in results:
             if result not in self.assigned:
                 raise FormatError(f"line {line.number}: '{result}' is not assigned")
