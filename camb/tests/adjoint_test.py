@@ -342,7 +342,28 @@ class GradientTest(unittest.TestCase):
             for name in half:
                 self.assertAlmostEqual(default[name] / halved[name], 1, delta=tolerance, msg=f"{name} {key}")
 
-    def test_sharp_reionization(self):
+    def test_nonlinear_ratio_derivatives(self):
+        # the dependence of non-linear lensing on a background parameter
+        args = model_args | {"lmax": 1000, "NonLinear": "NonLinear_lens"}
+        lensing = camb.get_results(camb.set_params(**args)).get_lens_potential_cls(1000, raw_cl=True)[:, 0]
+        weight = np.zeros((1001, 3))
+        weight[100:, 0] = 1 / lensing[100:] / 900
+        step = 2e-3
+        difference = [
+            camb.get_results(camb.set_params(**(args | {"omch2": args["omch2"] + d}))).get_lens_potential_cls(
+                1000, raw_cl=True
+            )[:, 0]
+            for d in (step, -step)
+        ]
+        expected = np.sum(weight[:, 0] * (difference[0] - difference[1])) / 2 / step
+        weights = {"lens_potential": weight}
+        gradient = [
+            camb.get_gradient("omch2", weights, raw_cl=True, nonlinear_ratio_derivatives=full, **args).gradient["omch2"]
+            for full in (True, False)
+        ]
+        self.assertAlmostEqual(gradient[0] / expected, 1, delta=0.01)
+        self.assertGreater(abs(gradient[1] / expected - 1), 0.03)
+
         # Low multipoles with sharp transitions in the ionization history, which need a finer grid for the background
         # quantities than the rest of the evolution, and smaller steps for tau
         args = {"H0": 67.4, "ombh2": 0.02237, "omch2": 0.12, "tau": 0.055, "mnu": 0.06, "As": 2.1e-9, "ns": 0.965}

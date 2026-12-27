@@ -1695,9 +1695,11 @@
 
     end subroutine GetTransfer
 
-    subroutine MakeNonlinearSources
-    ! Scale lensing and any other source terms by non-linear scaling at each redshift and wavenumber
+    subroutine MakeNonlinearSources(keep_ratios)
+    ! Scale lensing and any other source terms by non-linear scaling at each redshift and wavenumber.
+    ! keep_ratios: use the ratios in State%CAMB_PK as they are
     use NonLinear
+    logical, intent(in), optional :: keep_ratios
     integer i, ik, first_step
     real (dl) tau
     real(dl) scaling(State%num_transfer_redshifts), ddScaling(State%num_transfer_redshifts)
@@ -1709,10 +1711,12 @@
         call GlobalError('Non-linear sources need the matter transfer functions', error_unsupported_params)
         return
     end if
-    ! Recalculate rather than use any cached ratios, since the transfer functions have just changed
-    if (allocated(State%CAMB_PK)) deallocate(State%CAMB_PK)
-    call Transfer_CacheNonLinRatios(State)
-    if (global_error_flag /= 0) return
+    if (.not. DefaultFalse(keep_ratios)) then
+        ! Recalculate rather than use any cached ratios, since the transfer functions have just changed
+        if (allocated(State%CAMB_PK)) deallocate(State%CAMB_PK)
+        call Transfer_CacheNonLinRatios(State)
+        if (global_error_flag /= 0) return
+    end if
 
     ! Non-linear models can give NaN outside their valid range (e.g. SPkNonLinear). This is allowed for the matter
     ! power spectrum, but would make the lensed or source window C_l NaN. Only check values that are used below.
@@ -1787,12 +1791,14 @@
 
     end subroutine MakeNonlinearSources
 
-    subroutine NonlinearScalarSources(Scaled)
-    ! The saved scalar time sources with the non-linear lensing ratio applied, for the active State
+    subroutine NonlinearScalarSources(Scaled, keep_ratios)
+    ! The saved scalar time sources with the non-linear lensing ratio applied, for the active State.
+    ! keep_ratios: use the ratios in State%CAMB_PK as they are
     real(dl), intent(out) :: Scaled(:, :, :)
+    logical, intent(in), optional :: keep_ratios
 
     ThisSources => State%ScalarTimeSources
-    call MakeNonlinearSources
+    call MakeNonlinearSources(keep_ratios)
     if (global_error_flag == 0) Scaled = ScaledSrc
     if (associated(ScaledSrc)) then
         if (.not. associated(ScaledSrc, ThisSources%LinearSrc)) deallocate(ScaledSrc)

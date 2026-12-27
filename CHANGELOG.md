@@ -110,7 +110,7 @@ Some models and options change by more:
 - `camb.get_gradient` gives the gradient of a function of the CMB power spectra, such as a log likelihood, using transposes of
   the whole calculation, including the perturbation equations, for parameters of the primordial power spectrum and `H0` or
   `theta`, `ombh2`, `omch2`, `mnu`, `tau`, `zrei`, `YHe` and `nnu` in flat models. The dependence of the non-linear lensing
-  correction on parameters other than the primordial ones is neglected.
+  correction on parameters other than the primordial ones is neglected unless `nonlinear_ratio_derivatives=True`.
 - `get_jax_function(..., mode="reverse")` uses it, so that `jax.grad` of a likelihood written in JAX costs one gradient
   calculation rather than one set of runs per parameter.
 - `PTHalofit` non-linear model (`non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear

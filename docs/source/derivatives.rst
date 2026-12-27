@@ -152,14 +152,20 @@ neutrinos in the base model. Tensor spectra, source windows and custom sources a
 parameters with ``AccurateReionization`` and ``AccuratePolarization`` both off, or with reionization much sharper
 than the default (``delta_redshift`` below about 0.05). Anything not supported raises an error.
 
-There is one approximation. The dependence of the non-linear lensing correction on the parameters is included for
-parameters of the primordial power spectrum, but neglected for the others. With non-linear lensing (the default) this
-changes the derivatives of the lensing potential spectrum with respect to those parameters by up to about 10%,
-and those of the lensed CMB spectra much less (the relative error for ``tau`` can be 30%, but the lensing potential
-hardly depends on it). Use
-:func:`~camb.derivatives.get_derivatives` where that matters, e.g. for Fisher forecasts including CMB lensing. With
-linear lensing (``NonLinear="NonLinear_none"``) the two agree to the accuracy of the calculation, typically about a
-percent.
+The dependence of the non-linear lensing correction on the parameters is included for parameters of the primordial
+power spectrum, but by default neglected for the others. With non-linear lensing (the default) neglecting it changes
+the derivatives of the lensing potential spectrum with respect to those parameters by up to about 10%, and those of
+the lensed CMB spectra much less (the relative error for ``tau`` can be 30%, but the lensing potential hardly depends
+on it). This can matter a lot along degeneracies: in a forecast with lensing and ``H0`` and ``mnu``, errors in the
+gradient were up to 0.6 of the posterior width. Set ``nonlinear_ratio_derivatives=True`` to include it (or use
+:func:`~camb.derivatives.get_derivatives`)::
+
+  result = camb.get_gradient(names, log_like, nonlinear_ratio_derivatives=True, **model_args)
+
+The gradient then agrees with finite differences about as well as with linear lensing
+(``NonLinear="NonLinear_none"``), where the two agree to the accuracy of the calculation, typically about a percent.
+It takes about half the time of an ordinary calculation more for each parameter other than those of the primordial
+power spectrum, ``tau``, ``zrei`` and ``YHe``.
 
 :func:`~camb.gradient.get_gradient` does not take a ``covariance``: it calculates the derivatives at fixed angle, so
 their errors largely cancel along degeneracies. In a forecast with ``H0`` and ``mnu`` (correlation -0.99) and linear

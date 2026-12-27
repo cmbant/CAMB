@@ -34,6 +34,8 @@ _gradient_steps = {
 # models moves by a small fraction of its width. Above the second value derivatives are not accurate, and refused
 _step_ionization_slope = 1.2
 _max_ionization_slope = 12
+# Parameters whose effect on the non-linear lensing ratio at a given wavenumber and redshift is negligible
+_no_ratio_names = ("tau", "zrei", "YHe")
 # Number of points of the grid in log(tau) used for the derivatives of the background quantities
 _background_grid = 4000
 
@@ -160,6 +162,30 @@ class _Adjoint:
             "getnonlineartimesources",
             ctypes.byref(self.results),
             ctypes.byref(params),
+            _int(self.nk),
+            _int(self.nsrc),
+            _int(self.nt),
+            S,
+        )
+        return S
+
+    def matter_transfers(self, params: CAMBparams) -> CAMBdata:
+        """The matter transfer functions of the model params, as needed by nonlinear_neighbour_sources"""
+        pars = params.copy()
+        _call("cmb_adjoint", "setnonlinearneighbourparams", ctypes.byref(self.results), ctypes.byref(pars))
+        return get_transfer_functions(pars)
+
+    def nonlinear_neighbour_sources(self, data: CAMBdata) -> np.ndarray:
+        """
+        The time sources with the non-linear lensing ratio of a neighbouring model, from its matter_transfers, at the
+        wavenumbers and redshifts of the times of the results. This needs the same primordial power as the results.
+        """
+        S = _zeros(self.nk, self.nsrc, self.nt)
+        _call(
+            "cmb_adjoint",
+            "getneighbournonlinearsources",
+            ctypes.byref(self.results),
+            ctypes.byref(data),
             _int(self.nk),
             _int(self.nsrc),
             _int(self.nt),
@@ -339,6 +365,72 @@ def _nonlinear_ratio_terms(
     }
 
 
+def _nonlinear_evolution_terms(
+    adjoint: _Adjoint,
+    S_bar: np.ndarray,
+    models: _NeighbourModels,
+    stencils: dict[str, list[tuple[float, CAMBparams, CAMBdata]]],
+    names: list[str],
+) -> dict[str, float]:
+    r"""
+    The part of dL/dp from the dependence of the non-linear lensing ratio R on the parameters that change the linear
+    matter power or background. S_bar is dL/dS for the linear sources at fixed ratio.
+
+    The assembly of the other terms is at fixed angle: wavenumbers k = k'/lambda and distances chi = tau0 - tau =
+    lambda chi', with lambda = D(p)/D(base) and D = tau0 - tau_maxvis. So what is needed is the change of
+    R(k'/lambda, tau0 - lambda chi'; p). The neighbouring model gives its ratio R1 at the same k and redshift, so
+    that, with f(z) = chi(z; p)/chi(z; base),
+
+    dR = (R1 - R) - ln(lambda) dR/dln(k) - chi (lambda/f - 1) dR/dtau.
+
+    R1 - R is taken to one neighbouring model for each parameter.
+    """
+    base = adjoint.results
+    S = adjoint.time_sources()[:, 2, :]
+    scaled = adjoint.nonlinear_sources(base.Params)[:, 2, :]
+    # only the lensing source is scaled by the ratio
+    R = np.divide(scaled, S, out=np.ones_like(S), where=S != 0)
+    bar = np.divide(S_bar[:, 2, :] * S, R, out=np.zeros_like(S), where=R != 0)
+
+    k, tau = adjoint.source_grids()
+    first = np.searchsorted(tau, base.tau_maxvis, side="right")
+    z = base.redshift_at_conformal_time(tau[first:])
+    chi = base.tau0 - tau[first:]
+    D = base.tau0 - base.tau_maxvis
+    dlnk = np.sum(bar[:, first:] * np.gradient(R, np.log(k), axis=0)[:, first:])
+    bar_dtau = np.sum(bar[:, first:] * np.gradient(R, tau, axis=1)[:, first:], axis=0)
+
+    terms = {}
+    for name in names:
+        dln_lambda = 0.0
+        dchi = np.zeros_like(chi)
+        for weight, _, data in stencils[name]:
+            if data is base:
+                continue
+            ratio = (data.tau0 - data.tau_maxvis) / D
+            neighbour_chi = data.tau0 - data.conformal_time(z)
+            # chi (lambda/f - 1), which vanishes as chi does
+            move = np.where((chi > 1) & (neighbour_chi > 0), ratio * chi**2 / np.maximum(neighbour_chi, 1) - chi, 0)
+            dln_lambda += weight * np.log(ratio)
+            dchi += weight * move
+        terms[name] = float(-dln_lambda * dlnk - np.sum(dchi * bar_dtau))
+
+    changed = {}
+    for name in names:
+        if name in _no_ratio_names:
+            continue
+        index, params = next(
+            (index, params) for (_, index), params in zip(models.stencils[name], models.params[name]) if index
+        )
+        delta = models.model_values[index][name] - models.values[name]
+        changed[name] = delta, adjoint.matter_transfers(params)
+    for name, (delta, data) in changed.items():
+        neighbour = adjoint.nonlinear_neighbour_sources(data)[:, 2, :]
+        ratio_change = np.divide(neighbour - scaled, S, out=np.zeros_like(S), where=S != 0)
+        terms[name] += float(np.sum(bar * ratio_change) / delta)
+    return terms
+
+
 def _assemble_gradient(
     adjoint: _Adjoint,
     stencils: dict[str, list[tuple[float, CAMBparams, CAMBdata | None]]],
@@ -420,6 +512,7 @@ def get_gradient(
     steps: dict[str, float] | None = None,
     CMB_unit=None,
     raw_cl: bool = False,
+    nonlinear_ratio_derivatives: bool = False,
     **set_params_args,
 ) -> GradientResults:
     r"""
@@ -445,9 +538,10 @@ def get_gradient(
     (with massive neutrinos in the base model), tau, zrei, YHe and nnu. Tensor spectra, source windows and custom
     sources are not supported; anything not supported raises an error.
 
-    The dependence of the non-linear lensing correction on primordial power spectrum parameters is included, but that
-    on the other parameters is neglected (this mostly affects derivatives of the lensing potential spectrum, by up to
-    about 10% (more for tau, whose effect on it is very small); see the documentation).
+    The dependence of the non-linear lensing correction on primordial power spectrum parameters is included. That on
+    the other parameters is neglected unless nonlinear_ratio_derivatives is True (neglecting it mostly affects
+    derivatives of the lensing potential spectrum, by up to about 10% (more for tau, whose effect on it is very small);
+    see the documentation).
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param cotangents: dictionary of dL/d(spectrum), with keys from "total", "unlensed_scalar", "unlensed_total",
@@ -458,6 +552,10 @@ def get_gradient(
     :param steps: as for :func:`~.derivatives.get_derivatives`, with smaller default values for omch2, nnu and mnu
     :param CMB_unit: units of the spectra, as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
     :param raw_cl: as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
+    :param nonlinear_ratio_derivatives: with non-linear lensing, also include the dependence of the non-linear
+        correction on the parameters other than the primordial ones. This calculates the matter transfer functions of
+        one neighbouring model for each parameter except tau, zrei and YHe (about half the time of an ordinary
+        calculation each).
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`GradientResults`
     """
@@ -510,7 +608,16 @@ def get_gradient(
             }
             if scaled:
                 models = _NeighbourModels(names, params, (steps or {}) | scaled, set_params_args, _gradient_steps)
-        return _gradient(models, results, evolution_names, cotangents, CMB_unit, raw_cl, set_params_args.get("lmax"))
+        return _gradient(
+            models,
+            results,
+            evolution_names,
+            cotangents,
+            CMB_unit,
+            raw_cl,
+            set_params_args.get("lmax"),
+            nonlinear_ratio_derivatives,
+        )
     finally:
         if evolution_names:
             _EvolutionAdjoint.free()
@@ -531,6 +638,7 @@ def _gradient(
     CMB_unit,
     raw_cl: bool,
     lmax: int | None,
+    nonlinear_ratio_derivatives: bool,
 ) -> GradientResults:
     """get_gradient for the transfer functions results of the base model"""
     base_params = models.base_params
@@ -581,6 +689,9 @@ def _gradient(
         evolution = S_bar, k_bar, evolution_adjoint.contraction
 
     gradient = _assemble_gradient(adjoint, stencils, P_bar, scale_bar + cl_scale_bar, q, evolution)
+    if nonlinear and evolution_names and nonlinear_ratio_derivatives:
+        # (at the end, as these calculations change the module state of the Fortran)
+        ratio_terms |= _nonlinear_evolution_terms(adjoint, S_bar, models, stencils, evolution_names)
     for name, term in ratio_terms.items():
         gradient[name] += term
     return GradientResults(gradient, value, results)

@@ -13,10 +13,12 @@
     module cmb_adjoint
     use precision
     use results
+    use Transfer
     use CAMBmain, only: TimeSourcesToCl, TSourceAdjoint, ScaleScalarCl, ClTransferToCl, NonlinearScalarSources
     use lensing, only: lens_Cls
     use GaugeInterface, only: SetActiveState
-    use Interpolation, only: cubic_spline_derivatives
+    use Interpolation, only: cubic_spline_derivatives, TCubicSpline
+    use model
     implicit none
     private
 
@@ -25,7 +27,8 @@
 
     public ScalarClAdjoint, ScalarSourceAdjoint, SourceAngleContraction, ScalarPrimordialPower, GetAdjointSizes, &
         GetScalarSourceGrids, GetScalarTimeSources, SetScalarTimeSources, GetScalarCls, SetScalarCls, &
-        RecalculateWithTemplateScales, GetNonlinearTimeSources
+        RecalculateWithTemplateScales, GetNonlinearTimeSources, SetNonlinearNeighbourParams, &
+        GetNeighbourNonlinearSources
 
     contains
 
@@ -105,6 +108,95 @@
     call move_alloc(Power, State%CP%InitPower)
 
     end subroutine GetNonlinearTimeSources
+
+    subroutine SetNonlinearNeighbourParams(State, Params)
+    ! Change the parameters Params of a neighbouring model of State to calculate only the matter transfer functions,
+    ! at the redshifts of State, as needed by GetNeighbourNonlinearSources
+    type(CAMBdata) :: State
+    type(CAMBParams) :: Params
+    integer n
+
+    n = State%num_transfer_redshifts
+    if (n > size(Params%Transfer%PK_redshifts)) then
+        call GlobalError('Adjoint: too many transfer redshifts', error_unsupported_params)
+        return
+    end if
+    Params%Transfer%PK_num_redshifts = n
+    Params%Transfer%PK_redshifts(1:n) = State%transfer_redshifts(1:n)
+    Params%Transfer%kmax = State%CP%Transfer%kmax
+    ! the usual sampling, which resolves the baryon oscillations of the change of the matter power
+    Params%Transfer%k_per_logint = 0
+    Params%WantCls = .false.
+    Params%WantTransfer = .true.
+    Params%NonLinear = NonLinear_none
+
+    end subroutine SetNonlinearNeighbourParams
+
+    subroutine GetNeighbourNonlinearSources(State, Neighbour, nk, nsrc, ntime, S)
+    ! The saved time sources with the non-linear lensing ratio of a model with slightly different parameters, at the
+    ! wavenumbers and redshifts of the times of State. Its linear matter power is that of State times the squared ratio
+    ! of the transfer functions of Neighbour (made with SetNonlinearNeighbourParams) to those of State, and the
+    ! non-linear model is applied with the background of Neighbour, which must have the primordial power of State.
+    type(CAMBdata), target :: State, Neighbour
+    integer, intent(in) :: nk, nsrc, ntime
+    real(dl), intent(out) :: S(nk, nsrc, ntime)
+    type(TCubicSpline) :: base_spline, ratio
+    real(dl), allocatable :: x(:), xn(:), yn(:)
+    real(dl) h, hn
+    integer var, itf, ik, n, nbase, i
+
+    S = 0
+    call CheckAdjointSupported(State)
+    if (global_error_flag /= 0) return
+    if (any(shape(State%ScalarTimeSources%LinearSrc) /= [nk, nsrc, ntime]) &
+        .or. size(Neighbour%MT%TransferData, 3) /= State%num_transfer_redshifts) then
+        call GlobalError('Adjoint: array sizes do not match the calculation', error_unsupported_params)
+        return
+    end if
+    call SetActiveState(State)
+    if (allocated(State%CAMB_PK)) deallocate(State%CAMB_PK)
+    allocate(State%CAMB_PK)
+    var = Transfer_nonlinear_var()
+    State%CAMB_PK%var = var
+    call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK, var1=var, var2=var)
+    if (global_error_flag /= 0) return
+
+    h = State%CP%H0/100
+    hn = Neighbour%CP%H0/100
+    ! wavenumbers in 1/Mpc
+    nbase = State%MT%num_q_trans
+    x = log(State%MT%TransferData(Transfer_kh, 1:nbase, 1)*h)
+    xn = log(Neighbour%MT%TransferData(Transfer_kh, 1:Neighbour%MT%num_q_trans, 1)*hn)
+    ! only the neighbouring wavenumbers within the range of State
+    ik = count(xn < x(1))
+    n = count(xn <= x(nbase)) - ik
+    xn = xn(ik + 1:ik + n)
+    allocate(yn(n))
+    do itf = 1, State%num_transfer_redshifts
+        call base_spline%Init(x, log(abs(real(State%MT%TransferData(var, 1:nbase, itf), dl))))
+        call base_spline%Array(xn, yn)
+        yn = log(abs(real(Neighbour%MT%TransferData(var, ik + 1:ik + n, itf), dl))) - yn
+        call ratio%Init(xn, yn)
+        do i = 1, nbase
+            State%CAMB_PK%matpower(i, itf) = State%CAMB_PK%matpower(i, itf) &
+                + 2*ratio%Value(max(xn(1), min(xn(n), x(i))))
+        end do
+    end do
+    ! in the h units of the neighbouring model
+    State%CAMB_PK%matpower = State%CAMB_PK%matpower + 3*log(hn/h)
+    State%CAMB_PK%log_kh = State%CAMB_PK%log_kh + log(h/hn)
+    call MatterPowerdata_getsplines(State%CAMB_PK)
+    deallocate(State%CAMB_PK%tail)
+    call MatterPowerData_SetTail(State%CAMB_PK, State%CP%InitPower, hn)
+
+    call SetActiveState(Neighbour)
+    call State%CP%NonLinearModel%GetNonLinRatios(Neighbour, State%CAMB_PK)
+    call SetActiveState(State)
+    if (global_error_flag == 0) call NonlinearScalarSources(S, keep_ratios=.true.)
+    ! the cached ratios are those of the neighbouring model
+    deallocate(State%CAMB_PK)
+
+    end subroutine GetNeighbourNonlinearSources
 
     subroutine SourceAngleContraction(State, nk, nsrc, ntime, Source_bar, X)
     ! Sum of Source_bar times the change of the sources at fixed angle for the change of the distances: X(1) is for unit

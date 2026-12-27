@@ -276,6 +276,7 @@ class _NeighbourModels:
     :ivar model_params: list of the CAMBparams of the models, starting with None for the base model
     :ivar model_kinds: list of the sets of kinds of the parameters changed in each model
     :ivar stencils: dictionary of lists of (weight, index of model) for each derivative
+    :ivar model_values: list of the changed parameter values of each model, starting with the base model
     :ivar params: dictionary of the lists of CAMBparams of the models in stencils (None for the base)
     """
 
@@ -438,6 +439,7 @@ class _NeighbourModels:
         self.base_params = base_params
         self.model_params = neighbour_pars
         self.model_kinds = model_kinds
+        self.model_values = models
         self.stencils = stencils
         self.params = {name: [neighbour_pars[index] for _, index in stencil] for name, stencil in stencils.items()}
 
