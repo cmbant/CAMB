@@ -193,6 +193,8 @@ Some models and options change by more:
 
 Wrong results:
 
+- Lensing bispectra use the lensed gradient spectra, rather than the lensed spectra, which for equal large `l2 = l3` were 1% too
+  large for temperature at `l = 1500`, 2% at 2000 and 9% at 3000 ([note](docs/changelog/2026-12-25-bispectra.md)).
 - Parity-odd lensing bispectra (`do_parity_odd`) had the wrong relative sign of the two terms: `TBT` changes sign, and `BTT` can
   change by tens of per cent. The optimal lensing Fisher matrix neglected noise in the variance of the lensing modes, so was a few
   per cent too large for Planck-like noise with polarization ([note](docs/changelog/2026-12-25-bispectra.md)).

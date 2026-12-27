@@ -83,6 +83,33 @@ of the `l`, from acting twice with `J1.J2` on the state with zero `m`, so no rec
 
 with `Li = li(li+1)`, `D = L3-L1-L2` and `s = sqrt(L1 L2)`.
 
+The response of the CMB to the lenses now uses the lensed gradient spectra of `get_lensed_gradient_cls` on the full sky, rather
+than the lensed spectra. The result is then non-perturbative in the lensing power
+([1101.2234](https://arxiv.org/abs/1101.2234)). For `l1 = 10` and equal `l2` and `l3`, the lensed spectra gave a TTT
+bispectrum that was accurate to 1% for `l <= 1500`, but 2% too large at 2000 and 9% at 3000. The fractional difference can be
+much larger for unequal `l2` and `l3`, where the bispectrum is close to zero. The error on the lensing amplitude changes by
+about 0.1% for Planck-like noise with `lmax = 2000`, and is 3% larger for temperature with 6 muK arcmin noise and `lmax = 4000`
+(1% larger with polarization).
+
+For polarization there are also terms from the part of the lensed gradient perpendicular to its wavevector, `C^{PP_perp}` and
+`C^{TP_perp}`. The gradient of a spin-`s` field has spin `s+1` and `s-1` parts, for which these have opposite sign. The usual
+lensing response of the field at `l2` to a lens at `l1`,
+
+    (L1+L3-L2)/2 (l1 l3 l2; 0 -s s) C_par
+
+then has in addition
+
+    sqrt(L1)/2 [k+ (l1 l3 l2; 1 -s-1 s) - k- (l1 l3 l2; -1 -s+1 s)] C_perp,   k+- = sqrt(L3 - s(s+-1))
+
+with `C_perp` equal to `C^{TP_perp}` or `C^{PP_perp}/2` for `s = -2`. For even `l1+l2+l3` and `D = L1-L2-L3`, the factor is
+
+    (D+4)/2 (l1 l3 l2; 0 2 -2) - D/2 sqrt((L2-2)(L3-2)/(L2 L3)) (l1 l3 l2; 0 0 0)
+
+Parity-odd bispectra also include lensing of the gradient of B by `C^{B grad B}`, which was neglected before. With `l1 = 12`
+the terms from the perpendicular spectra and `B` are about 1% of the parity-odd bispectra at `l = 2500`, and 0.1% of those
+with only T and E (relative to the nearby maximum). The code agrees with a direct sum of 3j symbols to 1e-13, and the response functions with an independent
+code for lensing reconstruction.
+
 Bispectra with one B, for odd `l1+l2+l3`, had the wrong relative sign of the two terms. The 3j symbol is then antisymmetric,
 so these must change sign when two of the fields and their `l` are exchanged, and are zero if they are the same. Before, they
 did not change sign. For example TTB with `l1 << l2, l3` is nearly unchanged but TBT changes sign, and BTT for
