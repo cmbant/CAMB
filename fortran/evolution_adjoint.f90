@@ -35,7 +35,7 @@
         real(dl), allocatable :: ybar0(:, :) ! cotangent of the initial variables (mode, variable)
     end type TBatchAdjoint
 
-    ! The state of the backward (or replayed) evolution of a batch
+    ! The state of the backward evolution of a batch
     type TSweep
         type(TEvolutionBatch), allocatable :: B
         type(TScalarBackground) :: background, background_bar
@@ -60,7 +60,7 @@
     integer :: num_nu = 0, num_q = 0
 
     public GetEvolutionSizes, SetBackgroundGrid, SetEvolutionRecording, FreeEvolutionRecord, ScalarEvolutionSweep, &
-        ScalarEvolutionContraction, ScalarEvolutionReplay
+        ScalarEvolutionContraction
 
     contains
 
@@ -823,168 +823,5 @@
     call SetActiveState(Base)
 
     end subroutine ScalarEvolutionContraction
-
-    subroutine ScalarEvolutionReplay(Base, Model, kfactor, nk, nsrc, nt, S)
-    ! Testing: the time sources of the recorded evolution (the same steps, switch times and start times), with the
-    ! equations, initial conditions and switches of Model and the wavenumbers multiplied by kfactor. Requires a
-    ! backward sweep to have been made. With Model = Base and kfactor = 1 gives the sources of Base.
-    ! Only for small changes of the parameters: with the steps held fixed, larger ones can be numerically unstable.
-    type(CAMBdata), target :: Base, Model
-    real(dl), intent(in) :: kfactor
-    integer, intent(in) :: nk, nsrc, nt
-    real(dl), intent(out) :: S(nk, nsrc, nt)
-    type(TSweep), allocatable :: Sweep
-    type(EvolutionVars) EV, EVi
-    real(dl), allocatable :: y(:, :), y1(:, :), yn(:, :), f(:, :, :), ylane(:), shifted(:)
-    real(dl) x, h, xend, t_boundary, t_next, weights(8), sources(W, 3)
-    integer ib, m, istep, it, isw, n, ne, nlanes
-
-    S = 0
-    if (.not. allocated(Adjoints)) then
-        call GlobalError('Adjoint: the backward sweep has not been run', error_unsupported_params)
-        return
-    end if
-    call SetNeighbourState(Base, Model)
-    if (global_error_flag /= 0) return
-    allocate(Sweep)
-    do ib = 1, size(Adjoints)
-        associate(rec => EvolutionStore%batch(ib), R => EvolutionStore%batch(ib)%modes)
-            call StartBatch(Sweep, rec)
-            associate(B => Sweep%B)
-                allocate(y(W, Sweep%nv), source=0._dl)
-                nlanes = merge(1, W, rec%nmodes == 1)
-                do m = 1, W
-                    EV = Adjoints(ib)%start(m)
-                    EV%ThermoData => State%ThermoData
-                    EVi = EV
-                    EVi%q = EV%q*kfactor
-                    EVi%q2 = EVi%q**2
-                    ylane = y(m, :)
-                    call initial(EVi, ylane, rec%taustart)
-                    y(m, :) = ylane
-                    EV%q = EVi%q
-                    EV%q2 = EVi%q2
-                    EV%k_buf = EVi%k_buf
-                    EV%k2_buf = EVi%k2_buf
-                    EV%denlk = EVi%denlk
-                    EV%denlk2 = EVi%denlk2
-                    EV%polfack = EVi%polfack
-                    EV%Kf = EVi%Kf
-                    B%lane(m) = EV
-                    B%k(m) = EV%k_buf
-                    B%k2(m) = EV%k2_buf
-                    B%denlk(m, 1:EV%MaxlNeeded) = EV%denlk(1:EV%MaxlNeeded)
-                    B%denlk2(m, 1:EV%MaxlNeeded) = EV%denlk2(1:EV%MaxlNeeded)
-                    B%polfack(m, 1:EV%MaxlNeeded) = EV%polfack(1:EV%MaxlNeeded)
-                    B%Kf(m, 1:EV%MaxlNeeded) = EV%Kf(1:EV%MaxlNeeded)
-                end do
-                call SetLayout(B)
-                isw = 1
-                it = 2
-                do istep = 0, R%steps%nstep
-                    if (istep > 0) then
-                        x = R%steps%x(istep)
-                        h = R%steps%h(istep)
-                        xend = R%steps%xend(istep)
-                        n = R%steps%n(istep)
-                        ne = merge(n, n/W, rec%nmodes == 1)
-                        if (allocated(y1)) deallocate(y1, yn, f)
-                        allocate(y1(W, ne), yn(W, ne), f(W, ne, end_stage))
-                        y1 = y(:, 1:ne)
-                        call Stages(Sweep, x, h, xend, ne, y1, f, yn)
-                        ! (also sets the photon anisotropic stress used at the end of tight coupling)
-                        call Evaluate(Sweep, xend, yn, f(:, :, end_stage))
-                        t_next = xend
-                        if (istep < R%steps%nstep) t_next = min(xend, R%steps%x(istep + 1))
-                        do while (it <= nt)
-                            if (Base%TimeSteps%points(it) > t_next) exit
-                            call ReplayOutput()
-                            it = it + 1
-                        end do
-                        t_boundary = xend
-                        if (isw <= R%nswitch) then
-                            if (R%switches(isw)%step == istep .and. R%switches(isw)%tau > 0) &
-                                t_boundary = min(xend, R%switches(isw)%tau)
-                        end if
-                        y = 0
-                        if (t_boundary < xend) then
-                            call DenseWeights(x, h, xend, t_boundary, weights)
-                            call DenseState(weights, y1, f, y(:, 1:ne))
-                        else
-                            y(:, 1:ne) = yn
-                        end if
-                    end if
-                    do while (isw <= R%nswitch)
-                        associate(C => R%switches(isw))
-                            if (C%step /= istep) exit
-                            m = C%lane
-                            EV = B%lane(m)
-                            ylane = y(m, :)
-                            if (C%kind == record_promote) then
-                                EVi = EV
-                                EVi%TightCoupling = .false.
-                                call SetupScalarArrayIndices(EVi)
-                                shifted = ylane
-                                call CopyScalarVariableArray(ylane, shifted, EV, EVi)
-                                ylane = shifted
-                                EV = EVi
-                            else
-                                EV%pig = B%pig(m)
-                                EV%pigdot = B%pigdot(m)
-                                n = 1
-                                call ApplyScalarSwitch(EV, ylane, C%tau, C%sw, n)
-                            end if
-                            y(m, :) = ylane
-                            B%lane(m) = EV
-                            if (nlanes == 1) then
-                                B%lane(:) = EV
-                                do n = 2, W
-                                    y(n, :) = ylane
-                                end do
-                            end if
-                        end associate
-                        isw = isw + 1
-                    end do
-                    call SetLayout(B)
-                end do
-                deallocate(y)
-            end associate
-        end associate
-    end do
-    call SetActiveState(Base)
-
-    contains
-
-    subroutine ReplayOutput
-    real(dl) tau
-    real(dl), allocatable :: state_at(:, :)
-    integer m, q
-
-    tau = Base%TimeSteps%points(it)
-    allocate(state_at(W, Sweep%nv), source=0._dl)
-    if (tau < xend) then
-        call DenseWeights(x, h, xend, tau, weights)
-        call DenseState(weights, y1, f, state_at(:, 1:ne))
-    else
-        state_at(:, 1:ne) = yn
-    end if
-    sources = 0
-    associate(rec => EvolutionStore%batch(ib))
-        if (rec%nmodes == 1) then
-            ylane = state_at(1, :)
-            call output(Sweep%B%lane(1), ylane, it, tau, sources(1, :), 0)
-        else
-            Sweep%B%nmodes = rec%nmodes
-            call OutputBatch(Sweep%B, state_at, it, tau, sources, 0)
-        end if
-        do m = 1, rec%nmodes
-            q = rec%q_first + m - 1
-            if (any(Base%ScalarTimeSources%LinearSrc(q, :, it) /= 0)) S(q, :, it) = sources(m, 1:nsrc)
-        end do
-    end associate
-
-    end subroutine ReplayOutput
-
-    end subroutine ScalarEvolutionReplay
 
     end module ScalarEvolutionAdjoint

@@ -248,24 +248,6 @@ class _EvolutionAdjoint:
         )
         return value.value
 
-    def replay(self, model: CAMBdata, k_factor: float = 1.0) -> np.ndarray:
-        """
-        Testing: the time sources from the recorded steps of the base model with the equations of a neighbouring model
-        and the wavenumbers multiplied by k_factor
-        """
-        S = _zeros(self.adjoint.nk, self.adjoint.nsrc, self.adjoint.nt)
-        self._call(
-            "scalarevolutionreplay",
-            ctypes.byref(self.adjoint.results),
-            ctypes.byref(model),
-            ctypes.byref(ctypes.c_double(k_factor)),
-            _int(self.adjoint.nk),
-            _int(self.adjoint.nsrc),
-            _int(self.adjoint.nt),
-            S,
-        )
-        return S
-
 
 def _primordial_power(params: CAMBparams, k: np.ndarray) -> np.ndarray:
     power = np.zeros(len(k))

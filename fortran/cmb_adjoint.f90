@@ -230,7 +230,7 @@
     end subroutine GetScalarTimeSources
 
     subroutine SetScalarTimeSources(State, S)
-    ! Replace the saved time sources, for use with CAMB_TransfersToPowers
+    ! For testing: replace the saved time sources, for use with CAMB_TransfersToPowers
     type(CAMBdata) :: State
     real(dl), intent(in) :: S(size(State%ScalarTimeSources%LinearSrc, 1), &
         size(State%ScalarTimeSources%LinearSrc, 2), size(State%ScalarTimeSources%LinearSrc, 3))
