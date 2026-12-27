@@ -14,6 +14,7 @@ from inspect import Parameter
 from typing import Any
 
 from ._config import config
+from ._derivs import scalar_derivatives
 from .baseconfig import CAMBParamRangeError, CAMBValueError, lib_import, np
 from .camb import _get_setter_spec, get_background, get_results, get_transfer_functions, set_params
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
@@ -64,13 +65,12 @@ _class_names = (
 )
 
 
-# For method "exact", calculates the derivatives of the perturbations for parameters that change the background.
-# Called as _evolution(base, plus, minus, steps), with base a CAMBdata with time sources, and plus and minus lists of
-# background CAMBdata at p +- step for each parameter. Returns dS[nq, nsources, ntimes, np], the derivatives of the
-# sources at fixed conformal time on the base grids, dT[ntransfer, nk, nz, np], of the matter transfer functions at
-# fixed redshift (needed whenever base has matter transfer functions, which non-linear lensing uses), and dtau0[np].
-# None if not available.
-_evolution: Callable | None = None
+def _evolution(base, plus, minus, steps):
+    # Derivatives of the perturbations for parameters that change the background: dS[nq, nsources, ntimes, np] of the
+    # sources at fixed conformal time, dT[ntransfer, nk, nz, np] of the transfer functions at fixed redshift, dtau0[np]
+    result = scalar_derivatives(base, plus, minus, steps)
+    return result.dS, result.dT, result.dtau0
+
 
 # Non-linear corrections can have small jumps as functions of the parameters (e.g. HMcode), so the derivative of the
 # non-linear correction to the lensing sources uses at least this fractional step
@@ -448,8 +448,6 @@ def get_derivatives(
             reason = unsupported
             if not reason and (name in ("omk", "r") or len(stencil) != 2):
                 reason = "omk, r, or a parameter within a step of its boundary"
-            if not reason and kinds[name] == "other" and _evolution is None:
-                reason = "parameters that change the perturbation evolution"
             if not reason:
                 methods[name] = "exact"
             elif method == "exact":

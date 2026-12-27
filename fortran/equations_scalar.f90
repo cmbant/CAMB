@@ -16,7 +16,7 @@
     !   tight(W): modes using the tight coupling equations
     !   pig_tc, pigdot_tc (W): set if any mode is tightly coupled, the tight coupling photon anisotropic stress and
     !     its derivative (EV%pig, EV%pigdot)
-    !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :)): if associated, the
+    !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :), or real(dl) for derivatives): if associated, the
     !     sources or transfer outputs are calculated for each mode
     !   CustomSources (real(dl) pointer (W, :)): if associated (with OutputSources), where to put custom sources
     !   custom_sources_func: a procedure(TSource_func) pointer variable (declared there, as gfortran 13 fails
@@ -43,6 +43,9 @@
     ! https://cosmologist.info/notes/CAMB.pdf
 
     block
+        ! The model of these modes, hiding the module variables
+        class(CAMBdata), pointer :: State
+        type(CAMBParams), pointer :: CP
         integer nu_i, m
         real(dl) opacity
         real(dl) photbar, cs2, pb43, grho, adotdota, gpres
@@ -68,6 +71,7 @@
         real(dl) cs2_de, grhov_nonzero, dgrho_de_m, dgq_de_m
         logical TightCoupling, any_tight, mixed
         logical expand_slip(W) ! modes where the baryon-photon slip is found by expansion in its relaxation time
+        real(dl) slip_max(W) ! relaxation times (times k) below which it is
         logical cosmological_constant, flat, evolve_baryon_cs, evolve_delta_xe, do21cm, windows, custom_sources
         ! Quantities of each mode
         real(dl), dimension(W) :: slip, clxgdot, clxcdot, clxbdot, clxrdot, etak
@@ -92,6 +96,8 @@
 
         ! Model features, all supported for any W (dark energy for classes with SupportsBatchedEvolution; k dependent
         ! curvature factors are in Kf(:, l), denlk etc.)
+        State => EV%State
+        CP => State%CP
         cosmological_constant = EV%is_cosmological_constant
         flat = State%flat
         evolve_baryon_cs = EV%evolve_baryon_cs
@@ -315,7 +321,12 @@
             tau_c = 1/opacity
             fb = 1/(1 + pb43)
             tau_slip = tau_c*fb ! relaxation time of vb - 3/4*qg
-            expand_slip = tight .or. (k*tau_slip < slip_ep_boosted .and. tau < EV%ThermoData%tight_tau)
+            ! Displaced models use the base model's choice (recorded in EV%ExpandSlip at the end of its
+            ! evaluation), as the equations must not differ discontinuously
+            slip_max = slip_ep_boosted
+            if (EV%UseBaseExpandSlip) slip_max = merge(huge(1._dl), -1._dl, &
+                EV%ExpandSlip(EV%ExpandSlipLane:EV%ExpandSlipLane + W - 1))
+            expand_slip = tight .or. (k*tau_slip < slip_max .and. tau < EV%ThermoData%tight_tau)
             if (any(expand_slip)) then
                 ! Expansion in tau_c = 1/opacity, derived in docs/TightCoupling.ipynb. With slip = (vb - 3/4*qg)', the
                 ! exact equations are
@@ -917,5 +928,8 @@
                     end do
                 end if
             end if
+        end if
+        if (associated(EV%ExpandSlip)) then
+            if (.not. EV%UseBaseExpandSlip) EV%ExpandSlip(EV%ExpandSlipLane:EV%ExpandSlipLane + W - 1) = expand_slip
         end if
     end block

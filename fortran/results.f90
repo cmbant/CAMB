@@ -118,6 +118,7 @@
         real(dl), private, dimension(:), allocatable :: arhos_fac, darhos_fac, ddarhos_fac
     contains
     procedure :: Init => Thermo_Init
+    procedure :: Displace => Thermo_Displace
     procedure :: OpacityToTime => Thermo_OpacityToTime
     procedure :: DiffusionToTime => Thermo_DiffusionToTime
     procedure :: Values => Thermo_values
@@ -2279,6 +2280,267 @@
 
     end function Thermo_OpacityToTime
 
+    subroutine unit_grid_pade_derivative(y, dy, n, g)
+    ! Fits a cubic spline to y and returns dy/di at the grid points.
+    integer, intent(in) :: n
+    real(dl), intent(in) :: y(n), g(n)
+    real(dl), intent(out) :: dy(n)
+    integer :: n1, i
+    real(dl), allocatable, dimension(:) :: f
+
+    allocate(f(n))
+    n1 = n - 1
+    ! Quartic fit to dy/di at boundaries, assuming d3y/di3=0.
+    f(1) = (-10._dl*y(1) + 15._dl*y(2) - 6._dl*y(3) + y(4))/6._dl
+    f(n) = (10._dl*y(n) - 15._dl*y(n1) + 6._dl*y(n - 2) - y(n - 3))/6._dl
+    ! Solve the tridiagonal system.
+    do i = 2, n1
+        f(i) = g(i)*(3._dl*(y(i + 1) - y(i - 1)) - f(i - 1))
+    end do
+    dy(n) = f(n)
+    do i = n1, 1, -1
+        dy(i) = f(i) - g(i)*dy(i + 1)
+    end do
+
+    end subroutine unit_grid_pade_derivative
+
+    subroutine init_unit_grid_pade_derivative(g, n)
+    integer, intent(in) :: n
+    real(dl), intent(out) :: g(n)
+    integer :: i
+
+    g(1) = 0._dl
+    do i = 2, n
+        g(i) = 1/(4._dl - g(i - 1))
+    end do
+
+    end subroutine init_unit_grid_pade_derivative
+
+    subroutine SetOpacityTables(this, spline_data)
+    ! Derivatives and interpolation coefficients of the opacity from its values at the grid points
+    type(TThermoData) :: this
+    real(dl), intent(in) :: spline_data(this%nthermo)
+    integer j2
+
+    call unit_grid_pade_derivative(this%dotmu, this%ddotmu, this%nthermo, spline_data)
+    call unit_grid_pade_derivative(this%ddotmu, this%dddotmu, this%nthermo, spline_data)
+    call unit_grid_pade_derivative(this%dddotmu, this%ddddotmu, this%nthermo, spline_data)
+    do j2 = 1, this%nthermo - 1
+        associate(horner => this%thermo_horner(j2))
+            horner%opacity(1) = this%dotmu(j2)
+            horner%opacity(2) = this%ddotmu(j2)
+            horner%opacity(3) = 3*(this%dotmu(j2 + 1) - this%dotmu(j2)) - 2*this%ddotmu(j2) - this%ddotmu(j2 + 1)
+            horner%opacity(4) = this%ddotmu(j2) + this%ddotmu(j2 + 1) + 2*(this%dotmu(j2) - this%dotmu(j2 + 1))
+
+            horner%dopacity(1) = this%ddotmu(j2)
+            horner%dopacity(2) = this%dddotmu(j2)
+            horner%dopacity(3) = 3*(this%ddotmu(j2 + 1) - this%ddotmu(j2)) - 2*this%dddotmu(j2) - this%dddotmu(j2 + 1)
+            horner%dopacity(4) = this%dddotmu(j2) + this%dddotmu(j2 + 1) + 2*(this%ddotmu(j2) - this%ddotmu(j2 + 1))
+        end associate
+    end do
+
+    end subroutine SetOpacityTables
+
+    subroutine SetScaleFactorTables(this)
+    ! Interpolation coefficients of a(tau) from a/tau (in ScaleFactor) and da/dtau at the grid points
+    type(TThermoData) :: this
+    real(dl) dSF1, dSF2, delta, sf1, sf2
+    integer j2
+
+    sf1 = this%ScaleFactor(1)
+    dSF1 = (this%adot(1) - sf1)*this%dlntau
+    do j2 = 1, this%nthermo - 1
+        sf2 = this%ScaleFactor(j2 + 1)
+        dSF2 = (this%adot(j2 + 1) - sf2)*this%dlntau
+        delta = sf2 - sf1
+        associate(a => this%thermo_horner(j2)%a)
+            a(1) = sf1
+            a(2) = dSF1
+            a(3) = 3*delta - 2*dSF1 - dSF2
+            a(4) = dSF1 + dSF2 - 2*delta
+        end associate
+        sf1 = sf2
+        dSF1 = dSF2
+    end do
+
+    end subroutine SetScaleFactorTables
+
+    subroutine SetSoundSpeedTables(this, spline_data)
+    ! Derivatives of exp(-optical depth) and da/dtau, and interpolation coefficients of the sound speed
+    type(TThermoData) :: this
+    real(dl), intent(in) :: spline_data(this%nthermo)
+    real(dl) dcs2(this%nthermo)
+    integer j2
+
+    call unit_grid_pade_derivative(this%cs2, dcs2, this%nthermo, spline_data)
+    call unit_grid_pade_derivative(this%emmu, this%demmu, this%nthermo, spline_data)
+    call unit_grid_pade_derivative(this%adot, this%dadot, this%nthermo, spline_data)
+    do j2 = 1, this%nthermo - 1
+        associate(horner => this%thermo_horner(j2))
+            horner%cs2b(1) = this%cs2(j2)
+            horner%cs2b(2) = dcs2(j2)
+            horner%cs2b(3) = 3*(this%cs2(j2 + 1) - this%cs2(j2)) - 2*dcs2(j2) - dcs2(j2 + 1)
+            horner%cs2b(4) = dcs2(j2) + dcs2(j2 + 1) + 2*(this%cs2(j2) - this%cs2(j2 + 1))
+        end associate
+    end do
+
+    end subroutine SetSoundSpeedTables
+
+    subroutine Thermo_Displace(this, State, base, Plus, Minus, fac)
+    ! Set this, a copy of the thermal history of base, to that of the model State displaced from base by
+    ! fac times the difference of the models Plus and Minus: base + fac*(Plus - Minus) for the scale factor,
+    ! opacity and sound speed at the times of the base grid, with the other tables rebuilt from them. So the
+    ! result differs smoothly from base whatever the grids of Plus and Minus. Switch times are those of base.
+    class(TThermoData), intent(inout) :: this
+    class(CAMBdata), intent(in) :: State, base, Plus, Minus
+    real(dl), intent(in) :: fac
+    ! The table is extended by a few points past today, as the displaced model's today differs from the base's
+    ! and Values treats the end of the table as today
+    integer, parameter :: extra = 3
+    real(dl), allocatable :: taus(:), spline_data(:), ddotmu(:), dtau_depth(:)
+    real(dl) tau, a, cs2, opacity, ap, am, cs2p, cs2m, opp, opm
+    type(TCubicSpline) :: dotmuSp
+    integer i, n, nold
+    type(TThermoData) :: original, extended
+
+    nold = this%nthermo
+    select type (this)
+    type is (TThermoData)
+        original = this
+    end select
+    n = nold + extra
+    allocate(taus(n), spline_data(n), ddotmu(n), dtau_depth(nold))
+    call Extend(this%ScaleFactor)
+    call Extend(this%cs2)
+    call Extend(this%dotmu)
+    call Extend(this%adot)
+    call Extend(this%emmu)
+    call Extend(this%dadot)
+    call Extend(this%demmu)
+    call Extend(this%ddotmu)
+    call Extend(this%dddotmu)
+    call Extend(this%ddddotmu)
+    deallocate(this%thermo_horner)
+    allocate(this%thermo_horner(n))
+    this%nthermo = n
+
+    ! The base table continued past today
+    do i = 1, n
+        taus(i) = merge(base%tau0, this%tauminn*exp((i - 1)*this%dlntau), i == nold)
+        if (i > nold) then
+            call ExtendedThermoValues(base, taus(i), a, cs2, opacity)
+            this%ScaleFactor(i) = a/taus(i)
+            this%cs2(i) = cs2
+            this%dotmu(i) = opacity
+            this%adot(i) = 1/dtauda(base, a)
+            this%emmu(i) = 1
+        end if
+    end do
+    call init_unit_grid_pade_derivative(spline_data, n)
+    select type (this)
+    type is (TThermoData)
+        extended = this
+    end select
+    call SetOpacityTables(extended, spline_data)
+    call SetScaleFactorTables(extended)
+    call SetSoundSpeedTables(extended, spline_data)
+
+    do i = 1, n
+        tau = taus(i)
+        call ExtendedThermoValues(Plus, tau, ap, cs2p, opp)
+        call ExtendedThermoValues(Minus, tau, am, cs2m, opm)
+        ! ScaleFactor holds a/tau, see SetScaleFactorTables
+        a = this%ScaleFactor(i)*tau + fac*(ap - am)
+        this%ScaleFactor(i) = a/tau
+        this%cs2(i) = this%cs2(i) + fac*(cs2p - cs2m)
+        ddotmu(i) = fac*(opp - opm)
+        this%dotmu(i) = this%dotmu(i) + ddotmu(i)
+        this%adot(i) = 1/dtauda(State, a)
+    end do
+
+    ! Change in the integral of the opacity from each time to today, including the change of today
+    call dotmuSp%Init(taus(nold:1:-1), ddotmu(nold:1:-1))
+    call dotmuSp%IntegralArray(dtau_depth)
+    dtau_depth = dtau_depth(nold:1:-1)
+    do i = 1, nold
+        if (this%emmu(i) > 1.d-30) this%emmu(i) = this%emmu(i)*exp(dtau_depth(i) &
+            - this%dotmu(nold)*(State%tau0 - base%tau0))
+    end do
+
+    call SetOpacityTables(this, spline_data)
+    call SetScaleFactorTables(this)
+    call SetSoundSpeedTables(this, spline_data)
+
+    ! The end condition of the derivatives has moved, so take only their changes from the extended table: up to
+    ! today the result then differs from the base table by terms proportional to fac
+    call Correct(this%ddotmu, extended%ddotmu, original%ddotmu)
+    call Correct(this%dddotmu, extended%dddotmu, original%dddotmu)
+    call Correct(this%ddddotmu, extended%ddddotmu, original%ddddotmu)
+    call Correct(this%demmu, extended%demmu, original%demmu)
+    call Correct(this%dadot, extended%dadot, original%dadot)
+    do i = 1, nold - 1
+        associate(horner => this%thermo_horner(i), ext => extended%thermo_horner(i), &
+            orig => original%thermo_horner(i))
+            horner%cs2b = orig%cs2b + (horner%cs2b - ext%cs2b)
+            horner%opacity = orig%opacity + (horner%opacity - ext%opacity)
+            horner%a = orig%a + (horner%a - ext%a)
+            horner%dopacity = orig%dopacity + (horner%dopacity - ext%dopacity)
+        end associate
+    end do
+    ! Today (in the base model) is at the start of the next interval
+    this%thermo_horner(nold)%dopacity(1) = this%ddotmu(nold)
+
+    contains
+
+    subroutine Correct(x, ext, orig)
+    real(dl), intent(inout) :: x(:)
+    real(dl), intent(in) :: ext(:), orig(:)
+
+    x(1:nold) = orig(1:nold) + (x(1:nold) - ext(1:nold))
+
+    end subroutine Correct
+
+    subroutine Extend(x)
+    real(dl), allocatable, intent(inout) :: x(:)
+    real(dl), allocatable :: y(:)
+
+    allocate(y(n))
+    y(1:nold) = x(1:nold)
+    y(nold + 1:) = 0
+    call move_alloc(y, x)
+
+    end subroutine Extend
+
+    end subroutine Thermo_Displace
+
+    subroutine ExtendedThermoValues(State, tau, a, cs2, opacity)
+    ! Thermo_values, extrapolated to times before the start of the table or after today (for the neighbouring
+    ! models of Thermo_Displace, whose tables cover slightly different times)
+    class(CAMBdata), intent(in) :: State
+    real(dl), intent(in) :: tau
+    real(dl), intent(out) :: a, cs2, opacity
+
+    associate(Thermo => State%ThermoData)
+        if (tau < Thermo%tauminn*(1 + 1.e-8_dl)) then
+            call Thermo%Values(Thermo%tauminn*(1 + 1.e-8_dl), a, cs2, opacity)
+            associate(ratio => tau/(Thermo%tauminn*(1 + 1.e-8_dl))) ! radiation domination
+                a = a*ratio
+                cs2 = cs2/ratio
+                opacity = opacity/ratio**2
+            end associate
+        else if (tau > State%tau0) then
+            ! (dadot is the change of adot per grid point)
+            a = 1 + (tau - State%tau0)*(Thermo%adot(Thermo%nthermo) &
+                + (tau - State%tau0)*Thermo%dadot(Thermo%nthermo)/(2*Thermo%dlntau*State%tau0))
+            cs2 = Thermo%cs2(Thermo%nthermo)
+            opacity = Thermo%dotmu(Thermo%nthermo)/a**2
+        else
+            call Thermo%Values(tau, a, cs2, opacity)
+        end if
+    end associate
+
+    end subroutine ExtendedThermoValues
+
     subroutine Thermo_Init(this, State, taumin)
     !  Compute and save unperturbed baryon temperature and ionization fraction
     !  as a function of time.  With nthermo=10000, xe(tau) has a relative
@@ -2309,9 +2571,8 @@
     integer RW_i, j2
     real(dl) Tb21cm, winamp, z, background_boost
     character(len=:), allocatable :: outstr
-    real(dl), allocatable :: taus(:), dcs2(:)
+    real(dl), allocatable :: taus(:)
     real(dl), allocatable :: xe_a(:), sdotmu(:), opts(:)
-    real(dl) dSF1, dSF2, delta, sf1, sf2
     real(dl), allocatable :: scale_factors(:), times(:), dt(:)
     ! Thermodynamic sound-speed temporaries.
     real(dl) :: T_reion, denom, yheat, Tg, muinv, cs2_orig, cs2_heat, Tb_orig, xe_HHeI
@@ -2351,7 +2612,7 @@
     end do
     this%nthermo = nthermo
     this%dlntau_inv = 1/this%dlntau
-    allocate(spline_data(nthermo), sdotmu(nthermo), dcs2(nthermo))
+    allocate(spline_data(nthermo), sdotmu(nthermo))
 
     if (allocated(this%tb)) then
         ! nested: .and. does not short-circuit, and size() of an unallocated array is invalid
@@ -2807,44 +3068,15 @@
         write(*, *) 'taurst, taurend = ', State%taurst, State%taurend
     end if
 
-    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2, sf1, sf2, dSF1, dSF2, delta) &
+    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2) &
     !$OMP NUM_THREADS(2), IF(thermo_use_omp)
     !$OMP SECTION
-    call unit_grid_pade_derivative(this%dotmu, this%ddotmu, nthermo, spline_data)
-    call unit_grid_pade_derivative(this%ddotmu, this%dddotmu, nthermo, spline_data)
-    call unit_grid_pade_derivative(this%dddotmu, this%ddddotmu, nthermo, spline_data)
-    do j2 = 1, nthermo - 1
-        associate(horner => this%thermo_horner(j2))
-            horner%opacity(1) = this%dotmu(j2)
-            horner%opacity(2) = this%ddotmu(j2)
-            horner%opacity(3) = 3*(this%dotmu(j2 + 1) - this%dotmu(j2)) - 2*this%ddotmu(j2) - this%ddotmu(j2 + 1)
-            horner%opacity(4) = this%ddotmu(j2) + this%ddotmu(j2 + 1) + 2*(this%dotmu(j2) - this%dotmu(j2 + 1))
-
-            horner%dopacity(1) = this%ddotmu(j2)
-            horner%dopacity(2) = this%dddotmu(j2)
-            horner%dopacity(3) = 3*(this%ddotmu(j2 + 1) - this%ddotmu(j2)) - 2*this%dddotmu(j2) - this%dddotmu(j2 + 1)
-            horner%dopacity(4) = this%dddotmu(j2) + this%dddotmu(j2 + 1) + 2*(this%ddotmu(j2) - this%ddotmu(j2 + 1))
-        end associate
-    end do
+    call SetOpacityTables(this, spline_data)
     if (CP%want_zstar .or. CP%WantDerivedParameters .or. CP%WantCls) &
         this%z_star = State%binary_search(noreion_optdepth, 1.d0, zstar_min, zstar_max, &
         1d-3/background_boost, 100._dl*z_scale, 4000._dl*z_scale)
     this%ScaleFactor(:) = this%ScaleFactor/taus ! a/tau for dynamic range
-    sf1 = this%ScaleFactor(1)
-    dSF1 = (this%adot(1) - sf1)*this%dlntau
-    do j2 = 1, nthermo - 1
-        sf2 = this%ScaleFactor(j2 + 1)
-        dSF2 = (this%adot(j2 + 1) - sf2)*this%dlntau
-        delta = sf2 - sf1
-        associate(a => this%thermo_horner(j2)%a)
-            a(1) = sf1
-            a(2) = dSF1
-            a(3) = 3*delta - 2*dSF1 - dSF2
-            a(4) = dSF1 + dSF2 - 2*delta
-        end associate
-        sf1 = sf2
-        dSF1 = dSF2
-    end do
+    call SetScaleFactorTables(this)
     if (State%num_redshiftwindows > 0) then
         call unit_grid_pade_derivative(this%redshift_time, this%dredshift_time, nthermo, spline_data)
         call unit_grid_pade_derivative(this%arhos_fac, this%darhos_fac, nthermo, spline_data)
@@ -2857,17 +3089,7 @@
     end if
     call this%SetTimeSteps(State, State%TimeSteps)
     !$OMP SECTION
-    call unit_grid_pade_derivative(this%cs2, dcs2, nthermo, spline_data)
-    call unit_grid_pade_derivative(this%emmu, this%demmu, nthermo, spline_data)
-    call unit_grid_pade_derivative(this%adot, this%dadot, nthermo, spline_data)
-    do j2 = 1, nthermo - 1
-        associate(horner => this%thermo_horner(j2))
-            horner%cs2b(1) = this%cs2(j2)
-            horner%cs2b(2) = dcs2(j2)
-            horner%cs2b(3) = 3*(this%cs2(j2 + 1) - this%cs2(j2)) - 2*dcs2(j2) - dcs2(j2 + 1)
-            horner%cs2b(4) = dcs2(j2) + dcs2(j2 + 1) + 2*(this%cs2(j2) - this%cs2(j2 + 1))
-        end associate
-    end do
+    call SetSoundSpeedTables(this, spline_data)
     if (dowinlens) call unit_grid_pade_derivative(this%winlens, this%dwinlens, nthermo, spline_data)
     if (CP%want_zdrag .or. CP%WantDerivedParameters .or. CP%WantCls) &
         this%z_drag = State%binary_search(dragoptdepth, 1.d0, 800*z_scale, &
@@ -3000,41 +3222,6 @@
 
     end subroutine free_window_temps
 
-    subroutine unit_grid_pade_derivative(y, dy, n, g)
-    ! Fits a cubic spline to y and returns dy/di at the grid points.
-    integer, intent(in) :: n
-    real(dl), intent(in) :: y(n), g(n)
-    real(dl), intent(out) :: dy(n)
-    integer :: n1, i
-    real(dl), allocatable, dimension(:) :: f
-
-    allocate(f(n))
-    n1 = n - 1
-    ! Quartic fit to dy/di at boundaries, assuming d3y/di3=0.
-    f(1) = (-10._dl*y(1) + 15._dl*y(2) - 6._dl*y(3) + y(4))/6._dl
-    f(n) = (10._dl*y(n) - 15._dl*y(n1) + 6._dl*y(n - 2) - y(n - 3))/6._dl
-    ! Solve the tridiagonal system.
-    do i = 2, n1
-        f(i) = g(i)*(3._dl*(y(i + 1) - y(i - 1)) - f(i - 1))
-    end do
-    dy(n) = f(n)
-    do i = n1, 1, -1
-        dy(i) = f(i) - g(i)*dy(i + 1)
-    end do
-
-    end subroutine unit_grid_pade_derivative
-
-    subroutine init_unit_grid_pade_derivative(g, n)
-    integer, intent(in) :: n
-    real(dl), intent(out) :: g(n)
-    integer :: i
-
-    g(1) = 0._dl
-    do i = 2, n
-        g(i) = 1/(4._dl - g(i - 1))
-    end do
-
-    end subroutine init_unit_grid_pade_derivative
 
     end subroutine Thermo_Init
 

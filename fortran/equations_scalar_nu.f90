@@ -44,6 +44,11 @@
     integer nu_i
     real(dl) grhormass_t, rhonu, grhonu_t, gpnu_t, pnu
     real(dl), dimension(W) :: qnu, clxnu
+    class(CAMBdata), pointer :: State
+    type(CAMBParams), pointer :: CP
+
+    State => EV%State
+    CP => State%CP
 
     do nu_i = 1, CP%Nu_mass_eigenstates
         grhormass_t = State%grhormass(nu_i)/a**2
@@ -86,6 +91,9 @@
     real(dl), intent(out) :: drhonu(W), fnu(W)
     real(dl) tmp(W), am, aq, pert_scale, mass
     integer iq, ind
+    class(CAMBdata), pointer :: State
+
+    State => EV%State
 
     ! q is the comoving momentum in units of k_B*T_nu0/c.
 
@@ -128,6 +136,11 @@
     real(dl) grhormass_t, rhonu, pnu, rhonudot
     real(dl) grhonu_t, gpnu_t, grhonu
     real(dl), dimension(W) :: pinudot, clxnu, qnu, pinu, dgrhonu
+    class(CAMBdata), pointer :: State
+    type(CAMBParams), pointer :: CP
+
+    State => EV%State
+    CP => State%CP
 
     grhonu = 0
     dgrhonu = 0
@@ -179,6 +192,9 @@
     real(dl), intent(out), dimension(W) :: drhonu, fnu, dpnu, pinu
     real(dl) tmp(W), am, aq, v, pert_scale
     integer iq, ind
+    class(CAMBdata), pointer :: State
+
+    State => EV%State
 
     ! q is the comoving momentum in units of k_B*T_nu0/c.
 
@@ -227,6 +243,9 @@
     real(dl), dimension(W) :: psi2, psi2dot
     real(dl) am, pert_scale
     integer iq, ind
+    class(CAMBdata), pointer :: State
+
+    State => EV%State
 
     ! q is the comoving momentum in units of k_B*T_nu0/c.
     pinu = 0._dl

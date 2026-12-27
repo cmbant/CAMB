@@ -210,6 +210,16 @@
         real(dl), pointer :: CustomSources(:) => null()
         integer :: OutputStep = 0
 
+        ! Model the mode's scalar equations are evaluated for (set by GetNumEqns). The equations use this rather than
+        ! the module variable State, so that other models can be evaluated in lockstep (equations_derivs.f90)
+        class(CAMBdata), pointer :: State => null()
+        ! In lockstep evolution of displaced models (equations_derivs.f90): the base model's evaluation records
+        ! its choices of where to use the slip expansion, which the displaced models then use. The mode's entry
+        ! is ExpandSlip(ExpandSlipLane)
+        logical, pointer :: ExpandSlip(:) => null()
+        integer :: ExpandSlipLane = 1
+        logical :: UseBaseExpandSlip = .false.
+
     end type EvolutionVars
 
     ! Times of the next switches between approximations in the scalar evolution (see GetScalarSwitchTimes)
@@ -529,7 +539,11 @@
     integer nu_i
     real(dl) cs2, opacity, dopacity, k_tau_c, taupigdot, next_switch
     real(dl) Delta_TM, xe, a
+    class(CAMBdata), pointer :: State
+    type(CAMBParams), pointer :: CP
 
+    State => EV%State
+    CP => State%CP
     next_switch = sw%next
     EVout = EV
 
@@ -1010,6 +1024,11 @@
     integer nu_i, ix_off, ix_off2, ind, ind2
     real(dl) q, pert_scale
     logical set_l4
+    class(CAMBdata), pointer :: State
+    type(CAMBParams), pointer :: CP
+
+    State => EV%State
+    CP => State%CP
 
     yout = 0
     yout(1:basic_num_eqns) = y(1:basic_num_eqns)
@@ -1175,6 +1194,11 @@
     integer nu_i, q_rel, j, extra_modes
 
     l_accuracy_boost = CP%Accuracy%lAccuracyBoost
+    EV%State => State
+    ! Set here as OpenMP private copies may not be default-initialized
+    nullify(EV%ExpandSlip)
+    EV%ExpandSlipLane = 1
+    EV%UseBaseExpandSlip = .false.
 
     if (CP%Num_Nu_massive == 0) then
         EV%lmaxnu = 0
@@ -1311,10 +1335,15 @@
     type(EvolutionVars) EV, EVout
     real(dl), intent(in) :: a
     real(dl), intent(inout) :: y(EV%nvar)
-    logical, intent(in) :: change(CP%Nu_mass_eigenstates)
+    logical, intent(in) :: change(:)
     real(dl) yout(EV%nvar), rhonu
     real(dl), dimension(W) :: clxnu, qnu, dpnu, pinu
     integer nu_i, ix
+    class(CAMBdata), pointer :: State
+    type(CAMBParams), pointer :: CP
+
+    State => EV%State
+    CP => State%CP
 
     EVout = EV
     where (change)
@@ -1826,6 +1855,11 @@
         i_qg = 5, i_qr = 6, i_vb = 7, i_pir = 8, i_eta = 9, i_aj3r = 10, i_clxde = 11, i_vde = 12
     integer, parameter :: i_max = i_vde
     real(dl) initv(6, 1:i_max), initvec(1:i_max)
+    class(CAMBdata), pointer :: State
+    type(CAMBParams), pointer :: CP
+
+    State => EV%State
+    CP => State%CP
 
     nullify(EV%OutputTransfer) ! Should not be needed, but avoids issues in ifort 14
     nullify(EV%OutputSources)
