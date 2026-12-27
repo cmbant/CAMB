@@ -467,7 +467,7 @@
     end subroutine CAMBdata_DerivativeShape
 
     function CAMBdata_ScalarDerivatives(Base, np, dims, plus, minus, h, eps_frac, q, tau, q_trans, S, dS, T, dT, &
-        dtau0, dtau_maxvis, base_sources) result(error)
+        dtau0, dtau_maxvis, dlnD, base_sources) result(error)
     ! See ScalarDerivatives (equations_derivs.f90). base_sources are the sources of the base model as calculated by
     ! the ordinary evolution, for comparison. dims is from CAMBdata_DerivativeShape
     use GaugeInterfaceDerivs, only: TModelPointer, ScalarDerivatives
@@ -479,16 +479,16 @@
     real(dl), intent(out) :: q(dims(1)), tau(dims(3)), q_trans(dims(4))
     real(dl), intent(out) :: S(dims(1), dims(2), dims(3)), dS(dims(1), dims(2), dims(3), np)
     real(dl), intent(out) :: T(Transfer_max, dims(4), dims(5)), dT(Transfer_max, dims(4), dims(5), np)
-    real(dl), intent(out) :: dtau0(np), dtau_maxvis(np), base_sources(dims(1), dims(2), dims(3))
+    real(dl), intent(out) :: dtau0(np), dtau_maxvis(np), dlnD(np), base_sources(dims(1), dims(2), dims(3))
     real(dl), allocatable :: S_out(:, :, :), dS_out(:, :, :, :), T_out(:, :, :), dT_out(:, :, :, :), &
-        dtau0_out(:), dtau_maxvis_out(:)
+        dtau0_out(:), dtau_maxvis_out(:), dlnD_out(:)
     type(TModelPointer) :: Plus_models(np), Minus_models(np)
     integer error
 
     call CAMB_GetModelPointers(np, plus, Plus_models)
     call CAMB_GetModelPointers(np, minus, Minus_models)
     call ScalarDerivatives(Base, Plus_models, Minus_models, h, S_out, dS_out, T_out, dT_out, dtau0_out, &
-        dtau_maxvis_out, eps_frac)
+        dtau_maxvis_out, dlnD_out, eps_frac)
     error = global_error_flag
     if (error /= 0) return
     q = Base%ScalarTimeSources%Evolve_q%points(1:dims(1))
@@ -501,6 +501,7 @@
     dT = dT_out
     dtau0 = dtau0_out
     dtau_maxvis = dtau_maxvis_out
+    dlnD = dlnD_out
 
     end function CAMBdata_ScalarDerivatives
 
