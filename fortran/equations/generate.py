@@ -353,8 +353,8 @@ class Generator:
                             if x in self.supplied or x in self.defines:
                                 names.add(x)
                         value = self.expression(self.defines[name], names, context)
-                        # a test combining conditions stays one condition wherever it is used
-                        out.append(f"({value})" if re.search(r"\.(and|or)\.", value) else value)
+                        after = toks[i + 1][1] if i + 1 < len(toks) else ""
+                        out.append(f"({value})" if needs_brackets(value, previous, after) else value)
                     elif name == "l" and context.ell:
                         out.append(context.ell)
                     elif "%" in name or name in FUNCTIONS or name in LOOP_INDICES or name in self.mode_by_mode:
@@ -950,6 +950,20 @@ def closing_bracket(code: str) -> int:
         if not depth:
             return i
     return -1
+
+
+def needs_brackets(value: str, before: str, after: str) -> bool:
+    """Whether the replacement of a definition used between these tokens must be bracketed to keep its meaning"""
+    top, depth = "", 0
+    for char in value:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        top += char if not depth and char != ")" else " "
+    if re.search(r"\.(and|or|not)\.", top):
+        return True  # a test combining conditions stays one condition wherever it is used
+    tight = before in ("*", "/", "**", "-") or after in ("*", "/", "**")
+    if tight and re.search(r" [+-] |^-| (==|/=|<=|>=|<|>) ", top):
+        return True
+    return (before in ("/", "**") or after == "**") and bool(re.search(r"[*/]", top))
 
 
 def joined(toks: list[tuple[str, str]]) -> str:

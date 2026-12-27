@@ -25,7 +25,7 @@ Header lines:
   time, that have one value for each k mode, or one for each mode and multipole (written `Kf(l)`, or `Kf` for all).
 - `constants ...`: other supplied names (parameters, objects). `output x`: values returned to the caller.
 - `mode_by_mode f g`: routines and functions that take one mode at a time; the generator loops over the modes.
-- `define name = expression`: a shorthand, replaced textually.
+- `define name = expression`: a shorthand, replaced by the expression (in brackets where its meaning needs them).
 - `momenta iq = 1 .. n, evolved for iq <= m`: momenta of the massive neutrinos; those above `m` are not evolved.
 - `variables`: the evolved variables. `etak at ix_etak` gives the index of a variable, `g(l) at EV%g_ix + l` a family
   of multipoles (`Psi(iq, l)` for one set for each momentum), `clxg qg = g(0) g(1)` names members of families, and
