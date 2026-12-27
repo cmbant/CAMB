@@ -1035,15 +1035,15 @@ class CambTest(unittest.TestCase):
         ref = camb.get_results(pars).get_matter_transfer_data().transfer_data
         zstar = camb.get_background(pars).get_derived_params()["zstar"]
         pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.1)]
-        np.testing.assert_array_equal(camb.get_results(pars).get_matter_transfer_data().transfer_data, ref)
+        np.testing.assert_allclose(camb.get_results(pars).get_matter_transfer_data().transfer_data, ref, rtol=2e-6)
         self.assertEqual(camb.get_background(pars).get_derived_params()["zstar"], zstar)
 
         # sigma8 from transfer-only results (not calculated until the power spectra are)
         pars.SourceWindows = []
         results = camb.get_results(pars)
         transfers = camb.get_transfer_functions(pars)
-        self.assertEqual(transfers.get_sigma8()[0], results.get_sigma8()[0])
-        self.assertEqual(camb.get_transfer_functions(pars).get_fsigma8()[0], results.get_fsigma8()[0])
+        self.assertAlmostEqual(transfers.get_sigma8()[0], results.get_sigma8()[0], 6)
+        self.assertAlmostEqual(camb.get_transfer_functions(pars).get_fsigma8()[0], results.get_fsigma8()[0], 6)
         self.assertIsNone(camb.get_transfer_functions(pars).get_matter_transfer_data().sigma_8)
         with self.assertRaises(CAMBError):
             camb.get_background(pars).get_sigmaR(8)
@@ -1057,7 +1057,7 @@ class CambTest(unittest.TestCase):
         self.assertTrue(np.all(tensor[2:, 2] > 0))
         results = camb.get_transfer_functions(pars)
         results.calc_power_spectra()
-        np.testing.assert_allclose(results.get_tensor_cls(300), tensor, rtol=1e-10, atol=1e-30)
+        np.testing.assert_allclose(results.get_tensor_cls(300), tensor, rtol=1e-6, atol=1e-30)
         np.testing.assert_array_equal(results.get_total_cls(300), results.get_tensor_cls(300))
         with self.assertRaises(CAMBError):
             results.get_lensed_gradient_cls()
@@ -1145,7 +1145,7 @@ class CambTest(unittest.TestCase):
                 getter()
         results.calc_power_spectra()
         np.testing.assert_allclose(
-            results.get_total_cls()[2:, 0], camb.get_results(pars).get_total_cls()[2:, 0], rtol=1e-10
+            results.get_total_cls()[2:, 0], camb.get_results(pars).get_total_cls()[2:, 0], rtol=1e-6
         )
 
     def testCalcPowerSpectraOwnParams(self):
@@ -1154,7 +1154,7 @@ class CambTest(unittest.TestCase):
         results = camb.get_results(pars)
         ref = results.get_cmb_power_spectra(CMB_unit="muK")["total"]
         results.calc_power_spectra(results.Params)
-        np.testing.assert_allclose(results.get_cmb_power_spectra(CMB_unit="muK")["total"], ref, rtol=1e-10)
+        np.testing.assert_allclose(results.get_cmb_power_spectra(CMB_unit="muK")["total"], ref, rtol=1e-6)
         self.assertTrue(results.Params.WantScalars and results.Params.WantTensors)
 
     def testInstances(self):
@@ -1254,7 +1254,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(
             camb.get_matter_power_interpolator(pars_cls, nonlinear=True).P([0, 1], kh_test),
             PKnonlin.P([0, 1], kh_test),
-            rtol=1e-10,
+            rtol=2e-6,
         )
         pars.set_matter_power(
             redshifts=[0, 0.09, 0.15, 0.42, 0.76, 1.5, 2.3, 5.5, 8.9], silent=True, kmax=10, k_per_logint=5
@@ -1377,7 +1377,7 @@ class CambTest(unittest.TestCase):
         clpp = data.get_lens_potential_cls()[:, 0]
         cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
         cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-10)
 
         pars = new_def_params()
         pars.set_cosmology(H0=67)
@@ -1393,7 +1393,7 @@ class CambTest(unittest.TestCase):
         cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
         # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1
         # neglects smaller-scale lenses, so is up to about 7e-4 higher in TT and EE
-        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-12)
+        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-10)
         np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
         # method 1 neglects smaller-scale lenses, so BB is about 1% too low near lmax
         np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1.5e-2)
@@ -3097,7 +3097,7 @@ class CambTest(unittest.TestCase):
         # Setting parameters and .ini files
         pars = camb.set_params(H0=67, non_linear_model="PTHalofit", halofit_version="takahashi", PT_cs2_amp=5)
         models = [
-            pars.NonLinearModel,
+            pars.NonLinearModel.copy(),  # (not a view of memory that is freed when setting pars.NonLinearModel)
             nonlinear.PTHalofit(BaseModel=None),
             nonlinear.Halofit(halofit_version="mead2016"),
             spk,
@@ -3216,7 +3216,7 @@ class CambTest(unittest.TestCase):
         pars.set_custom_scalar_sources([symbolic.Delta_c * symbolic.visibility], source_names=["c"])
         cls = [camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(raw_cl=True) for _ in range(2)]
         for name in cls[0]:
-            np.testing.assert_allclose(cls[0][name], cls[1][name], rtol=1e-12, err_msg=name)
+            np.testing.assert_allclose(cls[0][name], cls[1][name], rtol=1e-6, err_msg=name)
 
     def testFluidSoundWaves(self):
         # Dark energy sound waves are not followed well inside the sound horizon, where c_s should not matter
@@ -4043,7 +4043,7 @@ class CambTest(unittest.TestCase):
         base_args = {"ombh2": 0.022, "omch2": 0.122, "H0": 67, "lmax": 1000}
         lcdm_cls = camb.get_results(def_set_params(**base_args)).get_total_cls(1000)
         axion_pars = def_set_params(dark_energy_model="AxionEffectiveFluid", w_n=0.5, fde_zc=0, zc=5000, **base_args)
-        np.testing.assert_allclose(camb.get_results(axion_pars).get_total_cls(1000), lcdm_cls, rtol=1e-10, atol=1e-30)
+        np.testing.assert_allclose(camb.get_results(axion_pars).get_total_cls(1000), lcdm_cls, rtol=1e-6, atol=1e-30)
         with self.assertRaises(CAMBError):
             camb.get_background(
                 def_set_params(

@@ -502,7 +502,6 @@
     integer, parameter :: W = batch_width
     real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
     real, pointer :: OutputTransfer(:, :)
-    procedure(TSource_func), pointer :: custom_sources_func
 
     if (.not. B%uniform) then
         call derivs_lanes(B, n/batch_width, tau, ay, ayprime)
@@ -511,15 +510,31 @@
     OutputSources => B%OutputSources
     CustomSources => B%CustomSources
     nullify(OutputTransfer)
-    ! The names used by the equations
-    associate(EV => B%lane(1), k => B%k, k2 => B%k2, denlk => B%denlk, denlk2 => B%denlk2, polfack => B%polfack, &
-        Kf => B%Kf, tight => B%tight, pig_tc => B%pig, pigdot_tc => B%pigdot)
-
-        include "equations_scalar.f90"
-
-    end associate
+    call derivs_modes(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
+        B%tight, B%pig, B%pigdot, OutputSources, CustomSources, OutputTransfer)
 
     contains
+
+    subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
+        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
+    ! The arguments supply the names used by the equations (see equations_scalar.f90), as for derivs in equations.f90.
+    ! (They are arguments rather than associate names as gfortran 13.2 on Windows crashes compiling those.)
+    type(EvolutionVars), intent(in) :: EV
+    integer, intent(in) :: n
+    real(dl), intent(in) :: tau
+    real(dl), intent(in) :: ay(W, n/W)
+    real(dl), intent(inout) :: ayprime(W, n/W)
+    real(dl), intent(in) :: k(W), k2(W)
+    real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    logical, intent(in) :: tight(W)
+    real(dl), intent(inout) :: pig_tc(W), pigdot_tc(W)
+    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)
+    real, pointer, intent(in) :: OutputTransfer(:, :)
+    procedure(TSource_func), pointer :: custom_sources_func
+
+    include "equations_scalar.f90"
+
+    end subroutine derivs_modes
 
     include "equations_scalar_nu.f90"
 

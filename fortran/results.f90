@@ -2403,7 +2403,9 @@
     allocate(dt(ninverse + nlin))
     allocate(taus(nthermo), xe_a(nthermo))
 
-    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), NUM_THREADS(2), IF(thermo_use_omp)
+    ! (Do not use NUM_THREADS(2) for these small regions: with gfortran the other threads are then ended, and have to be
+    ! started again for the next region, which takes over 1ms with 20 threads on Windows)
+    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), IF(thermo_use_omp)
     !$OMP SECTION
     call CP%Recomb%Init(State, WantTSpin=CP%Do21cm .or. CP%Evolve_delta_Ts) ! slowest individual step
 
@@ -2571,7 +2573,6 @@
     this%cs2(1) = 4._dl/3._dl*barssc*this%tb(1)
     this%dotmu(1) = this%xe(1)*State%akthom/a0**2
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 16), NUM_THREADS(2), IF(thermo_use_omp)
     do i = 2, nthermo
         call CP%Recomb%xe_Tm(this%ScaleFactor(i), xe_a(i), this%tb(i))
     end do
@@ -2674,7 +2675,7 @@
     do i = 2, nthermo
         ! d(1/k_D^2)/dtau = [R^2 + 16/15*(1 + R)]/[6*opacity*(1 + R)^2], R = 3*rho_b/(4*rho_g)
         bg_ratio = 0.75_dl*State%grhob/State%grhog*this%ScaleFactor(i)
-        this%diffusion_length2(i) = this%diffusion_length2(i - 1) + this%dlntau*this%tauminn*exp((i - 1)*this%dlntau) &
+        this%diffusion_length2(i) = this%diffusion_length2(i - 1) + this%dlntau*taus(i) &
             *(bg_ratio**2 + 16._dl/15*(1 + bg_ratio))/(6*this%dotmu(i)*(1 + bg_ratio)**2)
     end do
 
@@ -2807,8 +2808,7 @@
         write(*, *) 'taurst, taurend = ', State%taurst, State%taurend
     end if
 
-    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2, sf1, sf2, dSF1, dSF2, delta) &
-    !$OMP NUM_THREADS(2), IF(thermo_use_omp)
+    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2, sf1, sf2, dSF1, dSF2, delta), IF(thermo_use_omp)
     !$OMP SECTION
     call unit_grid_pade_derivative(this%dotmu, this%ddotmu, nthermo, spline_data)
     call unit_grid_pade_derivative(this%ddotmu, this%dddotmu, nthermo, spline_data)
@@ -2893,8 +2893,6 @@
 
     if (CP%WantDerivedParameters) then
         associate(ThermoDerivedParams => State%ThermoDerivedParams)
-            !$OMP PARALLEL SECTIONS DEFAULT(SHARED), NUM_THREADS(2), IF(thermo_use_omp)
-            !$OMP SECTION
             ThermoDerivedParams(derived_age) = State%DeltaPhysicalTimeGyr(0.0_dl, 1.0_dl)
             rstar = State%sound_horizon(this%z_star)
             ThermoDerivedParams(derived_rstar) = rstar
@@ -2905,11 +2903,9 @@
             ThermoDerivedParams(derived_keq) = 1/(a_eq*dtauda(State, a_eq))
             rs_eq = State%sound_horizon(State%z_eq)
             tau_eq = State%TimeOfz(State%z_eq)
-            !$OMP SECTION
             ThermoDerivedParams(derived_rdrag) = rs
             ThermoDerivedParams(derived_kD) = &
                 sqrt(1.d0/(Integrate_a_sections(State, ddamping_da, 1d-8, 1/(this%z_star + 1), 1e-6_dl)/6))
-            !$OMP END PARALLEL SECTIONS
 
             ThermoDerivedParams(derived_zstar) = this%z_star
             ThermoDerivedParams(derived_thetastar) = 100*rstar/DA
