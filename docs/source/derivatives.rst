@@ -44,15 +44,17 @@ Method and accuracy
 -------------------
 
 Derivatives are central finite differences, or one-sided second-order differences within one step of the boundaries
-of ``mnu``, ``r``, ``tau`` and ``Alens``. There is a default step for each of the common parameters, which can be
-changed using the ``steps`` argument, and must be given for other parameters.
+of non-negative parameters
+such as ``mnu``, ``r``, ``tau`` and ``Alens``. There is a default step for each of the common parameters, which
+can be changed using the ``steps`` argument, and must be given for other parameters.
 
 With default accuracy settings and steps, errors in :math:`\partial \ln C_\ell/\partial p` for lensed TT, EE and
 the lensing potential at :math:`30\le\ell\le 2000` are usually a few :math:`10^{-3}` or less of the rms derivative.
 They are larger where the derivative is very small (e.g. the dependence of the lensing potential on ``tau`` or
-``YHe``). The derivative with respect to ``mnu`` at ``mnu=0`` depends significantly on the step, as the neutrino mass
-dependence is strongly scale dependent for very small masses, so it is only accurate to about 10%. If you change
-accuracy parameters, or use other models, check the convergence by changing the steps.
+``YHe``). At ``mnu=0`` (similarly
+``meffsterile=0``) the true derivative tends to zero, since very light neutrinos are still relativistic when their effects
+arise, so the result is the average slope over the step and depends strongly on it; at fixed theta the derivative with
+respect to ``mnu`` is also small, and only accurate to a few percent with default accuracy.
 
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).

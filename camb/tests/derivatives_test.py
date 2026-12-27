@@ -1,3 +1,5 @@
+import contextlib
+import io
 import unittest
 
 import numpy as np
@@ -120,6 +122,12 @@ class DerivativesTest(unittest.TestCase):
         self.assertTrue(np.all(dpk["w"] < 0))
         with self.assertRaisesRegex(CAMBValueError, "k must be between"):
             derivs.get_matter_power(0, 10.0)
+
+    def test_messages_only_for_base_model(self):
+        args = {"H0": 67.5, "ombh2": 0.022, "omch2": 0.12, "ns": 0.965, "WantCls": False}
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            camb.get_derivatives(["ns", "w"], redshifts=[0, 1], kmax=0.5, **args)
+        self.assertEqual(output.getvalue().count("re-sorted"), 1)
 
     def test_errors(self):
         with self.assertRaisesRegex(CAMBValueError, "No numerical value of H0"):

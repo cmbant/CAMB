@@ -30,6 +30,9 @@ _default_steps: dict[str, tuple[float, bool]] = {
     "nrunrun": (0.005, False),
     "r": (0.01, False),
     "mnu": (0.02, False),
+    "omnuh2_active": (0.0002, False),
+    "meffsterile": (0.02, False),
+    "omwdmh2": (0.001, False),
     "nnu": (0.05, False),
     "YHe": (0.01, False),
     "omk": (0.002, False),
@@ -42,7 +45,9 @@ _default_steps: dict[str, tuple[float, bool]] = {
 }
 
 # Parameters that cannot be below these values: derivatives closer to the boundary than the step are one-sided
-_lower_bounds = {"mnu": 0.0, "r": 0.0, "tau": 0.0, "Alens": 0.0}
+_lower_bounds = dict.fromkeys(
+    ("mnu", "omnuh2_active", "meffsterile", "omwdmh2", "omch2", "r", "tau", "zrei", "Alens"), 0.0
+)
 
 _theta_names = ("thetastar", "cosmomc_theta")
 
@@ -250,9 +255,10 @@ def get_derivatives(
     cosmomc_theta is one of the arguments, it is held fixed when other parameters are varied (with H0 solved for
     each neighbouring model).
 
-    Derivatives are calculated by central finite differences (one-sided near the physical boundaries of mnu, r, tau
-    and Alens). Parameters of the primordial power spectrum and non-linear model re-use the transfer functions.
-    The default steps are intended for default accuracy settings; for other choices check the convergence.
+    Derivatives are calculated by central finite differences (one-sided near the physical boundaries of
+    non-negative parameters such as mnu, r, tau and Alens). Parameters of the primordial power spectrum and
+    non-linear model re-use the transfer functions. The default steps are intended for default accuracy settings;
+    for other choices check the convergence.
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param params: optional :class:`~.model.CAMBparams` to use as the starting point for set_params (not modified).
@@ -311,11 +317,16 @@ def get_derivatives(
         fixed_H0_args = {key: value for key, value in base_args.items() if key not in _theta_names}
         fixed_H0_args["H0"] = base_params.H0
 
+    # messages from set_params were already shown for the base model
+    quiet_args = {"verbose": False}
+    if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
+        quiet_args["silent"] = True
+
     def neighbour_params(name: str, value: float) -> CAMBparams:
-        args = base_args | {name: value}
+        args = base_args | {name: value} | quiet_args
         if not theta_name:
             return make_params(args)
-        pars = make_params(fixed_H0_args if name == theta_name else fixed_H0_args | {name: value})
+        pars = make_params(fixed_H0_args | quiet_args | ({} if name == theta_name else {name: value}))
         if kinds[name] == "other":
             _solve_H0(pars, theta_name, args[theta_name], setter_H0)
         return pars
