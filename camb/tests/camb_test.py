@@ -3193,11 +3193,22 @@ class CambTest(unittest.TestCase):
     def testLensedBBLowLmax(self):
         # B modes come from the E-mode peak, also if lmax is below it
         pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055, lmax=3000)
-        BB = camb.get_results(pars).get_lensed_scalar_cls(1000)[:, 2]
-        for lmax in (300, 1000):
-            pars.set_for_lmax(lmax)
-            low_BB = camb.get_results(pars).get_lensed_scalar_cls(lmax)[:, 2]
-            np.testing.assert_allclose(low_BB[2:], BB[2 : lmax + 1], rtol=5e-3)
+        original_method = camb.config.lensing_method
+        try:
+            camb.config.lensing_method = camb.lensing_method_optimized
+            BB = camb.get_results(pars).get_lensed_scalar_cls(1000)[:, 2]
+            for method, rtol in (
+                (camb.lensing_method_optimized, 5e-3),
+                (camb.lensing_method_curv_corr, 5e-3),
+                (camb.lensing_method_flat_corr, 0.03),
+            ):
+                camb.config.lensing_method = method
+                for lmax in (300, 1000):
+                    pars.set_for_lmax(lmax)
+                    low_BB = camb.get_results(pars).get_lensed_scalar_cls(lmax)[:, 2]
+                    np.testing.assert_allclose(low_BB[2:], BB[2 : lmax + 1], rtol=rtol)
+        finally:
+            camb.config.lensing_method = original_method
 
     def testEmissionAngleSampling(self):
         from camb import emission_angle
