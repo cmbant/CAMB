@@ -151,6 +151,18 @@ def _virtual_neighbours(
         data.OnlyTransfers = False
 
 
+def _smooth_helium_reionization(pars: CAMBparams) -> CAMBparams:
+    # Second helium reionization is switched on at helium_redshiftstart, a small step in the ionization fraction. It
+    # moves in conformal time with the parameters, which puts noise (inversely proportional to the parameter step) in
+    # the time derivatives of the neighbouring thermal histories used by method "exact". So for those, switch it on
+    # where the step is negligible. (A start set closer to helium_redshift than the default is kept as given.)
+    reion = pars.Reion
+    width = reion.helium_delta_redshift
+    if reion.helium_redshiftstart > reion.helium_redshift + 4.9 * width:
+        reion.helium_redshiftstart = max(reion.helium_redshiftstart, reion.helium_redshift + 12 * width)
+    return pars
+
+
 def _setter_info(template: CAMBparams | None, args: dict) -> list[tuple[str, dict[str, Parameter]]]:
     # The arguments accepted by set_params, in the order in which it uses them
     pars = template.copy() if template is not None else CAMBparams()
@@ -492,7 +504,9 @@ def get_derivatives(
 
     neighbours = {}
     if exact:
-        backgrounds = {name: [get_background(pars) for pars in neighbour_pars[name]] for name in exact}
+        backgrounds = {
+            name: [get_background(_smooth_helium_reionization(pars)) for pars in neighbour_pars[name]] for name in exact
+        }
         evolved = [name for name in exact if kinds[name] == "other"]
         for name in list(evolved):
             # for example if the neighbouring models need different equations from the base one

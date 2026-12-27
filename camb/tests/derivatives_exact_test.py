@@ -112,6 +112,25 @@ class ExactDerivativesTest(unittest.TestCase):
                         msg=f"source {source}, L={multipole}, q={base.q[iq]}",
                     )
 
+    def test_source_derivatives_smooth_around_helium_reionization(self):
+        # Second helium reionization switches on with a small step at redshift 5.5, which if not removed from the
+        # neighbouring models gives a spike in the source derivatives for small parameter steps
+        evolve, saved = self.evolution, {}
+
+        def record(base, plus, minus, steps):
+            result = evolve(base, plus, minus, steps)
+            _, k, tau = camb.derivatives._time_sources(base)
+            saved.update(dS=result[0], k=k, tau=tau, z=[base.redshift_at_conformal_time(t) for t in tau])
+            return result
+
+        camb.derivatives._evolution = record
+        camb.get_derivatives("omch2", method="exact", steps={"omch2": 4e-4}, **linear_lensing)
+        z = np.array(saved["z"])
+        times = np.flatnonzero((z > 4.8) & (z < 6.5))
+        source = saved["dS"][np.argmin(np.abs(saved["k"] - 5e-4)), 0, : len(z), 0]
+        second_difference = source[times] - (source[times - 1] + source[times + 1]) / 2
+        self.assertLess(np.abs(second_difference).max(), 0.2 * np.abs(source[times]).max())
+
     def _check_against_differences(self, names, args, tolerance, low_l_tolerance=0.02):
         args = args | {"lmax": 1200, "mnu": 0.06}
         exact = camb.get_derivatives(names, method="exact", **args)
