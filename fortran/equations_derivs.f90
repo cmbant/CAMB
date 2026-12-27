@@ -314,66 +314,152 @@
     real(dl) y(batch_width, B%lane(1)%nvar, 0:B%np)
     real(dl), intent(in) :: tau
     integer, intent(in) :: itf
-    real(dl) ylane(B%lane(1)%nvar), yprime(B%lane(1)%nvar), shift
-    real(dl) base_out(Transfer_max), out(Transfer_max)
+    real(dl) base_out(batch_width, Transfer_max), out(batch_width, Transfer_max)
+    real(dl) ylane(B%lane(1)%nvar)
     type(EvolutionVars) EV
-    integer m, p, q_ix
+    integer m, p, neq
 
-    do m = 1, B%nmodes
-        q_ix = B%lane(m)%q_ix
-        call LaneView(B, y(:, :, 0), m, EV, ylane)
-        ! as from the ordinary calculation
-        call outtransf(EV, ylane, tau, Run%Base%MT%TransferData(:, q_ix, itf))
-        call TransferOutputs(EV, ylane, tau, base_out)
-        Run%T(:, q_ix, itf) = base_out
-        do p = 1, Run%np
-            call LaneView(B%displaced(p), y(:, :, p), m, EV, ylane)
-            ! The redshift's time differs in the displaced model: move the state there
-            shift = Run%tau_shift(itf, p)
-            yprime = 0
-            call derivs(EV, EV%ScalEqsToPropagate, tau, ylane, yprime)
-            ylane = ylane + shift*yprime
-            call TransferOutputs(EV, ylane, tau + shift, out)
-            Run%dT(:, q_ix, itf, p) = (out - base_out)/Run%eps(p)
+    if (B%uniform) then
+        neq = B%lane(1)%ScalEqsToPropagate
+        call TransferOutputs(B%lane(1), neq, y(:, 1:neq, 0), tau, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
+            B%tight, base_out)
+        do m = 1, B%nmodes
+            call StoreBase(B%lane(m)%q_ix, base_out(m, :))
         end do
-    end do
+        do p = 1, Run%np
+            associate(D => B%displaced(p))
+                call ShiftedOutputs(D, p, D%lane(1), neq, y(:, 1:neq, p), D%k, D%k2, D%denlk, D%denlk2, &
+                    D%polfack, D%Kf, D%tight)
+            end associate
+            do m = 1, B%nmodes
+                Run%dT(:, B%lane(m)%q_ix, itf, p) = (out(m, :) - base_out(m, :))/Run%eps(p)
+            end do
+        end do
+    else
+        ! Modes with different variables: one at a time, in all the lanes
+        do m = 1, B%nmodes
+            call LaneView(B, y(:, :, 0), m, EV, ylane)
+            call ModeOutputs(EV, ylane, tau, base_out)
+            call StoreBase(EV%q_ix, base_out(1, :))
+            do p = 1, Run%np
+                call LaneView(B%displaced(p), y(:, :, p), m, EV, ylane)
+                call ModeOutputs(EV, ylane, tau, out, p)
+                Run%dT(:, B%lane(m)%q_ix, itf, p) = (out(1, :) - base_out(1, :))/Run%eps(p)
+            end do
+        end do
+    end if
+
+    contains
+
+    subroutine StoreBase(q_ix, outputs)
+    integer, intent(in) :: q_ix
+    real(dl), intent(in) :: outputs(Transfer_max)
+
+    Run%T(:, q_ix, itf) = outputs
+    Run%Base%MT%TransferData(:, q_ix, itf) = real(outputs)
+
+    end subroutine StoreBase
+
+    subroutine ShiftedOutputs(D, p, EV, neq, state, k, k2, denlk, denlk2, polfack, Kf, tight)
+    ! out for displaced model p. The redshift's time differs from the base's: first move the state there
+    type(TEvolutionBatch) D
+    integer, intent(in) :: p, neq
+    type(EvolutionVars) EV
+    real(dl), intent(in) :: state(batch_width, neq), k(batch_width), k2(batch_width)
+    real(dl), intent(in), dimension(batch_width, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    logical, intent(in) :: tight(batch_width)
+    real(dl) shifted(batch_width, neq), yprime(batch_width, neq), pig(batch_width), pigdot(batch_width), shift
+
+    shift = Run%tau_shift(itf, p)
+    ! the tight coupling values used at switches must stay those of the evolution
+    pig = D%pig
+    pigdot = D%pigdot
+    yprime = 0
+    call derivs_batch(D, batch_width*neq, tau, state, yprime)
+    D%pig = pig
+    D%pigdot = pigdot
+    shifted = state + shift*yprime
+    call TransferOutputs(EV, neq, shifted, tau + shift, k, k2, denlk, denlk2, polfack, Kf, tight, out)
+
+    end subroutine ShiftedOutputs
+
+    subroutine ModeOutputs(EV, state, time, outputs, p)
+    ! Outputs of one mode (in the first lane), shifted in time as ShiftedOutputs if p is present
+    type(EvolutionVars) EV
+    real(dl), intent(in) :: state(EV%nvar), time
+    real(dl), intent(out) :: outputs(batch_width, Transfer_max)
+    integer, intent(in), optional :: p
+    real(dl) ylane(EV%nvar), yprime(EV%nvar), shift
+    real(dl) ay(batch_width, EV%ScalEqsToPropagate), k(batch_width), k2(batch_width)
+    real(dl), dimension(batch_width, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    logical tight(batch_width)
+    logical, pointer :: recorded(:)
+    logical, target :: slip(batch_width)
+    integer lane
+
+    ylane = state
+    shift = 0
+    if (present(p)) then
+        shift = Run%tau_shift(itf, p)
+        yprime = 0
+        call derivs(EV, EV%ScalEqsToPropagate, time, ylane, yprime)
+        ylane = ylane + shift*yprime
+    end if
+    ay = spread(ylane(1:EV%ScalEqsToPropagate), 1, batch_width)
+    k = EV%k_buf
+    k2 = EV%k2_buf
+    denlk = spread(EV%denlk, 1, batch_width)
+    denlk2 = spread(EV%denlk2, 1, batch_width)
+    polfack = spread(EV%polfack, 1, batch_width)
+    Kf = spread(EV%Kf, 1, batch_width)
+    tight = EV%TightCoupling
+    ! EV%ExpandSlip has an entry for each mode of the batch, but here all lanes are one mode
+    recorded => EV%ExpandSlip
+    lane = EV%ExpandSlipLane
+    if (associated(recorded)) then
+        slip = recorded(lane)
+        EV%ExpandSlip => slip
+        EV%ExpandSlipLane = 1
+    end if
+    call TransferOutputs(EV, EV%ScalEqsToPropagate, ay, time + shift, k, k2, denlk, denlk2, polfack, Kf, tight, &
+        outputs)
+    if (associated(recorded)) then
+        if (.not. EV%UseBaseExpandSlip) recorded(lane) = slip(1)
+    end if
+
+    end subroutine ModeOutputs
 
     end subroutine OutputTransfers
 
-    subroutine TransferOutputs(EV, y, tau, outputs)
-    ! outtransf in double precision, as needed to difference the models: the same equations, compiled here
-    ! with OutputTransfer in double precision
+    subroutine TransferOutputs(EV, neq, ay, tau, k, k2, denlk, denlk2, polfack, Kf, tight, outputs)
+    ! The transfer outputs of batch_width modes with the variables of EV, as outtransf but in double precision, as
+    ! needed to difference the models: the same equations, compiled here with OutputTransfer in double precision
     use constants, only: barssc0, Compton_CT, line21_const
     use MassiveNu
     use Recombination, only: CB1
     type(EvolutionVars) :: EV
-    real(dl), intent(in) :: tau, y(EV%nvar)
-    real(dl), target, intent(out) :: outputs(Transfer_max)
-    integer, parameter :: W = 1
-    real(dl) ay(W, EV%nvar), ayprime(W, EV%nvar), k(W), k2(W), pig_tc(W), pigdot_tc(W)
-    real(dl), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
-    logical tight(W)
+    integer, intent(in) :: neq
+    integer, parameter :: W = batch_width
+    real(dl), intent(in) :: ay(W, neq), tau, k(W), k2(W)
+    real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    logical, intent(in) :: tight(W)
+    real(dl), target, intent(out) :: outputs(W, Transfer_max)
+    real(dl) ayprime(W, neq), pig_tc(W), pigdot_tc(W)
     real(dl), pointer :: OutputSources(:, :), CustomSources(:, :), OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
-    integer n
+    integer m, n
 
-    n = EV%ScalEqsToPropagate
-    ay(1, :) = y
+    n = neq
     ayprime = 0
     outputs = 0
-    k = EV%k_buf
-    k2 = EV%k2_buf
-    denlk(1, :) = EV%denlk
-    denlk2(1, :) = EV%denlk2
-    polfack(1, :) = EV%polfack
-    Kf(1, :) = EV%Kf
-    tight = EV%TightCoupling
     nullify(OutputSources, CustomSources)
-    OutputTransfer(1:1, 1:Transfer_max) => outputs
+    OutputTransfer => outputs
 
     include "equations_scalar.f90"
 
-    outputs(Transfer_kh + 1:Transfer_max) = outputs(Transfer_kh + 1:Transfer_max)/EV%k2_buf
+    do m = 1, W
+        outputs(m, Transfer_kh + 1:Transfer_max) = outputs(m, Transfer_kh + 1:Transfer_max)/k2(m)
+    end do
 
     contains
 
