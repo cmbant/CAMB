@@ -587,8 +587,11 @@ class Generator:
             value = Context(number, mode=context.mode, ell=show(ell), derivative=derivative)
             return f"({self.emit(self.not_evolved[ref.name], names, value)})"
         self.referenced.setdefault(ref.name, number)
-        if not derivative and isinstance(ell, Num) and ref.name != context.own and not family.momentum:
-            self.requirements.append((ref.name, int(ell.text), tuple(self.path), number))
+        literal = ell.text if isinstance(ell, Num) else context.ell if show(ell) == "l" else ""
+        if not derivative and literal.isdigit() and ref.name != context.own:
+            # (the value used for momenta that are not evolved need not have an equation under the same tests)
+            path = None if self.unevolved else tuple(self.path)
+            self.requirements.append((ref.name, int(literal), path, number))
         array = "ayprime" if derivative else self.state
         if offset is not None:
             index = context.anchor + (f" + {offset}" if offset > 0 else f" - {-offset}" if offset else "")
@@ -781,15 +784,14 @@ class Generator:
         scope = self.scope if scope is None else scope
         records = self.assigned.setdefault(name, [])
         listed = name in self.tight_sets
-        if not listed:
-            for other in records:
-                shared = min(len(scope), len(other.scope))
-                if scope[:shared] == other.scope[:shared] and self.possible(*self.path, *other.path) is not None:
-                    if self.in_tight_block:
-                        raise FormatError(
-                            f"line {number}: '{name}' is also assigned at line {other.line}: list it in 'tight_modes sets'"
-                        )
-                    raise FormatError(f"line {number}: '{name}' is assigned twice (also line {other.line})")
+        for other in records[self.before_tight.get(name, 0) if listed else 0 :]:
+            shared = min(len(scope), len(other.scope))
+            if scope[:shared] == other.scope[:shared] and self.possible(*self.path, *other.path) is not None:
+                if self.in_tight_block:
+                    raise FormatError(
+                        f"line {number}: '{name}' is also assigned at line {other.line}: list it in 'tight_modes sets'"
+                    )
+                raise FormatError(f"line {number}: '{name}' is assigned twice (also line {other.line})")
         records.append(Assignment(tuple(self.path), scope, number, listed))
         if vector or listed:
             self.vector.add(name)
@@ -807,6 +809,11 @@ class Generator:
             raise FormatError(f"line {number}: {name}' is an equation only in some cases: {name} is not read when "
                               f"{describe(case)}")  # fmt: skip
         return True
+
+    def once(self, what: str, number: int) -> None:
+        """A statement that may be made only once on a path"""
+        self.assign(what, number, True)
+        self.assigned[what][-1].used = True
 
     def equation(self, family: str, first: int | None, last: int | None, number: int) -> None:
         """Record the equation of multipoles first to last (last None: all above first; first None: unknown)"""
@@ -995,6 +1002,7 @@ class Generator:
         self.free.update(f"{fortran_name(x)}_free" for x in saved)
         out.append(f"{pad}    end if")
         before = {x: len(self.assigned.get(x, [])) for x in listed}
+        self.before_tight = before
         self.in_tight_block, self.tight_sets = True, set(listed)
         self.path.append(("atom", "any(tight)"))
         out += self.statements(line.block, indent + 1)
@@ -1055,6 +1063,7 @@ class Generator:
         lhs = self.element(target, Context(number), names)
         code = self.code(term, names, Context(number))
         self.use(names, number)
+        self.once(f"add {show(target)}", number)
         added = f" - {code[1:]}" if code.startswith("-") else f" + {code}"
         return [f"{pad}do l = {low}, {high}", f"{pad}    {lhs} = {lhs}{added}", f"{pad}end do"]
 
@@ -1077,6 +1086,7 @@ class Generator:
         index = self.limit(target.name, target.args[-1], number)
         count, scattering, coupling = (self.code(x, names, Context(number)) for x in (count, scattering, coupling))
         self.use(names, number)
+        self.once(f"damped_modes {show(target)}", number)
         return [
             f"{pad}call HierarchyTail({count}, {modes}, k, {scattering}, {coupling}, &",
             f"{pad}    {self.state}(1, {index}), ayprime(1, {index}))",
@@ -1160,6 +1170,11 @@ class Generator:
         code = self.code(term, term_names, Context(number))
         self.use(term_names, number)
         vector = bool((names | term_names) & self.vector)
+        if name in loop["sums"]:
+            line, path = loop["lines"][name]
+            if line != number and self.possible(*self.path, *path) is not None:
+                raise FormatError(f"line {number}: '{name}' is assigned twice (also line {line})")
+        loop["lines"].setdefault(name, (number, tuple(self.path)))
         if name not in loop["sums"]:
             # set before the loop, on the path to it
             path, self.path = self.path, list(loop["path"])
@@ -1191,7 +1206,7 @@ class Generator:
         p.expect(":")
         p.end()
         self.use(names, number)
-        self.loops.append({"path": tuple(self.path), "scope": self.scope, "sums": {}})
+        self.loops.append({"path": tuple(self.path), "scope": self.scope, "sums": {}, "lines": {}})
         loops = []
         for low, high, unevolved in ranges:
             self.count += 1
@@ -1201,8 +1216,7 @@ class Generator:
                 typical = 3 if index == "iq" else 1
                 loops.append(f"{pad}!DIR$ LOOP COUNT MIN({typical}), AVG({typical})")
             loops.append(f"{pad}do {index} = {low}, {high}")
-            # the momenta above the evolved ones are treated like the evolved ones
-            self.path.append(("atom", f"loop over {index} up to {ranges[-1][1]}"))
+            self.path.append(("atom", f"loop over {index} up to {high}"))
             loops += self.statements(line.block, indent + 1)
             self.path.pop()
             loops.append(f"{pad}end do")
@@ -1403,6 +1417,7 @@ class Generator:
         self.path: list = []  # conditions of the statement being translated
         self.in_tight_block = False
         self.tight_sets: set[str] = set()
+        self.before_tight: dict[str, int] = {}  # assignments of the names before the tight_modes block
         self.unevolved = False
         self.scope: tuple = ()
         self.count = 0
@@ -1447,7 +1462,10 @@ class Generator:
                 for x in self.equations
                 if x[0] == family and x[1] is not None and x[1] <= ell and (x[2] is None or ell <= x[2])
             ]
-            if (case := self.uncovered(path, covering)) is not None:
+            if path is None:
+                if not covering:
+                    raise FormatError(f"line {number}: {family}({ell}) has no equation")
+            elif (case := self.uncovered(path, covering)) is not None:
                 raise FormatError(f"line {number}: {family}({ell}) has no equation when {describe(case)}")
         for family, first, _, path, number in self.equations:
             if ("not", self.all_tight) in path and (first is None or first < self.absent.get(family, first + 1)):

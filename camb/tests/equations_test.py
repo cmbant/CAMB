@@ -13,6 +13,7 @@ GENERATOR = FORTRAN / "equations" / "generate.py"
 
 # One-line mistakes in the equations file: (name, text replaced, replacement, text of the line reported, message).
 # The text replaced is its first occurrence; a "" replacement removes it.
+ADDED = "add l = 3 .. lmaxline: line(l)' = -wing2_t*g(l)/4"
 MISTAKES = [
     ("misspelt name", "clxc'   = -k*z", "clxc'   = -k*zz", "-k*zz", "'zz' is used before it is assigned"),
     ("variable not read", "read clxr qr pir", "read clxr qr", "sigma_g'  = -2", "'pir' has no value when"),
@@ -55,6 +56,29 @@ MISTAKES = [
     ),
     ("not listed", "tight_modes sets pig, pig':", "tight_modes sets pig:", "pig' = pigdot_tc", "list it in"),
     ("undeclared index", "at ix_vb", "at ix_vbb", "at ix_vbb", "'ix_vbb' in the index"),
+    (
+        "sum repeated",
+        "pi_int    = sum(stress_term)",
+        "pi_int = sum(stress_term)\n                pi_int = sum(stress_term) #2",
+        "#2",
+        "'pi_int' is assigned twice",
+    ),
+    ("term added twice", ADDED, f"{ADDED}\n            {ADDED} #2", "#2", "assigned twice"),
+    (
+        "twice in tight_modes",
+        "E3_s    = 3/7*k/opacity*E2_s",
+        "E3_s = 3/7*k/opacity*E2_s\n            E3_s = 0 #2",
+        "#2",
+        "'E3_s' is also assigned",
+    ),
+    ("no equation of dPsi(0)", "dPsi(0)' = +k*a2*qr - k*dPsi(1)", "", "clx_int  = sum(", "dPsi.0. has no equation"),
+    (
+        "no equation of Psi(iq, 0)",
+        "Psi(iq, 0)' = -k*(4/3*z + v*Psi(iq, 1))\n            ",
+        "",
+        "clx_int  = sum(",
+        "Psi.0. has no equation",
+    ),
     (
         "assumption about no test",
         "assume not (lmaxg == 2 and lmaxg > 2)",
