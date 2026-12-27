@@ -1697,8 +1697,9 @@
         call GlobalError('Non-linear sources need the matter transfer functions', error_unsupported_params)
         return
     end if
-    ! Recalculate rather than use any cached ratios, since the transfer functions have just changed
-    if (allocated(State%CAMB_PK)) deallocate(State%CAMB_PK)
+    ! Recalculate rather than use any cached ratios, since the transfer functions have just changed (if use_k is
+    ! given they have not, and any cached ratios are kept)
+    if (allocated(State%CAMB_PK) .and. .not. present(use_k)) deallocate(State%CAMB_PK)
     call Transfer_CacheNonLinRatios(State)
     if (global_error_flag /= 0) return
 
@@ -2715,7 +2716,11 @@
     integer, intent(in) :: i
     integer :: j, jb, j1, j2, n1, n2
     real(dl) :: tmin
-    logical :: do_int(max_bessels_l_index)
+    logical :: do_int(max_bessels_l_index), lensing_only
+
+    ! Only the lensing source may be non-zero (e.g. the derivative with respect to initial power parameters)
+    lensing_only = .false.
+    if (nsource == 3) lensing_only = all(IV%Source_q(:, 1:2) == 0)
 
     llmax = nint(IV%q*State%tau0 + 6*const_pi)
     if (nint(IV%q*State%tau0) < 15) llmax = 17 ! get l=16 smooth
@@ -2732,6 +2737,9 @@
         ! (above the lensing Limber switch, only the window sources use samples that are only there for windows)
         do_cmb(j, i) = used .and. do_int(j) .and. (l_sample_cmb(j) .or. .not. limber_phi(j, i))
         do_win(j, i) = first_custom > 4 .and. used .and. (do_int(j) .or. j <= j_win_need)
+        ! No integrals are needed with Limber lensing if the other sources are zero
+        if (lensing_only .and. limber_phi(j, i)) &
+            do_cmb(j, i) = do_cmb(j, i) .and. lens_cmb .and. IV%q < qmax_lens_cmb(j)
     end do
 
     n1 = State%TimeSteps%npoints
