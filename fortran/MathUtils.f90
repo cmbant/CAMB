@@ -1418,4 +1418,44 @@
 
     end subroutine cubic_spline_second_derivs_rows
 
+    subroutine cubic_spline_second_derivs_rows_adjoint(x, n, ld, nrow, y2_bar, y_bar)
+    ! Transpose of cubic_spline_second_derivs_rows: adds to y_bar the cotangent of y given that of y2.
+    ! y2_bar is used as work space.
+    integer, intent(in) :: n, ld, nrow
+    real(dl), intent(in) :: x(n)
+    real(dl), intent(inout) :: y2_bar(ld, *), y_bar(ld, *)
+    real(dl) :: c(n), pivot(n), sig, fac_left, fac_right
+    integer :: i, k
+
+    c(1) = 0
+    do k = 2, n - 1
+        sig = (x(k) - x(k - 1))/(x(k + 1) - x(k - 1))
+        pivot(k) = 1/(sig*c(k - 1) + 2)
+        c(k) = (sig - 1)*pivot(k)
+    end do
+    ! back substitution
+    do k = 2, n - 2
+        do i = 1, nrow
+            y2_bar(i, k + 1) = y2_bar(i, k + 1) + c(k)*y2_bar(i, k)
+        end do
+    end do
+    ! forward elimination
+    do k = n - 1, 2, -1
+        sig = (x(k) - x(k - 1))/(x(k + 1) - x(k - 1))
+        fac_left = 6*pivot(k)/((x(k + 1) - x(k - 1))*(x(k) - x(k - 1)))
+        fac_right = 6*pivot(k)/((x(k + 1) - x(k - 1))*(x(k + 1) - x(k)))
+        if (k > 2) then
+            do i = 1, nrow
+                y2_bar(i, k - 1) = y2_bar(i, k - 1) - sig*pivot(k)*y2_bar(i, k)
+            end do
+        end if
+        do i = 1, nrow
+            y_bar(i, k + 1) = y_bar(i, k + 1) + fac_right*y2_bar(i, k)
+            y_bar(i, k) = y_bar(i, k) - (fac_right + fac_left)*y2_bar(i, k)
+            y_bar(i, k - 1) = y_bar(i, k - 1) + fac_left*y2_bar(i, k)
+        end do
+    end do
+
+    end subroutine cubic_spline_second_derivs_rows_adjoint
+
     end module MathUtils
