@@ -2317,7 +2317,7 @@
     real(dl) :: T_reion, denom, yheat, Tg, muinv, cs2_orig, cs2_heat, Tb_orig, xe_HHeI
     logical :: thermo_use_omp
     type(TCubicSpline) :: dotmuSp
-    integer ninverse, nlin
+    integer ninverse, nlin, j_maxvis
     real(dl) dlna, zstar_min, zstar_max
     real(dl) reion_z_start, reion_z_complete
     type(CAMBParams), pointer :: CP
@@ -2752,7 +2752,7 @@
         else if (iv == 1) then
             if (vis > maxvis) then
                 maxvis = vis
-                State%tau_maxvis = tau
+                j_maxvis = j1
             end if
             if (vfi > 0.995) then
                 State%taurend = tau
@@ -2767,6 +2767,12 @@
         call free_window_temps
         return
     end if
+
+    ! Interpolate the peak with a parabola in log(tau), so that it varies smoothly with parameters: it is used as the
+    ! source distance for CMB lensing
+    associate(v => this%emmu(j_maxvis - 1:j_maxvis + 1)*this%dotmu(j_maxvis - 1:j_maxvis + 1))
+        State%tau_maxvis = taus(j_maxvis)*exp(this%dlntau*(v(1) - v(3))/(2*(v(1) - 2*v(2) + v(3))))
+    end associate
 
     if (dowinlens) then
         vfi = 0

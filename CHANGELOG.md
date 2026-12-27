@@ -225,6 +225,9 @@ Wrong results:
 - Changing `BesselBoost` by less than 0.01 between calculations could give large errors (60% in EE).
 - `lensing_method = 1` with `min_l = 1` gave 8% errors in the low-`L` lensing corrections.
 - `get_background` results could depend slightly on earlier calculations.
+- The time of peak visibility `tau_maxvis`, used as the source distance for CMB lensing, was rounded to a step of the thermal history
+  table (up to about 0.1 Mpc). The lensing potential changes by about 2e-5, and now varies more smoothly with parameters, so numerical
+  derivatives with small parameter steps are more accurate.
 - Post-Born rotation for nearby sources is only output for `L` where it is calculated accurately, and `get_field_rotation_BB`
   supports `lmax > 10000`.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, the sharp-shell 21cm files, and the column labels
