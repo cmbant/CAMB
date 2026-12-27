@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from ._config import config
 from .baseconfig import CAMBError, CAMBValueError, camblib, lib_import, np
 from .camb import get_background, get_transfer_functions
-from .derivatives import _NeighbourModels
+from .derivatives import _NeighbourModels, _same_neutrino_content
 from .model import CAMBparams, NonLinear_both, NonLinear_lens
 from .results import CAMBdata
 
@@ -447,7 +447,7 @@ def get_gradient(
 
     The dependence of the non-linear lensing correction on primordial power spectrum parameters is included, but that
     on the other parameters is neglected (this mostly affects derivatives of the lensing potential spectrum, by up to
-    about 10%, and about 30% for tau; see the documentation).
+    about 10% (more for tau, whose effect on it is very small); see the documentation).
 
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param cotangents: dictionary of dL/d(spectrum), with keys from "total", "unlensed_scalar", "unlensed_total",
@@ -476,15 +476,18 @@ def get_gradient(
     if evolution_names:
         if base_params.omk != 0:
             raise CAMBError("get_gradient only supports flat models for background parameters")
+        if not (base_params.Accuracy.AccurateReionization or base_params.Accuracy.AccuratePolarization):
+            # the sparse wavenumber sampling then makes the spectra vary with the parameters on scales smaller than
+            # the steps of an inference, so their exact derivative is not useful
+            raise CAMBError("get_gradient needs AccurateReionization or AccuratePolarization for background parameters")
         for name in evolution_names:
             for pars in models.params[name]:
-                if pars is not None and (
-                    pars.num_nu_massive != base_params.num_nu_massive
-                    or pars.nu_mass_eigenstates != base_params.nu_mass_eigenstates
-                ):
+                if pars is not None and not _same_neutrino_content(base_params, pars):
                     raise CAMBError(
-                        f"get_gradient: changing {name} changes the neutrino content of the model (mnu derivatives "
-                        "need massive neutrinos in the base model). Use get_derivatives."
+                        f"get_gradient: changing {name} by its step changes the number of massive neutrino species or "
+                        "eigenstates on both sides of the base model (mnu derivatives need massive neutrinos, and in "
+                        "the normal and inverted hierarchies a mass away from the changes of the approximation): give a "
+                        "smaller step with steps, or use get_derivatives."
                     )
 
     try:

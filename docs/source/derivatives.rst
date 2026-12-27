@@ -44,7 +44,9 @@ Method and accuracy
 -------------------
 
 Derivatives are central finite differences, or one-sided second-order differences within one step of the boundaries
-of non-negative parameters such as ``mnu``, ``r``, ``tau`` and ``Alens``. There is a default step for each of the
+of non-negative parameters such as ``mnu``, ``r``, ``tau`` and ``Alens``. In the ``normal`` and ``inverted`` neutrino
+hierarchies, where the number of eigenstates used changes with ``mnu``, they are one-sided if needed to keep it
+fixed. There is a default step for each of the
 common parameters, which can be changed using the ``steps`` argument, and must be given for other parameters.
 The default for ``mnu`` is 0.02 eV, or a third of the mass if that is smaller.
 
@@ -146,13 +148,15 @@ the spectra. Unlike :func:`~camb.derivatives.get_derivatives`, its cost hardly d
 Supported parameters are those of the primordial power spectrum, ``H0`` (or ``thetastar`` / ``cosmomc_theta``),
 ``ombh2``, ``omch2``, ``mnu``, ``tau``, ``zrei``, ``YHe`` and ``nnu``. Parameters other than those of the primordial
 power spectrum need a flat model with non-interacting cosmological constant dark energy, and ``mnu`` needs massive
-neutrinos in the base model. Tensor spectra, source windows and custom sources are not supported. Anything not
-supported raises an error.
+neutrinos in the base model. Tensor spectra, source windows and custom sources are not supported, nor background
+parameters with ``AccurateReionization`` and ``AccuratePolarization`` both off, or with reionization much sharper
+than the default (``delta_redshift`` below about 0.05). Anything not supported raises an error.
 
 There is one approximation. The dependence of the non-linear lensing correction on the parameters is included for
 parameters of the primordial power spectrum, but neglected for the others. With non-linear lensing (the default) this
-changes the derivatives of the lensing potential spectrum with respect to those parameters by up to about 10%
-(up to about 30% for ``tau``), and those of the lensed CMB spectra much less. Use
+changes the derivatives of the lensing potential spectrum with respect to those parameters by up to about 10%,
+and those of the lensed CMB spectra much less (the relative error for ``tau`` can be 30%, but the lensing potential
+hardly depends on it). Use
 :func:`~camb.derivatives.get_derivatives` where that matters, e.g. for Fisher forecasts including CMB lensing. With
 linear lensing (``NonLinear="NonLinear_none"``) the two agree to the accuracy of the calculation, typically about a
 percent.

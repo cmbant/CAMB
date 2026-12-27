@@ -257,6 +257,11 @@ def _rotated_directions(covariance: np.ndarray, steps: np.ndarray) -> np.ndarray
     return vectors / np.abs(vectors).max(axis=1, keepdims=True)
 
 
+def _same_neutrino_content(base: CAMBparams, params: CAMBparams) -> bool:
+    """Whether the models have the same numbers of massive neutrino species and eigenstates"""
+    return (params.num_nu_massive, params.nu_mass_eigenstates) == (base.num_nu_massive, base.nu_mass_eigenstates)
+
+
 class _NeighbourModels:
     """
     The base model and the neighbouring models used for derivatives with respect to the named arguments of set_params.
@@ -283,6 +288,9 @@ class _NeighbourModels:
         default_steps: dict | None = None,
         covariance: np.ndarray | None = None,
     ):
+        # A parameter whose central difference would change the neutrino species or eigenstates (mnu in the normal and
+        # inverted hierarchies), which changes the results discontinuously, takes a one-sided difference on a side
+        # that does not, if there is one (not with covariance)
         if isinstance(names, str):
             names = [names]
         if len(set(names)) != len(names) or not names:
@@ -356,7 +364,14 @@ class _NeighbourModels:
         if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
             quiet_args["silent"] = True
 
+        made: dict[tuple, CAMBparams] = {}
+
         def neighbour_params(changed: dict[str, float]) -> CAMBparams:
+            if (key := tuple(sorted(changed.items()))) not in made:
+                made[key] = make_neighbour(changed)
+            return made[key]
+
+        def make_neighbour(changed: dict[str, float]) -> CAMBparams:
             args = base_args | changed | quiet_args
             if not theta_name:
                 return make_params(args)
@@ -376,10 +391,26 @@ class _NeighbourModels:
             return len(models) - 1
 
         one_sided = [name for name in names if values[name] - step_sizes[name] < _lower_bounds.get(name, -np.inf)]
-        two_sided = [name for name in names if name not in one_sided]
-        for name in one_sided:
+        # side of the one-sided differences
+        sides = dict.fromkeys(one_sided, 1)
+        if covariance is None:
+
+            def passes(name: str, moved: int) -> bool:
+                return _same_neutrino_content(
+                    base_params, neighbour_params({name: values[name] + moved * step_sizes[name]})
+                )
+
+            for name in names:
+                if name not in sides and not (passes(name, 1) and passes(name, -1)):
+                    for side in (1, -1):
+                        if passes(name, side) and passes(name, 2 * side):
+                            sides[name] = side
+                            break
+        two_sided = [name for name in names if name not in sides]
+        for name, side in sides.items():
             for weight, moved in ((-1.5, 0), (2, 1), (-0.5, 2)):
-                stencils[name].append((weight / step_sizes[name], add_model({name: moved}) if moved else 0))
+                index = add_model({name: side * moved}) if moved else 0
+                stencils[name].append((side * weight / step_sizes[name], index))
         if two_sided:
             directions = np.identity(len(two_sided))
             if covariance is not None:

@@ -375,6 +375,17 @@ class GradientTest(unittest.TestCase):
         with self.assertRaisesRegex(camb.CAMBError, "sharply"):
             camb.get_gradient("tau", {"total": np.ones((10, 4))}, params=tanh, raw_cl=True, **args)
 
+    def test_neutrino_hierarchy(self):
+        # Near the smallest mass of the normal hierarchy the number of eigenstates changes within the usual step, so
+        # the difference is taken on the side of the base model
+        args = model_args | {"mnu": 0.06, "neutrino_hierarchy": "normal", "NonLinear": "NonLinear_none"}
+        cls = camb.get_results(camb.set_params(**args)).get_cmb_power_spectra(lmax=500, raw_cl=True)
+        weight = np.zeros_like(cls["lens_potential"])
+        weight[30:400, 0] = 1 / cls["lens_potential"][30:400, 0] / 370
+        gradient = camb.get_gradient("mnu", {"lens_potential": weight}, raw_cl=True, **args).gradient["mnu"]
+        derivatives = camb.get_derivatives("mnu", **args).get_cmb_power_spectra(lmax=500, raw_cl=True)
+        self.assertAlmostEqual(gradient / np.sum(weight * derivatives["mnu"]["lens_potential"]), 1, delta=0.02)
+
     def test_unsupported_parameters(self):
         weights = {"total": np.ones((10, 4))}
         for names in (["Alens"], ["w"], ["As", "w"]):
@@ -388,6 +399,10 @@ class GradientTest(unittest.TestCase):
             camb.get_gradient(["mnu"], weights, **(model_args | {"mnu": 0}))
         with self.assertRaisesRegex(camb.CAMBError, "dark energy"):
             camb.get_gradient(["ombh2"], weights, w=-0.9, **model_args)
+        sparse = camb.set_params(**model_args)
+        sparse.Accuracy.AccurateReionization = sparse.Accuracy.AccuratePolarization = False
+        with self.assertRaisesRegex(camb.CAMBError, "AccuratePolarization"):
+            camb.get_gradient(["ombh2"], weights, params=sparse, **model_args)
 
 
 if __name__ == "__main__":
