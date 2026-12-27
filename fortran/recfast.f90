@@ -253,7 +253,6 @@
         real(dl), private :: DeltaB, DeltaB_He, Lalpha, mu_H, mu_T
 
         real(dl), private :: Tnow, fu
-        integer, private :: n_eq = 3
         logical :: doTspin = .false.
         ! Regime flags. The integrator must be restarted when they change.
         logical :: algebraic_Tm_active = .true.
@@ -298,8 +297,7 @@
 
     character(len=*), parameter :: Recfast_Version = 'Recfast_2.0.0'
 
-    logical, parameter :: evolve_Ts = .false. ! local equilibrium is very accurate
-    real(dl), parameter :: Do21cm_minev = 1/(1 + 400.) ! at which to evolve T_s
+    integer, parameter :: n_eq = 3
 
     real(dl), parameter :: bigH = 100.0d3/Mpc ! Ho in s-1
     real(dl), parameter :: sigma = sigma_thomson
@@ -554,8 +552,7 @@
     real(dl) :: z, x, x0, x_H, x_H0, x_He0, Yp
     real(dl) :: zend, z_scale, background_step_boost, minus_z
     type(TRungeKutta75) :: rk
-    real(dl), dimension(:, :), allocatable :: w
-    real(dl) :: y(4)
+    real(dl) :: w(n_eq, rk75_nwork), y(n_eq)
     real(dl) :: C10, tau_21Ts
     integer :: ind, internal_nz
     ! Small enough that errors in x_e do not affect the steps used for the perturbations
@@ -580,10 +577,6 @@
         background_step_boost = max(State%CP%Accuracy%BackgroundTimeStepBoost, 1.e-12_dl)
         internal_nz = max(2, nint(this%Nz*background_step_boost))
         call EnsureRecfastStorage(Calc, internal_nz)
-
-        Calc%n_eq = 3
-        if (evolve_Ts) Calc%n_eq = 4
-        allocate(w(Calc%n_eq, rk75_nwork))
 
         Calc%Recombination_saha_z = 0.d0
 
@@ -613,7 +606,6 @@
         Calc%hydrogen_saha_active = .true.
         Hz_node = ainv*ainv/dtauda(State, 1._dl/ainv)/MPC_in_sec
         call AlgebraicMatterTemperature(Calc%Tnow, Calc%fHe, ainv, x0, Hz_node, y(3), node_tight)
-        y(4) = y(3)
         ! The integration variable is -z, so that it increases
         minus_z = -zinitial
         rk%max_step_size = max_step_rows*Calc%delta_z
@@ -661,8 +653,8 @@
                     call rk%Restart()
                 end if
                 if (ind > 0) then ! (after a failure, fill the rest of the table with the last values)
-                    call RungeKutta75(this, Calc%n_eq, ION, minus_z, y, -zend, &
-                        rk_tol/State%CP%Accuracy%IntTolBoost, ind, rk, Calc%n_eq, w)
+                    call RungeKutta75(this, n_eq, ION, minus_z, y, -zend, &
+                        rk_tol/State%CP%Accuracy%IntTolBoost, ind, rk, n_eq, w)
                     if (ind /= 3) call GlobalError("Recfast integration failed", error_recombination)
                 end if
                 if (Calc%hydrogen_saha_active) then
@@ -685,7 +677,6 @@
             if (.not. row_uses_ode .or. Calc%algebraic_Tm_active) then
                 call AlgebraicMatterTemperature(Calc%Tnow, Calc%fHe, ainv, x0, Hz_node, aTm_alg, node_tight)
                 y(3) = aTm_alg
-                if (.not. evolve_Ts .or. zend >= 1/Do21cm_minev - 1) y(4) = y(3)
                 if (row_uses_ode .and. Calc%algebraic_Tm_active .and. .not. node_tight) then
                     Calc%algebraic_Tm_active = .false.
                     ! The temperature equation is stiff at first, and longer trial steps can give negative temperatures
@@ -693,7 +684,6 @@
                     call rk%Restart()
                 end if
             end if
-            if (.not. evolve_Ts) y(4) = y(3)
 
             Trad = Calc%Tnow*ainv
             Tmat = ainv*y(3)
@@ -705,21 +695,15 @@
             Calc%tmrec(i) = y(3)
 
             if (Calc%doTspin) then
-                if (evolve_Ts .and. zend < 1/Do21cm_minev - 1) then
-                    Tspin = ainv*y(4)
-                else
-                    C10 = Calc%NNow*ainv**3*(kappa_HH_21cm(Tmat, .false.)*(1 - x_H) &
-                        + kappa_eH_21cm(Tmat, .false.)*x)
-                    tau_21Ts = line21_const*Calc%NNow*ainv*dtauda(State, 1/ainv)/1000
+                ! Local equilibrium, including the optical depth. Evolving T_s only changes it by about 1e-5.
+                C10 = Calc%NNow*ainv**3*(kappa_HH_21cm(Tmat, .false.)*(1 - x_H) &
+                    + kappa_eH_21cm(Tmat, .false.)*x)
+                tau_21Ts = line21_const*Calc%NNow*ainv*dtauda(State, 1/ainv)/1000
 
-                    Tspin = Trad*(C10/Trad + A10/T_21cm)/(C10/Tmat + A10/T_21cm) + &
-                        tau_21Ts/2*A10*(1/(C10*T_21cm/Tmat + A10) - 1/(C10*T_21cm/Trad + A10))
+                Tspin = Trad*(C10/Trad + A10/T_21cm)/(C10/Tmat + A10/T_21cm) + &
+                    tau_21Ts/2*A10*(1/(C10*T_21cm/Tmat + A10) - 1/(C10*T_21cm/Trad + A10))
 
-                    y(4) = Tspin/ainv
-                end if
-
-                Calc%Tsrec(i) = y(4)
-
+                Calc%Tsrec(i) = Tspin/ainv
             end if
 
         end do
@@ -845,7 +829,7 @@
     ainv = 1._dl + z
     dxeq_dz = SahaSlope(Calc, ainv, R, CB1_He1, x_He, 1._dl, Calc%fHe, 0._dl)
     ylag = [x_H, x_He, Calc%Tnow]
-    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true.)
+    call EvaluateRecfastODE(this, z, ylag, flag, .true.)
     J = RateDiagonal(this, z, ylag, flag, 2)
     delta = 0._dl
     if (J > 0._dl) delta = min(max((dxeq_dz - flag(2))/J, -0.5_dl*x_He), &
@@ -869,7 +853,7 @@
     x_H = SahaIonizationFraction(R, b, 1._dl)
     if (x_H > RECFAST_H_lag_xH_max) return
     ylag = [x_H, y(2), y(3)]
-    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true.)
+    call EvaluateRecfastODE(this, z, ylag, flag, .true.)
     J = RateDiagonal(this, z, ylag, flag, 1)
     if (J > 0._dl) then
         dxeq_dz = SahaSlope(Calc, ainv, R, CB1, x_H, b, 1._dl, Calc%fHe*flag(2))
@@ -891,7 +875,7 @@
     h = -1.e-6_dl*y(k)
     ypert = y
     ypert(k) = y(k) + h
-    call EvaluateRecfastODE(this, 3, z, ypert, fpert, .true.)
+    call EvaluateRecfastODE(this, z, ypert, fpert, .true.)
     RateDiagonal = (fpert(k) - f0(k))/h
 
     end function RateDiagonal
@@ -915,13 +899,12 @@
 
     end subroutine AlgebraicMatterTemperature
 
-    subroutine EvaluateRecfastODE(this, Ndim, z, y, f, full_hydrogen)
+    subroutine EvaluateRecfastODE(this, z, y, f, full_hydrogen)
     class(TRecfast), target :: this
-    integer, intent(in) :: Ndim
-    real(dl), intent(in) :: z, y(Ndim)
-    real(dl), intent(out) :: f(Ndim)
+    real(dl), intent(in) :: z, y(n_eq)
+    real(dl), intent(out) :: f(n_eq)
     logical, intent(in) :: full_hydrogen
-    real(dl) :: x, n, n_He, Trad, Tmat, Tspin, x_H, x_He, Hz, aTmat, ainv, aTs
+    real(dl) :: x, n, n_He, Trad, Tmat, x_H, x_He, Hz, aTmat, ainv
     real(dl) :: Rup, Rdown, K, K_He, Rup_He, Rdown_He, He_Boltz
     ! the Pequignot, Petitjean & Boisson fitting parameters for Hydrogen
     real(dl), parameter :: a_PPB = 4.309d0, b_PPB = -0.6166d0, c_PPB = 0.6703d0, d_PPB = 0.5300d0
@@ -942,8 +925,7 @@
     ! KIV (2007) H continuum opacity fit shapes for the singlet and triplet channels
     real(dl), parameter :: pb_s = 0.36d0, pb_t = 0.66d0, qb_t = 0.9d0
     real(dl) :: tauHe_t, pHe_t, CL_PSt, CfHe_t, gamma_2Pt, AHcon_t
-    real(dl) :: daTmat_dz, dTspin_dz
-    real(dl) :: C10, z_scale
+    real(dl) :: daTmat_dz, z_scale
     real(dl) :: He_rate_factor, He_rate_u, He_rate_u2
     real(dl) :: A_H, B_H, C_H, x_H_neutral, x_He_neutral, A_He, A_trip_term, BHe, CHe
     real(dl) :: denH, EHe, EPSt, ETrip, LHe, MHe, RupE, RupHeE, RupTripE
@@ -1146,23 +1128,6 @@
 
     f(3) = daTmat_dz
 
-    if (Ndim > 3) then
-        if (algebraic_Tm) then
-            f(4) = 0._dl
-        else
-            if (z < 1/Do21cm_minev - 1) then
-                aTs = y(4)
-                Tspin = ainv*aTs
-                C10 = n*(kappa_HH_21cm(Tmat, .false.)*(1.d0 - x_H) + kappa_eH_21cm(Tmat, .false.)*x)
-                dTspin_dz = 4*Tspin/(Hz*ainv)*((Tspin/Tmat - 1._dl)*C10 + Trad/T_21cm*(Tspin/Trad - 1._dl)*A10)
-                dTspin_dz = dTspin_dz - f(1)*Tspin/(1.d0 - x_H)
-                f(4) = (dTspin_dz - aTs)/ainv
-            else
-                f(4) = daTmat_dz
-            end if
-        end if
-    end if
-
     end subroutine EvaluateRecfastODE
 
     subroutine ION(this, Ndim, minus_z, y, f)
@@ -1172,7 +1137,7 @@
     real(dl) :: minus_z
     real(dl) :: y(Ndim), f(Ndim)
 
-    call EvaluateRecfastODE(this, Ndim, -minus_z, y, f, .not. this%Calc%hydrogen_saha_active)
+    call EvaluateRecfastODE(this, -minus_z, y, f, .not. this%Calc%hydrogen_saha_active)
     f = -f
 
     end subroutine ION

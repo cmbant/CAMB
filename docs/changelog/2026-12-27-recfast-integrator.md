@@ -16,6 +16,8 @@ less (0.69 ms rather than 0.87, one thread), and `x_e` is smoother where hydroge
 - The first step after the gas temperature leaves equilibrium is shorter, as the temperature equation is stiff there.
 - The triplet helium rate no longer gives NaN at low gas temperatures. With `TCMB` of 11 K or more this gave the wrong `T_b` at low redshift, and with
   `ombh2` of 0.0005 or less an error.
+- The unused compile-time option `evolve_Ts` is removed. Evolving the spin temperature changed it by only `1e-5`, but took 100 times longer and
+  neglected the optical depth, which changes it by up to `3e-3`.
 
 ## Step size and tolerance
 
