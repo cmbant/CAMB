@@ -238,6 +238,7 @@
     real(dl), parameter :: RECFAST_Saha_He_end_xHe = 0.997_dl
     real(dl), parameter :: RECFAST_He_lag_xHe_max = 0.999_dl
     real(dl), parameter :: RECFAST_Saha_H_end_xH = 0.995_dl
+    real(dl), parameter :: RECFAST_H_lag_xH_max = 0.9999_dl
     real(dl), parameter :: RECFAST_delta_xe_end_xH = 0.985_dl
 
     type RecombinationData
@@ -619,6 +620,7 @@
         rk%dense_limit = -zfinal
         rk%error_floor = 1e-3_dl
         x_He_eq_prev = x_He0
+        ind = 3
 
         do i = 1, Calc%nz
             zend = zinitial - real(i, dl)*Calc%delta_z
@@ -655,11 +657,14 @@
                 ! be outside tight coupling. Start with the full thermal ODE.
                 if (Calc%algebraic_Tm_active .and. .not. node_tight) then
                     Calc%algebraic_Tm_active = .false.
+                    rk%step = min(rk%max_step_size, 2*RECFAST_Tm_handover_frac*ainv)
                     call rk%Restart()
                 end if
-                call RungeKutta75(this, Calc%n_eq, ION, minus_z, y, -zend, &
-                    rk_tol/State%CP%Accuracy%IntTolBoost, ind, rk, Calc%n_eq, w)
-                if (ind /= 3) call GlobalError("Recfast integration failed", error_recombination)
+                if (ind > 0) then ! (after a failure, fill the rest of the table with the last values)
+                    call RungeKutta75(this, Calc%n_eq, ION, minus_z, y, -zend, &
+                        rk_tol/State%CP%Accuracy%IntTolBoost, ind, rk, Calc%n_eq, w)
+                    if (ind /= 3) call GlobalError("Recfast integration failed", error_recombination)
+                end if
                 if (Calc%hydrogen_saha_active) then
                     ! The full hydrogen rate is stiff here, so x_H is algebraic until released at an output node.
                     call HydrogenSahaWithLag(this, Calc, z, y, x_H0)
@@ -683,6 +688,8 @@
                 if (.not. evolve_Ts .or. zend >= 1/Do21cm_minev - 1) y(4) = y(3)
                 if (row_uses_ode .and. Calc%algebraic_Tm_active .and. .not. node_tight) then
                     Calc%algebraic_Tm_active = .false.
+                    ! The temperature equation is stiff at first, and longer trial steps can give negative temperatures
+                    rk%step = min(rk%step, 2*RECFAST_Tm_handover_frac*ainv)
                     call rk%Restart()
                 end if
             end if
@@ -860,6 +867,7 @@
     b = Calc%fHe*y(2)
     R = SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1)
     x_H = SahaIonizationFraction(R, b, 1._dl)
+    if (x_H > RECFAST_H_lag_xH_max) return
     ylag = [x_H, y(2), y(3)]
     call EvaluateRecfastODE(this, 3, z, ylag, flag, .true.)
     J = RateDiagonal(this, z, ylag, flag, 1)
@@ -976,14 +984,6 @@
     cr_tmat = CR*Tmat
     cr_tmat_32 = cr_tmat*sqrt(cr_tmat)
 
-    ! Get the radiative rates using PPQ fit, identical to Hummer's table
-    theta = Tmat*1.d-4
-    log_theta = log(theta)
-    theta_d = exp(d_PPB*log_theta)
-    cpd = c_PPB*theta_d
-    Rdown = 1.d-19*a_PPB*exp(b_PPB*log_theta)/(1._dl + cpd)
-    Rup = Rdown*cr_tmat_32*exp(-CDB*inv_Tmat)
-
     if (he_active) then
         ! calculate He using a fit to a Verner & Ferland type formula
         sq_0 = sqrt(Tmat/T_0)
@@ -1004,18 +1004,6 @@
         end if
     end if
     z_scale = this%Calc%Tnow/COBE_CMBTemp*ainv - 1
-
-    ! now deal with H and its fudges
-    if (.not. this%RECFAST_Hswitch) then
-        K = CK/Hz
-    else
-        ! fit a double Gaussian correction function
-        log_1pz = log(1.0d0 + z_scale)
-        gauss_arg1 = (log_1pz - this%zGauss1)/this%wGauss1
-        gauss_arg2 = (log_1pz - this%zGauss2)/this%wGauss2
-        K = CK/Hz*(1.0d0 + this%AGauss1*exp(-gauss_arg1*gauss_arg1) &
-            + this%AGauss2*exp(-gauss_arg2*gauss_arg2))
-    end if
 
     tauHe_s = 0._dl
     pHe_s = 1._dl
@@ -1073,7 +1061,9 @@
         pHe_t = EscapeProbability(tauHe_t)
         CL_PSt = h_P*c*(L_He_2Pt - L_He_2St)/k_B
         EPSt = exp(-CL_PSt*inv_Tmat)
-        if (x_H > 0.99999d0) then
+        if (EPSt < tiny(1._dl)) then
+            CfHe_t = 1._dl ! limit for low temperatures, where Rup_trip is much smaller
+        else if (x_H > 0.99999d0) then
             CfHe_t = A2P_t*pHe_t*EPSt
             CfHe_t = CfHe_t/(Rup_trip + CfHe_t)
         else
@@ -1090,9 +1080,29 @@
     end if
 
     ! Full hydrogen rate. While x_H is algebraic y(1) is not used, so f(1) = 0.
-    RupE = Rup*exp(-CL*inv_Tmat)
-    A_H = x*x_H*n*Rdown - RupE*(1.d0 - x_H)
     if (full_hydrogen) then
+        ! Get the radiative rates using PPQ fit, identical to Hummer's table
+        theta = Tmat*1.d-4
+        log_theta = log(theta)
+        theta_d = exp(d_PPB*log_theta)
+        cpd = c_PPB*theta_d
+        Rdown = 1.d-19*a_PPB*exp(b_PPB*log_theta)/(1._dl + cpd)
+        Rup = Rdown*cr_tmat_32*exp(-CDB*inv_Tmat)
+
+        ! now deal with H and its fudges
+        if (.not. this%RECFAST_Hswitch) then
+            K = CK/Hz
+        else
+            ! fit a double Gaussian correction function
+            log_1pz = log(1.0d0 + z_scale)
+            gauss_arg1 = (log_1pz - this%zGauss1)/this%wGauss1
+            gauss_arg2 = (log_1pz - this%zGauss2)/this%wGauss2
+            K = CK/Hz*(1.0d0 + this%AGauss1*exp(-gauss_arg1*gauss_arg1) &
+                + this%AGauss2*exp(-gauss_arg2*gauss_arg2))
+        end if
+
+        RupE = Rup*exp(-CL*inv_Tmat)
+        A_H = x*x_H*n*Rdown - RupE*(1.d0 - x_H)
         ! Bound the neutral fraction so a stiff overshoot (x_H > 1) cannot zero C_H.
         x_H_neutral = max(1.d0 - x_H, 0._dl)
         B_H = 1.d0 + K*Lambda*n*x_H_neutral

@@ -1,17 +1,21 @@
 # Recombination integrator
 
-RECFAST now uses the same integrator as the perturbations, `RungeKutta75`, and `RungeKuttaDP45` is removed. The time for recombination is about 15%
-less (0.75 ms rather than 0.9, one thread), and `x_e` is smoother where hydrogen stops following Saha equilibrium.
+RECFAST now uses the same integrator as the perturbations, `RungeKutta75`, and `RungeKuttaDP45` is removed. The time for recombination is about 20%
+less (0.69 ms rather than 0.87, one thread), and `x_e` is smoother where hydrogen stops following Saha equilibrium.
 
 ## Changes
 
 - Steps can be up to two rows of the table, with outputs interpolated. Before there was at least one step for each row, and one or more restarts for
   each row while hydrogen was following Saha.
 - The tolerance is `1e-7/IntTolBoost`.
-- The helium rates are only calculated while helium is recombining. This gives identical results, and saves 13% of the time.
+- The helium rates are only calculated while helium is recombining, and the hydrogen rates once they are used. This gives the same results.
 - While hydrogen follows Saha, `x_H` is calculated algebraically where it is needed by the helium rate, rather than integrating its derivative.
 - Hydrogen is integrated once Saha with the first-order lag gives `x_H < 0.995`, rather than 0.99.
+- The first-order lag for hydrogen is only calculated for `x_H < 0.9999`, as it is below `3e-9` before.
 - Helium is integrated once the Saha `x_He` is below 0.997, rather than 0.998.
+- The first step after the gas temperature leaves equilibrium is shorter, as the temperature equation is stiff there.
+- The triplet helium rate no longer gives NaN at low gas temperatures. With `TCMB` of 11 K or more this gave the wrong `T_b` at low redshift, and with
+  `ombh2` of 0.0005 or less an error.
 
 ## Step size and tolerance
 
