@@ -2351,7 +2351,7 @@
 
     end function NonFlatLimberLensing
 
-    pure subroutine IntegrateBlock3(nsteps, horner, bes_index, weight, src, sum1, sum2, sum3, J_all)
+    subroutine IntegrateBlock3(nsteps, horner, bes_index, weight, src, sum1, sum2, sum3, J_all)
     ! Sum three sources times Bessel functions over time steps, for one block of multipoles, also returning the Bessel
     ! functions for use with any other sources. The local totals are needed for the compiler to keep them in registers.
     integer, intent(in) :: nsteps, bes_index(nsteps)
@@ -2387,7 +2387,7 @@
 
     end subroutine IntegrateBlock3
 
-    pure subroutine IntegrateBlock2(nsteps, horner, bes_index, weight, src, sum1, sum2)
+    subroutine IntegrateBlock2(nsteps, horner, bes_index, weight, src, sum1, sum2)
     ! As IntegrateBlock3, for the first two sources only
     integer, intent(in) :: nsteps, bes_index(nsteps)
     real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
@@ -2415,7 +2415,7 @@
 
     end subroutine IntegrateBlock2
 
-    pure subroutine BesselBlock(nsteps, horner, bes_index, weight, J_all)
+    subroutine BesselBlock(nsteps, horner, bes_index, weight, J_all)
     ! Bessel functions for one block of multipoles at each time step
     integer, intent(in) :: nsteps, bes_index(nsteps)
     real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
