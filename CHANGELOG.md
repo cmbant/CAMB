@@ -65,6 +65,9 @@ Some models and options change by more:
   change by up to several 1e-3, and BB by a few percent ([note](docs/changelog/2026-12-16-lensing-template-tail-fit.md)).
   Including deflections from smaller-scale lenses decreases TT and EE at high `l` by up to 1e-3 (about 2e-3 for more extreme
   models), and increases BB near `lmax` ([note](docs/changelog/2026-12-25-lensing-small-scale-deflections.md)).
+- **`lmax` below about 1500:** lensed BB was too low at all `L`, by 3% for `lmax = 1000`, 6% for 500 and 10% for 200, as
+  the E modes it is generated from were cut off. It is now within about 0.5% for `lmax = 1000`, but still depends on
+  extrapolating the E modes, with errors of around 1-2% for `lmax = 500` and up to 6% for 300 for models near Planck.
 - **`lmax` above 5000:** lensed spectra had errors of 1% at `lmax = 6000` and 20-30% at 8000, which are now about 1e-3
   ([note](docs/changelog/2026-12-16-lensing-potential-above-template.md)).
 - **Models far from Planck:** interpolation in `l` is more accurate, changing EE by up to 3e-3 near minima for parameters
@@ -134,6 +137,10 @@ Some models and options change by more:
 - `ExpReionization` can be used from `.ini` files, with `reionization_model = ExpReionization`.
 - RECFAST supports `YHe = 0`. The settings `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` are ignored, with a
   warning.
+- The current Intel compiler `ifx` can be used (`COMPILER=ifx python setup.py make`), and is used by default if there is no
+  ifort or gfortran. The last versions of `ifort` work again: they failed to build, crashed with more than one thread, and
+  gave wrong correlations of the lensing potential with narrow windows. Building with only LLVM flang installed now works on
+  Linux.
 - Building with MinGW gfortran 13 on Windows no longer crashes the compiler.
 - The PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an error on
   import without them. In that case install from conda-forge, or compile from source.

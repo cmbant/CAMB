@@ -418,7 +418,7 @@ class CambTest(unittest.TestCase):
             self.assertNotEqual(results_pars.Transfer.kmax, camb.CAMBparams().Transfer.kmax)
             self.assertEqual(results_pars.Reion.fraction, -1)
             results_pars.write_ini(reion_ini)
-            window = sources.GaussianSourceWindow(source_type="21cm", redshift=50, sigma=0.01)
+            window = sources.GaussianSourceWindow(source_type="21cm", redshift=50, sigma=0.0055)
             camb.set_params(H0=67, SourceWindows=[window]).write_ini(reion_ini)
 
             # original_filename should be the top-level file, not the last INCLUDEd one
@@ -1782,7 +1782,7 @@ class CambTest(unittest.TestCase):
         python1 = correlations.lensed_gradient_cls(
             data1.get_unlensed_scalar_cls(data1.Params.max_l),
             data1.get_lens_potential_cls(data1.Params.max_l)[:, 0],
-            lmax=min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400)))),
+            lmax=max(3000, out_lmax + 50 + int(np.ceil(0.45 * out_lmax + 400))),
             lmax_lensed=800,
             lmax_phi=20000,
             theta_max=np.pi / 32,
@@ -3190,6 +3190,15 @@ class CambTest(unittest.TestCase):
             atol=2e-4,
         )
 
+    def testLensedBBLowLmax(self):
+        # B modes come from the E-mode peak, also if lmax is below it
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055, lmax=3000)
+        BB = camb.get_results(pars).get_lensed_scalar_cls(1000)[:, 2]
+        for lmax in (300, 1000):
+            pars.set_for_lmax(lmax)
+            low_BB = camb.get_results(pars).get_lensed_scalar_cls(lmax)[:, 2]
+            np.testing.assert_allclose(low_BB[2:], BB[2 : lmax + 1], rtol=5e-3)
+
     def testEmissionAngleSampling(self):
         from camb import emission_angle
 
@@ -3940,8 +3949,8 @@ class CambTest(unittest.TestCase):
         np.testing.assert_array_equal(pickled.slices["fnl"], result.slices["fnl"])
         # Reference values are from summing over every l1, rather than interpolating
         self.assertEqual(result.lmax, 650)
-        np.testing.assert_allclose(result.fisher, [[2.04364e-2, -6.9845e-3], [-6.9845e-3, 19.4930]], rtol=2e-3)
-        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.2724e-3, 15.3948], rtol=2e-3)
+        np.testing.assert_allclose(result.fisher, [[2.04288e-2, -7.0042e-3], [-7.0042e-3, 19.4804]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.2883e-3, 15.3863], rtol=2e-3)
         np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
         np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
         self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)

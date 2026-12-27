@@ -1134,6 +1134,9 @@ class CAMBparams(F2003Class):
         (but may not be accurate there). To fix the l_max for output arrays use the optional input argument
         to :meth:`.results.CAMBdata.get_cmb_power_spectra` etc.
 
+        Lensed B modes at all L depend on the E modes to L of about 3000, which are extrapolated above l_max using a
+        template, so use lmax of at least 1000 if they need to be accurate.
+
         :param lmax: :math:`\ell_{\rm max}` you want
         :param max_eta_k: maximum value of :math:`k \eta_0\approx k\chi_*` to use, which indirectly sets k_max.
                           If None, sensible value set automatically.

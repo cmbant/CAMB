@@ -4345,11 +4345,11 @@
     lens_cmb = allocated(CTrans%Delta_lens_cmb)
     nout = min(CTrans%NumSources, 3)
     if (State%CP%Want_cl_2D_Array) nout = CTrans%NumSources - State%num_extra_redshiftwindows
-    is_cmb = [(w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows, w_ix=1, size(is_cmb))]
     ! Pairs of sources use the direct Limber result (from CalcLimberScalCls) from the larger limber_min
     do w_ix = 1, nout
+        is_cmb(w_ix) = w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows
         limber_min(w_ix) = huge(1)
-        if (w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows) cycle
+        if (is_cmb(w_ix)) cycle
         if (CTrans%Limber_l_min(w_ix) /= 0) limber_min(w_ix) = CTrans%Limber_l_min(w_ix)
     end do
 

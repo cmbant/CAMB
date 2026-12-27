@@ -63,6 +63,7 @@
     real(dl), parameter :: low_l_ee_lensing_taper_lmin = 2._dl
     real(dl), parameter :: low_l_ee_lensing_taper_lmax = 20._dl
     integer, parameter :: default_lensing_extrap_lmax_margin = 750
+    integer, parameter :: lensing_extrap_lmax_min = 3000
 
     ! flat method stores
     real(dl), parameter :: dbessel = 0.05_dl
@@ -185,6 +186,8 @@
     end if
 
     lmax = output_lmax + lens_convolution_gap + extrap_margin
+    ! B modes at all L are generated from the peak of the E-mode power, even if output_lmax is small
+    if (AccuracyTarget > 0) lmax = max(lmax, lensing_extrap_lmax_min)
     lmax = min(lmax_extrap_lensing, lmax)
     lmax = max(lmax, State%CP%Max_l)
 

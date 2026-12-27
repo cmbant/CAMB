@@ -159,8 +159,11 @@
     type(CAMBParams) :: CP
     real(dl), intent(in) :: requested_xmax
 
-    integer j
-    real(dl) dx_final
+    integer j, min_ix, i, jb, m
+    real(dl) dx_final, h2over6, xlim, d_end
+    ! allocatable, not automatic: num_xx can be ~1e5, and compilers such as
+    ! flang put automatic arrays on the stack (gfortran heap-allocates them)
+    real(dl), allocatable :: knot_vals(:), spline_y2(:)
     integer, parameter :: cut_max_l = 25
     ! Minimum starting x for the table at low l (indexed by l, l=1..cut_max_l),
     ! used as a floor on xlim below since the bjl_pre_peak_start_factor formula
@@ -210,41 +213,35 @@
     end if
     bessel_horner(:, :, :, (max_ix - 1)/bessel_block + 1) = 0
 
-!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block)
+!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block), &
+!$OMP PRIVATE(h2over6, xlim, d_end, knot_vals, spline_y2, min_ix, i, jb, m)
     do j = 1, max_ix
-        block
-            real(dl) :: h2over6, xlim, d_end
-            ! allocatable, not automatic: num_xx can be ~1e5, and compilers such as
-            ! flang put automatic arrays on the stack (gfortran heap-allocates them)
-            real(dl), allocatable :: knot_vals(:), spline_y2(:)
-            integer :: min_ix, i, jb, m
+        jb = (j - 1)/bessel_block + 1
+        m = j - (jb - 1)*bessel_block
+        allocate(knot_vals(num_xx), spline_y2(num_xx))
 
-            jb = (j - 1)/bessel_block + 1
-            m = j - (jb - 1)*bessel_block
-            allocate(knot_vals(num_xx), spline_y2(num_xx))
+        xlim = max(lSamp%l(j) - BJL_pre_peak_start_factor*lSamp%l(j)**(1._dl/3._dl) - 1, &
+            cut(min(cut_max_l, lSamp%l(j))))
 
-            xlim = max(lSamp%l(j) - BJL_pre_peak_start_factor*lSamp%l(j)**(1._dl/3._dl) - 1, &
-                cut(min(cut_max_l, lSamp%l(j))))
+        min_ix = max(1, BessRanges%IndexOf(xlim) - 1)
 
-            min_ix = max(1, BessRanges%IndexOf(xlim) - 1)
+        knot_vals(1:max(min_ix - 1, 1)) = 0
+        do concurrent (i=min_ix:num_xx) ! concurrent for flang v21 workaround
+            call BJL(lSamp%l(j), BessRanges%points(i), knot_vals(i))
+        end do
 
-            knot_vals(1:max(min_ix - 1, 1)) = 0
-            do concurrent (i=min_ix:num_xx) ! concurrent for flang v21 workaround
-                call BJL(lSamp%l(j), BessRanges%points(i), knot_vals(i))
-            end do
+        call BJL_deriv(lSamp%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
+        call spline(BessRanges%points, knot_vals, num_xx, SPLINE_DANGLE, d_end, spline_y2)
 
-            call BJL_deriv(lSamp%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
-            call spline(BessRanges%points, knot_vals, num_xx, SPLINE_DANGLE, d_end, spline_y2)
+        bessel_horner(m, :, 1:max(min_ix - 1, 1), jb) = 0
 
-            bessel_horner(m, :, 1:max(min_ix - 1, 1), jb) = 0
-
-            do concurrent (i=max(1, min_ix - 1):num_xx - 1)
-                h2over6 = (BessRanges%points(i + 1) - BessRanges%points(i))**2/6
-                call spline_horner_coeffs(knot_vals(i), knot_vals(i + 1), spline_y2(i), spline_y2(i + 1), h2over6, &
-                    bessel_horner(m, 1, i, jb), bessel_horner(m, 2, i, jb), bessel_horner(m, 3, i, jb), &
-                    bessel_horner(m, 4, i, jb))
-            end do
-        end block
+        do concurrent (i=max(1, min_ix - 1):num_xx - 1)
+            h2over6 = (BessRanges%points(i + 1) - BessRanges%points(i))**2/6
+            call spline_horner_coeffs(knot_vals(i), knot_vals(i + 1), spline_y2(i), spline_y2(i + 1), h2over6, &
+                bessel_horner(m, 1, i, jb), bessel_horner(m, 2, i, jb), bessel_horner(m, 3, i, jb), &
+                bessel_horner(m, 4, i, jb))
+        end do
+        deallocate(knot_vals, spline_y2)
     end do
 !$OMP END PARALLEL DO
     bessel_horner_version = bessel_horner_version + 1
@@ -270,6 +267,9 @@
     integer :: j, ext_start_ix, n_ext
     integer :: old_final_n, new_final_n
     integer, parameter :: JUNCTION_N = 10
+    integer :: i, store_ix, first_new_i, overwrite_start, jb, m
+    real(dl) :: h2over6, d_end
+    real(dl), allocatable :: ext_x(:), ext_y(:), ext_y2(:)
 
     real(dl) :: old_xmax, old_dx, snapped_xmax
     real(dl), parameter :: final_range_start = 150._dl
@@ -329,47 +329,44 @@
         end do
     end block
 
-!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block)
+!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block), &
+!$OMP PRIVATE(ext_x, ext_y, ext_y2, h2over6, d_end, i, store_ix, first_new_i, &
+!$OMP overwrite_start, jb, m)
     do j = 1, max_ix
-        block
-            real(dl), allocatable :: ext_x(:), ext_y(:), ext_y2(:)
-            real(dl) :: h2over6, d_end
-            integer :: i, store_ix, first_new_i, overwrite_start, jb, m
+        jb = (j - 1)/bessel_block + 1
+        m = j - (jb - 1)*bessel_block
+        allocate(ext_x(n_ext), ext_y(n_ext), ext_y2(n_ext))
 
-            jb = (j - 1)/bessel_block + 1
-            m = j - (jb - 1)*bessel_block
-            allocate(ext_x(n_ext), ext_y(n_ext), ext_y2(n_ext))
+        do concurrent (i=1:n_ext)
+            ext_x(i) = BessRanges%points(ext_start_ix + i - 1)
+        end do
 
-            do concurrent (i=1:n_ext)
-                ext_x(i) = BessRanges%points(ext_start_ix + i - 1)
-            end do
+        do concurrent (i=1:n_ext)
+            call BJL(file_l%l(j), ext_x(i), ext_y(i))
+        end do
 
-            do concurrent (i=1:n_ext)
-                call BJL(file_l%l(j), ext_x(i), ext_y(i))
-            end do
+        call BJL_deriv(file_l%l(j), ext_x(n_ext), ext_y(n_ext), d_end)
+        call spline(ext_x, ext_y, n_ext, SPLINE_DANGLE, d_end, ext_y2)
 
-            call BJL_deriv(file_l%l(j), ext_x(n_ext), ext_y(n_ext), d_end)
-            call spline(ext_x, ext_y, n_ext, SPLINE_DANGLE, d_end, ext_y2)
+        ! Local index of the first strictly new interval.  Its global interval
+        ! index is old_num_xx.
+        first_new_i = old_num_xx - ext_start_ix + 1
 
-            ! Local index of the first strictly new interval.  Its global interval
-            ! index is old_num_xx.
-            first_new_i = old_num_xx - ext_start_ix + 1
+        ! Move the stitch into the overlap, away from the old endpoint where
+        ! the previous spline had a boundary condition.  This does not make the
+        ! combined table exactly the same as a full re-spline, but it removes
+        ! the large artificial kink at old_num_xx.
+        overwrite_start = max(1, first_new_i - max(1, JUNCTION_N/2))
 
-            ! Move the stitch into the overlap, away from the old endpoint where
-            ! the previous spline had a boundary condition.  This does not make the
-            ! combined table exactly the same as a full re-spline, but it removes
-            ! the large artificial kink at old_num_xx.
-            overwrite_start = max(1, first_new_i - max(1, JUNCTION_N/2))
+        do concurrent (i=overwrite_start:n_ext - 1)
+            store_ix = ext_start_ix + i - 1
 
-            do concurrent (i=overwrite_start:n_ext - 1)
-                store_ix = ext_start_ix + i - 1
-
-                h2over6 = (ext_x(i + 1) - ext_x(i))**2/6
-                call spline_horner_coeffs(ext_y(i), ext_y(i + 1), ext_y2(i), ext_y2(i + 1), h2over6, &
-                    bessel_horner(m, 1, store_ix, jb), bessel_horner(m, 2, store_ix, jb), &
-                    bessel_horner(m, 3, store_ix, jb), bessel_horner(m, 4, store_ix, jb))
-            end do
-        end block
+            h2over6 = (ext_x(i + 1) - ext_x(i))**2/6
+            call spline_horner_coeffs(ext_y(i), ext_y(i + 1), ext_y2(i), ext_y2(i + 1), h2over6, &
+                bessel_horner(m, 1, store_ix, jb), bessel_horner(m, 2, store_ix, jb), &
+                bessel_horner(m, 3, store_ix, jb), bessel_horner(m, 4, store_ix, jb))
+        end do
+        deallocate(ext_x, ext_y, ext_y2)
     end do
 !$OMP END PARALLEL DO
     bessel_horner_version = bessel_horner_version + 1

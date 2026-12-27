@@ -659,6 +659,7 @@ class CAMBdata(F2003Class):
         :param q: wavenumber values to calculate (or array of k values)
         :param eta: array of requested conformal times to output
         :param vars: list of variable names or sympy symbolic expressions to output (using camb.symbolic)
+                     (growth is for CDM and baryons only)
         :param lAccuracyBoost: factor by which to increase l_max in hierarchies compared to default - often
           needed to get nice smooth curves of acoustic oscillations for plotting.
         :param frame: for symbolic expressions, can specify frame name if the variable is not gauge invariant.

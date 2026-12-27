@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import numbers
 import os
+import re
 from ctypes import c_double
 
 from . import model
@@ -23,7 +24,8 @@ _initial_condition_names = [
 _massive_nu_method_names = ["Nu_int", "Nu_trunc", "Nu_approx", "Nu_best"]
 # AccuracyParams written under legacy ini names; other boosts are read by field name in camb.f90
 _legacy_accuracy_names = {"AccuracyBoost", "lAccuracyBoost", "lSampleBoost", "KmaxBoost"}
-_roundtrip_float_tolerance_paths = {"params.Transfer.kmax"}
+# Parameters saved in different units (without array indices)
+_roundtrip_float_tolerance_paths = {"params.Transfer.kmax", "params.SourceWindows.sigma"}
 
 
 class CambIniFile(IniFile):
@@ -257,7 +259,7 @@ def _roundtrip_mismatch(actual, expected, path: str = "params") -> str | None:
         and not isinstance(actual, (bool, numbers.Integral))
         and not isinstance(expected, (bool, numbers.Integral))
     ):
-        if path in _roundtrip_float_tolerance_paths:
+        if re.sub(r"\[\d+\]", "", path) in _roundtrip_float_tolerance_paths:
             if not math.isclose(float(actual), float(expected), rel_tol=1e-12, abs_tol=1e-14):
                 return f"{path} differs: {actual!r} != {expected!r}"
             return None

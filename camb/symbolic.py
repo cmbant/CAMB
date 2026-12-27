@@ -320,7 +320,7 @@ Delta_g = LinearPerturbation(
     "Delta_g",
     species="g",
     camb_var="clxg",
-    description="fractional CDM density perturbation",
+    description="fractional photon density perturbation",
     frame_dependence=4 * H * delta_frame / k,
 )
 Delta_de = LinearPerturbation(
@@ -346,7 +346,7 @@ csqhat_de = LinearPerturbation(
 # Anisotropic stress
 pi_g = LinearPerturbation("pi_g", species="g", camb_var="pig", description="photon anisotropic stress")
 pi_r = LinearPerturbation("pi_r", species="r", camb_var="pir", description="massless neutrino anisotropic stress")
-pi_nu = LinearPerturbation("pi_nu", species="r", camb_var="pinu", description="massive neutrino anisotropic stress")
+pi_nu = LinearPerturbation("pi_nu", species="nu", camb_var="pinu", description="massive neutrino anisotropic stress")
 
 E_2 = LinearPerturbation("E_2", species="E", description="E polarization quadrupole")
 E_3 = LinearPerturbation("E_3", species="E", description="E polarization octopole")
@@ -892,8 +892,10 @@ def get_default_compiler():
         _default_flags = "-shared -fPIC -O1 -fmax-errors=4"
     else:
         import platform
+        import shutil
 
-        _default_compiler = "ifort"
+        # (ifort and ifx are compatible, and not distinguished by loaded_compiler)
+        _default_compiler = "ifort" if shutil.which("ifort") else "ifx"
         if platform.system() == "Darwin":
             _default_flags = "-dynamiclib -O1 -W0 -WB"
         else:
