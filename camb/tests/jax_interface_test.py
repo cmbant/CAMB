@@ -59,6 +59,11 @@ class JaxInterfaceTest(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "CAMB failed for"):
             jax.block_until_ready(theory(x * [2, 1, 1]))
 
+        with mock.patch.object(camb.jax_interface, "get_derivatives", wraps=camb.get_derivatives) as calls:
+            fast = camb.jax_interface.get_jax_function(names, fast=True, **fiducial, **fixed)
+            np.testing.assert_allclose(jax.jacrev(fast)(x)[2:, 0, 2], derivs.diff(total, "As")[2:, 0], rtol=0.01)
+            self.assertTrue(calls.call_args.kwargs["fast"])
+
         jax.config.update("jax_enable_x64", False)
         with self.assertRaisesRegex(CAMBValueError, "double precision"):
             theory(x)
@@ -133,6 +138,8 @@ class JaxInterfaceTest(unittest.TestCase):
             camb.jax_interface.get_jax_function(names, mode="reverse", spectra="tensor", **args)
         with self.assertRaisesRegex(CAMBValueError, "covariance is only used"):
             camb.jax_interface.get_jax_function(names, mode="reverse", covariance=np.identity(3), **args)
+        with self.assertRaisesRegex(CAMBValueError, "forward"):
+            camb.jax_interface.get_jax_function(names, mode="reverse", fast=True, **args)
         with self.assertRaisesRegex(CAMBValueError, "nonlinear_ratio_derivatives"):
             camb.jax_interface.get_jax_function(names, nonlinear_ratio_derivatives=False, **args)
         with mock.patch.object(camb.jax_interface, "get_gradient", wraps=camb.jax_interface.get_gradient) as called:
