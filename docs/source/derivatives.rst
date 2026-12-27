@@ -51,11 +51,10 @@ can be changed using the ``steps`` argument, and must be given for other paramet
 With default accuracy settings and steps, errors in :math:`\partial \ln C_\ell/\partial p` for lensed TT, EE and
 the lensing potential at :math:`30\le\ell\le 2000` are usually a few :math:`10^{-3}` or less of the rms derivative.
 They are larger where the derivative is very small (e.g. the dependence of the lensing potential on ``tau`` or
-``YHe``). At ``mnu=0`` (similarly
-``meffsterile=0``) the true derivative tends to zero, since very light neutrinos are still relativistic when their
-effects
-arise, so the result is the average slope over the step and depends strongly on it; at fixed theta the derivative with
-respect to ``mnu`` is also small, and only accurate to a few percent with default accuracy.
+``YHe``). At ``mnu=0`` (similarly ``meffsterile=0``) the true derivative tends to zero, since very light neutrinos are
+still relativistic when their effects arise, so the result is the average slope over the step and depends strongly on
+it; at fixed theta the derivative with respect to ``mnu`` is also small, and only accurate to a few percent with
+default accuracy.
 
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).
