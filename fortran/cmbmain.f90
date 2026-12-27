@@ -127,9 +127,9 @@
     type(TTimeSources), allocatable, target :: TempSources
 
     real(dl), dimension(:, :, :), pointer :: ScaledSrc => null() ! linear source with optional non-linear scaling
-    ! Copy indexed (time, source, k), for unit stride in InterpolateSources, and its second derivatives in k. These are
-    ! kept for the next calculation, so may be larger than needed (allocating new memory each time is slow, especially
-    ! with many threads on Windows).
+    ! Copy indexed (time, source, k), for unit stride in InterpolateSources, and its second derivatives in k. Unless
+    ! large, these are kept for the next calculation, so may be larger than needed (allocating new memory each time is
+    ! slow, especially with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
 
     ! Near-flat non-flat integration: chi = (tau0 - tau_n)/curvature_radius at the time steps, and the time
@@ -306,6 +306,7 @@
     end subroutine SetWavenumberLimits
 
     subroutine TimeSourcesToCl(ThisCT)
+    use, intrinsic :: iso_fortran_env, only: int64
     !$ use omp_lib, only: omp_get_max_threads
     type(ClTransferData) :: ThisCT
     integer q_ix, nq
@@ -407,6 +408,10 @@
     if (associated(ScaledSrc)) then
         if (.not. associated(ScaledSrc, ThisSources%LinearSrc)) deallocate(ScaledSrc)
         nullify(ScaledSrc)
+    end if
+    ! Do not keep very large arrays, as with many source windows
+    if (allocated(ScaledSrcT)) then
+        if (size(ScaledSrcT, kind=int64) > 5000000) deallocate(ScaledSrcT, ddScaledSrcT)
     end if
 
     ! Final calculations for CMB output unless want the Cl transfer functions only.
@@ -1750,7 +1755,6 @@
     ! many points, so most of their error is removed by adding this to S (with S'''' from differences of S'').
     ! Closed models only use integer q*curvature_radius, for which the average is smaller by 1 - 1/h**4 in these units.
     use MathUtils, only: cubic_spline_second_derivs_rows
-    use, intrinsic :: iso_fortran_env, only: int64
     integer, parameter :: time_block = 64
     integer i, i1, i2, j, k, nq, nsrc, ntime
     real(dl) hm, hp, fac, wm, wp
@@ -1760,9 +1764,7 @@
     ntime = State%TimeSteps%npoints
 
     if (allocated(ScaledSrcT)) then
-        ! (also do not keep much more memory than needed)
-        if (any(shape(ScaledSrcT) < [ntime, nsrc, nq]) .or. &
-            size(ScaledSrcT, kind=int64) > 4*int(ntime, int64)*nsrc*nq) deallocate(ScaledSrcT, ddScaledSrcT)
+        if (any(shape(ScaledSrcT) < [ntime, nsrc, nq])) deallocate(ScaledSrcT, ddScaledSrcT)
     end if
     ! (some margin, as the sampling changes slightly with parameters)
     if (.not. allocated(ScaledSrcT)) allocate(ScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8), &
