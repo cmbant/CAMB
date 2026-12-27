@@ -81,8 +81,6 @@
         ! Displaced model batches are evolved at this multiple of the base wavenumbers
         real(dl) :: k_scale = 1
         logical :: ExpandSlip(batch_width) = .false. ! the base model's choices, see EvolutionVars
-        ! Lanes of the base batch changed since they were copied to the displaced batches (EVs are large)
-        logical :: lane_changed(batch_width) = .true.
     end type TEvolutionBatch
 
     public BatchedEvolutionSupported, ScalarBatchKey, MakeScalarBatches, InitialBatch, &
@@ -240,6 +238,15 @@
         B%polfack(m, 1:lmax) = B%lane(m)%polfack(1:lmax)
         B%Kf(m, 1:lmax) = B%lane(m)%Kf(1:lmax)
     end do
+    ! These do not change during the evolution
+    do p = 1, B%np
+        associate(D => B%displaced(p))
+            D%denlk(:, 1:lmax) = D%k_scale*B%denlk(:, 1:lmax)
+            D%denlk2(:, 1:lmax) = D%k_scale*B%denlk2(:, 1:lmax)
+            D%polfack(:, 1:lmax) = D%k_scale*B%polfack(:, 1:lmax)
+            D%Kf(:, 1:lmax) = B%Kf(:, 1:lmax)
+        end associate
+    end do
     call UpdateBatch(B, y)
 
     end subroutine InitialBatch
@@ -285,7 +292,6 @@
     do p = 1, B%np
         associate(D => B%displaced(p))
             do m = 1, batch_width
-                if (.not. B%lane_changed(m)) cycle
                 D%lane(m) = B%lane(m)
                 D%lane(m)%State => D%model
                 D%lane(m)%ThermoData => D%model%ThermoData
@@ -293,10 +299,6 @@
                 call ScaleWavenumber(D%lane(m), D%k_scale)
                 D%k(m) = D%lane(m)%k_buf
                 D%k2(m) = D%lane(m)%k2_buf
-                D%denlk(m, :) = D%k_scale*B%denlk(m, :)
-                D%denlk2(m, :) = D%k_scale*B%denlk2(m, :)
-                D%polfack(m, :) = D%k_scale*B%polfack(m, :)
-                D%Kf(m, :) = B%Kf(m, :)
             end do
             D%nmodes = B%nmodes
             D%lockstep = .true.
@@ -305,7 +307,6 @@
             D%tight = B%tight
         end associate
     end do
-    B%lane_changed = .false.
 
     end subroutine SyncDisplaced
 
@@ -387,7 +388,6 @@
                 y(m, :, p) = yout
             end do
             B%lane(m) = EVout
-            B%lane_changed(m) = .true.
         end if
     end do
 
@@ -514,7 +514,6 @@
                 if (ind_lane == 1) ind = 1
                 y(m, :, 0) = ylane
                 tau_lane(m) = tau
-                B%lane_changed(m) = .true.
             end if
         end do
         deallocate(ylane)
