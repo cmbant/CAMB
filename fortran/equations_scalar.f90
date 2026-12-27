@@ -16,8 +16,8 @@
     !   tight(W): modes using the tight coupling equations
     !   pig_tc, pigdot_tc (W): set if any mode is tightly coupled, the tight coupling photon anisotropic stress and
     !     its derivative (EV%pig, EV%pigdot)
-    !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :), or real(dl) for derivatives): if associated, the
-    !     sources or transfer outputs are calculated for each mode
+    !   OutputSources (real(dl) pointer (W, :)), OutputTransfer (real pointer (W, :), or real(dl) for derivatives):
+    !     if associated, the sources or transfer outputs are calculated for each mode
     !   CustomSources (real(dl) pointer (W, :)): if associated (with OutputSources), where to put custom sources
     !   custom_sources_func: a procedure(TSource_func) pointer variable (declared there, as gfortran 13 fails
     !     to compile the block with it declared here)

@@ -80,6 +80,8 @@
         class(CAMBdata), pointer :: model => null() ! of a displaced(p) batch
         ! Displaced model batches are evolved at this multiple of the base wavenumbers
         real(dl) :: k_scale = 1
+        ! Time up to which the perturbations of a displaced model evolve exactly as the base's
+        real(dl) :: same_until = 0
         logical :: ExpandSlip(batch_width) = .false. ! the base model's choices, see EvolutionVars
     end type TEvolutionBatch
 
@@ -461,7 +463,15 @@
 
     call derivs_batch(B, n/(B%np + 1), tau, ay(:, 0), ayprime(:, 0))
     do p = 1, B%np
-        call derivs_batch(B%displaced(p), n/(B%np + 1), tau, ay(:, p), ayprime(:, p))
+        associate(D => B%displaced(p))
+            if (tau < D%same_until) then
+                ayprime(:, p) = ayprime(:, 0)
+                D%pig = B%pig
+                D%pigdot = B%pigdot
+            else
+                call derivs_batch(D, n/(B%np + 1), tau, ay(:, p), ayprime(:, p))
+            end if
+        end associate
     end do
 
     end subroutine derivs_lockstep
