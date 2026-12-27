@@ -28,7 +28,6 @@ def get_jax_function(
     mode: str = "forward",
     spectra: str | Sequence[str] | None = None,
     nonlinear_ratio_derivatives: bool = True,
-    fast: bool = False,
     **set_params_args,
 ) -> Callable:
     r"""
@@ -65,7 +64,6 @@ def get_jax_function(
         "unlensed_total", "lensed_scalar" and "lens_potential".
     :param nonlinear_ratio_derivatives: for reverse mode, as for :func:`~.gradient.get_gradient`; False costs about 1.3
         ordinary runs less per gradient, and is enough for samplers with an exact accept step
-    :param fast: for forward mode, as for :func:`~.derivatives.get_derivatives` (the value is not affected)
     :param set_params_args: arguments for :func:`~.camb.set_params`, including fiducial values of all of names (there
         is one CAMB run at these values here, to get the shape of the output)
     :return: function of a one-dimensional array of the values of names, in the same order
@@ -85,8 +83,6 @@ def get_jax_function(
     if mode not in ("forward", "reverse"):
         raise CAMBValueError('mode must be "forward" or "reverse"')
     reverse = mode == "reverse"
-    if reverse and fast:
-        raise CAMBValueError("fast is only for forward mode")
     if reverse and covariance is not None:
         raise CAMBValueError("covariance is only used with mode='forward'")
     if not reverse and not nonlinear_ratio_derivatives:
@@ -125,7 +121,7 @@ def get_jax_function(
         return as_arrays(func(get_results(pars)))
 
     def run_derivatives(values):
-        derivs = get_derivatives(names, params, steps, covariance, fast=fast, **arguments(values))
+        derivs = get_derivatives(names, params, steps, covariance, **arguments(values))
         value = as_arrays(func(derivs.results))
         derivatives = derivs.diff(func)
         jacobian = [as_arrays(derivatives[name]) for name in names]

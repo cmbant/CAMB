@@ -105,9 +105,8 @@ Some models and options change by more:
 
 - `camb.get_derivatives` gives derivatives of the power spectra, derived parameters and other results with respect to input
   parameters, at fixed `H0` or `theta`, by finite differences. Nearly degenerate parameters can be varied in uncorrelated
-  combinations, and with `H0` other differences are taken at fixed angle, avoiding errors along degeneracies. `fast=True`
-  uses lower accuracy for the neighbouring models. `camb.jax_interface.get_jax_function` provides likelihood gradients
-  with JAX, which is not a required dependency.
+  combinations, and with `H0` other differences are taken at fixed angle, avoiding errors along degeneracies.
+  `camb.jax_interface.get_jax_function` provides likelihood gradients with JAX, which is not a required dependency.
 - `camb.get_gradient` gives the gradient of a function of the CMB power spectra, such as a log likelihood, using transposes of
   the whole calculation, including the perturbation equations, for parameters of the primordial power spectrum and `H0` or
   `theta`, `ombh2`, `omch2`, `mnu`, `tau`, `zrei`, `YHe` and `nnu` in flat models.

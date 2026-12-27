@@ -80,7 +80,8 @@ which needs no more calculations. The results are still derivatives at fixed ``H
 ``covariance`` is given. For example, in a forecast from TT, TE, EE and lensing to :math:`\ell=2500` with
 ``H0``, ``ombh2``, ``omch2``, ``tau``, ``As``, ``ns`` and ``w``, the largest error in a parameter's error bar was 0.2%
 (5% with all differences at fixed ``H0``). With ``mnu``, ``omk``, or ``nnu`` and ``YHe`` in place of ``w`` it was 0.6%,
-0.2% and 0.2%.
+0.2% and 0.2%. With no noise to :math:`\ell=4000`, which is more demanding, the error with ``w`` was 1% (33% with all
+differences at fixed ``H0``).
 
 For other strong degeneracies, calculate a first Fisher matrix, and use its inverse as the ``covariance`` argument to
 repeat the calculation with the parameters varied along uncorrelated directions::
@@ -110,15 +111,6 @@ for no parameter to change by more than its step (as set by ``steps``), since th
 combinations can be very non-linear. It does not help if the separate derivatives are already accurate enough, and the
 constraints can still depend on the steps, so check the effect of changing them. The calculation takes two runs for
 each parameter, since the combinations generally all change the transfer functions.
-
-Faster derivatives
-------------------
-
-With ``fast=True`` the neighbouring models are calculated with ``AccuracyBoost`` and ``lAccuracyBoost`` multiplied by
-0.7 (``derivs.results`` is still calculated at the accuracy asked for). In forecasts as
-above for LCDM and its extensions by one or two of ``w``, ``mnu``, ``omk``, ``nnu`` and ``YHe``, the largest error in
-a parameter's error bar was then 0.9% (0.6% without ``fast``). For seven parameters including ``H0`` and ``mnu`` at
-``lmax=2500`` the calculation took about 7.5 ordinary runs rather than 10.5. The JAX forward mode takes the same option.
 
 JAX interface
 -------------
