@@ -135,7 +135,7 @@
         10000000000._dl/2197067301._dl, -2000000000._dl/28561874913._dl, -4000000000._dl/3173541657._dl, &
         0._dl, 28487._dl/23760, -199409._dl/35640, 370331._dl/47520, -199409._dl/59400, 0._dl, &
         0._dl, -2._dl, 10._dl, -15._dl, 7._dl, 0._dl], [6, 8])
-    real(dl) h, err, err_floor, limit, x_new, h_min
+    real(dl) h, err, err_i, err_sum, err_floor, limit, x_new, h_min
     integer i
 
     ind = 3
@@ -193,11 +193,16 @@
         if (rk%error_floor_k > 0) &
             err_floor = min(1._dl, max(rk%error_floor_min, 0.3_dl*(rk%error_floor_k*x)**2))
         err = 0
+        err_sum = 0
         do i = 1, n
-            err = max(err, abs(e1*w(i, 1) + e4*w(i, 4) + e5*w(i, 5) + e6*w(i, 6) + e7*w(i, 7) + e8*w(i, 8)) &
-                /max(err_floor, abs(y(i))))
+            err_i = abs(e1*w(i, 1) + e4*w(i, 4) + e5*w(i, 5) + e6*w(i, 6) + e7*w(i, 7) + e8*w(i, 8)) &
+                /max(err_floor, abs(y(i)))
+            err = max(err, err_i)
+            err_sum = err_sum + err_i
         end do
         err = err*h/tol
+        ! max can ignore NaN, but a trial step that is too long can give an invalid state, and must then be rejected
+        if (.not. err_sum <= huge(1._dl)) err = huge(1._dl)
         if (err > 1) then
             ! Rejected. A step of h_min can have been stretched
             h_min = 10*max(tiny(1._dl), epsilon(1._dl)*abs(x))
