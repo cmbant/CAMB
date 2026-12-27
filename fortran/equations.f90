@@ -2248,7 +2248,8 @@
     subroutine derivs(EV, n, tau, ay, ayprime)
     ! Evaluate the time derivatives of the scalar perturbations of one mode (and the sources or transfer outputs if
     ! EV%OutputSources or EV%OutputTransfer are associated). The equations are written in equations/scalar.eqs,
-    ! from which equations_scalar.f90 is generated, included here in derivs_modes with W = 1 (and in derivs_batch with W = batch_width).
+    ! from which equations_scalar.f90 is generated, included here in derivs_modes with W = 1 (and in derivs_batch with
+    ! W = batch_width).
     type(EvolutionVars) EV
     integer n
     real(dl) ay(n), ayprime(n)

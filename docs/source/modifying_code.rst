@@ -104,8 +104,8 @@ edit that file, then run::
     python fortran/equations/generate.py
     python setup.py make
 
-and commit the changed Fortran with the equations file. The generator reports incomplete or inconsistent equations with the line number (for example a quantity
-with no value in some combination of approximations); ``python -m unittest camb.tests.equations_test`` checks that the
+and commit the changed Fortran with the equations file. The generator reports incomplete or inconsistent equations with
+the line number (for example a quantity with no value in some combination of approximations); ``python -m unittest camb.tests.equations_test`` checks that the
 committed Fortran is up to date. The generated ``equations_scalar.f90`` is not compiled on its own
 but included twice: in ``derivs`` (``equations.f90``) for a single ``k`` mode, and in ``derivs_batch``
 (``equations_batch.f90``) for a group of adjacent modes, which by default are evolved together in groups of four so that
