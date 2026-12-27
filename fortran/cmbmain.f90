@@ -140,7 +140,19 @@
 
     procedure(state_function), private :: dtauda
 
+    ! Cotangents for the transpose of TimeSourcesToCl up to the transfer functions (flat scalar models without redshift
+    ! windows or custom sources), used by cmb_adjoint
+    type TSourceAdjoint
+        ! input: cotangent of the transfer functions Delta_p_l_k (source, l sample, integration k)
+        real(dl), allocatable :: Delta(:, :, :)
+        ! output: cotangent of the linear sources ThisSources%LinearSrc (evolved k, source, time)
+        real(dl), allocatable :: Sources(:, :, :)
+        ! work: cotangent of the sources interpolated in k (time, source, evolved k) and of their second derivatives
+        real(dl), allocatable, private :: T(:, :, :), dd(:, :, :)
+    end type TSourceAdjoint
+
     public cmbmain, TimeSourcesToCl, ClTransferToCl, InitVars, GetTauStart, CAMBMain_Free ! InitVars for BAO hack
+    public TSourceAdjoint, ScaleScalarCl
 
     contains
 
@@ -305,10 +317,13 @@
 
     end subroutine SetWavenumberLimits
 
-    subroutine TimeSourcesToCl(ThisCT)
+    subroutine TimeSourcesToCl(ThisCT, adj)
+    ! With adj, apply instead the transpose of the calculation of the transfer functions (ThisCT is then only used for
+    ! its l samples and is otherwise overwritten)
     use, intrinsic :: iso_fortran_env, only: int64
     !$ use omp_lib, only: omp_get_max_threads
     type(ClTransferData) :: ThisCT
+    type(TSourceAdjoint), intent(inout), optional :: adj
     integer q_ix, nq
     real(dl) :: spline_bessels_etak
     type(TTimer) :: Timer
@@ -382,6 +397,8 @@
 
         if (DebugMsgs .and. FeedbackLevel > 0) call WriteFormat('Set %d integration k values', ThisCT%q%npoints)
 
+        if (present(adj)) call InitSourceAdjoint(ThisCT, adj)
+
         ! Begin k-loop and integrate Sources*Bessels over time
         if (State%flat) then
             ! (smaller batches if needed to share the work between many threads)
@@ -389,9 +406,11 @@
             !$ nq = max(4, min(nq, ThisCT%q%npoints/(8*omp_get_max_threads())))
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC)
             do q_ix = 1, ThisCT%q%npoints, nq
-                call FlatSourceTransfers(ThisCT, q_ix, min(nq, ThisCT%q%npoints - q_ix + 1))
+                if (global_error_flag == 0) &
+                    call FlatSourceTransfers(ThisCT, q_ix, min(nq, ThisCT%q%npoints - q_ix + 1), adj)
             end do
             !$OMP END PARALLEL DO
+            if (present(adj) .and. global_error_flag == 0) call TransposeSourceInterpolation(adj)
         else
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC, 4)
             do q_ix = 1, ThisCT%q%npoints
@@ -415,7 +434,7 @@
     end if
 
     ! Final calculations for CMB output unless want the Cl transfer functions only.
-    if (.not. State%OnlyTransfer .and. global_error_flag == 0) &
+    if (.not. State%OnlyTransfer .and. .not. present(adj) .and. global_error_flag == 0) &
         call ClTransferToCl(State)
 
     if (DebugMsgs .and. FeedbackLevel > 0) call Timer%WriteTime('Timing for final CL output')
@@ -1757,7 +1776,7 @@
     use MathUtils, only: cubic_spline_second_derivs_rows
     integer, parameter :: time_block = 64
     integer i, i1, i2, j, k, nq, nsrc, ntime
-    real(dl) hm, hp, fac, wm, wp
+    real(dl) wm, wp
 
     nq = ThisSources%Evolve_q%npoints
     nsrc = ThisSources%SourceNum
@@ -1770,7 +1789,7 @@
     if (.not. allocated(ScaledSrcT)) allocate(ScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8), &
         ddScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8))
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, hm, hp, fac, wm, wp)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, wm, wp)
     do j = 1, nsrc
         do i1 = 1, ntime, time_block
             i2 = min(i1 + time_block - 1, ntime)
@@ -1783,13 +1802,7 @@
                 size(ScaledSrcT, 1)*size(ScaledSrcT, 2), i2 - i1 + 1, &
                 ScaledSrcT(i1, j, 1), ddScaledSrcT(i1, j, 1))
             do k = 2, nq - 1
-                hm = ThisSources%Evolve_q%points(k) - ThisSources%Evolve_q%points(k - 1)
-                hp = ThisSources%Evolve_q%points(k + 1) - ThisSources%Evolve_q%points(k)
-                fac = hm**4 + hp**4
-                if (State%closed) fac = fac - 2/State%curvature_radius**4
-                fac = fac/(720*(hm + hp))
-                wm = fac/hm
-                wp = fac/hp
+                call SourceSplineCorrection(k, wm, wp)
                 do i = i1, i2
                     ScaledSrcT(i, j, k) = ScaledSrcT(i, j, k) + &
                         wm*ddScaledSrcT(i, j, k - 1) - (wm + wp)*ddScaledSrcT(i, j, k) + wp*ddScaledSrcT(i, j, k + 1)
@@ -1800,6 +1813,94 @@
     !$OMP END PARALLEL DO
 
     end subroutine InitSourceInterpolation
+
+    subroutine SourceSplineCorrection(k, wm, wp)
+    ! Weights of S'' at k - 1 and k + 1 (and minus their sum at k) added to the source at evolved wavenumber k, see
+    ! InitSourceInterpolation
+    integer, intent(in) :: k
+    real(dl), intent(out) :: wm, wp
+    real(dl) hm, hp, fac
+
+    hm = ThisSources%Evolve_q%points(k) - ThisSources%Evolve_q%points(k - 1)
+    hp = ThisSources%Evolve_q%points(k + 1) - ThisSources%Evolve_q%points(k)
+    fac = hm**4 + hp**4
+    if (State%closed) fac = fac - 2/State%curvature_radius**4
+    fac = fac/(720*(hm + hp))
+    wm = fac/hm
+    wp = fac/hp
+
+    end subroutine SourceSplineCorrection
+
+    subroutine InitSourceAdjoint(ThisCT, adj)
+    type(ClTransferData), intent(in) :: ThisCT
+    type(TSourceAdjoint), intent(inout) :: adj
+    integer nq, nsrc, ntime
+
+    nq = ThisSources%Evolve_q%npoints
+    nsrc = ThisSources%SourceNum
+    ntime = State%TimeSteps%npoints
+    if (.not. State%flat .or. .not. CP%WantScalars .or. nsrc > 3) then
+        call GlobalError('Adjoint of the line of sight integral: only flat scalar models without window or ' // &
+            'custom sources', error_unsupported_params)
+        return
+    end if
+    if (size(adj%Delta, 1) /= nsrc .or. size(adj%Delta, 2) /= min(ThisCT%max_index_nonlimber, ThisCT%ls%nl) .or. &
+        size(adj%Delta, 3) /= ThisCT%q%npoints) then
+        call GlobalError('Adjoint of the line of sight integral: cotangent has the wrong shape', &
+            error_unsupported_params)
+        return
+    end if
+    if (allocated(adj%T)) deallocate(adj%T, adj%dd, adj%Sources)
+    allocate(adj%T(ntime, nsrc, nq), adj%dd(ntime, nsrc, nq), source=0._dl)
+    allocate(adj%Sources(nq, nsrc, ntime))
+
+    end subroutine InitSourceAdjoint
+
+    subroutine TransposeSourceInterpolation(adj)
+    ! Transpose of InitSourceInterpolation, and of the non-linear lensing ratio (which is not differentiated)
+    use MathUtils, only: cubic_spline_second_derivs_rows_adjoint
+    type(TSourceAdjoint), intent(inout) :: adj
+    integer, parameter :: time_block = 64
+    integer i, i1, i2, j, k, nq, nsrc, ntime
+    real(dl) wm, wp
+
+    nq = ThisSources%Evolve_q%npoints
+    nsrc = ThisSources%SourceNum
+    ntime = State%TimeSteps%npoints
+
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, wm, wp)
+    do j = 1, nsrc
+        do i1 = 1, ntime, time_block
+            i2 = min(i1 + time_block - 1, ntime)
+            do k = 2, nq - 1
+                call SourceSplineCorrection(k, wm, wp)
+                do i = i1, i2
+                    adj%dd(i, j, k - 1) = adj%dd(i, j, k - 1) + wm*adj%T(i, j, k)
+                    adj%dd(i, j, k) = adj%dd(i, j, k) - (wm + wp)*adj%T(i, j, k)
+                    adj%dd(i, j, k + 1) = adj%dd(i, j, k + 1) + wp*adj%T(i, j, k)
+                end do
+            end do
+            call cubic_spline_second_derivs_rows_adjoint(ThisSources%Evolve_q%points, nq, &
+                size(adj%T, 1)*size(adj%T, 2), i2 - i1 + 1, adj%dd(i1, j, 1), adj%T(i1, j, 1))
+        end do
+    end do
+    !$OMP END PARALLEL DO
+
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(i, j, k)
+    do i = 1, ntime
+        do j = 1, nsrc
+            do k = 1, nq
+                adj%Sources(k, j, i) = adj%T(i, j, k)
+            end do
+        end do
+    end do
+    !$OMP END PARALLEL DO
+    if (.not. associated(ScaledSrc, ThisSources%LinearSrc)) then
+        ! ScaledSrc = ratio*LinearSrc
+        where (ThisSources%LinearSrc /= 0) adj%Sources = adj%Sources*ScaledSrc/ThisSources%LinearSrc
+    end if
+
+    end subroutine TransposeSourceInterpolation
 
     subroutine SetkValuesForInt(ThisCT)
     type(ClTransferData) :: ThisCT
@@ -2008,25 +2109,20 @@
     type(IntegrationVars), intent(inout) :: IV
 
     integer :: i, j
-    integer :: klo, khi, lo, hi, mid
-    integer :: ntime, nsrc, npoints
+    integer :: klo, khi
+    integer :: ntime, nsrc
     integer :: step, last
 
     real(dl) :: q, tau
-    real(dl) :: ho, ho2o6
+    real(dl) :: ho2o6
     real(dl) :: a0, b0, a03, b03
     real(dl) :: max_etak
     real(dl), parameter :: eps_xf = 1.e-8_dl
 
     logical :: ignore_etak
 
-    type(TRanges), pointer :: Evolve_q
-
-    Evolve_q => ThisSources%Evolve_q
-
     q = IV%q
     ntime = State%TimeSteps%npoints
-    npoints = Evolve_q%npoints
     nsrc = size(IV%Source_q, 2)
 
     step = 2
@@ -2057,48 +2153,7 @@
         max_etak = max_etak_vector
     end if
 
-    ! ------------------------------------------------------------------
-    ! Thread-safe binary search for interpolation interval.
-    ! Assumes Evolve_q%points is monotonically increasing.
-    ! Clamp outside range to the nearest interval, matching typical
-    ! interpolation-table behaviour.
-    ! ------------------------------------------------------------------
-    if (q <= Evolve_q%points(1)) then
-        klo = 1
-    else if (q >= Evolve_q%points(npoints)) then
-        klo = npoints - 1
-    else
-        lo = 1
-        hi = npoints
-
-        do while (hi - lo > 1)
-            mid = (lo + hi)/2
-
-            if (q >= Evolve_q%points(mid)) then
-                lo = mid
-            else
-                hi = mid
-            end if
-        end do
-
-        klo = lo
-    end if
-
-    khi = klo + 1
-
-    ho = Evolve_q%points(khi) - Evolve_q%points(klo)
-
-    if (ho == 0._dl) then
-        error stop 'InterpolateSources: duplicate Evolve_q points give zero interval'
-    end if
-
-    a0 = (Evolve_q%points(khi) - q)/ho
-    b0 = (q - Evolve_q%points(klo))/ho
-
-    ho2o6 = ho*ho/6._dl
-
-    a03 = a0*a0*a0 - a0
-    b03 = b0*b0*b0 - b0
+    call SourceInterpolationWeights(q, klo, khi, a0, b0, a03, b03, ho2o6)
 
     ! ------------------------------------------------------------------
     ! Interpolate source as a function of time for current q.
@@ -2128,6 +2183,62 @@
     IV%SourceSteps = step
 
     end subroutine InterpolateSources
+
+    subroutine SourceInterpolationWeights(q, klo, khi, a0, b0, a03, b03, ho2o6)
+    ! Evolved wavenumbers either side of q, and the cubic spline weights of the sources and their second derivatives
+    real(dl), intent(in) :: q
+    integer, intent(out) :: klo, khi
+    real(dl), intent(out) :: a0, b0, a03, b03, ho2o6
+    integer :: lo, hi, mid, npoints
+    real(dl) :: ho
+
+    associate(Evolve_q => ThisSources%Evolve_q)
+        npoints = Evolve_q%npoints
+        ! ------------------------------------------------------------------
+        ! Thread-safe binary search for interpolation interval.
+        ! Assumes Evolve_q%points is monotonically increasing.
+        ! Clamp outside range to the nearest interval, matching typical
+        ! interpolation-table behaviour.
+        ! ------------------------------------------------------------------
+        if (q <= Evolve_q%points(1)) then
+            klo = 1
+        else if (q >= Evolve_q%points(npoints)) then
+            klo = npoints - 1
+        else
+            lo = 1
+            hi = npoints
+
+            do while (hi - lo > 1)
+                mid = (lo + hi)/2
+
+                if (q >= Evolve_q%points(mid)) then
+                    lo = mid
+                else
+                    hi = mid
+                end if
+            end do
+
+            klo = lo
+        end if
+
+        khi = klo + 1
+
+        ho = Evolve_q%points(khi) - Evolve_q%points(klo)
+
+        if (ho == 0._dl) then
+            error stop 'InterpolateSources: duplicate Evolve_q points give zero interval'
+        end if
+
+        a0 = (Evolve_q%points(khi) - q)/ho
+        b0 = (q - Evolve_q%points(klo))/ho
+    end associate
+
+    ho2o6 = ho*ho/6._dl
+
+    a03 = a0*a0*a0 - a0
+    b03 = b0*b0*b0 - b0
+
+    end subroutine SourceInterpolationWeights
 
     subroutine IntegrationVars_Init(IV)
     type(IntegrationVars), intent(inout) :: IV
@@ -2449,7 +2560,70 @@
 
     end function IntegrateBlock
 
-    subroutine FlatSourceTransfers(ThisCT, q_first, nq)
+    pure subroutine IntegrateBlock3Transpose(nsteps, horner, bes_index, weight, sum_bar, src_bar)
+    ! Transpose of IntegrateBlock3: add to the cotangent of the sources at each time step that of the block of sums
+    integer, intent(in) :: nsteps, bes_index(nsteps)
+    real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
+    real(dl), intent(in) :: weight(nsteps), sum_bar(bessel_block, 3)
+    real(dl), intent(inout) :: src_bar(3, nsteps)
+    real(dl) :: x1, x2, x3
+    real(bessel_kind) :: a2, J_l(bessel_block)
+    integer :: n, m, ix
+
+    do n = 1, nsteps
+        ix = bes_index(n)
+        a2 = real(weight(n), bessel_kind)
+        !$OMP SIMD
+        do m = 1, bessel_block
+            J_l(m) = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
+        end do
+        x1 = 0
+        x2 = 0
+        x3 = 0
+        !$OMP SIMD REDUCTION(+:x1, x2, x3)
+        do m = 1, bessel_block
+            x1 = x1 + sum_bar(m, 1)*J_l(m)
+            x2 = x2 + sum_bar(m, 2)*J_l(m)
+            x3 = x3 + sum_bar(m, 3)*J_l(m)
+        end do
+        src_bar(1, n) = src_bar(1, n) + x1
+        src_bar(2, n) = src_bar(2, n) + x2
+        src_bar(3, n) = src_bar(3, n) + x3
+    end do
+
+    end subroutine IntegrateBlock3Transpose
+
+    pure subroutine IntegrateBlock2Transpose(nsteps, horner, bes_index, weight, sum_bar, src_bar)
+    ! As IntegrateBlock3Transpose, for two sources (the transpose of IntegrateBlock2)
+    integer, intent(in) :: nsteps, bes_index(nsteps)
+    real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
+    real(dl), intent(in) :: weight(nsteps), sum_bar(bessel_block, 2)
+    real(dl), intent(inout) :: src_bar(3, nsteps)
+    real(dl) :: x1, x2
+    real(bessel_kind) :: a2, J_l(bessel_block)
+    integer :: n, m, ix
+
+    do n = 1, nsteps
+        ix = bes_index(n)
+        a2 = real(weight(n), bessel_kind)
+        !$OMP SIMD
+        do m = 1, bessel_block
+            J_l(m) = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
+        end do
+        x1 = 0
+        x2 = 0
+        !$OMP SIMD REDUCTION(+:x1, x2)
+        do m = 1, bessel_block
+            x1 = x1 + sum_bar(m, 1)*J_l(m)
+            x2 = x2 + sum_bar(m, 2)*J_l(m)
+        end do
+        src_bar(1, n) = src_bar(1, n) + x1
+        src_bar(2, n) = src_bar(2, n) + x2
+    end do
+
+    end subroutine IntegrateBlock2Transpose
+
+    subroutine FlatSourceTransfers(ThisCT, q_first, nq, adj)
     ! Flat line of sight integration for nq consecutive wavenumbers, for all types of source.
     ! Sources 1 and 2 are the scalar temperature and E polarization, or tensor/vector sources, and source 3 if present
     ! is the third tensor/vector source or the lensing potential. For scalars these can be followed by redshift window
@@ -2457,8 +2631,11 @@
     ! Integrals are done for a block of multipoles at a time, with a common range of time steps. Most of the time is
     ! spent reading the Bessel table, so the loop over blocks is outside the loop over wavenumbers: neighbouring
     ! wavenumbers use nearby parts of the table for the same block.
+    ! With adj, apply instead the transpose of the integration (TransposeBatch), using the same ranges.
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: q_first, nq
+    type(TSourceAdjoint), intent(inout), optional :: adj
+    integer :: source_steps(nq)
     type(IntegrationVars) :: IV
     integer :: i, j, jb, j1, j2, m, n, n1, n2, s_ix, llmax, nl_max, nsource, first_custom, nwin, j_win_need
     integer :: ls(max_bessels_l_index)
@@ -2549,6 +2726,8 @@
     do i = 1, nq
         call SetSources(i)
         call SetRanges(i)
+        source_steps(i) = IV%SourceSteps
+        if (present(adj)) cycle
         if (scalar_lens) call LimberSources(i)
         do s_ix = 1, min(nsource, 3)
             src3(s_ix, :, i) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
@@ -2558,6 +2737,10 @@
         end do
     end do
     deallocate(IV%Source_q)
+    if (present(adj)) then
+        call TransposeBatch
+        return
+    end if
 
     ! Use the integral at lower l for correlations with the CMB, even if using Limber for windows
     if (lens_cmb) ThisCT%Delta_lens_cmb(:, q_first:q_first + nq - 1) = &
@@ -2617,6 +2800,84 @@
     end if
 
     contains
+
+    subroutine TransposeBatch
+    ! Transpose of the integration, of LimberSources and of InterpolateSources for this batch of wavenumbers
+    real(dl), allocatable :: Sbar(:, :), T(:, :, :), dd(:, :, :)
+    real(dl) :: cbar(bessel_block, 3), x, a0, b0, a03, b03, ho2o6, x1, x2
+    integer :: i, jb, j, j1, j2, m, n, n1, tn, s_ix, q_ix, klo, khi, k1, k2, nt
+
+    nt = State%TimeSteps%npoints
+    call SourceInterpolationWeights(ThisCT%q%points(q_first), k1, khi, a0, b0, a03, b03, ho2o6)
+    call SourceInterpolationWeights(ThisCT%q%points(q_first + nq - 1), klo, k2, a0, b0, a03, b03, ho2o6)
+    allocate(Sbar(3, nt), T(nt, nsource, k1:k2), dd(nt, nsource, k1:k2))
+    T = 0
+    dd = 0
+    do i = 1, nq
+        q_ix = q_first + i - 1
+        Sbar = 0
+        do jb = 1, (nl(i) - 1)/bessel_block + 1
+            j1 = (jb - 1)*bessel_block + 1
+            j2 = min(jb*bessel_block, nl(i))
+            if (.not. any(do_cmb(j1:j2, i))) cycle
+            n1 = n_start(jb, i)
+            n = n_end(jb, i) - n1 + 1
+            if (n <= 0) cycle
+            cbar = 0
+            do j = j1, j2
+                m = j - j1 + 1
+                if (.not. do_cmb(j, i)) cycle
+                if (l_sample_cmb(j)) cbar(m, 1:2) = adj%Delta(1:2, j, q_ix)
+                if (nsource >= 3) then
+                    if (.not. limber_phi(j, i)) cbar(m, 3) = adj%Delta(3, j, q_ix)
+                end if
+            end do
+            if (nsource == 3 .and. .not. all(limber_phi(j1:j2, i))) then
+                call IntegrateBlock3Transpose(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+                    cbar, Sbar(1, n1))
+            else
+                call IntegrateBlock2Transpose(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+                    cbar, Sbar(1, n1))
+            end if
+        end do
+        do tn = 1, nt
+            Sbar(:, tn) = Sbar(:, tn)*State%TimeSteps%dpoints(tn)
+        end do
+        ! Limber approximation, as LimberSources
+        if (scalar_lens) then
+            n = nt - 1
+            do j = 1, nl(i)
+                if (.not. limber_phi(j, i)) cycle
+                tau = State%tau0 - (ls(j) + 0.5_dl)/ThisCT%q%points(q_ix)
+                if (tau >= State%TimeSteps%Highest .or. tau <= State%TimeSteps%Lowest) cycle
+                do while (State%TimeSteps%points(n) > tau)
+                    n = n - 1
+                end do
+                fac = (tau - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
+                x = adj%Delta(3, j, q_ix)*sqrt(const_pi/2/(ls(j) + 0.5_dl))/ThisCT%q%points(q_ix)
+                Sbar(3, n) = Sbar(3, n) + (1 - fac)*x
+                Sbar(3, n + 1) = Sbar(3, n + 1) + fac*x
+            end do
+        end if
+        ! interpolation in k, as InterpolateSources
+        call SourceInterpolationWeights(ThisCT%q%points(q_ix), klo, khi, a0, b0, a03, b03, ho2o6)
+        do s_ix = 1, nsource
+            do tn = 2, source_steps(i)
+                x1 = Sbar(s_ix, tn)
+                x2 = ho2o6*x1
+                T(tn, s_ix, klo) = T(tn, s_ix, klo) + a0*x1
+                T(tn, s_ix, khi) = T(tn, s_ix, khi) + b0*x1
+                dd(tn, s_ix, klo) = dd(tn, s_ix, klo) + a03*x2
+                dd(tn, s_ix, khi) = dd(tn, s_ix, khi) + b03*x2
+            end do
+        end do
+    end do
+    !$OMP CRITICAL (source_adjoint)
+    adj%T(:, :, k1:k2) = adj%T(:, :, k1:k2) + T
+    adj%dd(:, :, k1:k2) = adj%dd(:, :, k1:k2) + dd
+    !$OMP END CRITICAL (source_adjoint)
+
+    end subroutine TransposeBatch
 
     subroutine SetSources(i)
     ! Get the sources for wavenumber i of the batch, and which of them are used
@@ -4309,6 +4570,31 @@
 
     end subroutine GetInitPowerArrayTens
 
+    subroutine ScaleScalarCl(cl, ell, has_phi, ctnorm, dbletmp)
+    ! Normalization of the integrals sum_k dk/k P(k) Delta_l^X Delta_l^Y of the scalar spectra to the stored C_l,
+    ! l(l+1)C_l/OutputDenominator for the CMB. A diagonal linear operation, so it is its own transpose.
+    real(dl), intent(inout) :: cl(C_Temp:State%Scalar_C_last)
+    real(dl), intent(in) :: ell
+    logical, intent(in) :: has_phi
+    real(dl), intent(out) :: ctnorm, dbletmp
+
+    ctnorm = (ell*ell - 1)*(ell + 2)*ell
+    dbletmp = (ell*(ell + 1))/OutputDenominator*const_fourpi
+    cl(C_Temp) = cl(C_Temp)*dbletmp
+    cl(C_E) = cl(C_E)*dbletmp*ctnorm
+    cl(C_Cross) = cl(C_Cross)*dbletmp*sqrt(ctnorm)
+    if (has_phi) then
+        cl(C_Phi) = CP%Alens*cl(C_Phi)*const_fourpi*ell**4
+        ! The lensing power spectrum computed is l^4 C_l^{\phi\phi}
+        ! We put pix extra factors of l here to improve interpolation in l
+        cl(C_PhiTemp) = sqrt(CP%Alens)*cl(C_PhiTemp)*const_fourpi*ell**3
+        ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi T}
+        cl(C_PhiE) = sqrt(CP%Alens)*cl(C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
+        ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi E}
+    end if
+
+    end subroutine ScaleScalarCl
+
     subroutine CalcScalCls(CTrans)
     type(ClTransferData) :: CTrans
     integer, parameter :: l_block = 8
@@ -4397,9 +4683,7 @@
                 cl(C_PhiE) = sums(m, 2, 3)
             end if
 
-            ! Output l(l+1)C_l/OutputDenominator
-            ctnorm = (ell*ell - 1)*(ell + 2)*ell
-            dbletmp = (ell*(ell + 1))/OutputDenominator*const_fourpi
+            call ScaleScalarCl(cl, ell, CTrans%NumSources > 2, ctnorm, dbletmp)
             if (State%CP%Want_cl_2D_Array) then
                 fac = 1
                 fac(2) = sqrt(ctnorm)
@@ -4425,18 +4709,6 @@
                 end do
             end if
 
-            cl(C_Temp) = cl(C_Temp)*dbletmp
-            cl(C_E) = cl(C_E)*dbletmp*ctnorm
-            cl(C_Cross) = cl(C_Cross)*dbletmp*sqrt(ctnorm)
-            if (CTrans%NumSources > 2) then
-                cl(C_Phi) = CP%Alens*cl(C_Phi)*const_fourpi*ell**4
-                ! The lensing power spectrum computed is l^4 C_l^{\phi\phi}
-                ! We put pix extra factors of l here to improve interpolation in l
-                cl(C_PhiTemp) = sqrt(CP%Alens)*cl(C_PhiTemp)*const_fourpi*ell**3
-                ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi T}
-                cl(C_PhiE) = sqrt(CP%Alens)*cl(C_PhiE)*const_fourpi*ell**3*sqrt(ctnorm)
-                ! Cross-correlation is CTrans%ls%l^3 C_l^{\phi E}
-            end if
             iCl_scalar(j, :) = cl
             if (State%CP%Want_cl_2D_Array) iCl_Array(j, :, :) = cl_arr
         end do
