@@ -18,7 +18,7 @@
     private
 
     public ScalarClAdjoint, ScalarSourceAdjoint, GetAdjointSizes, GetScalarTimeSources, SetScalarTimeSources, &
-        GetScalarCls
+        GetScalarCls, SetScalarCls
 
     contains
 
@@ -83,6 +83,16 @@
     Cl = State%CLdata%Cl_scalar(lmin:lmax, 1:ncl)
 
     end subroutine GetScalarCls
+
+    subroutine SetScalarCls(State, lmin, lmax, ncl, Cl)
+    ! Replace the internal CLdata%Cl_scalar for l = lmin to lmax, e.g. to lens a modified spectrum
+    type(CAMBdata) :: State
+    integer, intent(in) :: lmin, lmax, ncl
+    real(dl), intent(in) :: Cl(lmin:lmax, ncl)
+
+    State%CLdata%Cl_scalar(lmin:lmax, 1:ncl) = Cl
+
+    end subroutine SetScalarCls
 
     subroutine ScalarClAdjoint(State, lmin, lmax, ncl, Cl_bar, nsrc, nl, nq, Delta_bar, P_bar, scale_bar)
     ! Transpose of the calculation of CLdata%Cl_scalar from the transfer functions (CalcScalCls and InterpolateCls).

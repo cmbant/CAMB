@@ -92,7 +92,7 @@
 
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
-        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
+        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, LensClsAdjoint, &
         GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetFullSkyCGrads, GetFullSkyCGradsWithSpectrum, &
         GetFlatSkyCGradGrads, GetFlatSkyCGradGradsWithSpectrum, GetFullSkyCGradGrads, GetFullSkyCGradGradsWithSpectrum
 
@@ -135,6 +135,40 @@
     end if
 
     end subroutine lens_Cls
+
+    subroutine LensClsAdjoint(State, lmin, lmax_lensed, Lensed_bar, lmax, Cl_bar, scale_bar)
+    ! Transpose of lensing with the full-sky correlation function method: from the cotangent of
+    ! CLdata%Cl_lensed(lmin:lmax_lensed, TT EE BB TE), those of CLdata%Cl_scalar(lmin:Max_l, TT EE TE PP), where PP is
+    ! the lensing potential, and of the l shift of the C_l template used above Max_l
+    type(CAMBdata), target :: State
+    integer, intent(in) :: lmin, lmax_lensed, lmax
+    real(dl), intent(in) :: Lensed_bar(lmin:lmax_lensed, 4)
+    real(dl), intent(out) :: Cl_bar(lmin:lmax, 4), scale_bar
+    type(TCLdata) :: CLout
+    real(dl) :: CPP(0:State%CP%Max_l), CPP_bar(0:State%CP%Max_l)
+    integer :: l, method
+
+    Cl_bar = 0
+    scale_bar = 0
+    method = effective_lensing_method(State%CP)
+    if (method /= lensing_method_curv_corr_full .or. .not. allocated(State%CLdata%Cl_lensed)) then
+        call GlobalError('Adjoint of lensing: needs lensed C_l from the full-sky correlation function method', &
+            error_unsupported_params)
+        return
+    end if
+    if (lmin /= State%CP%Min_l .or. lmax /= State%CP%Max_l .or. lmax_lensed /= State%CLdata%lmax_lensed) then
+        call GlobalError('Adjoint of lensing: array sizes do not match the calculation', error_unsupported_params)
+        return
+    end if
+    call SetLensingPotentialSpectrum(State, CPP)
+    call CorrFuncFullSky(State, State%CLdata, CLout, CPP, lmin, LensingExtrapLmax(State), Lensed_bar, Cl_bar, &
+        CPP_bar, scale_bar)
+    do l = lmin, lmax
+        ! (the transpose of SetLensingPotentialSpectrum)
+        Cl_bar(l, C_Phi) = CPP_bar(l)*(l + 1)**2/real(l, dl)**2/const_twopi
+    end do
+
+    end subroutine LensClsAdjoint
 
     subroutine LensClsWithDefaultSpectrum(State, full_range)
     class(CAMBdata) :: State
@@ -313,11 +347,13 @@
     end function LensingPhiWeight
 
     subroutine PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, ee_taper, flat_sky, CPP, Cphil3, CTT, &
-        CEE, CTE)
+        CEE, CTE, Cphil3_bar, CTT_bar, CEE_bar, CTE_bar, CPP_bar, Cl_bar, scale_bar)
     ! Weighted unlensed spectra and lensing potential entering the correlation function
     ! integrands, extended above CP%Max_l using the (rescaled) high-L template. The unlensed spectra are for l <= lmax,
     ! the lensing potential for l <= lmax_phi, where lmax_phi >= lmax (see LensingPhiLmax).
     ! Sets global error (via AmplitudeError) if the lensing spectrum is unrealistically large.
+    ! With the cotangents Cphil3_bar, CTT_bar, CEE_bar, CTE_bar of the outputs, also add to CPP_bar and Cl_bar (TT, EE,
+    ! TE) those of the inputs, and set scale_bar, that of the template l shift.
     class(CAMBdata), target :: State
     type(TCLdata), intent(in) :: CL
     integer, intent(in) :: lmin, lmax, lmax_phi
@@ -325,6 +361,10 @@
     logical, intent(in) :: flat_sky ! use the flat-sky rather than curved-sky l weights
     real(dl), intent(in) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
     real(dl), intent(out) :: Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax)
+    real(dl), intent(in), optional :: Cphil3_bar(lmin:lmax_phi)
+    real(dl), intent(in), optional :: CTT_bar(lmin:lmax), CEE_bar(lmin:lmax), CTE_bar(lmin:lmax)
+    real(dl), intent(inout), optional :: CPP_bar(0:State%CP%Max_l), Cl_bar(lmin:State%CP%Max_l, C_Temp:C_Cross)
+    real(dl), intent(out), optional :: scale_bar
     integer :: l
     real(dl) :: sc, fac, fac2, fac3, tail_te_fac, template_l_scale, template_tt, template_ee, r_cut
     real(dl) :: tail(State%CP%Max_l + 1:max(lmax, State%CP%Max_l + 1), 3)
@@ -422,10 +462,80 @@
             end do
         end if
     end associate
+    if (present(Cl_bar)) call TransposePrepare
+
+    contains
+
+    subroutine TransposePrepare
+    real(dl), parameter :: dshift = 1e-3_dl, dscale = 1e-5_dl
+    real(dl), allocatable :: phi_bar(:), tail_bar(:, :), shifted(:, :), Fit_bar(:, :)
+    real(dl) :: shift, shift_bar, total
+    integer :: l, l0, sgn, i
+    logical :: ok
+
+    scale_bar = 0
+    associate(CP => State%CP)
+        allocate(phi_bar(lmin:lmax_phi))
+        phi_bar = Cphil3_bar
+        if (ALens_Fiducial > 0) phi_bar(2:min(lmax_phi, lmax_extrap_lensing)) = 0
+        do l = lmin, CP%Max_l
+            CPP_bar(l) = CPP_bar(l) + phi_bar(l)*LensingPhiWeight(l, flat_sky)
+            fac = LensingClWeight(l, flat_sky)
+            Cl_bar(l, C_Temp) = Cl_bar(l, C_Temp) + CTT_bar(l)*fac
+            if (ee_taper) fac = fac*LowLEELensingTaper(l)
+            Cl_bar(l, C_E) = Cl_bar(l, C_E) + CEE_bar(l)*fac
+            Cl_bar(l, C_Cross) = Cl_bar(l, C_Cross) + CTE_bar(l)*LensingClWeight(l, flat_sky)
+        end do
+        if (lmax_phi > CP%Max_l) then
+            if (phi_fitted) then
+                do l = CP%Max_l + 1, lmax_phi
+                    phi_bar(l) = phi_bar(l)*LensingPhiWeight(l, flat_sky)
+                end do
+                call FitPhiTail(CPP, CP%Max_l, lmax_phi, phi_tail, phi_fitted, phi_bar(CP%Max_l + 1:), CPP_bar)
+            else if (highL_CL_template(CP%Max_l, C_Phi) > 0) then
+                ! Cphil3 is proportional to CPP(Max_l)
+                total = 0
+                do l = CP%Max_l + 1, lmax_phi
+                    total = total + phi_bar(l)*highL_CL_template(l, C_Phi)*LensingPhiWeight(l, flat_sky)
+                end do
+                CPP_bar(CP%Max_l) = CPP_bar(CP%Max_l) + total/highL_CL_template(CP%Max_l, C_Phi)
+            end if
+        end if
+        if (lmax <= CP%Max_l) return
+        if (.not. fitted) then
+            call GlobalError('Adjoint of lensing: max_l is too low to fit the C_l template', error_unsupported_params)
+            return
+        end if
+        allocate(tail_bar(CP%Max_l + 1:lmax, 3), shifted(CP%Max_l + 1:lmax, 3))
+        do l = CP%Max_l + 1, lmax
+            sc = LensingClWeight(l, flat_sky)
+            tail_bar(l, 1) = CTT_bar(l)*sc
+            tail_bar(l, 2) = CEE_bar(l)*sc
+            tail_bar(l, 3) = CTE_bar(l)*sc
+        end do
+        ! the dependence of the fit on the two l shifts by central differences
+        call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, ok, ee_shift=shift)
+        shift_bar = 0
+        do sgn = -1, 1, 2
+            call FitTemplateTail(CL, CP%Max_l, template_l_scale, shifted, ok, fixed_shift=shift + sgn*dshift)
+            shift_bar = shift_bar + sgn*sum(tail_bar*shifted)/(2*dshift)
+            call FitTemplateTail(CL, CP%Max_l, template_l_scale + sgn*dscale, shifted, ok)
+            scale_bar = scale_bar + sgn*sum(tail_bar*shifted)/(2*dscale)
+        end do
+        l0 = max(200, CP%Max_l - 600)
+        allocate(Fit_bar(l0:CP%Max_l, 3), source=0._dl)
+        call FitTemplateTail(CL, CP%Max_l, template_l_scale, tail, ok, tail_bar=tail_bar, shift_bar=shift_bar, &
+            Cl_bar=Fit_bar)
+        do i = 1, 3
+            Cl_bar(l0:CP%Max_l, i) = Cl_bar(l0:CP%Max_l, i) + Fit_bar(:, i)
+        end do
+    end associate
+
+    end subroutine TransposePrepare
 
     end subroutine PrepareLensedCLSpectra
 
-    subroutine FitPhiTail(CPP, lcut, lmax, tail, fitted)
+    subroutine FitPhiTail(CPP, lcut, lmax, tail, fitted, tail_bar, CPP_bar)
     ! Lensing potential above lcut from the high-L template, with log(CPP/template) fitted by a straight
     ! line in log(l) (a power law in l; index clipped) over the last (up to) 600 multipoles below lcut, and the
     ! residual at lcut decaying over blend_l so the tail is continuous. A power law rather than exponential
@@ -436,14 +546,19 @@
     ! fitted is false (tail not set) if lcut is too low to fit or beyond the (extended) template, or the spectra
     ! are not positive.
     ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
+    ! With tail_bar, the cotangent of tail, add to CPP_bar that of CPP (tail is also set).
     integer, intent(in) :: lcut, lmax
     real(dl), intent(in) :: CPP(0:lcut)
     real(dl), intent(inout) :: tail(lcut + 1:)
     logical, intent(out) :: fitted
+    real(dl), intent(in), optional :: tail_bar(lcut + 1:)
+    real(dl), intent(inout), optional :: CPP_bar(0:lcut)
     integer, parameter :: fit_window = 600, min_fit_l = 200
     real(dl), parameter :: blend_l = 150._dl, max_index = 3._dl, far_fac = 1.2_dl, max_far_index = 0.25_dl
     integer :: l0, l
     real(dl) :: x, y, sx, sxx, sy, sxy, n, b, c0, jump
+    real(dl) :: u, c0_bar, b_bar, jump_bar, y_bar
+    logical :: clipped
 
     fitted = .false.
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
@@ -466,6 +581,7 @@
     b = (n*sxy - sx*sy)/(n*sxx - sx**2)
     c0 = (sy - b*sx)/n
     jump = log(CPP(lcut)/highL_CL_template(lcut, C_Phi)) - c0
+    clipped = abs(b) > max_index
     b = max(-max_index, min(max_index, b))
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC)
     do l = lcut + 1, ubound(tail, 1)
@@ -475,9 +591,31 @@
     end do
     !$OMP END PARALLEL DO
 
+    if (.not. present(tail_bar)) return
+    c0_bar = 0
+    b_bar = 0
+    jump_bar = 0
+    do l = lcut + 1, ubound(tail, 1)
+        u = tail_bar(l)*tail(l) ! cotangent of the exponent
+        c0_bar = c0_bar + u
+        b_bar = b_bar + u*log(min(real(l, dl)/lcut, far_fac))
+        if (b < max_far_index) b_bar = b_bar + u*log(max(real(l, dl)/lcut, far_fac)/far_fac)
+        jump_bar = jump_bar + u*exp(-(l - lcut)/blend_l)
+    end do
+    ! jump = y(lcut) - c0, b clipped, c0 = (sy - b_unclipped*sx)/n
+    c0_bar = c0_bar - jump_bar
+    if (clipped) b_bar = 0
+    b_bar = b_bar - c0_bar*sx/n
+    do l = l0, lcut
+        x = log(real(l, dl)/lcut)
+        y_bar = c0_bar/n + b_bar*(n*x - sx)/(n*sxx - sx**2)
+        if (l == lcut) y_bar = y_bar + jump_bar
+        CPP_bar(l) = CPP_bar(l) + y_bar/CPP(l)
+    end do
+
     end subroutine FitPhiTail
 
-    subroutine FitTemplateTail(CL, lcut, s, tail, fitted)
+    subroutine FitTemplateTail(CL, lcut, s, tail, fitted, fixed_shift, ee_shift, tail_bar, shift_bar, Cl_bar)
     ! Unlensed TT, EE, TE above lcut from the high-L template, evaluated at (l - delta)/s for acoustic scale
     ! ratio s, fitted to the model over the last (up to) 600 multipoles below lcut:
     ! - TT and EE: log(C_l/template) fitted by a straight line in l (amplitude and damping slope), with the
@@ -488,19 +626,27 @@
     ! fitted is false (tail not set) if lcut is too low to fit, the fit window extends beyond the template, or the
     ! template is not positive where it is fitted (the template EE goes slightly negative at L ~ 7000-7300).
     ! The python version in correlations._extrapolate_lensing_inputs should give the same result.
+    ! ee_shift returns the fitted shift, and fixed_shift sets it instead of fitting it. With tail_bar, the cotangent of
+    ! tail, and shift_bar, the derivative of sum(tail_bar*tail) with respect to the shift, add to Cl_bar (TT, EE, TE
+    ! below lcut) the cotangent of the unlensed spectra (tail is also set).
     type(TCLdata), intent(in) :: CL
     integer, intent(in) :: lcut
     real(dl), intent(in) :: s
     real(dl), intent(inout) :: tail(lcut + 1:, :)
     logical, intent(out) :: fitted
+    real(dl), intent(in), optional :: fixed_shift, tail_bar(lcut + 1:, :), shift_bar
+    real(dl), intent(out), optional :: ee_shift
+    real(dl), intent(inout), optional :: Cl_bar(:, :) ! (first index from max(200, lcut - 600), TT EE TE)
     integer, parameter :: fit_window = 600, min_fit_l = 200, max_shift = 40
     real(dl), parameter :: blend_l = 150._dl, max_slope = 3e-3_dl
     integer :: l0, l, i, k
     real(dl) :: c0(2), b(2), jump(2), shift(2), rss(-1:1), best, den, w, r_jump, r_pred
     real(dl) :: A(3, 3), rhs(3), basis(3), coef(3)
     real(dl), allocatable :: log_cl(:), log_template(:)
+    integer :: grid_shift
 
     fitted = .false.
+    if (present(ee_shift)) ee_shift = 0
     l0 = max(min_fit_l, lcut - min(fit_window, lcut - min_fit_l))
     if (lcut - l0 < 100) return
     if (any(CL%Cl_scalar(l0:lcut, C_Temp) <= 0) .or. any(CL%Cl_scalar(l0:lcut, C_E) <= 0)) return
@@ -527,14 +673,18 @@
             shift(2) = i
         end if
     end do
+    grid_shift = nint(shift(2))
+    den = 0
     if (abs(shift(2)) < max_shift) then
         do i = -1, 1
-            k = nint(shift(2)) + i
+            k = grid_shift + i
             call LineFit(log_cl - log_template(l0 - k:lcut - k), c0(2), b(2), rss(i))
         end do
         den = rss(-1) - 2*rss(0) + rss(1)
         if (den > 0) shift(2) = shift(2) + (rss(-1) - rss(1))/(2*den)
     end if
+    if (present(fixed_shift)) shift(2) = fixed_shift
+    if (present(ee_shift)) ee_shift = shift(2)
     do k = 1, 2
         do l = l0, lcut
             log_cl(l) = log(CL%Cl_scalar(l, merge(C_Temp, C_E, k == 1))/TemplateCl((l - shift(k))/s, k))
@@ -572,7 +722,101 @@
     end do
     !$OMP END PARALLEL DO
 
+    if (present(tail_bar)) call TransposeFit
+
     contains
+
+    subroutine TransposeFit
+    ! Cotangents of the fitted parameters from tail_bar, then of the spectra in the fit range
+    real(dl) :: coef_bar(3), rhs_bar(3), r_jump_bar, c0_bar(2), b_bar(2), jump_bar(2), u(2), sq, t_bar(2), r
+    real(dl) :: x, sx, sxx, n, y_bar, b_raw_bar, rss_bar(-1:1), resid_c0, resid_b, resid_rss
+    real(dl) :: r_l, r_bar
+    integer :: l, i, k, m
+
+    coef_bar = 0
+    r_jump_bar = 0
+    c0_bar = 0
+    b_bar = 0
+    jump_bar = 0
+    do l = lcut + 1, ubound(tail, 1)
+        w = exp(-(l - lcut)/blend_l)
+        call TEBasis((l - shift(2))/s, basis)
+        r = dot_product(basis, coef) + r_jump*w
+        sq = sqrt(max(0._dl, tail(l, 1)*tail(l, 2)))
+        t_bar = tail_bar(l, 1:2)
+        if (sq > 0) t_bar = t_bar + tail_bar(l, 3)*max(-0.99_dl, min(0.99_dl, r))*tail(l, 2:1:-1)/(2*sq)
+        if (abs(r) < 0.99_dl) then
+            coef_bar = coef_bar + tail_bar(l, 3)*sq*basis
+            r_jump_bar = r_jump_bar + tail_bar(l, 3)*sq*w
+        end if
+        u = t_bar*tail(l, 1:2) ! cotangents of the exponents
+        c0_bar = c0_bar + u
+        b_bar = b_bar + u*(l - lcut)
+        jump_bar = jump_bar + u*w
+    end do
+
+    ! TE: r_jump = r(lcut) - basis(lcut).coef, coef = A^-1 rhs with A independent of the spectra
+    call TEBasis((lcut - shift(2))/s, basis)
+    coef_bar = coef_bar - r_jump_bar*basis
+    call Solve3(A, coef_bar, rhs_bar)
+    do m = l0, lcut
+        call TEBasis((m - shift(2))/s, basis)
+        r_bar = dot_product(basis, rhs_bar)
+        if (m == lcut) r_bar = r_bar + r_jump_bar
+        i = m - l0 + 1
+        r_l = CL%Cl_scalar(m, C_Cross)/sqrt(CL%Cl_scalar(m, C_Temp)*CL%Cl_scalar(m, C_E))
+        Cl_bar(i, 3) = Cl_bar(i, 3) + r_bar/sqrt(CL%Cl_scalar(m, C_Temp)*CL%Cl_scalar(m, C_E))
+        Cl_bar(i, 1) = Cl_bar(i, 1) - r_bar*r_l/(2*CL%Cl_scalar(m, C_Temp))
+        Cl_bar(i, 2) = Cl_bar(i, 2) - r_bar*r_l/(2*CL%Cl_scalar(m, C_E))
+    end do
+
+    ! straight line fits of log(C_l/template), x = l - lcut
+    n = lcut - l0 + 1
+    sx = 0
+    sxx = 0
+    do l = l0, lcut
+        x = l - lcut
+        sx = sx + x
+        sxx = sxx + x**2
+    end do
+    do k = 1, 2
+        do l = l0, lcut
+            log_cl(l) = log(CL%Cl_scalar(l, merge(C_Temp, C_E, k == 1))/TemplateCl((l - shift(k))/s, k))
+        end do
+        call LineFit(log_cl, resid_c0, resid_b, resid_rss)
+        ! jump = y(lcut) - c0, b clipped, c0 = (sy - b_unclipped*sx)/n
+        c0_bar(k) = c0_bar(k) - jump_bar(k)
+        b_raw_bar = 0
+        if (abs(resid_b) <= max_slope) b_raw_bar = b_bar(k)
+        b_raw_bar = b_raw_bar - c0_bar(k)*sx/n
+        do l = l0, lcut
+            x = l - lcut
+            y_bar = c0_bar(k)/n + b_raw_bar*(n*x - sx)/(n*sxx - sx**2)
+            if (l == lcut) y_bar = y_bar + jump_bar(k)
+            Cl_bar(l - l0 + 1, k) = Cl_bar(l - l0 + 1, k) + y_bar/CL%Cl_scalar(l, merge(C_Temp, C_E, k == 1))
+        end do
+    end do
+
+    ! EE shift: parabola through the residuals of the line fits at the neighbouring integer shifts, so that the
+    ! derivative of each residual is twice itself
+    if (den > 0 .and. abs(grid_shift) < max_shift) then
+        rss_bar(-1) = 1/(2*den) - (rss(-1) - rss(1))/(2*den**2)
+        rss_bar(0) = (rss(-1) - rss(1))/den**2
+        rss_bar(1) = -1/(2*den) - (rss(-1) - rss(1))/(2*den**2)
+        do l = l0, lcut
+            log_cl(l) = log(CL%Cl_scalar(l, C_E))
+        end do
+        do i = -1, 1
+            k = grid_shift + i
+            call LineFit(log_cl - log_template(l0 - k:lcut - k), resid_c0, resid_b, resid_rss)
+            do l = l0, lcut
+                y_bar = 2*(log_cl(l) - log_template(l - k) - resid_c0 - resid_b*(l - lcut))
+                Cl_bar(l - l0 + 1, 2) = Cl_bar(l - l0 + 1, 2) + shift_bar*rss_bar(i)*y_bar/CL%Cl_scalar(l, C_E)
+            end do
+        end do
+    end if
+
+    end subroutine TransposeFit
 
     real(dl) function TemplateCl(lt, k)
     real(dl), intent(in) :: lt
@@ -1009,17 +1253,21 @@
 
     end subroutine CorrFuncFullSkyApodized
 
-    subroutine CorrFuncFullSky(State, CL, CLout, CPP, lmin, lmax)
+    subroutine CorrFuncFullSky(State, CL, CLout, CPP, lmin, lmax, Lensed_bar, Cl_bar, CPP_bar, scale_bar)
     ! Full Gauss-Legendre implementation matching camb.correlations.lensed_cls,
     ! with the same high-L template extension used by the standard Fortran code.
     ! Uses the non-perturbative isotropic term with 2nd order expansion in C_{gl,2},
     ! with no interpolation or sub-sampling in theta or l (unlike CorrFuncFullSkyApodized).
     ! The correlation functions are xi_TT (spins 0,0), xi_+ and xi_- (2,2 and 2,-2, from EE) and xi_TE (2,0),
     ! computed by LensedSpinCorrelationTransforms.
+    ! With Lensed_bar, the cotangent of CLout%Cl_lensed, apply instead the transpose: set the cotangents Cl_bar (TT, EE,
+    ! BB (zero), TE) of the unlensed CL%Cl_scalar, CPP_bar of CPP and scale_bar of the template l shift.
     class(CAMBdata), target :: State
     type(TCLdata) :: CL, CLout
     real(dl) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
     integer, intent(in) :: lmin, lmax
+    real(dl), intent(in), optional :: Lensed_bar(:, :) ! (from lmin)
+    real(dl), intent(inout), optional :: Cl_bar(lmin:, :), CPP_bar(0:), scale_bar
     integer, parameter :: nchannels = 4
     integer, parameter :: channel_u(nchannels) = [0, 2, 2, 2], channel_v(nchannels) = [0, 2, -2, 0]
     integer :: l, lmax_phi
@@ -1038,6 +1286,10 @@
     call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, .not. State%CP%Accuracy%AccurateBB, .false., &
         CPP, Cphil3, CTT, CEE, CTE)
     if (global_error_flag /= 0) return
+    if (present(Lensed_bar)) then
+        call TransposeCorrFunc
+        return
+    end if
 
     allocate(source(nchannels, 0:lmax), source=0._dl)
     source(1, lmin:) = CTT
@@ -1063,6 +1315,63 @@
         CLout%Cl_lensed(l, CT_B) = (transforms(l, 2) - transforms(l, 3))/2*fac
         CLout%Cl_lensed(l, CT_Cross) = transforms(l, 4)*fac + CL%Cl_scalar(l, C_Cross)
     end do
+
+    contains
+
+    subroutine TransposeCorrFunc
+    real(dl), allocatable :: transforms_bar(:, :), source_bar(:, :), Cphil3_bar(:), CTT_bar(:), CEE_bar(:), CTE_bar(:)
+    real(dl), allocatable :: prepare_bar(:, :)
+    real(dl) :: fac, Lbar(4)
+    integer :: l, i
+
+    allocate(transforms_bar(0:CLout%lmax_lensed, nchannels), source=0._dl)
+    Cl_bar = 0
+    CPP_bar = 0
+    do l = max(1, lmin), CLout%lmax_lensed
+        Lbar = Lensed_bar(l - lmin + 1, :)
+        if (l == 1) then
+            transforms_bar(1, 1) = Lbar(CT_Temp)*2._dl*const_twopi/OutputDenominator
+            Lbar(CT_B) = 0
+        else
+            fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
+            transforms_bar(l, 1) = Lbar(CT_Temp)*fac
+            transforms_bar(l, 2) = (Lbar(CT_E) + Lbar(CT_B))/2*fac
+            transforms_bar(l, 3) = (Lbar(CT_E) - Lbar(CT_B))/2*fac
+            transforms_bar(l, 4) = Lbar(CT_Cross)*fac
+        end if
+        Cl_bar(l, C_Temp) = Cl_bar(l, C_Temp) + Lbar(CT_Temp)
+        Cl_bar(l, C_E) = Cl_bar(l, C_E) + Lbar(CT_E)
+        Cl_bar(l, C_Cross) = Cl_bar(l, C_Cross) + Lbar(CT_Cross)
+    end do
+
+    ! (the arguments of the forward calculation: the transpose does not depend on the values of source)
+    allocate(source(nchannels, 0:lmax), source=0._dl)
+    source(1, lmin:) = CTT
+    do l = max(2, lmin), lmax
+        source(2:3, l) = CEE(l)
+        source(4, l) = CTE(l)
+    end do
+    allocate(transforms(0:CLout%lmax_lensed, nchannels))
+    allocate(source_bar(nchannels, 0:lmax), Cphil3_bar(lmin:lmax_phi))
+    call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, lmax, &
+        lmax_phi, CLout%lmax_lensed, transforms, transforms_bar, source_bar, Cphil3_bar)
+
+    allocate(CTT_bar(lmin:lmax), CEE_bar(lmin:lmax), CTE_bar(lmin:lmax))
+    CTT_bar = source_bar(1, lmin:)
+    CEE_bar = 0
+    CTE_bar = 0
+    do l = max(2, lmin), lmax
+        CEE_bar(l) = source_bar(2, l) + source_bar(3, l)
+        CTE_bar(l) = source_bar(4, l)
+    end do
+    allocate(prepare_bar(lmin:State%CP%Max_l, C_Temp:C_Cross), source=0._dl)
+    call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, .not. State%CP%Accuracy%AccurateBB, .false., &
+        CPP, Cphil3, CTT, CEE, CTE, Cphil3_bar, CTT_bar, CEE_bar, CTE_bar, CPP_bar, prepare_bar, scale_bar)
+    do i = C_Temp, C_Cross
+        Cl_bar(lmin:State%CP%Max_l, i) = Cl_bar(lmin:State%CP%Max_l, i) + prepare_bar(:, i)
+    end do
+
+    end subroutine TransposeCorrFunc
 
     end subroutine CorrFuncFullSky
 
@@ -1479,7 +1788,7 @@
     end subroutine CanonicalWignerIndices
 
     subroutine LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, &
-        lmax_sum, lmax_phi, lmax_out, transforms)
+        lmax_sum, lmax_phi, lmax_out, transforms, transforms_bar, source_bar, Cphil3_bar)
     ! Shared kernel of the curved-sky correlation-function lensing (CorrFuncFullSky, GetFullSkyCGrads,
     ! GetFullSkyCGradGrads).
     ! For each channel c with spins (u, v) = (channel_u(c), channel_v(c)) the lensed-minus-unlensed correlation
@@ -1493,27 +1802,30 @@
     ! Returns transforms(L, c) = sum_i w_i chi_c(beta_i) d^L_{uv}(beta_i) over the
     ! Gauss-Legendre points (with weights w_i), for beta < pi/32 with a taper unless AccurateBB.
     ! The Wigner d^l_{ab} are generated by three-term recurrences in l, for blocks of points at once.
+    ! With transforms_bar, apply instead the transpose (TransposeBlocks): from the cotangent of transforms those of
+    ! source and Cphil3, leaving transforms unset.
     type(CAMBdata), target :: State
     integer, intent(in) :: nchannels, lmin, lmax_sum, lmax_phi, lmax_out
     integer, intent(in) :: channel_u(nchannels), channel_v(nchannels)
     real(dl), intent(in) :: source(nchannels, 0:lmax_sum), Cphil3(lmin:lmax_phi)
     real(dl), intent(out) :: transforms(0:lmax_out, nchannels)
+    real(dl), intent(in), optional :: transforms_bar(0:lmax_out, nchannels)
+    real(dl), intent(out), optional :: source_bar(nchannels, 0:lmax_sum), Cphil3_bar(lmin:lmax_phi)
     integer, parameter :: nblock = 32 ! integration points processed together (vectorized)
     ! Largest number of groups of blocks, each summed separately. The groups do not depend on the number of threads, so
     ! neither does the order of the sums, and they can be given to threads dynamically (cores may have different speeds).
     integer, parameter :: max_groups = 64
-    integer :: l, i, j, c, n, p, k, s, ib, nblocks, ngroups, group, npairs, npoints, imin
+    integer :: l, j, c, n, p, k, s, ib, nblocks, ngroups, group, npairs, npoints, imin
     integer :: a, b, amax, nout, max_pairs, lmax_defl
     integer :: ix(-2:2), pair_ix(nchannels, -2:2), out_pair(nchannels)
     integer, allocatable :: pair_a(:), pair_b(:)
     real(dl) :: pair_phase(nchannels, -2:2), phase, w(-2:2)
     real(dl) :: LensAccuracyBoost, sampling_factor, range_fac, theta_max, xmin, xtaper_start, apodize_theta_width
-    real(dl) :: theta, taper, fac, sigma2_highl
+    real(dl) :: fac, sigma2_highl
     real(dl), dimension(nblock) :: x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2
     real(dl), pointer :: xvals(:), weights(:)
     real(dl), allocatable :: lfacs(:), pair_norm(:), rec_x(:, :), rec_c(:, :), rec_b(:, :), d(:, :, :), chi(:, :)
     real(dl), allocatable :: defl_x(:), defl_c(:), defl_b(:)
-    real(dl), dimension(nblock, 0:1) :: d11, dm11
     real(dl), allocatable :: lens_contrib(:, :, :)
     type(TTimer) :: Timer
 
@@ -1618,13 +1930,17 @@
     nblocks = (npoints - imin + nblock)/nblock
 
     ngroups = min(nblocks, max_groups)
+    if (present(transforms_bar)) then
+        call TransposeBlocks
+        return
+    end if
     allocate(lens_contrib(0:lmax_out, nchannels, ngroups))
     if (DebugMsgs) call Timer%Start()
 
     ! Integration points are processed in blocks of nblock so that the recurrences vectorize over points;
     ! padding points at the end of the last block have zero weight.
     !$OMP PARALLEL DEFAULT(NONE), &
-    !$OMP PRIVATE(l, i, j, c, p, k, s, ib, group, w, ix, theta, taper, fac, d, chi, d11, dm11), &
+    !$OMP PRIVATE(l, j, c, p, k, s, ib, group, w, ix, fac, d, chi), &
     !$OMP PRIVATE(x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2), &
     !$OMP SHARED(nchannels, lmin, lmax_sum, lmax_defl, lmax_out, imin, npoints, nblocks, ngroups, xvals, weights), &
     !$OMP SHARED(Cphil3, sigma2_highl, lfacs, source, defl_x, defl_c, defl_b), &
@@ -1636,42 +1952,9 @@
     do group = 1, ngroups
         lens_contrib(:, :, group) = 0
         do ib = (group - 1)*nblocks/ngroups + 1, group*nblocks/ngroups
-            do j = 1, nblock
-                i = min(imin + (ib - 1)*nblock + j - 1, npoints)
-                x(j) = xvals(i)
-                weight(j) = weights(i)
-                if (imin + (ib - 1)*nblock + j - 1 > npoints) weight(j) = 0._dl
-                if (apodize_theta_width > 0._dl .and. x(j) < xtaper_start) then
-                    theta = acos(x(j))
-                    taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
-                    weight(j) = weight(j)*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
-                end if
-            end do
-            cos_half = sqrt((1._dl + x)/2)
-            sin_half = sqrt((1._dl - x)/2)
+            call BlockPoints(ib, x, weight, cos_half, sin_half)
 
-            ! sigma^2 = C_gl(0) - C_gl(beta) and C_gl,2, from d^l_{11} and d^l_{1,-1} (seeded at l = 1)
-            d11(:, 0) = 0._dl
-            d11(:, 1) = (1._dl + x)/2
-            dm11(:, 0) = 0._dl
-            dm11(:, 1) = (1._dl - x)/2
-            sigma2 = sigma2_highl
-            Cg2 = 0._dl
-            do l = 1, lmax_defl
-                s = mod(l, 2)
-                if (l > 1) then
-                    do j = 1, nblock
-                        d11(j, s) = (defl_x(l - 1)*x(j) + defl_c(l - 1))*d11(j, 1 - s) + defl_b(l - 1)*d11(j, s)
-                        dm11(j, s) = (defl_x(l - 1)*x(j) - defl_c(l - 1))*dm11(j, 1 - s) + defl_b(l - 1)*dm11(j, s)
-                    end do
-                end if
-                if (l >= lmin) then
-                    do j = 1, nblock
-                        sigma2(j) = sigma2(j) + (1._dl - d11(j, s))*Cphil3(l)
-                        Cg2(j) = Cg2(j) + dm11(j, s)*Cphil3(l)
-                    end do
-                end if
-            end do
+            call DeflectionCorrelations(x, sigma2, Cg2)
 
             d = 0._dl
             chi = 0._dl
@@ -1758,6 +2041,212 @@
     if (DebugMsgs) call Timer%WriteTime('Time for lensed correlation transforms')
 
     contains
+
+    subroutine BlockPoints(ib, x, weight, cos_half, sin_half)
+    ! Nodes and weights of the quadrature points of block ib
+    integer, intent(in) :: ib
+    real(dl), intent(out), dimension(nblock) :: x, weight, cos_half, sin_half
+    real(dl) :: theta, taper
+    integer :: i, j
+
+    do j = 1, nblock
+        i = min(imin + (ib - 1)*nblock + j - 1, npoints)
+        x(j) = xvals(i)
+        weight(j) = weights(i)
+        if (imin + (ib - 1)*nblock + j - 1 > npoints) weight(j) = 0._dl
+        if (apodize_theta_width > 0._dl .and. x(j) < xtaper_start) then
+            theta = acos(x(j))
+            taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
+            weight(j) = weight(j)*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
+        end if
+    end do
+    cos_half = sqrt((1._dl + x)/2)
+    sin_half = sqrt((1._dl - x)/2)
+
+    end subroutine BlockPoints
+
+    subroutine DeflectionCorrelations(x, sigma2, Cg2)
+    real(dl), intent(in) :: x(nblock)
+    real(dl), intent(out), dimension(nblock) :: sigma2, Cg2
+    real(dl) :: d11(nblock, 0:1), dm11(nblock, 0:1)
+    integer :: l, j, s
+
+    ! sigma^2 = C_gl(0) - C_gl(beta) and C_gl,2, from d^l_{11} and d^l_{1,-1} (seeded at l = 1)
+    d11(:, 0) = 0._dl
+    d11(:, 1) = (1._dl + x)/2
+    dm11(:, 0) = 0._dl
+    dm11(:, 1) = (1._dl - x)/2
+    sigma2 = sigma2_highl
+    Cg2 = 0._dl
+    do l = 1, lmax_defl
+        s = mod(l, 2)
+        if (l > 1) then
+            do j = 1, nblock
+                d11(j, s) = (defl_x(l - 1)*x(j) + defl_c(l - 1))*d11(j, 1 - s) + defl_b(l - 1)*d11(j, s)
+                dm11(j, s) = (defl_x(l - 1)*x(j) - defl_c(l - 1))*dm11(j, 1 - s) + defl_b(l - 1)*dm11(j, s)
+            end do
+        end if
+        if (l >= lmin) then
+            do j = 1, nblock
+                sigma2(j) = sigma2(j) + (1._dl - d11(j, s))*Cphil3(l)
+                Cg2(j) = Cg2(j) + dm11(j, s)*Cphil3(l)
+            end do
+        end if
+    end do
+
+    end subroutine DeflectionCorrelations
+
+    subroutine TransposeBlocks
+    ! Transpose of the loop over blocks of quadrature points: from the cotangent of transforms, those of source and
+    ! Cphil3 (which enters through sigma^2 and C_gl,2), with the same recurrences
+    real(dl) :: x(nblock), weight(nblock), cos_half(nblock), sin_half(nblock), sigma2(nblock), Cg2(nblock)
+    real(dl) :: sigma2_bar(nblock), Cg2_bar(nblock), expsig(nblock), expl(nblock), facexp(nblock), aniso(nblock)
+    real(dl) :: k0(nblock), k1(nblock), k2(nblock), g0(nblock), g1(nblock), g2(nblock)
+    real(dl) :: d11(nblock, 0:1), dm11(nblock, 0:1), w(-2:2), e0, e1, e2, t0, t1, t2
+    real(dl), allocatable :: d(:, :, :), chi_bar(:, :), source_part(:, :, :), phi_part(:, :)
+    real(dl) :: highl_part(max_groups)
+    integer :: ix(-2:2), l, j, c, p, k, s, ib, group
+
+    allocate(source_part(nchannels, 0:lmax_sum, ngroups), phi_part(lmax_defl, ngroups))
+    source_part = 0
+    phi_part = 0
+    highl_part = 0
+    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(x, weight, cos_half, sin_half, sigma2, Cg2, sigma2_bar, Cg2_bar), &
+    !$OMP PRIVATE(expsig, expl, facexp, aniso, k0, k1, k2, g0, g1, g2, d11, dm11, w, e0, e1, e2, t0, t1, t2), &
+    !$OMP PRIVATE(d, chi_bar, ix, l, j, c, p, k, s, ib, group)
+    allocate(d(nblock, npairs, 0:1), chi_bar(nblock, nchannels))
+    !$OMP DO SCHEDULE(DYNAMIC)
+    do group = 1, ngroups
+        do ib = (group - 1)*nblocks/ngroups + 1, group*nblocks/ngroups
+            call BlockPoints(ib, x, weight, cos_half, sin_half)
+            call DeflectionCorrelations(x, sigma2, Cg2)
+
+            ! transpose of the back-transform
+            d = 0._dl
+            chi_bar = 0._dl
+            do l = 0, lmax_out
+                s = mod(l, 2)
+                do k = 1, nout
+                    p = out_pair(k)
+                    if (l > 0) then
+                        do j = 1, nblock
+                            d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
+                                + rec_b(p, l - 1)*d(j, p, s)
+                        end do
+                    end if
+                    if (l == pair_a(p)) d(:, p, s) = pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
+                end do
+                do c = 1, nchannels
+                    p = pair_ix(c, 0)
+                    do j = 1, nblock
+                        chi_bar(j, c) = chi_bar(j, c) + transforms_bar(l, c)*d(j, p, s)
+                    end do
+                end do
+            end do
+            do c = 1, nchannels
+                chi_bar(:, c) = chi_bar(:, c)*weight*pair_phase(c, 0)
+            end do
+
+            ! transpose of the sums over l for chi
+            d = 0._dl
+            sigma2_bar = 0._dl
+            Cg2_bar = 0._dl
+            expsig = exp(-sigma2)
+            expl = 1._dl
+            facexp = 1._dl
+            do l = 0, lmax_sum
+                s = mod(l, 2)
+                if (l > 0) then
+                    do p = 1, npairs
+                        do j = 1, nblock
+                            d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
+                                + rec_b(p, l - 1)*d(j, p, s)
+                        end do
+                    end do
+                    expl = expl*expsig
+                    facexp = facexp*expl
+                end if
+                if (l <= amax) then
+                    do p = 1, npairs
+                        if (l == pair_a(p)) d(:, p, s) = &
+                            pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
+                    end do
+                end if
+                if (l < lmin) cycle
+                do j = 1, nblock
+                    aniso(j) = lfacs(l)*Cg2(j)/2
+                    k0(j) = facexp(j)*(1._dl + aniso(j)**2/4) - 1._dl
+                    k1(j) = facexp(j)*aniso(j)/2
+                    k2(j) = facexp(j)*aniso(j)**2/8
+                end do
+                g0 = 0._dl
+                g1 = 0._dl
+                g2 = 0._dl
+                do c = 1, nchannels
+                    w = source(c, l)*pair_phase(c, :)
+                    ix = pair_ix(c, :)
+                    t0 = 0._dl
+                    t1 = 0._dl
+                    t2 = 0._dl
+                    !$OMP SIMD PRIVATE(e0, e1, e2), REDUCTION(+:t0, t1, t2)
+                    do j = 1, nblock
+                        e0 = chi_bar(j, c)*pair_phase(c, 0)*d(j, ix(0), s)
+                        e1 = chi_bar(j, c)*(pair_phase(c, -1)*d(j, ix(-1), s) + pair_phase(c, 1)*d(j, ix(1), s))
+                        e2 = chi_bar(j, c)*(pair_phase(c, -2)*d(j, ix(-2), s) + pair_phase(c, 2)*d(j, ix(2), s))
+                        t0 = t0 + k0(j)*e0
+                        t1 = t1 + k1(j)*e1
+                        t2 = t2 + k2(j)*e2
+                        g0(j) = g0(j) + source(c, l)*e0
+                        g1(j) = g1(j) + source(c, l)*e1
+                        g2(j) = g2(j) + source(c, l)*e2
+                    end do
+                    source_part(c, l, group) = source_part(c, l, group) + t0 + t1 + t2
+                end do
+                do j = 1, nblock
+                    sigma2_bar(j) = sigma2_bar(j) - lfacs(l)/2*facexp(j)* &
+                        ((1._dl + aniso(j)**2/4)*g0(j) + aniso(j)/2*g1(j) + aniso(j)**2/8*g2(j))
+                    Cg2_bar(j) = Cg2_bar(j) + lfacs(l)/2*facexp(j)* &
+                        (aniso(j)/2*g0(j) + g1(j)/2 + aniso(j)/4*g2(j))
+                end do
+            end do
+
+            ! transpose of DeflectionCorrelations
+            d11(:, 0) = 0._dl
+            d11(:, 1) = (1._dl + x)/2
+            dm11(:, 0) = 0._dl
+            dm11(:, 1) = (1._dl - x)/2
+            do l = 1, lmax_defl
+                s = mod(l, 2)
+                if (l > 1) then
+                    do j = 1, nblock
+                        d11(j, s) = (defl_x(l - 1)*x(j) + defl_c(l - 1))*d11(j, 1 - s) + defl_b(l - 1)*d11(j, s)
+                        dm11(j, s) = (defl_x(l - 1)*x(j) - defl_c(l - 1))*dm11(j, 1 - s) + defl_b(l - 1)*dm11(j, s)
+                    end do
+                end if
+                if (l >= lmin) then
+                    t0 = 0._dl
+                    do j = 1, nblock
+                        t0 = t0 + (1._dl - d11(j, s))*sigma2_bar(j) + dm11(j, s)*Cg2_bar(j)
+                    end do
+                    phi_part(l, group) = phi_part(l, group) + t0
+                end if
+            end do
+            highl_part(group) = highl_part(group) + sum(sigma2_bar)
+        end do
+    end do
+    !$OMP END DO
+    deallocate(d, chi_bar)
+    !$OMP END PARALLEL
+
+    source_bar = 0
+    Cphil3_bar = 0
+    do group = 1, ngroups
+        source_bar = source_bar + source_part(:, :, group)
+        Cphil3_bar(lmin:lmax_defl) = Cphil3_bar(lmin:lmax_defl) + phi_part(lmin:lmax_defl, group)
+        Cphil3_bar(lmax_defl + 1:lmax_phi) = Cphil3_bar(lmax_defl + 1:lmax_phi) + highl_part(group)
+    end do
+
+    end subroutine TransposeBlocks
 
     subroutine AddPair(a, b, ix)
     integer, intent(in) :: a, b
