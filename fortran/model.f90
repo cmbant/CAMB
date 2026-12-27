@@ -432,7 +432,7 @@
         write(*, *) '  Warning: Tcmb has units of K.  Your have:', this%TCMB
     end if
 
-    if (this%Yhe < 0.2d0 .or. this%Yhe > 0.8d0) then
+    if (this%Yhe < 0 .or. this%Yhe > 0.8d0) then
         OK = .false.
         write(*, *) &
             '  Warning: YHe is the Helium fraction of baryons.', &

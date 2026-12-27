@@ -330,6 +330,21 @@
 #endif
     end type CAMBdata
 
+    ! What Thermo_Init sets, so that it can be put back after using a different start time
+    type TThermoState
+        type(TThermoData) :: ThermoData
+        type(TRanges) :: TimeSteps
+        type(TBackgroundOutputs) :: BackgroundOutputs
+        type(TRedWin), allocatable :: Redshift_W(:)
+        real(dl), allocatable :: optical_depths_for21cm(:)
+        real(dl) :: ThermoDerivedParams(nthermo_derived)
+        real(dl) :: taurst, dtaurec, taurend, tau_maxvis, reion_tau_start, reion_tau_complete, scale
+        integer :: reion_n_steps
+    contains
+    procedure :: Save => TThermoState_Save
+    procedure :: Restore => TThermoState_Restore
+    end type TThermoState
+
     interface
     function state_function(obj, a)
     use precision
@@ -1246,7 +1261,6 @@
     ! At the same time fill arrays for NLL and PK that indicate indices
     ! of their desired redshifts in the master redshift array.
     subroutine GetComputedPKRedshifts(this, Params, eta_k_max)
-    use MpiUtils, only: MpiStop
 
     class(CAMBdata) :: this
     type(CAMBParams), intent(inout) :: Params
@@ -1265,20 +1279,27 @@
 
     associate(P => Params%Transfer)
 
+        ! (transfer-only runs have no late-time sources to scale)
         if ((Params%NonLinear == NonLinear_Lens .or. &
             Params%NonLinear == NonLinear_both) .and. &
-            Params%WantLateTimeSources()) then
+            Params%WantCls .and. Params%WantScalars .and. Params%WantLateTimeSources()) then
 
             if (Params%Do21cm) then
 
+                if (this%num_redshiftwindows == 0) then
+                    call GlobalError('Non-linear 21cm needs a source window', error_unsupported_params)
+                    return
+                end if
                 if (maxval( &
                     this%Redshift_W(1:this%num_redshiftwindows)%Redshift) /= &
                     minval(this%Redshift_W(1:this%num_redshiftwindows)%Redshift)) then
 
-                    call MpiStop('Non-linear 21cm currently only for narrow window at one redshift')
+                    call GlobalError('Non-linear 21cm currently only for narrow window at one redshift', &
+                        error_unsupported_params)
+                    return
                 end if
 
-                P%kmax = eta_k_max/10000._dl
+                P%kmax = max(P%kmax, eta_k_max/10000._dl)
 
                 NLL_num_redshifts = 1
 
@@ -2956,7 +2977,7 @@
         deallocate(this%redshift_time, this%dredshift_time)
         do RW_i = 1, State%num_redshiftwindows
             associate(RedWin => State%Redshift_W(RW_i))
-                if (RedWin%kind == window_21cm) then
+                if (RedWin%kind == window_21cm .and. FeedbackLevel > 0) then
                     outstr = 'z= ' // trim(RealToStr(real(RedWin%Redshift), 4)) // ': T_b = ' // &
                         trim(RealToStr(real(RedWin%Fq), 6)) // &
                         'mK; tau21 = ' // trim(RealToStr(real(RedWin%optical_depth_21), 5))
@@ -3033,6 +3054,49 @@
     end subroutine init_unit_grid_pade_derivative
 
     end subroutine Thermo_Init
+
+    subroutine TThermoState_Save(this, State)
+    class(TThermoState), intent(out) :: this
+    type(CAMBdata), intent(in) :: State
+
+    this%ThermoData = State%ThermoData
+    this%TimeSteps = State%TimeSteps
+    this%BackgroundOutputs = State%BackgroundOutputs
+    if (allocated(State%Redshift_W)) this%Redshift_W = State%Redshift_W
+    if (allocated(State%optical_depths_for21cm)) this%optical_depths_for21cm = State%optical_depths_for21cm
+    this%ThermoDerivedParams = State%ThermoDerivedParams
+    this%taurst = State%taurst
+    this%dtaurec = State%dtaurec
+    this%taurend = State%taurend
+    this%tau_maxvis = State%tau_maxvis
+    this%reion_tau_start = State%reion_tau_start
+    this%reion_tau_complete = State%reion_tau_complete
+    this%scale = State%scale
+    this%reion_n_steps = State%reion_n_steps
+
+    end subroutine TThermoState_Save
+
+    subroutine TThermoState_Restore(this, State)
+    class(TThermoState), intent(inout) :: this
+    type(CAMBdata), intent(inout) :: State
+
+    State%ThermoData = this%ThermoData
+    State%TimeSteps = this%TimeSteps
+    State%BackgroundOutputs = this%BackgroundOutputs
+    if (allocated(this%Redshift_W)) call move_alloc(this%Redshift_W, State%Redshift_W)
+    if (allocated(this%optical_depths_for21cm)) &
+        call move_alloc(this%optical_depths_for21cm, State%optical_depths_for21cm)
+    State%ThermoDerivedParams = this%ThermoDerivedParams
+    State%taurst = this%taurst
+    State%dtaurec = this%dtaurec
+    State%taurend = this%taurend
+    State%tau_maxvis = this%tau_maxvis
+    State%reion_tau_start = this%reion_tau_start
+    State%reion_tau_complete = this%reion_tau_complete
+    State%scale = this%scale
+    State%reion_n_steps = this%reion_n_steps
+
+    end subroutine TThermoState_Restore
 
     logical function SmoothLateSources(State)
     ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
@@ -3771,7 +3835,7 @@
 
     if (CP%WantTensors .and. CP%WantScalars .and. TotFile /= '') then
         unit = open_file_header(TotFile, 'L', CT_name_tags)
-        do il = lmin, CP%Max_l_tensor
+        do il = lmin, min(CP%Max_l_tensor, CP%Max_l)
             write(unit, '(1I6,4E15.6)') il, fact*(this%Cl_scalar(il, C_Temp:C_E) + this%Cl_tensor(il, C_Temp:C_E)), &
                 fact*this%Cl_tensor(il, CT_B), fact*(this%Cl_scalar(il, C_Cross) + this%Cl_tensor(il, CT_Cross))
         end do
@@ -4515,7 +4579,7 @@
     do il = 1, npoints
         xi = logmink + dlnkh*(il - 1)
         if (xi < kvals(1)) then
-            outpower(il) = -30.
+            outpower(il) = merge(-30._dl, 0._dl, log_interp)
             cycle
         end if
         do while ((xi > kvals(llo + 1)) .and. (llo < MTrans%num_q_trans))

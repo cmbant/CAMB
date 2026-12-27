@@ -486,7 +486,7 @@ def get_matter_power_interpolator(
     :param params: :class:`.model.CAMBparams` instance
     :param zmin: minimum z (use 0 or smaller than you want for good interpolation)
     :param zmax: maximum z (use larger than you want for good interpolation)
-    :param nz_step: number of log steps to sample in z (default 100; max allowed 226)
+    :param nz_step: number of log steps to sample in z (default 100; max allowed 256)
     :param zs: instead of zmin, zmax, and nz_step, can specify an explicit array of z values to spline from
     :param kmax: maximum k in :math:`{\rm Mpc}^{-1}` (with ``nonlinear=True`` the power is calculated to at least 1)
     :param nonlinear: include non-linear correction from halo model

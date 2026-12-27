@@ -646,6 +646,10 @@ class CAMBdata(F2003Class):
         calculated as derived parameters; they may be numerically unstable far outside the horizon.
         (use the series expansion result if needed far outside the horizon)
 
+        The photon and massless neutrino perturbations are approximated well after recombination on scales inside the
+        horizon (their anisotropic stress is then zero); set ``DoLateRadTruncation=False`` in the parameters if these are
+        needed accurately.
+
         :param q: wavenumber values to calculate (or array of k values)
         :param eta: array of requested conformal times to output
         :param vars: list of variable names or sympy symbolic expressions to output (using camb.symbolic)
@@ -2061,7 +2065,7 @@ class CAMBdata(F2003Class):
         :math:`L` in this model has the acoustic phase of about :math:`L/{\rm scale}` in the template. Pass this as
         ``template_l_scale`` to :func:`~.correlations.lensed_cls` (with ``lmax_phi=20000``)
         to match the Fortran lensing. Requires the thermal
-        history (as calculated for C_L); otherwise returns the drag-epoch ratio :attr:`scale`.
+        history (as calculated for C_L); otherwise returns the ratio for the drag epoch.
 
         :return: acoustic scale ratio
         """
