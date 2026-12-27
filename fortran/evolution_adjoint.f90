@@ -48,11 +48,18 @@
     end type TSweep
 
     type(TBatchAdjoint), allocatable :: Adjoints(:)
-    ! Set by the sweep: conformal age of the base model, and the background grid
-    real(dl) :: base_tau0 = 0, grid_tau_min = 0, grid_dlntau = 0
+    ! Set by SetBackgroundGrid: conformal age of the base model, and the background grid. The nodes are spaced in
+    ! u = ln(tau): uniform intervals of width grid_du, each divided further where the thermal history needs it
+    real(dl) :: base_tau0 = 0, grid_tau_min = 0, grid_du = 0
+    real(dl), allocatable :: node_u(:) ! u of the nodes
+    real(dl), allocatable :: node_weights(:, :) ! inverse denominators of the cubic through nodes i to i+3
+    integer, allocatable :: interval_node(:) ! the first node of each uniform interval
+    ! Largest error of the linear interpolation of ln(opacity) between nodes, and largest division of an interval
+    real(dl), parameter :: grid_tolerance = 3e-6_dl
+    integer, parameter :: max_division = 128
     integer :: num_nu = 0, num_q = 0
 
-    public GetEvolutionSizes, SetEvolutionRecording, FreeEvolutionRecord, ScalarEvolutionSweep, &
+    public GetEvolutionSizes, SetBackgroundGrid, SetEvolutionRecording, FreeEvolutionRecord, ScalarEvolutionSweep, &
         ScalarEvolutionContraction, ScalarEvolutionReplay
 
     contains
@@ -115,6 +122,92 @@
 
     end subroutine GetEvolutionSizes
 
+    subroutine SetBackgroundGrid(State, nbase, ngrid)
+    ! Make the grid of times of the background quantities for the sweep of the recorded evolution, returning its
+    ! number of nodes. It has nbase nodes uniform in ln(tau), with more where the ionization changes too fast for
+    ! them (e.g. sharp reionization)
+    type(CAMBdata), target :: State
+    integer, intent(in) :: nbase
+    integer, intent(out) :: ngrid
+    integer, allocatable :: division(:)
+    real(dl) u, v(4)
+    integer i, j, m, ib
+
+    ngrid = 0
+    call CheckSupported(State)
+    if (global_error_flag /= 0) return
+    if (nbase < 4) then
+        call GlobalError('Adjoint: the background grid needs at least four nodes', error_unsupported_params)
+        return
+    end if
+    base_tau0 = State%tau0
+    grid_tau_min = huge(1._dl)
+    do ib = 1, size(EvolutionStore%batch)
+        grid_tau_min = min(grid_tau_min, 0.97_dl*EvolutionStore%batch(ib)%taustart)
+    end do
+    grid_du = log(base_tau0/grid_tau_min)/(nbase - 1)
+    allocate(division(nbase - 1), source=2)
+    do j = 1, nbase - 1
+        u = log(grid_tau_min) + (j - 1)*grid_du
+        do while (division(j) < max_division)
+            if (all([(InterpolationError(u + (m - 1)*grid_du/division(j), grid_du/division(j)), &
+                m=1, division(j))] <= grid_tolerance)) exit
+            division(j) = 2*division(j)
+        end do
+        ! (two is only used to test the midpoint)
+        if (division(j) == 2) then
+            if (InterpolationError(u, grid_du) <= grid_tolerance) division(j) = 1
+        end if
+    end do
+    ! Neighbouring intervals differ by at most a factor of two, to keep the cubic interpolation well behaved
+    do j = 2, nbase - 1
+        division(j) = max(division(j), division(j - 1)/2)
+    end do
+    do j = nbase - 2, 1, -1
+        division(j) = max(division(j), division(j + 1)/2)
+    end do
+
+    ngrid = sum(division) + 1
+    if (allocated(node_u)) deallocate(node_u, node_weights, interval_node)
+    allocate(node_u(ngrid), node_weights(4, ngrid - 3), interval_node(nbase - 1))
+    i = 0
+    do j = 1, nbase - 1
+        interval_node(j) = i + 1
+        do m = 1, division(j)
+            i = i + 1
+            node_u(i) = log(grid_tau_min) + (j - 1 + real(m - 1, dl)/division(j))*grid_du
+        end do
+    end do
+    node_u(ngrid) = log(base_tau0)
+    do i = 1, ngrid - 3
+        v = node_u(i:i + 3)
+        do m = 1, 4
+            node_weights(m, i) = 1/product(v(m) - v, mask=v /= v(m))
+        end do
+    end do
+
+    contains
+
+    real(dl) function InterpolationError(u1, du) result(error)
+    ! of the linear interpolation of ln(opacity) from u1 to u1 + du, at the middle
+    real(dl), intent(in) :: u1, du
+
+    error = abs(LogOpacity(u1 + du/2) - (LogOpacity(u1) + LogOpacity(u1 + du))/2)
+
+    end function InterpolationError
+
+    real(dl) function LogOpacity(u1)
+    real(dl), intent(in) :: u1
+    real(dl) tau, a, cs2, opacity
+
+    tau = min(base_tau0, max(State%ThermoData%tauminn, exp(u1)))
+    call State%ThermoData%Values(tau, a, cs2, opacity)
+    LogOpacity = log(max(opacity, tiny(1._dl)))
+
+    end function LogOpacity
+
+    end subroutine SetBackgroundGrid
+
     subroutine ScalarEvolutionSweep(State, nk, nsrc, nt, S_bar, ngrid, nb, B_grid, k_bar)
     ! From S_bar = dL/dS for the time sources to B_grid = dL/dB and k_bar = dL/dk
     type(CAMBdata), target :: State
@@ -133,16 +226,17 @@
     num_nu = CP%Nu_mass_eigenstates
     num_q = State%NuPerturbations%nqmax
     if (any(shape(State%ScalarTimeSources%LinearSrc) /= [nk, nsrc, nt]) .or. &
-        nb /= ScalarBackgroundSize(num_nu, num_q) .or. nsrc > num_sources_max .or. ngrid < 4) then
+        nb /= ScalarBackgroundSize(num_nu, num_q) .or. nsrc > num_sources_max) then
         call GlobalError('Adjoint: array sizes do not match the calculation', error_unsupported_params)
         return
     end if
-    base_tau0 = State%tau0
-    grid_tau_min = huge(1._dl)
-    do ib = 1, size(EvolutionStore%batch)
-        grid_tau_min = min(grid_tau_min, 0.97_dl*EvolutionStore%batch(ib)%taustart)
-    end do
-    grid_dlntau = log(base_tau0/grid_tau_min)/(ngrid - 1)
+    if (.not. allocated(node_u)) then
+        call GlobalError('Adjoint: the background grid has not been set', error_unsupported_params)
+        return
+    else if (ngrid /= size(node_u) .or. base_tau0 /= State%tau0) then
+        call GlobalError('Adjoint: array sizes do not match the calculation', error_unsupported_params)
+        return
+    end if
     if (allocated(Adjoints)) deallocate(Adjoints)
     allocate(Adjoints(size(EvolutionStore%batch)))
 
@@ -519,14 +613,21 @@
     ! Move the background cotangent at time t to the grid, with cubic interpolation weights
     type(TSweep), intent(inout) :: Sweep
     real(dl), intent(in) :: t
-    real(dl) values(size(Sweep%grid, 1)), u, weights(4)
-    integer i, j
+    real(dl) values(size(Sweep%grid, 1)), u, d(4), weights(4)
+    integer i, j, n
 
     call ScalarBackgroundToArray(Sweep%background_bar, num_nu, num_q, values)
-    u = log(t/grid_tau_min)/grid_dlntau
-    i = max(1, min(size(Sweep%grid, 2) - 3, int(u)))
-    u = u - (i - 1)
-    weights = [-(u - 1)*(u - 2)*(u - 3)/6, u*(u - 2)*(u - 3)/2, -u*(u - 1)*(u - 3)/2, u*(u - 1)*(u - 2)/6]
+    n = size(node_u)
+    u = log(t)
+    i = interval_node(max(1, min(size(interval_node), int((u - node_u(1))/grid_du) + 1)))
+    do while (i < n - 1)
+        if (node_u(i + 1) >= u) exit
+        i = i + 1
+    end do
+    ! the cubic through nodes i to i+3, with t between the middle two where possible
+    i = max(1, min(n - 3, i - 1))
+    d = u - node_u(i:i + 3)
+    weights = node_weights(:, i)*[d(2)*d(3)*d(4), d(1)*d(3)*d(4), d(1)*d(2)*d(4), d(1)*d(2)*d(3)]
     do j = 1, 4
         Sweep%grid(:, i + j - 1) = Sweep%grid(:, i + j - 1) + weights(j)*values
     end do
@@ -687,7 +788,7 @@
         !$OMP SCHEDULE(STATIC, 16)
         do i = 1, ngrid
             if (all(B_grid(:, i) == 0)) cycle
-            tau = grid_tau_min*exp((i - 1)*grid_dlntau)
+            tau = exp(node_u(i))
             call ScalarBackground(EVfull, tau, .true., background)
             call ScalarBackground(EVfree, tau, .true., background)
             ! Constants only set at times that use them, needed for the neighbouring nodes too

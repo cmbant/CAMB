@@ -329,6 +329,39 @@ class GradientTest(unittest.TestCase):
             for name in half:
                 self.assertAlmostEqual(default[name] / halved[name], 1, delta=tolerance, msg=f"{name} {key}")
 
+    def test_sharp_reionization(self):
+        # Low multipoles with sharp transitions in the ionization history, which need a finer grid for the background
+        # quantities than the rest of the evolution, and smaller steps for tau
+        args = {"H0": 67.4, "ombh2": 0.02237, "omch2": 0.12, "tau": 0.055, "mnu": 0.06, "As": 2.1e-9, "ns": 0.965}
+        args |= {"lmax": 400, "NonLinear": "NonLinear_none"}
+        tanh = camb.CAMBparams()
+        tanh.Reion.delta_redshift = 0.1
+        exponential = camb.CAMBparams()
+        exponential.Reion = camb.reionization.ExpReionization()
+        steps = {"omch2": 6e-4, "tau": 1e-3}
+
+        def spectra(params, **changes):
+            pars = camb.set_params(params.copy(), **(args | changes))
+            return camb.get_results(pars).get_cmb_power_spectra(raw_cl=True, spectra=["total"])["total"]
+
+        for params in (tanh, exponential):
+            cls = spectra(params)
+            derivatives = {
+                name: (spectra(params, **{name: args[name] + h}) - spectra(params, **{name: args[name] - h})) / (2 * h)
+                for name, h in steps.items()
+            }
+            for column in (0, 1):
+                weight = np.zeros_like(cls)
+                weight[2:30, column] = 1 / cls[2:30, column] / 28
+                gradient = camb.get_gradient(list(steps), {"total": weight}, params=params, raw_cl=True, **args)
+                for name in steps:
+                    self.assertAlmostEqual(
+                        gradient.gradient[name] / np.sum(weight * derivatives[name]), 1, delta=0.12, msg=name
+                    )
+        tanh.Reion.delta_redshift = 0.02
+        with self.assertRaisesRegex(camb.CAMBError, "sharply"):
+            camb.get_gradient("tau", {"total": np.ones((10, 4))}, params=tanh, raw_cl=True, **args)
+
     def test_unsupported_parameters(self):
         weights = {"total": np.ones((10, 4))}
         for names in (["Alens"], ["w"], ["As", "w"]):

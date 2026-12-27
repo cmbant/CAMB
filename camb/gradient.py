@@ -29,6 +29,11 @@ _gradient_steps = {
     "nnu": (0.0125, False),
     "mnu": lambda mnu: min(0.01, mnu / 12) if mnu > 0 else 0.01,
 }
+# Largest slope |dx_e/dz| of the ionization history for which the default steps of tau and zrei are used (the default
+# reionization has about 1.1): for sharper transitions they are reduced, so that the transition of the neighbouring
+# models moves by a small fraction of its width. Above the second value derivatives are not accurate, and refused
+_step_ionization_slope = 1.2
+_max_ionization_slope = 12
 # Number of points of the grid in log(tau) used for the derivatives of the background quantities
 _background_grid = 4000
 
@@ -200,12 +205,15 @@ class _EvolutionAdjoint:
         self._call("getevolutionsizes", ctypes.byref(self.adjoint.results), sizes)
         return dict(zip(("background", "batches", "steps", "record_MB"), map(int, sizes)))
 
-    def sweep(self, S_bar: np.ndarray, ngrid: int = _background_grid) -> tuple[np.ndarray, np.ndarray]:
+    def sweep(self, S_bar: np.ndarray, nbase: int = _background_grid) -> tuple[np.ndarray, np.ndarray]:
         """
         From S_bar = dL/d(time sources) to the cotangents of the background quantities on a time grid, and of the
         evolved wavenumbers, at fixed times and background
         """
         nb = self.sizes()["background"]
+        ngrid = ctypes.c_int()
+        self._call("setbackgroundgrid", ctypes.byref(self.adjoint.results), _int(nbase), ctypes.byref(ngrid))
+        ngrid = ngrid.value
         S_bar = np.asfortranarray(S_bar)
         B_bar = _zeros(nb, ngrid)
         k_bar = np.zeros(self.adjoint.nk)
@@ -502,10 +510,32 @@ def get_gradient(
             results = _EvolutionAdjoint.record(base_params)
         else:
             results = get_transfer_functions(base_params, only_time_sources=True)
+        if evolution_names:
+            slope = _ionization_slope(results)
+            if slope > _max_ionization_slope:
+                raise CAMBError(
+                    f"get_gradient: the ionization history changes too sharply for accurate derivatives (|dx_e/dz| = "
+                    f"{slope:.3g}, e.g. reionization delta_redshift below about 0.05). Only primordial power spectrum "
+                    "parameters are supported."
+                )
+            scaled = {
+                name: models.step_sizes[name] * _step_ionization_slope / slope
+                for name in ("tau", "zrei")
+                if name in evolution_names and name not in (steps or {}) and slope > _step_ionization_slope
+            }
+            if scaled:
+                models = _NeighbourModels(names, params, (steps or {}) | scaled, set_params_args, _gradient_steps)
         return _gradient(models, results, evolution_names, cotangents, CMB_unit, raw_cl, set_params_args.get("lmax"))
     finally:
         if evolution_names:
             _EvolutionAdjoint.free()
+
+
+def _ionization_slope(results: CAMBdata) -> float:
+    """The largest slope |dx_e/dz| of the ionization history at z < 100"""
+    z = np.linspace(0, 100, 20001)
+    x_e = results.get_background_redshift_evolution(z, ["x_e"], format="array")[:, 0]
+    return float(np.max(np.abs(np.diff(x_e))) / (z[1] - z[0]))
 
 
 def _gradient(
