@@ -116,6 +116,34 @@ percent.
 A gradient costs a few times an ordinary calculation, most of it in the backward evolution of the perturbations, and
 keeps a record of the evolution (some tens of megabytes at default accuracy).
 
+Reverse mode in JAX
+^^^^^^^^^^^^^^^^^^^
+
+:func:`~camb.jax_interface.get_jax_function` with ``mode="reverse"`` uses :func:`~camb.gradient.get_gradient` for
+``jax.grad`` and ``jax.value_and_grad``, so that a likelihood written in JAX has a gradient at a cost that hardly
+depends on the number of parameters. The function returns CMB power spectra (:math:`D_\ell` in
+:math:`\mu{\rm K}^2`); use ``spectra`` to choose them, giving a list of names to get a dictionary::
+
+   theory = get_jax_function(names, mode="reverse", spectra=["total", "lens_potential"], tau=0.055, mnu=0.06,
+                             lmax=2500, **fiducial)
+
+   def log_likelihood(x):
+       cls = theory(x)
+       return tt_te_ee_like(cls["total"]) + lensing_like(cls["lens_potential"])
+
+   value, gradient = jax.jit(jax.value_and_grad(log_likelihood))(x)
+
+The supported parameters, models and approximation are those of :func:`~camb.gradient.get_gradient`; anything else
+raises an error when the function is made. Only reverse-mode derivatives of this function exist: use it for gradients
+of scalars, and the default ``mode="forward"`` for Jacobians (``jax.jacfwd`` fails, and ``jax.jacrev`` would calculate
+one gradient for every element of the output). ``jax.vmap`` works, one point at a time.
+
+The value and gradient are calculated separately: an ordinary run for the value, then one
+:func:`~camb.gradient.get_gradient` call, which repeats the run while recording the evolution. So nothing is kept
+between the two, and ``value_and_grad`` costs about one ordinary run more than :func:`~camb.gradient.get_gradient`
+(7 to 9 ordinary runs in total for six parameters at ``lmax=2500`` on one or two threads). CAMB calculations made
+through JAX functions are run one at a time; do not run other CAMB calculations from other threads at the same time.
+
 .. automodule:: camb.derivatives
    :members:
 

@@ -110,6 +110,8 @@ Some models and options change by more:
   the whole calculation, including the perturbation equations, for parameters of the primordial power spectrum and `H0` or
   `theta`, `ombh2`, `omch2`, `mnu`, `tau`, `zrei`, `YHe` and `nnu` in flat models. The dependence of the non-linear lensing
   correction on parameters other than the primordial ones is neglected.
+- `get_jax_function(..., mode="reverse")` uses it, so that `jax.grad` of a likelihood written in JAX costs one gradient
+  calculation rather than one set of runs per parameter.
 - `PTHalofit` non-linear model (`non_linear_model="PTHalofit"`), which uses one-loop perturbation theory on quasi-linear
   scales and HMcode on smaller scales. It agrees better than HMcode with emulators at `k < 0.2 h/Mpc` and for CMB lensing
   (they were also used to fit its parameters), and includes non-linear velocity spectra. `SecondOrderPK` is also much faster,
