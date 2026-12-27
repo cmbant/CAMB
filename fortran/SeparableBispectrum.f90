@@ -93,7 +93,8 @@
         real(dl) :: shape(num_shape_terms, max_bispectra) = 0 ! for each primordial bispectrum
         character(len=26) :: names(max_bispectra)
         real(dl), allocatable :: CPhi(:, :) ! C^{phi phi}, C^{T phi} and C^{E phi}
-        ! Lensed gradient spectra C^{X grad Y} for T and E, and C^{B grad B}
+        ! Lensed gradient spectra C^{X grad Y} for T and E, and C^{B grad B}. Assumes that C^{E grad T} = C^{T grad E}, and
+        ! similarly for the perpendicular spectra below, which is only exact on the flat sky (but very accurate)
         real(dl), allocatable :: CGrad(:, :, :), CGradB(:)
         ! Spectra of the perpendicular part of the gradient: (l, 2, 1) is C^{TP_perp}, and (l, 2, 2) is C^{PP_perp}/2
         real(dl), allocatable :: CPerp(:, :, :)
