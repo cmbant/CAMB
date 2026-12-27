@@ -73,7 +73,7 @@
 
     function TDarkEnergyModel_w_de(this, a)
     class(TDarkEnergyModel) :: this
-    real(dl) :: TDarkEnergyModel_w_de, al
+    real(dl) :: TDarkEnergyModel_w_de
     real(dl), intent(in) :: a
 
     TDarkEnergyModel_w_de = -1._dl
@@ -82,7 +82,7 @@
 
     function TDarkEnergyModel_grho_de(this, a) ! relative density (8 pi G a^4 rho_de /grhov)
     class(TDarkEnergyModel) :: this
-    real(dl) :: TDarkEnergyModel_grho_de, al, fint
+    real(dl) :: TDarkEnergyModel_grho_de
     real(dl), intent(in) :: a
 
     TDarkEnergyModel_grho_de = 0._dl

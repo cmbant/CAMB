@@ -52,7 +52,7 @@ files), default true. Setting it false uses the single-mode code for everything.
   `camb/tests/batched_evolution_test.py` checks that the `W = 4` and `W = 1`
   compilations agree to rounding error on states from real evolutions in every
   approximation regime, and that results with and without batching agree.
-- The modes of a batch share the Dormand-Prince step (error norm over all modes).
+- The modes of a batch share the Runge-Kutta step (error norm over all modes).
   Each mode keeps the variables, truncations and switch times that it has when
   evolved alone: the switch logic of `GaugeInterface_EvolveScal` was split into
   `GetScalarSwitchTimes`/`ApplyScalarSwitch` so that it is applied mode by mode.

@@ -774,6 +774,14 @@
 
     call Ini%Read('Alens', P%Alens)
 
+    S = UpperCase(Ini%Read_String_Default('reionization_model', 'TanhReionization'))
+    if (S == 'EXPREIONIZATION') then
+        deallocate(P%Reion)
+        allocate(TExpReionization :: P%Reion)
+    else if (S /= 'TANHREIONIZATION') then
+        ErrMsg = 'Unknown reionization_model: ' // trim(S)
+        return
+    end if
     call P%Reion%ReadParams(Ini)
     call P%InitPower%ReadParams(Ini)
 

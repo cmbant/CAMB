@@ -37,7 +37,7 @@
     ! Incremented whenever bessel_horner changes, so bessel_horner_by_l is only remade when needed
     integer :: bessel_horner_version = 0, bessel_horner_by_l_version = -1
 
-    integer num_xx, kmaxfile, max_ix
+    integer num_xx, max_ix
     type(lSamples), save :: file_l
     ! parameter for working out where the flat Bessel functions are small
     ! Should increase for higher accuracy
@@ -52,7 +52,7 @@
     type(TRanges), save :: BessRanges
 
     public bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
-    public BesselTableValue, BJL, Bessels_Free, BJL_recurrence, bessel_horner_by_l, MakeBesselHornerByL
+    public BJL, Bessels_Free, BJL_recurrence, bessel_horner_by_l, MakeBesselHornerByL
 
     contains
 
@@ -88,12 +88,11 @@
     integer, intent(in) :: max_bessels_l_index
     real(dl), intent(in) :: max_bessels_etak
 
-    integer :: new_kmaxfile, old_num_xx
+    integer :: old_num_xx
     real(dl) :: requested_xmax
     logical :: same_lsamp_and_acc
 
-    new_kmaxfile = int(max_bessels_etak) + 1
-    requested_xmax = real(new_kmaxfile, dl)
+    requested_xmax = int(max_bessels_etak) + 1
 
 ! See if already loaded with enough and correct lSamp%l values, accuracy,
 ! and l coverage.
@@ -118,7 +117,6 @@
     end if
 
 ! Haven't made them before, or l/accuracy requirements changed.
-    kmaxfile = new_kmaxfile
     max_ix = min(max_bessels_l_index, lSamp%nl)
 
     call GenerateBessels(lSamp, CP, requested_xmax)
@@ -126,19 +124,6 @@
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Calculated Bessels'
 
     end subroutine InitSpherBessels
-
-    pure real(dl) function BesselTableValue(j, ix, a2) result(J_l)
-    ! Table value for multipole index j, at the point in interval ix with weight a2 for the left end
-    integer, intent(in) :: j, ix
-    real(dl), intent(in) :: a2
-    integer :: jb, m
-
-    jb = (j - 1)/bessel_block + 1
-    m = j - (jb - 1)*bessel_block
-    J_l = bessel_horner(m, 1, ix, jb) + a2*(bessel_horner(m, 2, ix, jb) + &
-        a2*(bessel_horner(m, 3, ix, jb) + a2*bessel_horner(m, 4, ix, jb)))
-
-    end function BesselTableValue
 
     elemental subroutine BJL_deriv(l, x, jl, djl)
     ! d(j_l)/dx via the standard recurrence dj_l/dx = j_{l-1}(x) - (l+1)*j_l(x)/x,
@@ -215,7 +200,6 @@
 
     ! (the end point can be less than requested by rounding: do not then extend the table in the next call)
     bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
-    kmaxfile = ceiling(bessel_xmaxfile)
 
     if (allocated(bessel_horner)) then
         if (any(shape(bessel_horner) < &
@@ -328,7 +312,6 @@
     num_xx = BessRanges%npoints
 
     bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
-    kmaxfile = ceiling(bessel_xmaxfile)
 
     ext_start_ix = max(1, old_num_xx - JUNCTION_N)
     n_ext = num_xx - ext_start_ix + 1

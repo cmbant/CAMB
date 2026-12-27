@@ -210,6 +210,15 @@ class BispectrumResult(CAMB_Structure):
         self.names = []
         self.slices = {}
 
+    def __getstate__(self) -> dict:
+        return super().__getstate__() | {"names": self.names, "slices": self.slices}
+
+    def __setstate__(self, state):
+        for key, value in state.items():
+            if isinstance(value, list) and isinstance(getattr(self, key), ctypes.Array):
+                value = type(getattr(self, key))(*value)
+            setattr(self, key, value)
+
     def _check_fisher(self) -> None:
         if not self.has_fisher:
             raise CAMBValueError("Fisher results are only calculated if BispectrumParams.DoFisher is True")

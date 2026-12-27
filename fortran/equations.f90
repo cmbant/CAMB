@@ -38,11 +38,6 @@
     ! Equations and relation to synchronous gauge variables documented in the notes:
     ! https://cosmologist.info/notes/CAMB.pdf
 
-    ! Description of this file. Change if you make modifications.
-    character(len=*), parameter :: Eqns_name = 'cdm_gauge'
-
-    logical, parameter :: plot_evolve = .false. ! for outputting time evolution
-
     integer, parameter :: basic_num_eqns = 4
     integer, parameter :: ix_etak = 1, ix_clxc = 2, ix_clxb = 3, ix_vb = 4 ! Scalar array indices for each quantity
     integer, parameter :: ixt_H = 1, ixt_shear = 2 ! tensor indices
@@ -2408,7 +2403,7 @@
     real(dl) q, aq, v
     real(dl) Hchi, pinu, pig, polter
     real(dl) k, k2, a, a2, grhog_t, grhor_t
-    real(dl) pir, adot, adotoa, rhonu, shear
+    real(dl) pir, adot, adotoa, shear
     real(dl) cothxor
 
     k2 = EV%k2_buf

@@ -131,6 +131,7 @@ Some models and options change by more:
 - `EarlyQuintessence` parameters can be set in `.ini` files, `theta_i` is 3.1 by default (it was zero from Python, which
   gives no early dark energy), and `zc` and `fde_zc` are no longer overwritten if `use_zc` is set. There is a warning if `n`
   is close to 2, as perturbations can then grow resonantly ([note](docs/changelog/2026-12-13-early-dark-energy-review.md)).
+- `ExpReionization` can be used from `.ini` files, with `reionization_model = ExpReionization`.
 - RECFAST supports `YHe = 0`. The settings `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` are ignored, with a
   warning.
 - Building with MinGW gfortran 13 on Windows no longer crashes the compiler.
@@ -148,6 +149,7 @@ Some models and options change by more:
 - The `dDeltaxe_dtau` method of recombination classes takes arrays over modes.
 - `ClTransferData.cmb_ix` gives the indices of the multipoles used for the CMB, as source windows use extra ones.
 - `do_bispectrum` and `hard_bispectrum` are removed from `config.f90`, and `camb.postborn.cl_kappa_limber` is removed.
+  `PowellMinimize.f90` is also removed, as it was not used.
 - The tight coupling approximation is derived in the new notebook `docs/TightCoupling.ipynb`
   ([note](docs/changelog/2026-12-22-tight-coupling.md)).
 
