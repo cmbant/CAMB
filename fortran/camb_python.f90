@@ -414,6 +414,96 @@
 
     end function CAMBdata_TestBatchedDerivs
 
+    subroutine CAMB_GetModelPointers(np, ptrs, models)
+    use GaugeInterfaceDerivs, only: TModelPointer
+    integer, intent(in) :: np
+    type(c_ptr), intent(in) :: ptrs(np)
+    type(TModelPointer), intent(out) :: models(np)
+    type(CAMBdata), pointer :: Data
+    integer i
+
+    do i = 1, np
+        call c_f_pointer(ptrs(i), Data)
+        models(i)%Data => Data
+    end do
+
+    end subroutine CAMB_GetModelPointers
+
+    subroutine CAMBdata_DerivativesUnsupported(Base, np, plus, minus, reason)
+    ! Why the parameter derivatives cannot be calculated (blank if they can)
+    use GaugeInterfaceDerivs, only: TModelPointer, ScalarDerivativesUnsupportedReason
+    type(CAMBdata) :: Base
+    integer, intent(in) :: np
+    type(c_ptr), intent(in) :: plus(np), minus(np)
+    character(kind=c_char), intent(out) :: reason(128)
+    type(TModelPointer) :: Plus_models(np), Minus_models(np)
+    character(len=128) text
+    integer i
+
+    call CAMB_GetModelPointers(np, plus, Plus_models)
+    call CAMB_GetModelPointers(np, minus, Minus_models)
+    text = ScalarDerivativesUnsupportedReason(Base, Plus_models, Minus_models)
+    do i = 1, 128
+        reason(i) = text(i:i)
+    end do
+
+    end subroutine CAMBdata_DerivativesUnsupported
+
+    subroutine CAMBdata_DerivativeShape(Base, dims)
+    ! Numbers of source wavenumbers, sources, times, transfer wavenumbers and transfer redshifts of Base
+    type(CAMBdata) :: Base
+    integer, intent(out) :: dims(5)
+
+    dims = 0
+    if (.not. allocated(Base%ScalarTimeSources)) return
+    dims(1) = Base%ScalarTimeSources%Evolve_q%npoints
+    dims(2) = size(Base%ScalarTimeSources%LinearSrc, 2)
+    dims(3) = Base%TimeSteps%npoints
+    if (allocated(Base%MT%TransferData)) then
+        dims(4) = Base%MT%num_q_trans
+        dims(5) = Base%num_transfer_redshifts
+    end if
+
+    end subroutine CAMBdata_DerivativeShape
+
+    function CAMBdata_ScalarDerivatives(Base, np, dims, plus, minus, h, eps_frac, q, tau, q_trans, S, dS, T, dT, &
+        dtau0, dtau_maxvis, base_sources) result(error)
+    ! See ScalarDerivatives (equations_derivs.f90). base_sources are the sources of the base model as calculated by
+    ! the ordinary evolution, for comparison. dims is from CAMBdata_DerivativeShape
+    use GaugeInterfaceDerivs, only: TModelPointer, ScalarDerivatives
+    use Transfer, only: Transfer_max
+    type(CAMBdata), target :: Base
+    integer, intent(in) :: np, dims(5)
+    type(c_ptr), intent(in) :: plus(np), minus(np)
+    real(dl), intent(in) :: h(np), eps_frac
+    real(dl), intent(out) :: q(dims(1)), tau(dims(3)), q_trans(dims(4))
+    real(dl), intent(out) :: S(dims(1), dims(2), dims(3)), dS(dims(1), dims(2), dims(3), np)
+    real(dl), intent(out) :: T(Transfer_max, dims(4), dims(5)), dT(Transfer_max, dims(4), dims(5), np)
+    real(dl), intent(out) :: dtau0(np), dtau_maxvis(np), base_sources(dims(1), dims(2), dims(3))
+    real(dl), allocatable :: S_out(:, :, :), dS_out(:, :, :, :), T_out(:, :, :), dT_out(:, :, :, :), &
+        dtau0_out(:), dtau_maxvis_out(:)
+    type(TModelPointer) :: Plus_models(np), Minus_models(np)
+    integer error
+
+    call CAMB_GetModelPointers(np, plus, Plus_models)
+    call CAMB_GetModelPointers(np, minus, Minus_models)
+    call ScalarDerivatives(Base, Plus_models, Minus_models, h, S_out, dS_out, T_out, dT_out, dtau0_out, &
+        dtau_maxvis_out, eps_frac)
+    error = global_error_flag
+    if (error /= 0) return
+    q = Base%ScalarTimeSources%Evolve_q%points(1:dims(1))
+    tau = Base%TimeSteps%points(1:dims(3))
+    if (dims(4) > 0) q_trans = Base%MT%q_trans(1:dims(4))
+    base_sources = Base%ScalarTimeSources%LinearSrc
+    S = S_out
+    dS = dS_out
+    T = T_out
+    dT = dT_out
+    dtau0 = dtau0_out
+    dtau_maxvis = dtau_maxvis_out
+
+    end function CAMBdata_ScalarDerivatives
+
     function CAMB_BatchWidth() result(width)
     use GaugeInterfaceBatch, only: batch_width
     integer width

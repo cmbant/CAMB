@@ -213,6 +213,12 @@
         ! Model the mode's scalar equations are evaluated for (set by GetNumEqns). The equations use this rather than
         ! the module variable State, so that other models can be evaluated in lockstep (equations_derivs.f90)
         class(CAMBdata), pointer :: State => null()
+        ! In lockstep evolution of displaced models (equations_derivs.f90): the base model's evaluation records
+        ! its choices of where to use the slip expansion, which the displaced models then use. The mode's entry
+        ! is ExpandSlip(ExpandSlipLane)
+        logical, pointer :: ExpandSlip(:) => null()
+        integer :: ExpandSlipLane = 1
+        logical :: UseBaseExpandSlip = .false.
 
     end type EvolutionVars
 
@@ -1189,6 +1195,10 @@
 
     l_accuracy_boost = CP%Accuracy%lAccuracyBoost
     EV%State => State
+    ! Set here as OpenMP private copies may not be default-initialized
+    nullify(EV%ExpandSlip)
+    EV%ExpandSlipLane = 1
+    EV%UseBaseExpandSlip = .false.
 
     if (CP%Num_Nu_massive == 0) then
         EV%lmaxnu = 0
