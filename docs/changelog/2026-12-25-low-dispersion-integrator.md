@@ -3,7 +3,7 @@
 ## Summary
 
 The scalar perturbations are now integrated with a nine-stage 7(5) Runge-Kutta pair, `RungeKutta75`, designed for oscillating
-solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, still used for recombination, see
+solutions, in place of Dormand-Prince 5(4) (`RungeKuttaDP45`, now removed, see
 [below](#other-uses)). Together with changes to the error control and step limits this more than halves the number of steps, and
 makes integration errors in the CMB spectra at least 5 times smaller for standard models. Most of the reduction in time is from the
 error control and step limits, and most of the reduction in error from the new method. Some of the time saved is used to end tight coupling
@@ -272,5 +272,4 @@ relative to a tenth of the oscillation amplitude. For example, `n = 1`, `zc = 10
 
 ### Recombination
 
-This still uses `RungeKuttaDP45`, with at least one step for each row of its table. The time is small (about 1 ms).
-Options of this integrator that were not used have been removed, with identical results.
+This now also uses `RungeKutta75`, see [Recombination integrator](2026-12-27-recfast-integrator.md), and `RungeKuttaDP45` is removed.
