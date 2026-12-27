@@ -151,7 +151,7 @@ class Recfast(RecombinationModel):
 
 def _warn_removed_recfast_setting(name: str):
     warnings.warn(
-        f"Recfast.{name} is obsolete and ignored: RECFAST now always uses the explicit RK45 "
+        f"Recfast.{name} is obsolete and ignored: RECFAST now always uses the explicit Runge-Kutta "
         "integrator with analytic near-equilibrium solutions.",
         DeprecationWarning,
         stacklevel=3,

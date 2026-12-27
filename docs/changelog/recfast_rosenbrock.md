@@ -3,13 +3,14 @@
 > **Superseded (December 2026).** The Rosenbrock integrator described here (CAMB 2.0.0-2.0.5) has been
 > removed. RECFAST now solves the stiff near-equilibrium regimes analytically (algebraic tight-coupling
 > T_m from the background H(z), and Saha solutions with first-order lag corrections), and integrates the
-> rest with the explicit RK45 only. This is more accurate and faster at default settings; the
+> rest with an explicit Runge-Kutta method only. This is more accurate and faster at default settings; the
 > `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` settings are now ignored. This page is
 > kept as a historical record.
 >
 > The HeI Saha-to-ODE handoff is at an equilibrium fraction x_He = 0.998 (initially 0.99, where the
 > second-order lag error gave up to 1.5e-5 in x_e for ΛCDM and 1.1e-4 at YHe = 0.45 near z ~ 2800; now
-> about 1e-7 against a converged reference, at ~7% more RK45 evaluations).
+> about 1e-7 against a converged reference, at ~7% more RK45 evaluations). It was later changed to 0.997, see
+> [Recombination integrator](2026-12-27-recfast-integrator.md).
 >
 > The helium Peebles B/C factors now bound the neutral fraction at zero, as hydrogen already did, so a stiff
 > RK45 overshoot to x_He > 1 cannot flip the sign of C_He and run away. Default histories are unchanged; this

@@ -138,18 +138,18 @@
     ! CA wGauss2 is the width of the 2nd Gaussian
 
 
-    ! CA     rk45_tol: tolerance for the integrator
-    ! CA     rk_settings,w(n_eq,9): work space for RungeKuttaDP45
+    ! CA     rk_tol: tolerance for the integrator
+    ! CA     rk,w: state and work space for RungeKutta75
     ! CA     Ndim: number of d.e.'s to solve (integer)
     ! CA     Nz: number of output redshitf (integer)
     ! CA     I: loop index (integer)
-    ! CA     ind,nw: work-space for RungeKuttaDP45 (integer)
+    ! CA     ind: status returned by RungeKutta75
     ! C
     ! CF     File & device access:
     ! CF     Unit /I,IO,O  /Name (if known)
     ! C
     ! CM     Modules called:
-    ! CM     RungeKuttaDP45 (numerical integrator)
+    ! CM     RungeKutta75 (numerical integrator)
     ! CM     GET_INIT (initial values for ionization fractions)
     ! CM     ION (ionization and Temp derivatives)
     ! C
@@ -195,7 +195,7 @@
     ! AL              Apr 2026 updated to use variable nZ and interpolate a*T_m,
     ! AL                      and added optional HeI recombination rate correction fit. New CosmoRec fudges.
     ! AL              Dec 2026 algebraic tight-coupling T_m from the actual H(z), bounded first-order lag
-    ! AL                      corrections to the H and He Saha solutions, explicit RK45 integration only.
+    ! AL                      corrections to the H and He Saha solutions, explicit Runge-Kutta integration only.
 
 
     module Recombination
@@ -204,7 +204,7 @@
     use DarkAge21cm
     use Interpolation, only: cubic_spline_regular_horner_coefficients, cubic_spline_regular_second_derivs
     use MathUtils
-    use RungeKuttaDP45Module, only: RungeKuttaDP45Settings, TClassRungeKuttaDP45
+    use RungeKutta75Module, only: TRungeKutta75, TClassRungeKutta75, rk75_nwork
     use config, only: GlobalError, error_recombination
     use results
     use MpiUtils, only: MpiStop
@@ -231,13 +231,14 @@
     integer, parameter :: RECFAST_nz_default = 2046
     real(dl), parameter :: RECFAST_x_He_freeze_threshold = 1.e-8_dl
 
-    ! Near-equilibrium regimes are solved analytically, so the explicit RK45 never
+    ! Near-equilibrium regimes are solved analytically, so the explicit integrator never
     ! integrates a stiff equation: T_m is algebraic while H*t_C is small (switch
     ! latched at an output node), and H/He follow Saha plus a first-order lag.
     real(dl), parameter :: RECFAST_Tm_handover_frac = 3.7e-4_dl
-    real(dl), parameter :: RECFAST_Saha_He_end_xHe = 0.998_dl
+    real(dl), parameter :: RECFAST_Saha_He_end_xHe = 0.997_dl
     real(dl), parameter :: RECFAST_He_lag_xHe_max = 0.999_dl
-    real(dl), parameter :: RECFAST_Saha_H_end_xH = 0.99_dl
+    real(dl), parameter :: RECFAST_Saha_H_end_xH = 0.995_dl
+    real(dl), parameter :: RECFAST_H_lag_xH_max = 0.9999_dl
     real(dl), parameter :: RECFAST_delta_xe_end_xH = 0.985_dl
 
     type RecombinationData
@@ -252,11 +253,10 @@
         real(dl), private :: DeltaB, DeltaB_He, Lalpha, mu_H, mu_T
 
         real(dl), private :: Tnow, fu
-        integer, private :: n_eq = 3
         logical :: doTspin = .false.
-        ! Regime flags, fixed throughout each RK45 call.
+        ! Regime flags. The integrator must be restarted when they change.
         logical :: algebraic_Tm_active = .true.
-        logical :: hydrogen_saha_active = .false.
+        logical :: hydrogen_saha_active = .true.
 
         class(CAMBdata), pointer :: State
     end type RecombinationData
@@ -297,8 +297,7 @@
 
     character(len=*), parameter :: Recfast_Version = 'Recfast_2.0.0'
 
-    logical, parameter :: evolve_Ts = .false. ! local equilibrium is very accurate
-    real(dl), parameter :: Do21cm_minev = 1/(1 + 400.) ! at which to evolve T_s
+    integer, parameter :: n_eq = 3
 
     real(dl), parameter :: bigH = 100.0d3/Mpc ! Ho in s-1
     real(dl), parameter :: sigma = sigma_thomson
@@ -551,17 +550,20 @@
     type(RecombinationData), pointer :: Calc
     logical, intent(in), optional :: WantTSpin
     real(dl) :: z, x, x0, x_H, x_H0, x_He0, Yp
-    real(dl) :: zstart, zend, z_scale, rk45_tol_use, background_step_boost
-    type(RungeKuttaDP45Settings) :: rk_settings
-    real(dl), dimension(:, :), allocatable :: w
-    real(dl) :: y(4), y_row_start(4)
+    real(dl) :: zend, z_scale, background_step_boost, minus_z
+    type(TRungeKutta75) :: rk
+    real(dl) :: w(n_eq, rk75_nwork), y(n_eq)
     real(dl) :: C10, tau_21Ts
-    integer :: ind, nw, internal_nz
-    real(dl), parameter :: rk45_tol = 3d-6 ! Input tolerance for RungeKuttaDP45
-    procedure(TClassRungeKuttaDP45) :: RungeKuttaDP45
-    logical :: row_uses_ode, node_tight, hydrogen_released
+    integer :: ind, internal_nz
+    ! Small enough that errors in x_e do not affect the steps used for the perturbations
+    real(dl), parameter :: rk_tol = 1e-7_dl
+    ! Longest step in rows of the table. Outputs are interpolated, and longer steps give small
+    ! discontinuities in higher derivatives of x_e that affect the C_l at low L.
+    real(dl), parameter :: max_step_rows = 2
+    procedure(TClassRungeKutta75) :: RungeKutta75
+    logical :: row_uses_ode, node_tight
     real(dl) :: aTm_alg, Hz_node, delta_lag, R_He
-    real(dl) :: x_He_eq_prev, z_row_start
+    real(dl) :: x_He_eq_prev
 
     if (.not. allocated(this%Calc)) allocate(this%Calc)
     Calc => this%Calc
@@ -575,10 +577,6 @@
         background_step_boost = max(State%CP%Accuracy%BackgroundTimeStepBoost, 1.e-12_dl)
         internal_nz = max(2, nint(this%Nz*background_step_boost))
         call EnsureRecfastStorage(Calc, internal_nz)
-
-        Calc%n_eq = 3
-        if (evolve_Ts) Calc%n_eq = 4
-        allocate(w(Calc%n_eq, 9))
 
         Calc%Recombination_saha_z = 0.d0
 
@@ -598,7 +596,6 @@
 
         ! Fudge factor to approximate for low z out of equilibrium effect
         Calc%fu = this%RECFAST_fudge
-        rk45_tol_use = rk45_tol/State%CP%Accuracy%IntTolBoost
 
         call get_init(Calc, z, x_H0, x_He0, x0)
 
@@ -606,20 +603,18 @@
         y(2) = x_He0
 
         Calc%algebraic_Tm_active = .true.
-        Calc%hydrogen_saha_active = .false.
-        hydrogen_released = .false.
+        Calc%hydrogen_saha_active = .true.
         Hz_node = ainv*ainv/dtauda(State, 1._dl/ainv)/MPC_in_sec
         call AlgebraicMatterTemperature(Calc%Tnow, Calc%fHe, ainv, x0, Hz_node, y(3), node_tight)
-        y(4) = y(3)
-        ! Set up work-space stuff for RungeKuttaDP45
-        ind = 1
-        nw = Calc%n_eq
+        ! The integration variable is -z, so that it increases
+        minus_z = -zinitial
+        rk%max_step_size = max_step_rows*Calc%delta_z
+        rk%dense_limit = -zfinal
+        rk%error_floor = 1e-3_dl
         x_He_eq_prev = x_He0
+        ind = 3
 
         do i = 1, Calc%nz
-            !       calculate the start and end redshift for the interval at each z
-            !       or just at each z
-            zstart = zinitial - real(i - 1, dl)*Calc%delta_z
             zend = zinitial - real(i, dl)*Calc%delta_z
 
             z = zend
@@ -627,7 +622,7 @@
             z_scale = Calc%Tnow/COBE_CMBTemp*ainv - 1
 
             ! Continue the HeIII Saha solution through z_scale = 3500,
-            ! then use HeI Saha (with lag) until the equilibrium fraction reaches 0.998.
+            ! then use HeI Saha (with lag) until the equilibrium fraction reaches RECFAST_Saha_He_end_xHe.
             row_uses_ode = z_scale <= 3500._dl .and. x_He_eq_prev <= RECFAST_Saha_He_end_xHe
             if (.not. row_uses_ode .or. Calc%algebraic_Tm_active) &
                 Hz_node = ainv*ainv/dtauda(State, 1._dl/ainv)/MPC_in_sec
@@ -648,41 +643,28 @@
                     end if
                 end if
                 y(1:2) = [x_H0, x_He0]
+                minus_z = -zend
             else
                 ! In a nonstandard background the last Saha node can already
                 ! be outside tight coupling. Start with the full thermal ODE.
                 if (Calc%algebraic_Tm_active .and. .not. node_tight) then
                     Calc%algebraic_Tm_active = .false.
-                    ind = 1
-                    rk_settings%first_derivative_valid = .false.
+                    rk%step = min(rk%max_step_size, 2*RECFAST_Tm_handover_frac*ainv)
+                    call rk%Restart()
                 end if
-                y_row_start = y
-                z_row_start = zstart
-                if (y(1) <= RECFAST_Saha_H_end_xH) hydrogen_released = .true.
-                if (.not. hydrogen_released) then
-                    ! The full hydrogen rate is stiff here. Evolve helium and the
-                    ! hydrogen Saha slope through the row, then add the lag.
-                    Calc%hydrogen_saha_active = .true.
-                    rk_settings%first_derivative_valid = .false.
-                    call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
-                    Calc%hydrogen_saha_active = .false.
+                if (ind > 0) then ! (after a failure, fill the rest of the table with the last values)
+                    call RungeKutta75(this, n_eq, ION, minus_z, y, -zend, &
+                        rk_tol/State%CP%Accuracy%IntTolBoost, ind, rk, n_eq, w)
+                    if (ind /= 3) call GlobalError("Recfast integration failed", error_recombination)
+                end if
+                if (Calc%hydrogen_saha_active) then
+                    ! The full hydrogen rate is stiff here, so x_H is algebraic until released at an output node.
                     call HydrogenSahaWithLag(this, Calc, z, y, x_H0)
-                    rk_settings%first_derivative_valid = .false.
-                    if (x_H0 > RECFAST_Saha_H_end_xH) then
-                        y(1) = x_H0
-                        y(4) = y(3)
-                    else
-                        ! Release hydrogen once, using the full rate over this
-                        ! crossing interval. Restore the state and RK workspace.
-                        hydrogen_released = .true.
-                        y = y_row_start
-                        zstart = z_row_start
-                        ind = 1
-                        rk_settings%first_derivative_valid = .false.
-                        call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
+                    y(1) = x_H0
+                    if (x_H0 <= RECFAST_Saha_H_end_xH) then
+                        Calc%hydrogen_saha_active = .false.
+                        call rk%Restart()
                     end if
-                else
-                    call RungeKuttaDP45(this, nw, ION, zstart, y, zend, rk45_tol_use, ind, rk_settings, nw, w)
                 end if
                 x0 = y(1) + Calc%fHe*y(2)
             end if
@@ -695,14 +677,13 @@
             if (.not. row_uses_ode .or. Calc%algebraic_Tm_active) then
                 call AlgebraicMatterTemperature(Calc%Tnow, Calc%fHe, ainv, x0, Hz_node, aTm_alg, node_tight)
                 y(3) = aTm_alg
-                if (.not. evolve_Ts .or. zend >= 1/Do21cm_minev - 1) y(4) = y(3)
                 if (row_uses_ode .and. Calc%algebraic_Tm_active .and. .not. node_tight) then
                     Calc%algebraic_Tm_active = .false.
-                    ind = 1
-                    rk_settings%first_derivative_valid = .false.
+                    ! The temperature equation is stiff at first, and longer trial steps can give negative temperatures
+                    rk%step = min(rk%step, 2*RECFAST_Tm_handover_frac*ainv)
+                    call rk%Restart()
                 end if
             end if
-            if (.not. evolve_Ts) y(4) = y(3)
 
             Trad = Calc%Tnow*ainv
             Tmat = ainv*y(3)
@@ -714,21 +695,15 @@
             Calc%tmrec(i) = y(3)
 
             if (Calc%doTspin) then
-                if (evolve_Ts .and. zend < 1/Do21cm_minev - 1) then
-                    Tspin = ainv*y(4)
-                else
-                    C10 = Calc%NNow*ainv**3*(kappa_HH_21cm(Tmat, .false.)*(1 - x_H) &
-                        + kappa_eH_21cm(Tmat, .false.)*x)
-                    tau_21Ts = line21_const*Calc%NNow*ainv*dtauda(State, 1/ainv)/1000
+                ! Local equilibrium, including the optical depth. Evolving T_s only changes it by about 1e-5.
+                C10 = Calc%NNow*ainv**3*(kappa_HH_21cm(Tmat, .false.)*(1 - x_H) &
+                    + kappa_eH_21cm(Tmat, .false.)*x)
+                tau_21Ts = line21_const*Calc%NNow*ainv*dtauda(State, 1/ainv)/1000
 
-                    Tspin = Trad*(C10/Trad + A10/T_21cm)/(C10/Tmat + A10/T_21cm) + &
-                        tau_21Ts/2*A10*(1/(C10*T_21cm/Tmat + A10) - 1/(C10*T_21cm/Trad + A10))
+                Tspin = Trad*(C10/Trad + A10/T_21cm)/(C10/Tmat + A10/T_21cm) + &
+                    tau_21Ts/2*A10*(1/(C10*T_21cm/Tmat + A10) - 1/(C10*T_21cm/Trad + A10))
 
-                    y(4) = Tspin/ainv
-                end if
-
-                Calc%Tsrec(i) = y(4)
-
+                Calc%Tsrec(i) = Tspin/ainv
             end if
 
         end do
@@ -854,7 +829,7 @@
     ainv = 1._dl + z
     dxeq_dz = SahaSlope(Calc, ainv, R, CB1_He1, x_He, 1._dl, Calc%fHe, 0._dl)
     ylag = [x_H, x_He, Calc%Tnow]
-    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true.)
+    call EvaluateRecfastODE(this, z, ylag, flag, .true.)
     J = RateDiagonal(this, z, ylag, flag, 2)
     delta = 0._dl
     if (J > 0._dl) delta = min(max((dxeq_dz - flag(2))/J, -0.5_dl*x_He), &
@@ -876,8 +851,9 @@
     b = Calc%fHe*y(2)
     R = SahaRatio(Calc, ainv, Calc%Tnow*ainv, CB1)
     x_H = SahaIonizationFraction(R, b, 1._dl)
+    if (x_H > RECFAST_H_lag_xH_max) return
     ylag = [x_H, y(2), y(3)]
-    call EvaluateRecfastODE(this, 3, z, ylag, flag, .true.)
+    call EvaluateRecfastODE(this, z, ylag, flag, .true.)
     J = RateDiagonal(this, z, ylag, flag, 1)
     if (J > 0._dl) then
         dxeq_dz = SahaSlope(Calc, ainv, R, CB1, x_H, b, 1._dl, Calc%fHe*flag(2))
@@ -899,7 +875,7 @@
     h = -1.e-6_dl*y(k)
     ypert = y
     ypert(k) = y(k) + h
-    call EvaluateRecfastODE(this, 3, z, ypert, fpert, .true.)
+    call EvaluateRecfastODE(this, z, ypert, fpert, .true.)
     RateDiagonal = (fpert(k) - f0(k))/h
 
     end function RateDiagonal
@@ -923,13 +899,12 @@
 
     end subroutine AlgebraicMatterTemperature
 
-    subroutine EvaluateRecfastODE(this, Ndim, z, y, f, full_hydrogen)
+    subroutine EvaluateRecfastODE(this, z, y, f, full_hydrogen)
     class(TRecfast), target :: this
-    integer, intent(in) :: Ndim
-    real(dl), intent(in) :: z, y(Ndim)
-    real(dl), intent(out) :: f(Ndim)
+    real(dl), intent(in) :: z, y(n_eq)
+    real(dl), intent(out) :: f(n_eq)
     logical, intent(in) :: full_hydrogen
-    real(dl) :: x, n, n_He, Trad, Tmat, Tspin, x_H, x_He, Hz, aTmat, ainv, aTs
+    real(dl) :: x, n, n_He, Trad, Tmat, x_H, x_He, Hz, aTmat, ainv
     real(dl) :: Rup, Rdown, K, K_He, Rup_He, Rdown_He, He_Boltz
     ! the Pequignot, Petitjean & Boisson fitting parameters for Hydrogen
     real(dl), parameter :: a_PPB = 4.309d0, b_PPB = -0.6166d0, c_PPB = 0.6703d0, d_PPB = 0.5300d0
@@ -950,8 +925,7 @@
     ! KIV (2007) H continuum opacity fit shapes for the singlet and triplet channels
     real(dl), parameter :: pb_s = 0.36d0, pb_t = 0.66d0, qb_t = 0.9d0
     real(dl) :: tauHe_t, pHe_t, CL_PSt, CfHe_t, gamma_2Pt, AHcon_t
-    real(dl) :: daTmat_dz, dTspin_dz
-    real(dl) :: C10, z_scale, x_H_eq, R_saha, b_saha
+    real(dl) :: daTmat_dz, z_scale
     real(dl) :: He_rate_factor, He_rate_u, He_rate_u2
     real(dl) :: A_H, B_H, C_H, x_H_neutral, x_He_neutral, A_He, A_trip_term, BHe, CHe
     real(dl) :: denH, EHe, EPSt, ETrip, LHe, MHe, RupE, RupHeE, RupTripE
@@ -965,9 +939,11 @@
     x_He = y(2)
     he_active = Recomb%fHe > 0._dl .and. x_He >= RECFAST_x_He_freeze_threshold
     he_corrections = he_active .and. x_He <= 0.98d0
+    ainv = 1._dl + z
+    if (.not. full_hydrogen) x_H = SahaIonizationFraction(SahaRatio(Recomb, ainv, Recomb%Tnow*ainv, CB1), &
+        Recomb%fHe*x_He, 1._dl)
     x = x_H + Recomb%fHe*x_He
     ion_sum = 1.d0 + x + Recomb%fHe
-    ainv = 1._dl + z
     inv_ainv = 1._dl/ainv
     ainv2 = ainv*ainv
     ainv3 = ainv2*ainv
@@ -990,50 +966,26 @@
     cr_tmat = CR*Tmat
     cr_tmat_32 = cr_tmat*sqrt(cr_tmat)
 
-    ! Get the radiative rates using PPQ fit, identical to Hummer's table
-    theta = Tmat*1.d-4
-    log_theta = log(theta)
-    theta_d = exp(d_PPB*log_theta)
-    cpd = c_PPB*theta_d
-    Rdown = 1.d-19*a_PPB*exp(b_PPB*log_theta)/(1._dl + cpd)
-    Rup = Rdown*cr_tmat_32*exp(-CDB*inv_Tmat)
-
-    ! calculate He using a fit to a Verner & Ferland type formula
-    sq_0 = sqrt(Tmat/T_0)
-    sq_1 = sqrt(Tmat/T_1)
-    one_plus_sq_0 = 1.d0 + sq_0
-    one_plus_sq_1 = 1.d0 + sq_1
-    log_one_plus_sq_0 = log(one_plus_sq_0)
-    log_one_plus_sq_1 = log(one_plus_sq_1)
-    ! typo here corrected by Wayne Hu and Savita Gahlaut
-    Rdown_He = a_VF/sq_0*exp(-((1.d0 - b_VF)*log_one_plus_sq_0 &
-        + (1.d0 + b_VF)*log_one_plus_sq_1))
-    Rup_He = 4.d0*Rdown_He*cr_tmat_32*exp(-CDB_He*inv_Tmat)
-    ! Avoid overflow (pointed out by Jacques Roland)
-    if ((Bfact*inv_Tmat) > 680.d0) then
-        He_Boltz = exp(680.d0)
-    else
-        He_Boltz = exp(Bfact*inv_Tmat)
+    if (he_active) then
+        ! calculate He using a fit to a Verner & Ferland type formula
+        sq_0 = sqrt(Tmat/T_0)
+        sq_1 = sqrt(Tmat/T_1)
+        one_plus_sq_0 = 1.d0 + sq_0
+        one_plus_sq_1 = 1.d0 + sq_1
+        log_one_plus_sq_0 = log(one_plus_sq_0)
+        log_one_plus_sq_1 = log(one_plus_sq_1)
+        ! typo here corrected by Wayne Hu and Savita Gahlaut
+        Rdown_He = a_VF/sq_0*exp(-((1.d0 - b_VF)*log_one_plus_sq_0 &
+            + (1.d0 + b_VF)*log_one_plus_sq_1))
+        Rup_He = 4.d0*Rdown_He*cr_tmat_32*exp(-CDB_He*inv_Tmat)
+        ! Avoid overflow (pointed out by Jacques Roland)
+        if ((Bfact*inv_Tmat) > 680.d0) then
+            He_Boltz = exp(680.d0)
+        else
+            He_Boltz = exp(Bfact*inv_Tmat)
+        end if
     end if
     z_scale = this%Calc%Tnow/COBE_CMBTemp*ainv - 1
-
-    ! now deal with H and its fudges
-    if (.not. this%RECFAST_Hswitch) then
-        K = CK/Hz
-    else
-        ! fit a double Gaussian correction function
-        log_1pz = log(1.0d0 + z_scale)
-        gauss_arg1 = (log_1pz - this%zGauss1)/this%wGauss1
-        gauss_arg2 = (log_1pz - this%zGauss2)/this%wGauss2
-        K = CK/Hz*(1.0d0 + this%AGauss1*exp(-gauss_arg1*gauss_arg1) &
-            + this%AGauss2*exp(-gauss_arg2*gauss_arg2))
-    end if
-
-    ! add the HeI part, using same T_0 and T_1 values
-    Rdown_trip = a_trip/sq_0*exp(-((1.d0 - b_trip)*log_one_plus_sq_0 &
-        + (1.d0 + b_trip)*log_one_plus_sq_1))
-    Rup_trip = Rdown_trip*exp(-h_P*c*L_He2St_ion/k_B*inv_Tmat)*cr_tmat_32*(4.d0/3.d0)
-    ! last factor here is the statistical weight
 
     tauHe_s = 0._dl
     pHe_s = 1._dl
@@ -1056,6 +1008,12 @@
     ! Use Peebles coefficient for helium when He is frozen out or nearly fully ionized;
     ! otherwise apply the old RECFAST_Heswitch=6 helium corrections below.
     if (he_corrections) then
+        ! add the HeI part, using same T_0 and T_1 values
+        Rdown_trip = a_trip/sq_0*exp(-((1.d0 - b_trip)*log_one_plus_sq_0 &
+            + (1.d0 + b_trip)*log_one_plus_sq_1))
+        Rup_trip = Rdown_trip*exp(-h_P*c*L_He2St_ion/k_B*inv_Tmat)*cr_tmat_32*(4.d0/3.d0)
+        ! last factor here is the statistical weight
+
         ! Singlet 2^1P-1^1S Sobolev escape probability.
         tauHe_s = A2P_s*CK_He*3.d0*n_He*(1.d0 - x_He)/Hz
         pHe_s = EscapeProbability(tauHe_s)
@@ -1085,7 +1043,9 @@
         pHe_t = EscapeProbability(tauHe_t)
         CL_PSt = h_P*c*(L_He_2Pt - L_He_2St)/k_B
         EPSt = exp(-CL_PSt*inv_Tmat)
-        if (x_H > 0.99999d0) then
+        if (EPSt < tiny(1._dl)) then
+            CfHe_t = 1._dl ! limit for low temperatures, where Rup_trip is much smaller
+        else if (x_H > 0.99999d0) then
             CfHe_t = A2P_t*pHe_t*EPSt
             CfHe_t = CfHe_t/(Rup_trip + CfHe_t)
         else
@@ -1101,10 +1061,30 @@
         end if
     end if
 
-    ! Full hydrogen rate, except during an explicitly selected Saha row.
-    RupE = Rup*exp(-CL*inv_Tmat)
-    A_H = x*x_H*n*Rdown - RupE*(1.d0 - x_H)
+    ! Full hydrogen rate. While x_H is algebraic y(1) is not used, so f(1) = 0.
     if (full_hydrogen) then
+        ! Get the radiative rates using PPQ fit, identical to Hummer's table
+        theta = Tmat*1.d-4
+        log_theta = log(theta)
+        theta_d = exp(d_PPB*log_theta)
+        cpd = c_PPB*theta_d
+        Rdown = 1.d-19*a_PPB*exp(b_PPB*log_theta)/(1._dl + cpd)
+        Rup = Rdown*cr_tmat_32*exp(-CDB*inv_Tmat)
+
+        ! now deal with H and its fudges
+        if (.not. this%RECFAST_Hswitch) then
+            K = CK/Hz
+        else
+            ! fit a double Gaussian correction function
+            log_1pz = log(1.0d0 + z_scale)
+            gauss_arg1 = (log_1pz - this%zGauss1)/this%wGauss1
+            gauss_arg2 = (log_1pz - this%zGauss2)/this%wGauss2
+            K = CK/Hz*(1.0d0 + this%AGauss1*exp(-gauss_arg1*gauss_arg1) &
+                + this%AGauss2*exp(-gauss_arg2*gauss_arg2))
+        end if
+
+        RupE = Rup*exp(-CL*inv_Tmat)
+        A_H = x*x_H*n*Rdown - RupE*(1.d0 - x_H)
         ! Bound the neutral fraction so a stiff overshoot (x_H > 1) cannot zero C_H.
         x_H_neutral = max(1.d0 - x_H, 0._dl)
         B_H = 1.d0 + K*Lambda*n*x_H_neutral
@@ -1137,13 +1117,6 @@
         f(2) = He_rate_factor*f(2)
     end if
 
-    if (.not. full_hydrogen) then
-        b_saha = Recomb%fHe*x_He
-        R_saha = SahaRatio(Recomb, ainv, Trad, CB1)
-        x_H_eq = SahaIonizationFraction(R_saha, b_saha, 1._dl)
-        f(1) = SahaSlope(Recomb, ainv, R_saha, CB1, x_H_eq, b_saha, 1._dl, Recomb%fHe*f(2))
-    end if
-
     if (algebraic_Tm) then
         ! y(3) is dormant until the thermal handoff; the rates use aTmat above.
         daTmat_dz = 0._dl
@@ -1155,32 +1128,17 @@
 
     f(3) = daTmat_dz
 
-    if (Ndim > 3) then
-        if (algebraic_Tm) then
-            f(4) = 0._dl
-        else
-            if (z < 1/Do21cm_minev - 1) then
-                aTs = y(4)
-                Tspin = ainv*aTs
-                C10 = n*(kappa_HH_21cm(Tmat, .false.)*(1.d0 - x_H) + kappa_eH_21cm(Tmat, .false.)*x)
-                dTspin_dz = 4*Tspin/(Hz*ainv)*((Tspin/Tmat - 1._dl)*C10 + Trad/T_21cm*(Tspin/Trad - 1._dl)*A10)
-                dTspin_dz = dTspin_dz - f(1)*Tspin/(1.d0 - x_H)
-                f(4) = (dTspin_dz - aTs)/ainv
-            else
-                f(4) = daTmat_dz
-            end if
-        end if
-    end if
-
     end subroutine EvaluateRecfastODE
 
-    subroutine ION(this, Ndim, z, y, f)
+    subroutine ION(this, Ndim, minus_z, y, f)
+    ! Derivatives with respect to -z
     class(TRecfast), target :: this
     integer Ndim
-    real(dl) :: z
+    real(dl) :: minus_z
     real(dl) :: y(Ndim), f(Ndim)
 
-    call EvaluateRecfastODE(this, Ndim, z, y, f, .not. this%Calc%hydrogen_saha_active)
+    call EvaluateRecfastODE(this, -minus_z, y, f, .not. this%Calc%hydrogen_saha_active)
+    f = -f
 
     end subroutine ION
 
