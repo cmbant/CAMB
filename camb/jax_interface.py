@@ -23,6 +23,7 @@ def get_jax_function(
     func: Callable[[CAMBdata], np.ndarray] | None = None,
     params: CAMBparams | None = None,
     steps: dict[str, float] | None = None,
+    covariance: np.ndarray | None = None,
     *,
     mode: str = "forward",
     spectra: str | Sequence[str] | None = None,
@@ -52,6 +53,8 @@ def get_jax_function(
         by the spectra argument.
     :param params: as for :func:`~.derivatives.get_derivatives`
     :param steps: as for :func:`~.derivatives.get_derivatives`
+    :param covariance: as for :func:`~.derivatives.get_derivatives`, for forward mode (get_gradient calculates the
+        derivatives at fixed angle, and does not take combinations of parameters)
     :param mode: "forward" or "reverse"
     :param spectra: name of a spectrum, or list of names, as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`,
         to return :math:`D_\ell` in :math:`\mu{\rm K}^2` units (with the other conventions of that function), as an
@@ -77,6 +80,8 @@ def get_jax_function(
     if mode not in ("forward", "reverse"):
         raise CAMBValueError('mode must be "forward" or "reverse"')
     reverse = mode == "reverse"
+    if reverse and covariance is not None:
+        raise CAMBValueError("covariance is only used with mode='forward'")
     if func is not None and (reverse or spectra is not None):
         raise CAMBValueError("func cannot be used with mode='reverse' or with spectra: it defines the output itself")
     # a single array if spectra is None or a name, otherwise a dictionary
@@ -111,9 +116,10 @@ def get_jax_function(
         return as_arrays(func(get_results(pars)))
 
     def run_derivatives(values):
-        derivs = get_derivatives(names, params, steps, **arguments(values))
+        derivs = get_derivatives(names, params, steps, covariance, **arguments(values))
         value = as_arrays(func(derivs.results))
-        jacobian = [as_arrays(derivs.diff(func, name)) for name in names]
+        derivatives = derivs.diff(func)
+        jacobian = [as_arrays(derivatives[name]) for name in names]
         return value, jax.tree_util.tree_map(lambda *columns: np.stack(columns, axis=-1), *jacobian)
 
     def run_gradient(values, cotangents):

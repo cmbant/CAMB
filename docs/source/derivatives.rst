@@ -60,6 +60,49 @@ percent, and that with respect to ``mnu`` to about ten percent.
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).
 
+Correlated parameters
+---------------------
+
+Along a direction in which several parameters are nearly degenerate, the separate derivatives almost cancel, so small
+errors in each of them can become large errors in what remains, and hence in Fisher matrix constraints.
+
+**Avoid using** ``H0`` **as a parameter together with parameters that change the distance to last scattering, in
+particular** ``w``. Use ``thetastar`` or ``cosmomc_theta`` instead. For example, in a forecast from TT, TE and EE at
+:math:`30\le\ell\le 4000`, ``H0`` and ``w`` are 99.96% anticorrelated. The separate derivatives are accurate to about
+0.1%, but the error on ``w`` is 33% too large. Changing the steps does not solve this reliably, since numerical noise
+takes over for small steps. Using ``thetastar`` the error on ``w`` is correct to better than 1%, as are those
+on ``As`` and ``tau``, which are also strongly correlated.
+
+If a strongly correlated set of parameters is needed, calculate a first Fisher matrix, and use its inverse as the
+``covariance`` argument to repeat the calculation with the parameters varied along uncorrelated directions::
+
+   import numpy as np
+
+   names = ["H0", "ombh2", "omch2", "tau", "As", "ns", "w"]
+   model = dict(H0=67, ombh2=0.0224, omch2=0.12, tau=0.055, As=2.1e-9, ns=0.965, w=-1, mnu=0.06, lmax=2500)
+
+   def data_vector(results):
+       return results.get_cmb_power_spectra(lmax=2500, spectra=["total"], CMB_unit="muK")["total"][30:, 0]
+
+   def get_covariance(derivs):
+       cl, ls = data_vector(derivs.results), np.arange(30, 2501)
+       jacobian = np.array(list(derivs.diff(data_vector).values())) / cl * np.sqrt((2 * ls + 1) / 2)
+       fisher = jacobian @ jacobian.T
+       tau_index = names.index("tau")
+       fisher[tau_index, tau_index] += 1 / 0.007**2  # prior on tau
+       return np.linalg.inv(fisher)
+
+   covariance = get_covariance(camb.get_derivatives(names, **model))
+   derivs = camb.get_derivatives(names, covariance=covariance, **model)
+   covariance = get_covariance(derivs)
+
+The results are still derivatives with respect to each of the parameters. The covariance only has to be approximate, and
+only determines the directions: along each of them the change is as large as possible with no parameter changing by more
+than its step (as set by ``steps``). In the forecast above this reduces the error in the constraint on ``w`` from 33% to
+2%. It does not help if the separate derivatives are already accurate enough, and the constraints can still depend on
+the steps, so check the effect of changing them. The calculation takes two runs for each parameter, since the
+combinations generally all change the transfer functions.
+
 JAX interface
 -------------
 
@@ -113,6 +156,10 @@ changes the derivatives of the lensing potential spectrum with respect to those 
 :func:`~camb.derivatives.get_derivatives` where that matters, e.g. for Fisher forecasts including CMB lensing. With
 linear lensing (``NonLinear="NonLinear_none"``) the two agree to the accuracy of the calculation, typically about a
 percent.
+
+:func:`~camb.gradient.get_gradient` does not take a ``covariance``: it calculates the derivatives at fixed angle, so
+their errors largely cancel along degeneracies. In a forecast with ``H0`` and ``mnu`` (correlation -0.99) and linear
+lensing, the errors in the gradient were 0.001 to 0.02 in units of the posterior width.
 
 A gradient costs a few times an ordinary calculation, most of it in the backward evolution of the perturbations, and
 keeps a record of the evolution (some tens of megabytes at default accuracy).

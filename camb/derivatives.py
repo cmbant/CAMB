@@ -6,7 +6,7 @@ in general central differences :math:`[f(p+h)-f(p-h)]/2h`.
 """
 
 import numbers
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from inspect import Parameter
 from typing import Any
 
@@ -129,7 +129,8 @@ class DerivativeResults:
     :ivar results: :class:`~.results.CAMBdata` for the base model
     :ivar names: list of the names of the parameters
     :ivar values: dictionary of the base values of the parameters
-    :ivar steps: dictionary of the finite difference steps
+    :ivar steps: dictionary of the finite difference steps (the largest change of each parameter, if a covariance was
+        used to vary them in combination)
     """
 
     def __init__(
@@ -156,12 +157,17 @@ class DerivativeResults:
         :param name: name of the parameter; if None, return a dictionary of derivatives for all parameters
         :return: derivative of func with respect to the parameter, or dictionary of them indexed by parameter name
         """
-        if name is None:
-            return {name: self.diff(func, name) for name in self.names}
-        if name not in self._neighbours:
+        if name is not None and name not in self._neighbours:
             raise CAMBValueError(f"Derivative with respect to {name} was not calculated")
-        weights, results = zip(*self._neighbours[name])
-        return _combine([func(data) for data in results], list(weights))
+        values: dict[int, Any] = {}  # the same results can be used for several parameters
+        derivatives = {}
+        for param in self.names if name is None else [name]:
+            weights, results = zip(*self._neighbours[param])
+            for data in results:
+                if id(data) not in values:
+                    values[id(data)] = func(data)
+            derivatives[param] = _combine([values[id(data)] for data in results], list(weights))
+        return derivatives if name is None else derivatives[name]
 
     def get_cmb_power_spectra(
         self,
@@ -244,10 +250,17 @@ class DerivativeResults:
         return self.diff(lambda data: data.get_derived_params())
 
 
+def _rotated_directions(covariance: np.ndarray, steps: np.ndarray) -> np.ndarray:
+    # Rows are the changes in the parameters along each uncorrelated direction, in units of their steps, scaled so that
+    # the parameter that changes most changes by one step
+    vectors = np.linalg.eigh(covariance / np.outer(steps, steps))[1].T
+    return vectors / np.abs(vectors).max(axis=1, keepdims=True)
+
+
 class _NeighbourModels:
     """
     The base model and the neighbouring models used for derivatives with respect to the named arguments of set_params.
-    The arguments are those of :func:`get_derivatives`.
+    The arguments are those of :func:`get_derivatives`; default_steps overrides some of the default steps.
 
     :ivar names: list of the parameter names
     :ivar values: dictionary of the base values
@@ -255,8 +268,10 @@ class _NeighbourModels:
     :ivar kinds: dictionary of which part of the calculation each parameter affects: "power" (primordial power only),
         "nonlinear" (non-linear model only) or "other"
     :ivar base_params: CAMBparams of the base model
-    :ivar stencils: dictionary of lists of (weight, parameter value) for each derivative; None is the base model
-    :ivar params: dictionary of the lists of CAMBparams of the neighbouring models in stencils (None for the base)
+    :ivar model_params: list of the CAMBparams of the models, starting with None for the base model
+    :ivar model_kinds: list of the sets of kinds of the parameters changed in each model
+    :ivar stencils: dictionary of lists of (weight, index of model) for each derivative
+    :ivar params: dictionary of the lists of CAMBparams of the models in stencils (None for the base)
     """
 
     def __init__(
@@ -266,6 +281,7 @@ class _NeighbourModels:
         steps: dict[str, float] | None,
         set_params_args: dict,
         default_steps: dict | None = None,
+        covariance: np.ndarray | None = None,
     ):
         if isinstance(names, str):
             names = [names]
@@ -308,6 +324,20 @@ class _NeighbourModels:
                 raise CAMBValueError(f"The step for {name} must be positive")
             step_sizes[name] = step
 
+        if covariance is not None:
+            covariance = np.asarray(covariance, dtype=np.float64)
+            if covariance.shape != (len(names), len(names)):
+                raise CAMBValueError(f"covariance must be a {len(names)} x {len(names)} matrix, in the order of names")
+            sigmas = np.sqrt(np.abs(np.diag(covariance)))
+            if (
+                not np.isfinite(covariance).all()
+                or not np.all(np.diag(covariance) > 0)
+                or not np.allclose(
+                    covariance / np.outer(sigmas, sigmas), covariance.T / np.outer(sigmas, sigmas), atol=1e-6
+                )
+            ):
+                raise CAMBValueError("covariance must be a symmetric matrix with positive diagonal")
+
         setter_H0 = set_params_args.get("setter_H0")
 
         def make_params(args: dict) -> CAMBparams:
@@ -326,44 +356,66 @@ class _NeighbourModels:
         if base_args.keys() & _get_setter_spec(CAMBparams.set_matter_power).keys():
             quiet_args["silent"] = True
 
-        def neighbour_params(name: str, value: float) -> CAMBparams:
-            args = base_args | {name: value} | quiet_args
+        def neighbour_params(changed: dict[str, float]) -> CAMBparams:
+            args = base_args | changed | quiet_args
             if not theta_name:
                 return make_params(args)
-            pars = make_params(fixed_H0_args | quiet_args | ({} if name == theta_name else {name: value}))
-            if kinds[name] == "other":
+            fixed_theta = {name: value for name, value in changed.items() if name != theta_name}
+            pars = make_params(fixed_H0_args | fixed_theta | quiet_args)
+            if any(kinds[name] == "other" for name in changed):
                 _solve_H0(pars, theta_name, args[theta_name], setter_H0)
             return pars
 
-        # for each parameter, the (weight, parameter value) of the neighbouring models; None for the base model
-        stencils: dict[str, list[tuple[float, float | None]]] = {}
-        for name in names:
-            value, step = values[name], step_sizes[name]
-            if value - step < _lower_bounds.get(name, -np.inf):
-                stencils[name] = [(-1.5 / step, None), (2 / step, value + step), (-0.5 / step, value + 2 * step)]
-            else:
-                stencils[name] = [(0.5 / step, value + step), (-0.5 / step, value - step)]
-        neighbour_pars = {
-            name: [None if value is None else neighbour_params(name, value) for _, value in stencil]
-            for name, stencil in stencils.items()
-        }
+        # the changed parameter values of each neighbouring model, starting with the base model
+        models: list[dict[str, float]] = [{}]
+        # for each parameter, the weight and index in models of each of the models giving its derivative
+        stencils: dict[str, list[tuple[float, int]]] = {name: [] for name in names}
+
+        def add_model(steps_moved: dict[str, float]) -> int:
+            models.append({name: values[name] + moved * step_sizes[name] for name, moved in steps_moved.items()})
+            return len(models) - 1
+
+        one_sided = [name for name in names if values[name] - step_sizes[name] < _lower_bounds.get(name, -np.inf)]
+        two_sided = [name for name in names if name not in one_sided]
+        for name in one_sided:
+            for weight, moved in ((-1.5, 0), (2, 1), (-0.5, 2)):
+                stencils[name].append((weight / step_sizes[name], add_model({name: moved}) if moved else 0))
+        if two_sided:
+            directions = np.identity(len(two_sided))
+            if covariance is not None:
+                indices = [names.index(name) for name in two_sided]
+                two_sided_steps = np.array([step_sizes[name] for name in two_sided])
+                directions = _rotated_directions(covariance[np.ix_(indices, indices)], two_sided_steps)
+            # directions are orthogonal, so the inverse is the transpose divided by their squared lengths
+            for direction in directions:
+                moved = {name: float(change) for name, change in zip(two_sided, direction) if change}
+                plus, minus = add_model(moved), add_model({name: -change for name, change in moved.items()})
+                for name, change in moved.items():
+                    weight = change / (direction @ direction) / (2 * step_sizes[name])
+                    stencils[name] += [(weight, plus), (-weight, minus)]
+        neighbour_pars = [None, *(neighbour_params(changed) for changed in models[1:])]
+        model_kinds = [{kinds[name] for name in changed} for changed in models]
 
         # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
-        if any(pars.WantTensors for pars_list in neighbour_pars.values() for pars in pars_list if pars is not None):
+        if any(pars.WantTensors for pars in neighbour_pars if pars is not None):
             base_params.WantTensors = True
+
         self.names = list(names)
         self.values = values
         self.step_sizes = step_sizes
         self.kinds = kinds
         self.base_params = base_params
+        self.model_params = neighbour_pars
+        self.model_kinds = model_kinds
         self.stencils = stencils
-        self.params = neighbour_pars
+        self.params = {name: [neighbour_pars[index] for _, index in stencil] for name, stencil in stencils.items()}
 
 
 def get_derivatives(
     names: str | Sequence[str],
     params: CAMBparams | None = None,
     steps: dict[str, float] | None = None,
+    covariance: np.ndarray | None = None,
     **set_params_args,
 ) -> DerivativeResults:
     r"""
@@ -382,17 +434,26 @@ def get_derivatives(
     non-linear model re-use the transfer functions. The default steps are intended for default accuracy settings;
     for other choices check the convergence.
 
+    If some parameters are nearly degenerate, small errors in the separate derivatives can give large errors in
+    the constraints from a Fisher matrix. To avoid this, give an approximate covariance of the parameters (e.g. the
+    inverse of a first Fisher matrix): the differences are then taken along its uncorrelated directions, and
+    combined to give the derivatives with respect to each parameter. Where possible also avoid strong degeneracies
+    by using thetastar or cosmomc_theta rather than H0.
+
     :param names: list of names of arguments of :func:`~.camb.set_params` to take derivatives with respect to
     :param params: optional :class:`~.model.CAMBparams` to use as the starting point for set_params (not modified).
         In this case the values of the named parameters must be in set_params_args.
     :param steps: optional dictionary of finite difference steps (absolute values), for some or all parameters
+    :param covariance: optional approximate covariance matrix of the parameters, in the order of names, used to vary
+        them in uncorrelated combinations. No parameter is changed by more than its step. Parameters within a step
+        of a physical boundary are still varied separately. Only the directions are used, not the size.
     :param set_params_args: arguments for :func:`~.camb.set_params` defining the model
     :return: :class:`DerivativeResults` instance
     """
-    models = _NeighbourModels(names, params, steps, set_params_args)
-    names, kinds, base_params = models.names, models.kinds, models.base_params
-    stencils, neighbour_pars = models.stencils, models.params
-    reuse = [name for name in names if kinds[name] != "other"]
+    models = _NeighbourModels(names, params, steps, set_params_args, covariance=covariance)
+    base_params, neighbour_pars, model_kinds = models.base_params, models.model_params, models.model_kinds
+    stencils = models.stencils
+    reuse = any("other" not in changed_kinds for changed_kinds in model_kinds[1:])
     # non-linear lensing depends on the primordial spectrum and non-linear model, so then keep the time sources
     time_sources = bool(
         reuse
@@ -405,27 +466,23 @@ def get_derivatives(
     else:
         transfers = base = get_results(base_params)
 
-    def from_transfers(pars: CAMBparams | None = None, kind: str = "other") -> CAMBdata:
+    def from_transfers(pars: CAMBparams | None = None, changed_kinds: Collection[str] = ()) -> CAMBdata:
         data = transfers.copy()
-        if kind == "nonlinear":
+        if "nonlinear" in changed_kinds:
             data.Params.NonLinearModel = pars.NonLinearModel
-        data.power_spectra_from_transfer(pars.InitPower if kind == "power" else None, silent=True)
+        data.power_spectra_from_transfer(pars.InitPower if "power" in changed_kinds else None, silent=True)
         data.OnlyTransfers = False  # power spectra are now calculated
         return data
 
     if time_sources:
         base = from_transfers()
 
-    neighbours = {}
-    for name, stencil in stencils.items():
-        neighbours[name] = []
-        for (weight, _), pars in zip(stencil, neighbour_pars[name]):
-            if pars is None:
-                data = base
-            elif kinds[name] == "other":
-                pars.WantTensors = base_params.WantTensors
-                data = get_results(pars)
-            else:
-                data = from_transfers(pars, kinds[name])
-            neighbours[name].append((weight, data))
+    results = [base]
+    for pars, changed_kinds in zip(neighbour_pars[1:], model_kinds[1:]):
+        if "other" in changed_kinds:
+            pars.WantTensors = base_params.WantTensors
+            results.append(get_results(pars))
+        else:
+            results.append(from_transfers(pars, changed_kinds))
+    neighbours = {name: [(weight, results[index]) for weight, index in stencil] for name, stencil in stencils.items()}
     return DerivativeResults(base, models.values, models.step_sizes, neighbours)
