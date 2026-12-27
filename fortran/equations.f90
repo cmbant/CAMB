@@ -268,7 +268,7 @@
     ! slip_ep and baryon_drag_max_rate scaled by the accuracy settings (set in GaugeInterface_Init)
     real(dl) :: slip_ep_boosted, baryon_drag_max_rate_boosted
 
-    ! Massive neutrino fluid (equations_scalar.f90; derivation in docs/changelog/perturbation_approximations.tex).
+    ! Massive neutrino fluid (equations/scalar.eqs; derivation in docs/changelog/perturbation_approximations.tex).
     ! Replaces the momentum hierarchy of an eigenstate at the first time when, for any element, a*mass > nu_fluid_am
     ! (mass in units of the neutrino temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), all scaled by
     ! the accuracy settings. This is when the initial perturbation has streamed away: that needs a spread in velocities,
@@ -541,7 +541,9 @@
         y(EV%g_ix + 2) = EV%pig
         call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
 
-        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs
+        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs.
+        ! The sources use the same E_2 during tight coupling, but l=3 to lower order (without pigdot): see the
+        ! tight_modes block setting E2_s, octg_s and E3_s in equations/scalar.eqs
         k_tau_c = EV%k_buf/opacity
         taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
         y(EV%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
@@ -1301,7 +1303,7 @@
     subroutine SwitchToNuFluid(EV, a, y, change)
     ! Replace the momentum hierarchies of the eigenstates with change(nu_i) true by a fluid with four variables:
     ! perturbations of the density, pressure, heat flux and anisotropic stress, all divided by the mean density
-    ! (equations in equations_scalar.f90, derivation in docs/changelog/perturbation_approximations.tex)
+    ! (equations in equations/scalar.eqs, derivation in docs/changelog/perturbation_approximations.tex)
     integer, parameter :: W = 1
     type(EvolutionVars) EV, EVout
     real(dl), intent(in) :: a
@@ -1332,7 +1334,7 @@
 
     contains
 
-    include "equations_scalar_nu.f90"
+    include "equations_scalar_integrals.f90"
 
     end subroutine SwitchToNuFluid
 
@@ -2186,8 +2188,9 @@
 
     subroutine derivs(EV, n, tau, ay, ayprime)
     ! Evaluate the time derivatives of the scalar perturbations of one mode (and the sources or transfer outputs if
-    ! EV%OutputSources or EV%OutputTransfer are associated). The equations are in equations_scalar.f90, included
-    ! here in derivs_modes with W = 1 (and in derivs_batch with W = batch_width).
+    ! EV%OutputSources or EV%OutputTransfer are associated). The equations are written in equations/scalar.eqs,
+    ! from which equations_scalar.f90 is generated, included here in derivs_modes with W = 1 (and in derivs_batch with
+    ! W = batch_width).
     type(EvolutionVars) EV
     integer n
     real(dl) ay(n), ayprime(n)
@@ -2214,7 +2217,7 @@
         pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
-    ! The arguments supply the names used by the equations (see equations_scalar.f90).
+    ! The arguments supply the names used by the equations (see equations/scalar.eqs).
     use constants, only: barssc0, Compton_CT, line21_const
     use MassiveNu
     use Recombination, only: CB1
@@ -2238,7 +2241,7 @@
 
     end subroutine derivs_modes
 
-    include "equations_scalar_nu.f90"
+    include "equations_scalar_helpers.f90"
 
     end subroutine derivs
 

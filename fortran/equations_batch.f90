@@ -16,9 +16,9 @@
     ! modes with the same equations at the start, so the modes are usually uniform and derivs_batch is used.
     !
     ! derivs_batch and the single-mode derivs (equations.f90) use the same source for the equations,
-    ! equations_scalar.f90, included with the number of modes W = batch_width and W = 1 respectively. Batches are
-    ! used for all models with a cosmological constant or a dark energy class that supports them
-    ! (SupportsBatchedEvolution), including evolved recombination and 21cm perturbations.
+    ! equations_scalar.f90 (generated from equations/scalar.eqs: edit that), included with the number of modes
+    ! W = batch_width and W = 1 respectively. Batches are used for all models with a cosmological constant or a dark
+    ! energy class that supports them (SupportsBatchedEvolution), including evolved recombination and 21cm perturbations.
     ! camb/tests/batched_evolution_test.py checks the two agree on states from real evolutions in each regime.
     use precision
     use config
@@ -492,7 +492,7 @@
     subroutine derivs_batch(B, n, tau, ay, ayprime)
     ! Time derivatives of the scalar perturbations for all modes of the batch: ay(m, i) is variable i of mode m.
     ! If B%OutputSources is associated, also the sources of each mode.
-    ! The equations are those of derivs, in equations_scalar.f90, here included with W = batch_width.
+    ! The equations are those of derivs, written in equations/scalar.eqs, here included with W = batch_width.
     use constants, only: barssc0, Compton_CT, line21_const
     use Recombination, only: CB1
     type(TEvolutionBatch) B
@@ -536,7 +536,7 @@
 
     end subroutine derivs_modes
 
-    include "equations_scalar_nu.f90"
+    include "equations_scalar_helpers.f90"
 
     end subroutine derivs_batch
 

@@ -16,6 +16,7 @@ include setup.py
 recursive-include camb *.py
 recursive-include fortran Makefile* *.dat *.?90
 recursive-include forutils Makefile* *.?90
+recursive-include fortran/equations *.eqs *.md *.py
 
 include camb/PArthENoPE_880.2_marcucci.dat
 include camb/PArthENoPE_880.2_standard.dat
