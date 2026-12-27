@@ -2901,6 +2901,7 @@ class CambTest(unittest.TestCase):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False, halofit_version=version)
             pars.set_matter_power(redshifts=[0.5, 0], kmax=2, silent=True)
             pars.NonLinear = model.NonLinear_both
+            pars.max_eta_k = 50000
             return pars
 
         def get_powers(data):
@@ -2910,8 +2911,9 @@ class CambTest(unittest.TestCase):
             )
 
         results = camb.get_results(get_pars("mead2020"))
-        # without C_l there are no lensing sources, so only the requested redshifts are calculated
+        # without C_l there are no lensing sources, so only the requested redshifts and kmax are calculated
         self.assertEqual(len(results.transfer_redshifts), 2)
+        self.assertEqual(results.Params.Transfer.kmax, 2)
         original = get_powers(results)
         results.Params.NonLinearModel.set_params(halofit_version="takahashi")
         for power, expected in zip(get_powers(results), get_powers(camb.get_results(get_pars("takahashi")))):

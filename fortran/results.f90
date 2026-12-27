@@ -664,7 +664,7 @@
     end if
 
     if ((this%CP%NonLinear == NonLinear_Lens .or. this%CP%NonLinear == NonLinear_both) .and. &
-        this%CP%Max_eta_k/this%tau0 > this%CP%Transfer%kmax) then
+        this%CP%WantCls .and. this%CP%WantScalars .and. this%CP%Max_eta_k/this%tau0 > this%CP%Transfer%kmax) then
         this%CP%Transfer%kmax = this%CP%Max_eta_k/this%tau0
         if (FeedbackLevel > 0) write(*, *) 'kmax changed to ', this%CP%Transfer%kmax
     end if
