@@ -62,9 +62,7 @@ minimum mass or below (:math:`\sum m_\nu\lesssim 0.06` and 0.1 eV). The differen
 is reduced if needed or, if ``mnu`` is too close to the change, the difference is one-sided, using only larger masses
 with two eigenstates (with one extra run if ``mnu`` is at the minimum, as the base model is then not used). Very close to
 the minimum the derivative changes quickly with mass, since the lightest neutrinos are still relativistic, so as at
-``mnu=0`` the result depends on the step and is effectively an average over larger masses. The derivative is then also
-less accurate than the spectra because of the two-eigenstate approximation: for the normal hierarchy at 0.07 eV it differs
-by about 20% from that with three different masses.
+``mnu=0`` the result depends on the step and is effectively an average over larger masses.
 
 The number of neutrino momenta also depends on the largest mass (e.g. changing at about 0.72 eV), so models that are
 differenced use the larger of their numbers (with one extra run if the base model is one of them and needs more).

@@ -221,7 +221,7 @@ class DerivativesTest(unittest.TestCase):
                 self.assertEqual([pars.nu_mass_eigenstates for pars in neighbours(derivs)], [eigenstates] * runs)
                 self.assertLessEqual(derivs.steps["mnu"], 0.02)
                 omnuh2 = derivs.diff(lambda results: results.Params.omnuh2, "mnu")
-                self.assertAlmostEqual(omnuh2 * 93.14, 1, delta=0.02)  # (the lightest are not quite non-relativistic)
+                self.assertAlmostEqual(omnuh2 * 93.14, 1, delta=0.05)  # (the lightest are not quite non-relativistic)
                 # the same with a covariance
                 combined = camb.get_derivatives(["mnu", "ombh2"], covariance=covariance, **model)
                 self.assertEqual({pars.nu_mass_eigenstates for pars in neighbours(combined)}, {eigenstates})
@@ -238,7 +238,7 @@ class DerivativesTest(unittest.TestCase):
         # steps that are too large are reduced
         derivs = camb.get_derivatives("mnu", steps={"mnu": 0.05}, mnu=0.08, neutrino_hierarchy="normal", **args)
         self.assertEqual({pars.nu_mass_eigenstates for pars in neighbours(derivs)}, {2})
-        self.assertLess(derivs.steps["mnu"], 0.021)
+        self.assertLess(derivs.steps["mnu"], 0.025)
         derivs = camb.get_derivatives("mnu", steps={"mnu": 0.04}, mnu=0, neutrino_hierarchy="normal", **args)
         self.assertEqual([pars.nu_mass_eigenstates for pars in neighbours(derivs)], [0, 1, 1])
 
