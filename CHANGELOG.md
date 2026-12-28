@@ -11,7 +11,22 @@ see the GitHub history, and the notes under `docs/changelog/` for tuning, valida
 Most calculations are 10-30 times faster than 2.0.5, and more accurate. There are also many fixes for less common options and
 for repeated calculations with changed settings, and many invalid settings now give errors rather than crashes.
 
-### Speed
+### Perturbation evolution and speed
+
+For the default lensed CMB the scalar perturbations are evolved nearly 30 times faster, and more accurately. New approximations
+give a factor of about 4, and the rest is from the integrator, vectorization and faster code. The derivations, tests and
+where the time is saved are in [perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf).
+
+- **Multipole hierarchies** for photons and neutrinos end in a few damped modes, rather than being truncated (except on
+  large scales in non-flat models).
+- **Massive neutrinos** become a fluid at late times on all scales, with the correct free-streaming response.
+- **Tight coupling** includes higher-order terms, and the expansion for the baryon-photon slip continues after it ends.
+- **Radiation** is dropped on small scales once damped by diffusion. The late-time approximations for massless neutrinos start
+  later than before, for accuracy.
+- **Integration** uses a new Runge-Kutta method with longer steps, for four wavenumbers at a time.
+- **Line of sight integrals** are vectorized for flat models, with fewer times and wavenumbers, and non-flat Bessel functions
+  are faster.
+- HMcode, lensing and bispectra are also faster.
 
 Time in seconds with one thread, after the first call, for builds from source:
 
@@ -19,19 +34,8 @@ Time in seconds with one thread, after the first call, for builds from source:
 |---|---|---|
 | Default lensed CMB, `lmax = 4000` | 2.7 | 0.13 |
 | with matter power at 25 redshifts, `kmax = 10` | 3.5 | 0.16 |
-| Unlensed CMB, `lmax = 2500` | 1.8 | 0.05 |
-| Lensed and tensor CMB, `lmax = 2500` | 2.6 | 0.18 |
-| `omk = 0.05`, `lmax = 2500` | 3.5 | 0.51 |
 | `omk = -0.05`, `lmax = 2500` | 11.7 | 0.77 |
-| `EarlyQuintessence`, `lmax = 2500` | 4.9 | 0.30 |
 | Three source windows, `lmax = 2000` | 5.3 | 0.45 |
-
-- Groups of four wavenumbers are evolved together ([note](docs/changelog/2026-12-18-batched-k-evolution.md)), with new
-  approximations that need fewer equations and time steps ([pdf](docs/changelog/perturbation_approximations.pdf)).
-- Line of sight integration is vectorized for flat models ([note](docs/changelog/2026-12-23-batched-flat-integration.md)) and
-  faster for non-flat ones ([note](docs/changelog/2026-12-21-nonflat-los-speed.md)).
-- Lensing ([note](docs/changelog/2026-12-18-lensing-shared-kernel-default.md)), bispectra
-  ([note](docs/changelog/2026-12-25-bispectra.md)), HMcode, perturbation theory and post-Born corrections are also faster.
 
 ### Changes in results
 
