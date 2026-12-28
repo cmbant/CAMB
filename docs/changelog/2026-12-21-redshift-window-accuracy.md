@@ -15,7 +15,8 @@ narrow windows to 1.5 times faster with lensing windows).
   subdivided to about six samples per period up to `L = 0.35 chi` (`ResolveWindowBAO` in
   `lSamples_init`).
 - **Counts Limber switch** at `12 chi/sigma_chi` instead of `6 chi/sigma_chi` (first-order Limber
-  is about 1% off at the old switch).
+  is about 1% off at the old switch). Smooth windows now switch at 7, see
+  [2026-12-22-next-order-limber.md](2026-12-22-next-order-limber.md).
 - **Lensing windows and magnification** are integrated without Limber to twice the `k`
   (`WindowKmaxNonLimber`); number count windows are integrated to the `k` their time steps resolve
   (and at least that of the CMB, for the crosses with it), and window sources

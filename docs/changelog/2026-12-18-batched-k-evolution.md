@@ -39,8 +39,7 @@ files), default true. Setting it false uses the single-mode code for everything.
   versions to interpolate the background field and potential once per time rather
   than once per mode (the per-mode calls were about a third of the batched evolution
   time for early dark energy). PPF overrides `PerturbationEvolveModes` to do
-  nothing. For the fluid models calling the scalar methods twice per mode adds under
-  3% to the evolution time, so they are not overridden. At `W = 1` the
+  nothing. The fluid models override both. At `W = 1` the
   arrays have one element and the code compiles to the same scalar code as before
   (the single-mode evolution speed is unchanged, and results change only through
   different fused multiply-add contraction by the compiler: about 1e-7 for standard

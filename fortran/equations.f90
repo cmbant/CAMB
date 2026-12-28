@@ -289,6 +289,8 @@
     real(dl) :: nu_tau_fluid(size(nu_fluid_am), max_nu)
     ! High-precision transfer functions for non-negligible massive neutrinos need
     ! extra hierarchy depth only near the non-relativistic free-streaming turnover.
+    ! Tuned (before the neutrino fluid approximation) for 1e-3 matter power: a mass gate of 700, a k*tau limit of 450
+    ! or a factor of 2.1 each failed some test case.
     real(dl), parameter :: massive_nu_transfer_l_boost_mass = 600._dl
     real(dl), parameter :: massive_nu_transfer_l_boost_ktau = 500._dl
     real(dl), parameter :: massive_nu_transfer_l_extra_boost = 2.15_dl

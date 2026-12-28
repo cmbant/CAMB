@@ -123,7 +123,7 @@ Some models and options change by more:
 
 - Non-flat scalar line-of-sight integration is about three times faster, using Olver approximations for the hyperspherical
   Bessel functions and interpolation of flat Bessel functions for nearly flat models
-  ([note](docs/changelog/nonflat_integration.md), [Bessel functions](docs/changelog/hyperspherical_bessels.pdf)).
+  ([Bessel functions](docs/changelog/hyperspherical_bessels.pdf)).
 
 ### Lensing
 
@@ -132,8 +132,7 @@ Some models and options change by more:
 
 ### Matter power and non-linear modelling
 
-- Matter power accuracy settings were updated for massive neutrinos, hierarchy lengths and high-precision transfer functions
-  ([note](docs/changelog/matter_power_transfer_accuracy_review.md)).
+- Matter power accuracy settings were updated for massive neutrinos, hierarchy lengths and high-precision transfer functions.
 - New non-linear models: `SPkNonLinear` for the SP(k) baryon suppression on top of a Halofit or HMcode model,
   `ExternalNonLinearRatio` for externally supplied ratios, and `SecondOrderPK` for second-order perturbation theory.
 - HMcode is faster. HMcode-2020's BAO wiggles are only extracted once, and scaled by the growth factor for models with a

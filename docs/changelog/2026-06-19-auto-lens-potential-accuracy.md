@@ -16,7 +16,7 @@
   automatic high-accuracy rule.
 - Motivation: upcoming high-precision lensing data need a higher default kmax
   than the historical Planck-era default. The rule follows the same-support
-  convergence sweep summarized in `2026-06-07-lensing-lpa-sweeps-current.md`.
+  convergence sweep.
 - Scope: the automatic rule keeps both the lensed CMB `C_l` and the lensing
   potential spectrum within `camb.check_accuracy` tolerances (checked both for
   numerical stability and against a `lens_potential_accuracy=30` reference).

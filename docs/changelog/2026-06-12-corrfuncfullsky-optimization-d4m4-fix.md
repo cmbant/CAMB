@@ -1,5 +1,8 @@
 # CorrFuncFullSky optimization and d4m4 recursion fix
 
+**Later changes:** method 4 now uses a shared vectorized kernel, and is the default with or without `AccurateBB`, see
+[2026-12-18-lensing-shared-kernel-default.md](2026-12-18-lensing-shared-kernel-default.md).
+
 Date: 2026-06-12
 
 ## d4m4 Wigner-d recursion fix (correctness)

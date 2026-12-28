@@ -1,5 +1,9 @@
 # Flat Source Integration Speed
 
+**Later changes:** the integration loops and Bessel table layout were replaced ([2026-12-23-batched-flat-integration.md](2026-12-23-batched-flat-integration.md)),
+the wavenumber range changed ([2026-12-25-open-model-k-range.md](2026-12-25-open-model-k-range.md)), and runs with source windows
+also use the longer recombination steps ([2026-12-21-redshift-window-accuracy.md](2026-12-21-redshift-window-accuracy.md)).
+
 ## Summary
 
 With CMB lensing on (the default), the line-of-sight integration of the sources against

@@ -1,5 +1,9 @@
 # RECFAST CosmoRec/HyRec HEAD Fudge Refit
 
+**Later changes:** the `recfast_cosmorec` defaults are now the joint fit with the helium rate correction in
+[2026-06-18-recfast-helium-rate-correction-fit.md](2026-06-18-recfast-helium-rate-correction-fit.md), not the values below. The plot and data
+files mentioned are not in the repository.
+
 - Date: 2026-06-10
 - Source HEAD: `a8c0c32ff590067577f4c2c7b38b756416a2aca7`
 - Temp worktree: `/tmp/camb-recfast-fit-head-NofB30`

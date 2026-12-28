@@ -1,5 +1,8 @@
 # RECFAST helium rate correction fit
 
+**Later changes:** the correction and joint-fit parameters below are now the default (`recfast_cosmorec`), and the correction
+is applied while helium recombines rather than by `Heflag`. See also [2026-12-27-recfast-integrator.md](2026-12-27-recfast-integrator.md).
+
 - Date: 2026-06-18
 - Scope: optional RECFAST helium recombination correction, compared to direct CosmoRec vX histories.
 

@@ -1,5 +1,8 @@
 # Further speed-ups from profiling
 
+**Later changes:** non-linear lensing now uses `kmax = 5/Mpc` ([2026-12-26-source-sampling-small-scale-power.md](2026-12-26-source-sampling-small-scale-power.md)),
+and the step limits and `high_precision` tolerances are those in [2026-12-25-low-dispersion-integrator.md](2026-12-25-low-dispersion-integrator.md).
+
 Several independent changes, found by profiling runs with `lmax = 4000` and other common settings.
 
 ## Integration over wavenumber

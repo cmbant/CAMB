@@ -55,9 +55,8 @@ peak is the first maximum of `fde`: for `theta_i` very close to pi and `n <= 3` 
 can be slightly higher (2% for `n=2`, `theta_i=3.14159`). Each
 log step is subdivided into equal steps in `a` only where needed for `min_steps_per_osc` samples
 between turning points of the field. The peak of `fde` is located by golden-section search,
-re-integrating from the bracketing node. With the default `npoints` each node is reached in one
-Runge-Kutta step with error well below `integrate_tol`, so the accuracy is set by `npoints` and
-`min_steps_per_osc` and changing `integrate_tol` has no effect.
+re-integrating from the bracketing node. Runge-Kutta steps can be longer
+than the spacing of the table, which is then interpolated, with errors controlled by `integrate_tol`.
 
 `MatchZcFde` solves for `(log f, log m)` by Newton iteration on `(log(fde_zc/(1-fde_zc)),
 log(1+zc))` with a finite-difference Jacobian followed by Broyden updates and step limiting. If the
@@ -148,6 +147,6 @@ gives an error above 1e-2. The estimate agrees with `hubble_parameter(0)` to the
   with 20 steps, converged with 40). The old code used a fixed step that did not resolve the late
   oscillations at all, giving nonsense there (`H0` of 266 rather than 71 km/s/Mpc for that model)
   without an error. For `n=2` the same effect is 1% of a density fraction below 1e-4.
-- Any dark energy perturbation with unit sound speed (including the standard fluid with `w` not -1)
-  has the same step size limitation from oscillations that the late-time approximation above
-  removes for `EarlyQuintessence`.
+- Other quintessence models have the same step size limitation from oscillations that the late-time
+  approximation above removes for `EarlyQuintessence`. (For dark energy fluids the sound speed is now
+  limited instead, see [2026-12-24-profile-speedups.md](2026-12-24-profile-speedups.md).)
