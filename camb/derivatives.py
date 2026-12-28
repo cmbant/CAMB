@@ -373,7 +373,9 @@ def _match_neutrino_momenta(models: list[CAMBparams]) -> None:
 class _NeighbourModels:
     """
     The base model and the neighbouring models used for derivatives with respect to the named arguments of set_params.
-    The arguments are those of :func:`get_derivatives`.
+    The arguments are those of :func:`get_derivatives`; default_steps overrides some of the default steps.
+    With keep_eigenstates, differences always use models with the same neutrino eigenstates as the base model (needed
+    by get_gradient), even where get_derivatives uses larger masses.
 
     :ivar names: list of the parameter names
     :ivar values: dictionary of the base values
@@ -384,6 +386,8 @@ class _NeighbourModels:
     :ivar model_params: list of the CAMBparams of the models, starting with None for the base model
     :ivar model_kinds: list of the sets of kinds of the parameters changed in each model
     :ivar stencils: dictionary of lists of (weight, index of model) for each derivative
+    :ivar model_values: list of the changed parameter values of each model, starting with the base model
+    :ivar params: dictionary of the lists of CAMBparams of the models in stencils (None for the base)
     """
 
     def __init__(
@@ -392,7 +396,9 @@ class _NeighbourModels:
         params: CAMBparams | None,
         steps: dict[str, float] | None,
         set_params_args: dict,
+        default_steps: dict | None = None,
         covariance: np.ndarray | None = None,
+        keep_eigenstates: bool = False,
     ):
         if isinstance(names, str):
             names = [names]
@@ -409,6 +415,7 @@ class _NeighbourModels:
         values: dict[str, float] = {}
         kinds: dict[str, str] = {}
         step_sizes: dict[str, float] = {}
+        defaults = _default_steps | (default_steps or {})
         for name in names:
             matches = [(kind, spec[name]) for kind, spec in setters if name in spec]
             kinds[name] = matches[0][0] if matches else "other"
@@ -421,8 +428,8 @@ class _NeighbourModels:
             values[name] = float(value)
             if steps and name in steps:
                 step = steps[name]
-            elif name in _default_steps:
-                if callable(default_step := _default_steps[name]):
+            elif name in defaults:
+                if callable(default_step := defaults[name]):
                     step = default_step(value)
                 else:
                     step, relative = default_step
@@ -529,7 +536,8 @@ class _NeighbourModels:
                 step_sizes[name] = room
                 one_sided_start.pop(name, None)
             elif above and values[name] and above[0] < _min_step_fraction * step:
-                one_sided_start[name] = above[1] / step
+                # larger masses have the eigenstates of the physical masses; smaller ones those of the base model
+                one_sided_start[name] = -2.0 if keep_eigenstates and below is None else above[1] / step
             else:
                 one_sided_start[name] = 0.0
                 if above:
@@ -572,6 +580,7 @@ class _NeighbourModels:
                 (name,) = models[indices[-1]]
                 stencils[name] = [(weight, index or len(neighbour_pars)) for weight, index in stencils[name]]
                 neighbour_pars.append(group[0])
+                models.append({name: values[name]})
                 model_kinds.append({kinds[name]})
 
         # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
@@ -585,7 +594,9 @@ class _NeighbourModels:
         self.base_params = base_params
         self.model_params = neighbour_pars
         self.model_kinds = model_kinds
+        self.model_values = models
         self.stencils = stencils
+        self.params = {name: [neighbour_pars[index] for _, index in stencil] for name, stencil in stencils.items()}
 
 
 def _fix_angle(models: _NeighbourModels, setter_H0: Callable | None) -> None:

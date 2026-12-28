@@ -79,7 +79,12 @@
     procedure :: CMBSamples => lSamples_CMBSamples
     procedure :: InterpolateClArr
     procedure :: InterpolateClArrTemplated
+    procedure :: InterpolateClArrAdjoint
+    procedure :: InterpolateClArrTemplatedAdjoint
     end type lSamples
+
+    ! pivot and range of l of the linear amplitude fitted to the C_l template in InterpolateClArrTemplated
+    integer, parameter :: template_fit_l0 = 100, template_fit_width = 4000
 
     logical, parameter :: dowinlens = .false. ! not used, test getting CMB lensing using visibility
     integer, parameter :: thermal_history_def_timesteps = 20000
@@ -2069,7 +2074,7 @@
     integer, intent(in) :: max_ind
     integer, intent(in), optional :: template_index
     integer maxdelta, il
-    real(dl) template_scale
+    real(dl) template_scale, amp, slope
     real(dl) DeltaCL(lSet%nl)
     real(dl), allocatable :: tmpall(:), template_cl(:)
 
@@ -2093,7 +2098,10 @@
             do il = lSet%lmin, lSet%l(maxdelta)
                 template_cl(il) = HighLTemplateAt(il/template_scale, template_index)
             end do
-            call FitTemplateAmplitude
+            call FitTemplateAmplitude(lSet, template_cl, maxdelta, template_scale, template_index, iCl, amp, slope)
+            do il = lSet%lmin, lSet%l(maxdelta)
+                template_cl(il) = template_cl(il)*TemplateAmplitudeFactor(amp, slope, il)
+            end do
             do il = 1, maxdelta
                 DeltaCL(il) = iCl(il) - template_cl(lSet%l(il))
             end do
@@ -2118,31 +2126,41 @@
 
     call lSet%InterpolateClArr(iCl, all_Cl, max_ind)
 
-    contains
+    end subroutine InterpolateClArrTemplated
 
-    subroutine FitTemplateAmplitude
-    ! Multiply template_cl by the linear function of l that best fits the sampled C_l (weighted least squares).
-    ! Models differ from the template in amplitude and damping, and the oscillations left in the difference would
-    ! otherwise dominate the interpolation error. The same linear function is used outside the fitted range, as a kink
-    ! in the difference would give interpolation errors.
-    integer, parameter :: fit_lmin = 100, fit_lmax = 4000, slope_min_lmax = 1000
+    subroutine FitTemplateAmplitude(lSet, template_cl, maxdelta, template_scale, template_index, iCl, amp, slope, coef)
+    ! The linear function of l, amp + slope*(l - template_fit_l0)/template_fit_width, that multiplying template_cl best
+    ! fits the sampled C_l (weighted least squares). Models differ from the template in amplitude and damping, and the
+    ! oscillations left in the difference would otherwise dominate the interpolation error. The same linear function is
+    ! used outside the fitted range, as a kink in the difference would give interpolation errors.
+    ! amp and slope are linear in iCl; coef returns their derivatives with respect to each sample.
+    class(lSamples), intent(in) :: lSet
+    integer, intent(in) :: maxdelta, template_index
+    real(dl), intent(in) :: template_cl(lSet%lmin:*), template_scale, iCl(*)
+    real(dl), intent(out) :: amp, slope
+    real(dl), intent(out), optional :: coef(maxdelta, 2)
     ! The template EE is not accurate above this, and crosses zero at about 7000
-    integer, parameter :: template_fit_lmax = 6000
-    ! Smallest factor relative to that at fit_lmin, as linear functions for models with more damping can become negative
-    real(dl), parameter :: min_factor = 0.02_dl
+    integer, parameter :: template_fit_lmax = 6000, fit_lmax_abs = 4000, slope_min_lmax = 1000
     integer :: i, l_bottom, l_top
-    real(dl) :: x, w, t, y, det, amp, slope, s0, s1, s2, r0, r1, factor
+    real(dl) :: x, w, t, y, det, s0, s1, s2, r0, r1
+    real(dl) :: w_t(maxdelta), xs(maxdelta)
+    logical :: fit_slope
 
-    l_bottom = min(fit_lmin, lSet%l(maxdelta)/2)
+    l_bottom = min(template_fit_l0, lSet%l(maxdelta)/2)
     l_top = 0
     s0 = 0
     s1 = 0
     s2 = 0
     r0 = 0
     r1 = 0
+    w_t = 0
+    xs = 0
+    amp = 1
+    slope = 0
+    if (present(coef)) coef = 0
     do i = 1, maxdelta
         associate(l => lSet%l(i))
-            if (l < l_bottom .or. l > fit_lmax .or. l > template_fit_lmax*template_scale) cycle
+            if (l < l_bottom .or. l > fit_lmax_abs .or. l > template_fit_lmax*template_scale) cycle
             if (template_index == C_Cross) then
                 w = HighLTemplateAt(l/template_scale, C_Temp)*HighLTemplateAt(l/template_scale, C_E)
             else
@@ -2150,7 +2168,7 @@
             end if
             if (w <= 0) cycle
             l_top = l
-            x = real(l - fit_lmin, dl)/fit_lmax
+            x = real(l - template_fit_l0, dl)/template_fit_width
             t = template_cl(l)
             y = iCl(i)
             s0 = s0 + t**2/w
@@ -2158,28 +2176,157 @@
             s2 = s2 + x**2*t**2/w
             r0 = r0 + t*y/w
             r1 = r1 + x*t*y/w
+            w_t(i) = t/w
+            xs(i) = x
         end associate
     end do
     if (s0 <= 0) return
     det = s0*s2 - s1**2
-    if (l_top >= slope_min_lmax .and. det > 0) then
+    ! (too short a range does not constrain the slope)
+    fit_slope = l_top >= slope_min_lmax .and. det > 0
+    if (fit_slope) then
         amp = (s2*r0 - s1*r1)/det
         slope = (s0*r1 - s1*r0)/det
     else
-        ! too short a range to constrain the slope
         amp = r0/s0
         slope = 0
     end if
-    do i = lSet%lmin, lSet%l(maxdelta)
-        factor = amp + slope*(i - fit_lmin)/fit_lmax
-        ! (smooth, and changes factors that are not small very little)
-        if (amp > 0) factor = (factor + sqrt(factor**2 + 4*(min_factor*amp)**2))/2
-        template_cl(i) = template_cl(i)*factor
-    end do
+    if (present(coef)) then
+        if (fit_slope) then
+            coef(:, 1) = w_t*(s2 - s1*xs)/det
+            coef(:, 2) = w_t*(s0*xs - s1)/det
+        else
+            coef(:, 1) = w_t/s0
+        end if
+    end if
 
     end subroutine FitTemplateAmplitude
 
-    end subroutine InterpolateClArrTemplated
+    real(dl) function TemplateAmplitudeFactor(amp, slope, l, d_amp, d_slope) result(factor)
+    ! Factor applied to the template at l, and optionally its derivatives with respect to amp and slope
+    real(dl), intent(in) :: amp, slope
+    integer, intent(in) :: l
+    real(dl), intent(out), optional :: d_amp, d_slope
+    ! Smallest factor relative to that at template_fit_l0, as linear functions for models with more damping can
+    ! become negative
+    real(dl), parameter :: min_factor = 0.02_dl
+    real(dl) :: x, linear, root
+
+    linear = amp + slope*(l - template_fit_l0)/template_fit_width
+    factor = linear
+    ! (smooth, and changes factors that are not small very little)
+    if (amp > 0) factor = (factor + sqrt(factor**2 + 4*(min_factor*amp)**2))/2
+    if (present(d_amp)) then
+        x = real(l - template_fit_l0, dl)/template_fit_width
+        d_amp = 1
+        d_slope = x
+        if (amp > 0) then
+            root = sqrt(linear**2 + 4*(min_factor*amp)**2)
+            d_amp = (1 + linear/root)/2 + 2*min_factor**2*amp/root
+            d_slope = x*(1 + linear/root)/2
+        end if
+    end if
+
+    end function TemplateAmplitudeFactor
+
+    subroutine InterpolateClArrAdjoint(lSet, all_Cl_bar, iCl_bar, max_index)
+    ! Transpose of InterpolateClArr: adds to iCl_bar the cotangent of the samples given that of all_Cl
+    class(lSamples), intent(in) :: lSet
+    real(dl), intent(in) :: all_Cl_bar(lSet%lmin:*)
+    real(dl), intent(inout) :: iCl_bar(*)
+    integer, intent(in), optional :: max_index
+    integer il, llo, lhi, max_ind
+    real(dl) dd_bar(lSet%nl), y_bar(lSet%nl), xl(lSet%nl)
+    real(dl) a0, b0, ho, fac
+
+    max_ind = PresentDefault(lSet%nl, max_index)
+    if (max_ind == 1) then
+        iCl_bar(1) = iCl_bar(1) + all_Cl_bar(lSet%lmin)
+        return
+    end if
+    xl = real(lSet%l(1:lSet%nl), dl)
+    dd_bar = 0
+    y_bar = 0
+    llo = 1
+    do il = lSet%lmin, lSet%l(max_ind)
+        if ((il > lSet%l(llo + 1)) .and. (llo < max_ind)) llo = llo + 1
+        lhi = llo + 1
+        ho = lSet%l(lhi) - lSet%l(llo)
+        a0 = (lSet%l(lhi) - il)/ho
+        b0 = 1._dl - a0
+        y_bar(llo) = y_bar(llo) + a0*all_Cl_bar(il)
+        y_bar(lhi) = y_bar(lhi) + b0*all_Cl_bar(il)
+        fac = -a0*b0*ho*ho/6*all_Cl_bar(il)
+        dd_bar(llo) = dd_bar(llo) + (1._dl + a0)*fac
+        dd_bar(lhi) = dd_bar(lhi) + (1._dl + b0)*fac
+    end do
+    call cubic_spline_second_derivs_rows_adjoint(xl, max_ind, 1, 1, dd_bar, y_bar)
+    iCl_bar(1:max_ind) = iCl_bar(1:max_ind) + y_bar(1:max_ind)
+
+    end subroutine InterpolateClArrAdjoint
+
+    subroutine InterpolateClArrTemplatedAdjoint(lSet, iCl, all_Cl_bar, iCl_bar, max_ind, template_index)
+    ! Transpose of InterpolateClArrTemplated at the samples iCl, at fixed template_l_scale
+    class(lSamples), intent(in) :: lSet
+    real(dl), intent(in) :: iCl(*), all_Cl_bar(lSet%lmin:*)
+    real(dl), intent(inout) :: iCl_bar(*)
+    integer, intent(in) :: max_ind, template_index
+    integer maxdelta, il, i, l_lo, l_hi
+    real(dl) template_scale, amp, slope, amp_bar, slope_bar, d_amp, d_slope, t_bar, factor
+    real(dl) DeltaCL_bar(lSet%nl)
+    real(dl), allocatable :: all_bar(:), tmp_bar(:), template_cl(:), coef(:, :)
+
+    if (.not. lSet%use_spline_template .or. template_index > 3) then
+        call lSet%InterpolateClArrAdjoint(all_Cl_bar, iCl_bar, max_ind)
+        return
+    end if
+    maxdelta = max_ind
+    template_scale = lSet%template_l_scale
+    do while (maxdelta > 1 .and. lSet%l(maxdelta)/template_scale > lmax_extrap_highl)
+        maxdelta = maxdelta - 1
+    end do
+    if (lSet%l(maxdelta)/template_scale > lmax_extrap_highl) then
+        call lSet%InterpolateClArrAdjoint(all_Cl_bar, iCl_bar, max_ind)
+        return
+    end if
+
+    allocate(all_bar(lSet%lmin:lSet%l(max_ind)))
+    all_bar = all_Cl_bar(lSet%lmin:lSet%l(max_ind))
+    if (maxdelta < max_ind) then
+        ! the range replaced by direct interpolation
+        l_lo = lSet%l(max(1, maxdelta - 2))
+        l_hi = lSet%l(max_ind)
+        allocate(tmp_bar(lSet%lmin:l_hi), source=0._dl)
+        tmp_bar(l_lo:l_hi) = all_bar(l_lo:l_hi)
+        all_bar(l_lo:l_hi) = 0
+        call lSet%InterpolateClArrAdjoint(tmp_bar, iCl_bar, max_ind)
+    end if
+
+    allocate(template_cl(lSet%lmin:lSet%l(maxdelta)), coef(maxdelta, 2))
+    do il = lSet%lmin, lSet%l(maxdelta)
+        template_cl(il) = HighLTemplateAt(il/template_scale, template_index)
+    end do
+    call FitTemplateAmplitude(lSet, template_cl, maxdelta, template_scale, template_index, iCl, amp, slope, coef)
+
+    DeltaCL_bar = 0
+    call lSet%InterpolateClArrAdjoint(all_bar, DeltaCL_bar, maxdelta)
+    iCl_bar(1:maxdelta) = iCl_bar(1:maxdelta) + DeltaCL_bar(1:maxdelta)
+
+    ! cotangent of the scaled template: added at all l, subtracted at the samples
+    do i = 1, maxdelta
+        all_bar(lSet%l(i)) = all_bar(lSet%l(i)) - DeltaCL_bar(i)
+    end do
+    amp_bar = 0
+    slope_bar = 0
+    do il = lSet%lmin, lSet%l(maxdelta)
+        factor = TemplateAmplitudeFactor(amp, slope, il, d_amp, d_slope)
+        t_bar = all_bar(il)*template_cl(il)
+        amp_bar = amp_bar + t_bar*d_amp
+        slope_bar = slope_bar + t_bar*d_slope
+    end do
+    iCl_bar(1:maxdelta) = iCl_bar(1:maxdelta) + coef(:, 1)*amp_bar + coef(:, 2)*slope_bar
+
+    end subroutine InterpolateClArrTemplatedAdjoint
 
     pure subroutine Thermo_table_index(this, tau, i, d)
     ! Index into the log-spaced thermal history tables, and fractional offset within the step

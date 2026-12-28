@@ -1,0 +1,697 @@
+# Scalar perturbation equations in the CDM frame (synchronous gauge): time derivatives, line of sight sources and
+# transfer outputs. https://cosmologist.info/notes/CAMB.pdf . The format is described in README.md.
+#
+# x' is a conformal time derivative. rho_i, P are 8 pi G a^2 times densities and pressure, adotoa = a'/a.
+# clx_i are fractional density perturbations, q_i heat fluxes, v_i velocities. etak = k eta, and z and sigma are
+# the expansion and shear perturbations.
+
+# ---- Names supplied by the Fortran routine that includes the equations
+time        tau
+per_mode    k k2 tight
+per_mode_l  Kf denlk denlk2 polfack
+constants   slip_ep_boosted baryon_drag_max_rate_boosted tail_modes_T tail_modes_E State EV n W
+constants   OutputSources OutputTransfer CustomSources custom_sources_func ay ayprime
+constants   barssc0 Compton_CT line21_const CB1 max_nu Nnu CP ThermalNuBackground
+constants   ix_etak ix_clxc ix_clxb ix_vb nu_fluid_relax nu_fluid_relax_am2 nu_fluid_compress nu_fluid_max_rate
+routines    DarkEnergyStressEnergy DarkEnergyEvolve DarkEnergySoundSpeed NuFluidCoefficients interp_window
+routines    c_f_procpointer
+output      pig_tc pigdot_tc
+# ---- Combinations of tests that cannot happen, used to check that every value needed is set
+# SetupScalarEv (equations.f90) sets evolve_baryon_cs if Do21cm or Evolve_delta_xe (among others)
+assume not (State%CP%Evolve_delta_xe and not EV%evolve_baryon_cs)
+assume not (State%CP%Do21cm and not EV%evolve_baryon_cs)
+# expand_slip is tight or (... and tau < tight_tau), see its definition below
+assume not any(expand_slip) or any(tight) or tau < tight_tau
+assume not (any(tight) and not any(expand_slip))
+# EV%TightCoupling means every mode is tightly coupled: derivs passes tight = [EV%TightCoupling], and a batch changes
+# the layout of all its modes as soon as one ends tight coupling (UpdateBatch, PromoteTight)
+assume not (EV%TightCoupling and not any(tight))
+# SetupScalarEv gives flat models damped modes for the photons (tail_g, tail_pol at least 2), so cothxor_phot, the
+# last equation of the hierarchies of closed and open models, is not needed there
+assume not (State%flat and not EV%tail_g > 0)
+assume not (State%flat and not EV%tail_pol > 0)
+# With damped modes (flat, or q r > tail_min_kr max(boost, 0.1) >= 40 > 3 + 2 tail_pol) lmaxgpol = 3 + 2 tail_pol > 2
+assume not (EV%tail_pol > 0 and not lmaxgpol > 2)
+# Comparisons of the same number
+assume not (lmaxg == 2 and lmaxg > 2)
+
+# Routines and functions that take one k mode at a time
+mode_by_mode State%CP%DarkEnergy%diff_rhopi_Add_Term Get21cm_dTs Get21cm_source2
+mode_by_mode output_window_sources custom_sources_func
+
+define flat          = State%flat
+define closed        = State%closed
+define curv          = State%curv
+define r_curv        = State%curvature_radius
+define tau0          = State%tau0
+define tau_rec       = State%tau_maxvis                # time of last scattering
+define no_phot       = EV%no_phot_multpoles            # photon multipoles not evolved (late times)
+define no_nu         = EV%no_nu_multpoles              # neutrino multipoles not evolved (late times)
+define TightCoupling = EV%TightCoupling                # every mode is tightly coupled
+define high_ktau     = EV%high_ktau_neutrino_approx
+define tight_tau     = EV%ThermoData%tight_tau
+define lmaxg         = EV%lmaxg
+define lmaxgpol      = EV%lmaxgpol
+define lmaxnr        = EV%lmaxnr
+define lmaxline      = EV%lmaxline
+define want_lensing  = size(OutputSources, 2) > 2
+define line_21cm     = State%CP%Do21cm and State%CP%SourceTerms%line_reionization
+define windows       = State%num_redshiftwindows > 0
+define custom        = associated(CustomSources)
+define want_clxnu    = associated(OutputTransfer) or windows or custom    # massive neutrino density needed
+
+# ---- Massive neutrinos: eigenstate nu, momentum q in units of k_B T_nu0/c
+define eigenstates   = State%CP%Nu_mass_eigenstates
+define is_fluid      = EV%nu_fluid(nu)                 # followed as a fluid, not by momentum
+define mass_nu       = State%nu_masses(nu)
+define nu_q          = State%NuPerturbations%nu_q
+define kernel        = State%NuPerturbations%nu_int_kernel
+define lmaxq         = EV%lmaxnu_tau(nu)
+define pert_scale    = (mass_nu/nu_q(iq))**2/2         # relativistic expansion parameter
+# Terms of the momentum integrals, with aq = a m_nu/q and v = q/eps: density, heat flux and anisotropic stress
+define rho_term      = kernel(iq)*Psi(iq, 0)*sqrt(1 + aq*aq)
+define flux_term     = kernel(iq)*Psi(iq, 1)
+define stress_term   = kernel(iq)*Psi(iq, 2)*v
+
+# Momenta above the evolved ones are still ultra-relativistic enough to use the massless multipoles plus a
+# perturbative correction
+momenta iq = 1 .. State%NuPerturbations%nqmax, evolved for iq <= EV%nq(nu)
+
+variables
+    etak               at ix_etak
+    clxc               at ix_clxc
+    clxb               at ix_clxb
+    vb                 at ix_vb
+    g(l)               at EV%g_ix + l        # photon temperature multipoles
+    E(l)               at EV%polind + l      # photon polarization multipoles
+    r(l)               at EV%r_ix + l        # massless neutrino multipoles
+    Psi(iq, l)         at EV%nu_ix(nu) + (iq - 1)*(EV%lmaxnu_tau(nu) + 1) + l      # massive neutrino multipoles
+    dPsi(l)            at EV%nu_pert_ix + l  # first order mass correction to the massless multipoles
+    not_evolved Psi(iq, l) = r(l) + pert_scale*dPsi(l)
+    Fluid(l)           at EV%nu_ix(nu) + l   # massive neutrino fluid
+    Tg                 at EV%Tg_ix           # matter temperature perturbation
+    Ts                 at EV%Ts_ix           # 21cm spin temperature perturbation
+    xe_pert            at EV%xe_ix           # ionization fraction perturbation
+    line(l)            at EV%reion_line_ix + l                        # 21cm temperature multipoles
+    linepol(l)         at EV%reion_line_ix + EV%lmaxline - 1 + l      # 21cm polarization multipoles, l >= 2
+    clxg qg pig octg   = g(0) g(1) g(2) g(3)
+    E2 E3              = E(2) E(3)
+    E2_s E3_s octg_s   = E(2) E(3) g(3)      # as used in the sources, which also have their approximate values
+    clxr qr pir octr   = r(0) r(1) r(2) r(3)
+    f_clx f_p f_q f_pi = Fluid(0) Fluid(1) Fluid(2) Fluid(3)          # density, pressure, heat flux, stress
+
+equations
+
+# ================================================================================================= Background
+if any(tight) or (not no_phot and tau < tight_tau):
+    # opacity' is also used for the slip after tight coupling, before tight_tau
+    call a, cs2, opacity, opacity' = EV%ThermoData%Values(tau)
+else:
+    call a, cs2, opacity = EV%ThermoData%Values(tau)
+a2 = a*a
+
+read etak clxc clxb vb
+
+grhob_t = State%grhob/a
+grhoc_t = State%grhoc/a
+grhor_t = State%grhornomass/a2
+grhog_t = State%grhog/a2
+if EV%is_cosmological_constant:
+    grhov_t = State%grhov*a2
+    w_dark_energy_t = -1
+else:
+    call grhov_t, w_dark_energy_t = State%CP%DarkEnergy%BackgroundDensityAndPressure(State%grhov, a)
+
+dgrho_cb = grhob_t*clxb + grhoc_t*clxc                 # 8 pi a^2 sum rho_i clx_i, baryons and CDM
+dgq_b    = grhob_t*vb                                  # 8 pi a^2 sum (rho_i + p_i) v_i, baryons
+
+# ================================================================================================= Massive neutrinos
+# Densities and heat fluxes, as fractions of the mean density of each eigenstate, and totals
+for nu = 1 .. eigenstates:
+    grhormass = State%grhormass(nu)/a**2
+    # Density and pressure as ratio to massless neutrinos
+    call rhonu(nu), pnu(nu) = ThermalNuBackground%rho_P(a*mass_nu)
+    if is_fluid:
+        read f_clx f_q
+        clx_nu = f_clx
+        q_nu   = f_q
+    else:
+        am = a*mass_nu
+        momenta iq:
+            aq       = am/nu_q(iq)
+            clx_int  = sum(rho_term)
+            flux_int = sum(flux_term)
+        q_nu   = flux_int/rhonu(nu)
+        clx_nu = clx_int/rhonu(nu)
+    grhonu_i = grhormass*rhonu(nu)
+    gpnu_i   = grhormass*pnu(nu)
+    grhonu_t    = sum(grhonu_i)
+    gpres_nu    = sum(gpnu_i)
+    dgrho_matter = dgrho_cb + sum(grhonu_i*clx_nu)     # 8 pi a^2 sum rho_i clx_i, all matter
+    dgq_matter   = dgq_b + sum(grhonu_i*q_nu)
+    wnu(nu) = pnu(nu)/rhonu(nu)
+
+grho_matter = grhonu_t + grhob_t + grhoc_t
+grho        = grho_matter + grhor_t + grhog_t + grhov_t
+gpres_noDE  = gpres_nu + (grhor_t + grhog_t)/3         # without dark energy
+
+if flat:
+    adotoa  = sqrt(grho/3)
+    cothxor = 1/tau
+else:
+    adotoa       = sqrt((grho + State%grhok)/3)
+    cothxor      = 1/State%tanfunc(tau/r_curv)/r_curv  # 1/tau in the flat case
+    # The same for photons, from the time of last scattering after recombination
+    if tau > max(State%taurend, 1.1*tau_rec):
+        cothxor_phot = 1/State%tanfunc((tau - tau_rec)/r_curv)/r_curv
+    else:
+        cothxor_phot = cothxor                         # (flat models always use the tail for the photons)
+
+# ================================================================================================= Densities
+if no_nu:
+    # Radiation streaming approximation (arXiv:1104.2933), dropping opacity terms in the velocity: the radiation
+    # follows the potentials of the matter alone
+    z_m  = (0.5*dgrho_matter/k + etak)/adotoa
+    dz   = -adotoa*z_m - 0.5*dgrho_matter/k
+    clxr = -4*dz/k
+    qr   = -4/3*z_m
+    pir  = 0
+else:
+    read clxr qr pir
+
+if no_phot:
+    pig = 0
+    if not no_nu:
+        z_m  = (0.5*dgrho_matter/k + etak)/adotoa
+        dz   = -adotoa*z_m - 0.5*dgrho_matter/k
+        clxg = -4*dz/k - 4/k*opacity*(vb + z_m)
+        qg   = -4/3*z_m
+    else:
+        clxg = clxr - 4/k*opacity*(vb + z_m)
+        qg   = qr
+else:
+    read clxg qg
+    if not TightCoupling:
+        read pig
+    else:
+        pig = 0
+
+dgrho_noDE = dgrho_matter + grhog_t*clxg + grhor_t*clxr
+dgq_noDE   = dgq_matter + grhog_t*qg + grhor_t*qr
+
+photbar = grhog_t/grhob_t                              # photon over baryon density
+pb43    = 4/3*photbar
+
+# ================================================================================================= Dark energy
+if not EV%is_cosmological_constant:
+    call dgrho_de, dgq_de = DarkEnergyStressEnergy(a, dgq_noDE, dgrho_noDE, grho, grhov_t, w_dark_energy_t,
+        gpres_noDE, etak, adotoa, k, Kf(1), ay, ayprime, n/W, EV%w_ix)
+    dgrho = dgrho_noDE + dgrho_de
+    dgq   = dgq_noDE + dgq_de
+else:
+    dgrho = dgrho_noDE
+    dgq   = dgq_noDE
+
+# ================================================================================================= Constraints
+# z from eta, for numerical stability
+z = (0.5*dgrho/k + etak)/adotoa
+if flat:
+    sigma = z + 1.5*dgq/k2
+    etak' = 0.5*dgq
+else:
+    sigma = (z + 1.5*dgq/k2)/Kf(1)
+    etak' = 0.5*dgq + curv*z
+
+if not EV%is_cosmological_constant:
+    call DarkEnergyEvolve(w_dark_energy_t, EV%w_ix, a, adotoa, k, z, ay, ayprime, n/W)
+
+# ================================================================================================= Matter
+clxc'   = -k*z
+clxb'   = -k*(z + vb)
+clxgdot = -k*(4/3*z + qg)                              # also needed where clxg is not evolved
+
+# Baryon pressure perturbation, from the sound speed or the matter temperature
+if EV%evolve_baryon_cs:
+    if a > State%CP%Recomb%min_a_evolve_Tm:
+        Tmat = State%CP%Recomb%T_m(a)
+    else:
+        Tmat = State%CP%TCMB/a
+    if EV%evolve_TM:
+        read Tg
+        Delta_TM = Tg
+    else:
+        Delta_TM = clxg/4
+    delta_p_b = (barssc0*(1 - 0.75*State%CP%Yhe + (1 - State%CP%Yhe)*opacity*a2/State%akthom)
+        *Tmat*(clxb + Delta_TM))
+else:
+    Delta_TM = clxg/4
+    delta_p_b = cs2*clxb
+
+if State%CP%Evolve_delta_xe:
+    if EV%saha:
+        xe_saha  = State%CP%Recomb%x_e(a)
+        Delta_xe = (1 - xe_saha)/(2 - xe_saha)*(-clxb + (3/2 + CB1/Tmat)*Delta_TM)
+    else:
+        read xe_pert
+        Delta_xe = xe_pert
+else:
+    Delta_xe = 0
+
+if not TightCoupling and not no_phot:
+    read E2
+    polter = pig/10 + 9/15*E2                          # 2/15*(3/4 pig + 9/2 E2)
+    pigdot_2 = denlk(2)*qg - opacity*(pig - polter) + 8/15*k*sigma
+    # (no l=3 in closed models with hierarchies stopping at l=2)
+    if lmaxg > 2:
+        read octg
+        pig' = pigdot_2 - denlk2(2)*octg
+    else:
+        pig' = pigdot_2
+
+# ================================================================================================= Baryon velocity
+if no_phot:
+    # The velocity relative to the photons relaxes to its terminal value at the drag rate (limited if very fast)
+    drag = pb43*opacity + adotoa
+    vb'  = (-dz - min(drag, baryon_drag_max_rate_boosted*adotoa)
+        *(vb - 0.75*qg - (dz - 0.75*adotoa*qg + k*delta_p_b)/drag))
+else:
+    vbdot_exact = -adotoa*vb + k*delta_p_b - photbar*opacity*(4/3*vb - qg)
+
+    tau_c    = 1/opacity
+    fb       = 1/(1 + pb43)
+    tau_slip = tau_c*fb                                # relaxation time of vb - 3/4*qg
+    expand_slip = tight or (k*tau_slip < slip_ep_boosted and tau < tight_tau)
+    if any(expand_slip):
+        # Expansion in tau_c = 1/opacity, derived in docs/TightCoupling.ipynb. With slip = (vb - 3/4*qg)', the
+        # exact equations are
+        #   vb' = [-adotoa*vb + k*delta_p_b + k/4*pb43*(clxg - 2*Kf(1)*pig)]/(1 + pb43) + pb43/(1 + pb43)*slip
+        #   3/4*qg' = vb' - slip
+        # and slip and (in tight coupling) pig are expanded in tau_c, leaving out some small terms given in the
+        # notebook. After tight coupling ends, the slip is found in the same way from the evolved pig.
+        dln_tau_c    = -opacity'*tau_c
+        dln_tau_slip = dln_tau_c + adotoa*pb43*fb
+        slip_fac     = dln_tau_c - 2*adotoa*fb
+        gpres_bg     = gpres_noDE + w_dark_energy_t*grhov_t
+        adotdota     = (adotoa*adotoa - curv - gpres_bg)/2
+
+        # First order. Uses the expansion of vb - 3/4*qg, as errors in the evolved difference would otherwise grow
+        slip_1  = (tau_slip*(slip_fac*(-adotoa*vb + k*(delta_p_b - clxg/4))
+            - adotdota*vb - k/2*adotoa*clxg + k*(cs2*clxb' - clxgdot/4)))
+        vbdot_0 = (-adotoa*vb + k*delta_p_b + k/4*pb43*clxg)*fb
+
+        tight_modes sets pig, pig':
+            sigma_g = sigma + 3/4*qg                   # Newtonian gauge photon velocity
+            pig_1   = 32/45*k*tau_c*sigma_g
+            # Time derivatives of the shear + 3/4*qg, and pig, from the first-order results
+            vgdot_1   = vbdot_0 - (k/2*pb43*Kf(1)*pig_1 + slip_1)*fb
+            sigma_g'  = -2*adotoa*sigma - (grhog_t*pig_1 + grhor_t*pir)/k + etak/Kf(1) + vgdot_1
+            pigdot_tc = 32/45*k*tau_c*(sigma_g' + dln_tau_c*sigma_g)
+            pig  = pig_1
+            pig' = pigdot_tc
+
+        # Main second-order terms of the slip
+        vgdot  = vbdot_0 - (k/2*pb43*Kf(1)*pig + slip_1)*fb
+        slip_2 = (slip_1 + tau_slip*(k/2*Kf(1)*(pig' + (2*adotoa + slip_fac)*pig)
+            - (2*dln_tau_slip + 2*adotoa + slip_fac)*slip_1 - tau_slip*k2/3*vgdot))
+
+        # After tight coupling, also relax vb - 3/4*qg to its value in the expansion (at a rate that does not limit
+        # the step size), otherwise errors in the slip accumulate
+        slip = where(tight, slip_2, slip_2 - k*(vb - 3/4*qg - tau_slip*(-adotoa*vb + k*(delta_p_b - clxg/4
+            + Kf(1)*pig/2) - slip_2)))
+
+        tight_modes sets pig:
+            # pig to third order: [1 - 11/6*tau_c*d/dtau + 83/18*(tau_c*d/dtau)**2 - 29/70*(k*tau_c)**2*Kf(2)]
+            # acting on 32/45*k*tau_c*(sigma + 3/4*qg), where in the third-order terms qg'' is from the pressure
+            pig_tc = (pig_1 - 11/6*tau_c*pigdot_tc + 32/45*k*tau_c**3*(83/18
+                *(3*dln_tau_c*sigma_g' + 2*dln_tau_c**2*sigma_g + pb43*fb*k/4*clxgdot) - 29/70*k2*Kf(2)*sigma_g))
+            pig = pig_tc
+
+        vb' = where(expand_slip, vbdot_0 + pb43*fb*(slip - k/2*Kf(1)*pig), vbdot_exact)
+    else:
+        vb' = vbdot_exact
+
+# ================================================================================================= Photons
+if not no_phot:
+    clxg' = clxgdot
+    qg'   = 4/3*(-vb' - adotoa*vb + delta_p_b*k)/pb43 + denlk(1)*clxg - denlk2(1)*pig
+
+    if not TightCoupling:
+        # Temperature
+        hierarchy g, l = 3 .. lmaxg:
+            g(l)' = (denlk(l)*g(l-1) - denlk2(l)*g(l+1)) - opacity*g(l)
+            # Truncate assuming free streaming from last scattering
+            last: g(l)' = k*g(l-1) - (l + 1)*cothxor_phot*g(l) - opacity*g(l)
+            # In closed models the longest modes have no higher multipoles (Kf = 0), so this is exact
+            closed_end: g(l)' = denlk(l)*g(l-1) - opacity*g(l)
+            tail EV%tail_g modes tail_modes_T scattering opacity coupling denlk2(3):
+                g(3)' = denlk(3)*g(2) - opacity*g(3)
+
+        # Polarization
+        if EV%tail_pol > 0 or lmaxgpol > 2:
+            read E3
+            E2' = -opacity*(E2 - polter) - k/3*Kf(2)*E3
+        else:
+            E2' = -opacity*(E2 - polter)               # closed case
+        hierarchy E, l = 3 .. lmaxgpol:
+            E(l)' = -opacity*E(l) + (denlk(l)*E(l-1) - polfack(l)*E(l+1))
+            last: E(l)' = -opacity*E(l) + k*EV%poltruncfac*E(l-1) - (l + 3)*cothxor_phot*E(l)
+            closed_end: E(l)' = denlk(l)*E(l-1) - opacity*E(l)
+            tail EV%tail_pol modes tail_modes_E scattering opacity coupling polfack(3):
+                E(3)' = denlk(3)*E(2) - opacity*E(3)
+
+        absent_in_tight_coupling g(2 .. lmaxg), E(2 .. lmaxgpol)
+
+# ================================================================================================= Massless neutrinos
+if not no_nu:
+    clxr' = -k*(4/3*z + qr)
+    qr'   = denlk(1)*clxr - denlk2(1)*pir
+    if high_ktau:
+        # Fluid approximation for k tau >> 1, more accurate when there are reflections from lmax (arXiv:1104.2933)
+        pir' = -3*pir*cothxor - clxr'
+    else:
+        if lmaxnr > 2:
+            read octr
+            pir' = denlk(2)*qr - denlk2(2)*octr + 8/15*k*sigma
+            hierarchy r, l = 3 .. lmaxnr:
+                r(l)' = (denlk(l)*r(l-1) - denlk2(l)*r(l+1))
+                last: r(l)' = k*r(l-1) - (l + 1)*cothxor*r(l)
+                tail EV%tail_nu modes tail_modes_T scattering 0 coupling denlk2(3):
+                    r(3)' = denlk(3)*r(2)
+        else:
+            pir' = denlk(2)*qr + 8/15*k*sigma
+
+# ================================================================================================= Baryon temperature
+if EV%evolve_baryon_cs:
+    if EV%evolve_TM:
+        Delta_TCMB = clxg/4
+        xe   = State%CP%Recomb%x_e(a)
+        Trad = State%CP%TCMB/a
+        # Matter temperature. Recfast_CT = (8/3)*(sigma_T/(m_e*C))*a_R in Mpc [a_R = radiation constant]
+        Tg' = (-2*k*(z + vb)/3 - a*Compton_CT*(Trad**4)*xe/(1 + xe + State%fHe)
+            *((1 - Trad/Tmat)*(Delta_TCMB*4 + Delta_xe/(1 + xe/(1 + State%fHe)))
+            + Trad/Tmat*(Delta_TM - Delta_TCMB)))
+        if State%CP%Evolve_delta_Ts:
+            read Ts
+            Ts' = Get21cm_dTs(a, clxb, Ts, Delta_TCMB, Delta_TM, Tmat, Trad, xe)
+    else:
+        if State%CP%Evolve_delta_Ts:
+            read Ts
+            Ts' = -k*(4/3*z + qg)/4                    # assume it follows Delta_TM, which follows clxg
+
+if State%CP%Evolve_delta_xe and not EV%saha:
+    xe_pert' = State%CP%Recomb%dDeltaxe_dtau(a, Delta_xe, clxb, Delta_TM, k*z/3, k*vb, adotoa)
+
+# ================================================================================================= 21cm line
+# Multipoles of the 21cm temperature (l = 0 .. lmaxline) and polarization (l = 2 .. lmaxline), for reionization
+if line_21cm:
+    if EV%evolve_TM and tau > EV%ThermoData%tau_start_redshiftwindows:
+        polter_line = line(2)/10 + 9/15*linepol(2)
+        call wing_t, wing2_t, winv_t = interp_window(State%TimeSteps, State%Redshift_W(1), tau)
+        Delta_source2 = Get21cm_source2(a, clxb, Delta_TCMB, Delta_TM, Delta_xe, Tmat, Trad, xe,
+            k*(z + vb)/adotoa/3)
+
+        # Drop some small terms, since the multipoles only enter into reionization anyway
+        line(0)' = -k*line(1) + wing_t*clxb + wing2_t*Delta_source2 + k*z/3*winv_t
+        line(1)' = denlk(1)*line(0) - denlk2(1)*line(2) - opacity*line(1) - wing2_t*(qg/4 - vb/3)
+        line(2)' = (denlk(2)*line(1) - denlk2(2)*line(3) + opacity*(polter_line - line(2)) - 2/15*k*sigma*winv_t
+            - wing2_t*pig/4)
+
+        # Higher multipoles (source windows are only supported in flat models, which always use the modes for l > 3)
+        line(3)' = denlk(3)*line(2) - opacity*line(3)
+        damped_modes line(3): EV%tail_g modes tail_modes_T scattering opacity coupling denlk2(3)
+        if not TightCoupling:
+            # Photon multipoles above the quadrupole (negligible, and not evolved, in tight coupling; the photon
+            # hierarchy is not truncated at late times when line_reionization is set). The equations are linear, so
+            # the same applies to the modes used for l > 3.
+            add l = 3 .. lmaxline: line(l)' = -wing2_t*g(l)/4
+
+        linepol(2)' = -opacity*(linepol(2) - polter_line) - k/3*Kf(2)*linepol(3)
+        linepol(3)' = denlk(3)*linepol(2) - opacity*linepol(3)
+        damped_modes linepol(3): EV%tail_pol modes tail_modes_E scattering opacity coupling polfack(3)
+        zero linepol(4 + 2*EV%tail_pol .. lmaxline)'   # (there are fewer modes than for the temperature)
+    else:
+        zero line(0 .. lmaxline)', linepol(2 .. lmaxline)'
+
+# ================================================================================================= Massive neutrinos
+for nu = 1 .. eigenstates:
+    if is_fluid:
+        # Density, pressure, heat flux and anisotropic stress perturbations, divided by the mean density: velocity
+        # moments of the Boltzmann equation as in astro-ph/0203507, closed by relaxation of the stress on the
+        # free-streaming time. In the Newtonian gauge the pressure relaxes to its value in a static potential,
+        # nu_cs2*density, and the anisotropic stress to zero.
+        am_f = a*mass_nu
+        call nu_pdot, nu_cs2 = NuFluidCoefficients(am_f, wnu(nu))
+        read f_clx f_p f_q f_pi
+        Hsigma_k = adotoa*sigma/k
+        nu_relax = k*nu_fluid_relax/sqrt(am_f**2 + nu_fluid_relax_am2)
+        nu_damp  = adotoa*(wnu(nu)*(9.1 - 9.3*wnu(nu)) - 2) - nu_relax
+        # Newtonian gauge flux of the pressure
+        nu_G11 = nu_fluid_compress*nu_pdot*(f_q/(1 + wnu(nu)) + sigma)
+
+        clx_rate = -k*((1 + wnu(nu))*z + f_q) + 3*adotoa*(wnu(nu)*f_clx - f_p)
+        p_rate   = (nu_damp*f_p - k/3*(nu_G11 + nu_pdot*(z - sigma))
+            + nu_relax*(nu_pdot*Hsigma_k + nu_cs2*(f_clx - 3*(1 + wnu(nu))*Hsigma_k)))
+        q_rate   = (3*wnu(nu) - 1)*adotoa*f_q + k*(f_p - 2/3*Kf(1)*f_pi)
+        pi_rate  = nu_damp*f_pi + 0.4*k*nu_G11
+
+        nu_static = 1 - min(1, nu_fluid_max_rate*adotoa/nu_relax)**2
+        if any(nu_static > 0):
+            # Relaxation too fast to be worth following (when the density perturbation is tiny): change continuously
+            # to following the response to a static potential psi_N at a limited rate
+            psi_N = -(dgrho + 3*adotoa*dgq/k)/(2*k2*Kf(1))
+            f_clx' = ((1 - nu_static)*clx_rate + nu_static
+                *nu_fluid_max_rate*adotoa*((1 + wnu(nu))*(3*Hsigma_k - psi_N/nu_cs2) - f_clx))
+            f_p'   = ((1 - nu_static)*p_rate + nu_static
+                *nu_fluid_max_rate*adotoa*(nu_pdot*Hsigma_k - (1 + wnu(nu))*psi_N - f_p))
+            f_q'   = ((1 - nu_static)*q_rate + nu_static
+                *(adotoa*((3*wnu(nu) - 1)*f_q + nu_pdot*sigma - nu_fluid_max_rate*((1 + wnu(nu))*sigma + f_q))
+                - k*(1 + wnu(nu))*psi_N))
+            f_pi'  = (1 - nu_static)*pi_rate - nu_static*nu_fluid_max_rate*adotoa*f_pi
+        else:
+            f_clx' = clx_rate
+            f_p'   = p_rate
+            f_q'   = q_rate
+            f_pi'  = pi_rate
+    else:
+        for iq = 1 .. EV%nq(nu):
+            aq = a*mass_nu/nu_q(iq)
+            v  = 1/sqrt(1 + aq*aq)                     # velocity q/eps
+            Psi(iq, 0)' = -k*(4/3*z + v*Psi(iq, 1))
+            Psi(iq, 1)' = v*(denlk(1)*Psi(iq, 0) - denlk2(1)*Psi(iq, 2))
+            if lmaxq == 2:
+                Psi(iq, 2)' = -Psi(iq, 0)' - 3*cothxor*Psi(iq, 2)
+            else:
+                Psi(iq, 2)' = v*(denlk(2)*Psi(iq, 1) - denlk2(2)*Psi(iq, 3)) + k*8/15*sigma
+                hierarchy Psi(iq), l = 3 .. lmaxq:
+                    Psi(iq, l)' = v*(denlk(l)*Psi(iq, l-1) - denlk2(l)*Psi(iq, l+1))
+                    last: Psi(iq, l)' = k*v*Psi(iq, l-1) - (l + 1)*cothxor*Psi(iq, l)
+                    tail EV%tail_nu_tau(nu) modes tail_modes_T speed k*v scattering 0 coupling v*denlk2(3):
+                        Psi(iq, 3)' = v*denlk(3)*Psi(iq, 2)
+
+# First order mass correction, used for the momenta that are not evolved
+if State%CP%Num_Nu_massive > 0 and EV%has_nu_relativistic:
+    dPsi(0)' = +k*a2*qr - k*dPsi(1)
+    hierarchy dPsi, l = 1 .. EV%lmaxnu_pert:
+        dPsi(l)' = -a2*(denlk(l)*r(l-1) - denlk2(l)*r(l+1)) + (denlk(l)*dPsi(l-1) - denlk2(l)*dPsi(l+1))
+        last: dPsi(l)' = k*(dPsi(l-1) - a2*r(l-1)) - (l + 1)*cothxor*dPsi(l)
+        tail EV%tail_nu modes tail_modes_T scattering 0 coupling denlk2(3):
+            dPsi(3)' = denlk(3)*dPsi(2)
+    if EV%tail_nu > 0:
+        # forcing by the massless multipole l = 3 and its damped modes
+        add l = 0 .. 2*EV%tail_nu: dPsi(3 + l)' = -a2*r(3 + l)'
+
+# ================================================================================================= Outputs
+if associated(OutputTransfer) or associated(OutputSources):
+    # Polarization and octopole, and derivatives, as given by the evolved variables or their approximations
+    if TightCoupling or no_phot:
+        E2_s  = 0
+        E3_s  = 0
+        E2_s' = 0
+        E3_s' = 0
+    else:
+        read E2_s E2_s'
+        if lmaxgpol > 2:
+            read E3_s E3_s'
+        else:
+            E3_s  = 0
+            E3_s' = 0
+    if no_nu:
+        pir' = 0
+        qr'  = -4*dz/3
+    if no_phot:
+        pig'    = 0
+        octg_s  = 0
+        octg_s' = 0
+        qg'     = -4*dz/3
+    else:
+        if lmaxg == 2:
+            octg_s  = 0
+            octg_s' = 0
+        elif not TightCoupling:
+            read octg_s octg_s'
+        # (ApplyScalarSwitch in equations.f90 uses the same expansion, with l = 3 to higher order)
+        tight_modes sets E2_s, octg_s, E3_s, E2_s', E3_s', octg_s':
+            E2_s    = pig/4 - 5/8*pig'/opacity
+            octg_s  = 3/7*k/opacity*pig
+            E3_s    = 3/7*k/opacity*E2_s
+            E2_s'   = pig'/4
+            E3_s'   = 0
+            octg_s' = 0
+    if EV%is_cosmological_constant:
+        dgrho_de = 0
+        dgq_de   = 0
+
+    # Massive neutrino anisotropic stress and its derivative (and density, if needed)
+    for nu = 1 .. eigenstates:
+        grhormass_o = State%grhormass(nu)/a**2
+        if is_fluid:
+            read f_clx f_pi f_pi'
+            if want_clxnu:
+                clxnu_i = f_clx
+            pinu    = f_pi
+            pinudot = f_pi'
+        else:
+            am_o = a*mass_nu
+            momenta iq:
+                aq     = am_o/nu_q(iq)
+                aqdot  = aq*adotoa
+                v      = 1/sqrt(1 + aq*aq)
+                vdot   = -aq*aqdot/(1 + aq*aq)**1.5
+                pi_int    = sum(stress_term)
+                pidot_int = sum(kernel(iq)*(Psi(iq, 2)'*v + Psi(iq, 2)*vdot))
+            if want_clxnu:
+                momenta iq:
+                    aq        = am_o/nu_q(iq)
+                    clxnu_int = sum(rho_term)
+                clxnu_i = clxnu_int/rhonu(nu)
+            pinu     = pi_int/rhonu(nu)
+            rhonudot = ThermalNuBackground%drho(a*mass_nu, adotoa)
+            pinudot  = pidot_int/rhonu(nu) - rhonudot/rhonu(nu)*pinu
+        grho_o = grhormass_o*rhonu(nu)
+        gpnu_o = grhormass_o*pnu(nu)
+        grhonu_sum = sum(grho_o)
+        if want_clxnu:
+            dgrhonu = sum(grho_o*clxnu_i)
+        dgpi      = grhor_t*pir + grhog_t*pig + sum(grho_o*pinu)                # total anisotropic stress
+        dgpi_diff = sum(pinu*(3*gpnu_o - grho_o))                                # sum (3 p_nu - rho_nu) pi_nu
+        pidot_sum = grhog_t*pig' + grhor_t*pir' + sum(grho_o*pinudot)
+
+    if State%CP%Num_Nu_massive /= 0 and want_clxnu:
+        clxnu = dgrhonu/grhonu_sum
+    else:
+        clxnu = 0
+    gpres = gpres_noDE + w_dark_energy_t*grhov_t
+    diff_rhopi_noDE = pidot_sum - (4*dgpi + dgpi_diff)*adotoa
+    # dark energy classes with is_cosmological_constant set are assumed to have no anisotropic stress term
+    if not EV%is_cosmological_constant:
+        diff_rhopi = diff_rhopi_noDE + State%CP%DarkEnergy%diff_rhopi_Add_Term(dgrho_de, dgq_de, grho, gpres,
+            w_dark_energy_t, State%grhok, adotoa, Kf(1), k, grhov_t, z, k2, ayprime, ay, EV%w_ix)
+    else:
+        diff_rhopi = diff_rhopi_noDE
+    phi = -((dgrho + 3*dgq*adotoa/k)/Kf(1) + dgpi)/(2*k2)   # Weyl potential
+
+    transfers:
+        transfer kh     = k/(State%CP%H0/100)
+        transfer cdm    = clxc
+        transfer b      = clxb
+        transfer g      = clxg
+        transfer r      = clxr
+        transfer nu     = clxnu
+        transfer tot    = dgrho_matter/grho_matter     # includes neutrinos
+        transfer nonu   = (grhob_t*clxb + grhoc_t*clxc)/(grhob_t + grhoc_t)
+        transfer tot_de = dgrho/grho_matter
+        transfer Weyl   = k2*phi                       # k^2 times the Weyl potential
+        # k^2 times the Newtonian gauge potentials, which differ from the Weyl potential by the total anisotropic
+        # stress: Psi_N = Phi - dgpi/2/k^2, Phi_N = Phi + dgpi/2/k^2
+        transfer Psi_N             = k2*phi - dgpi/2
+        transfer Phi_N             = k2*phi + dgpi/2
+        transfer Newt_vel_cdm      = -k*sigma/adotoa
+        transfer Newt_vel_baryon   = -k*(vb + sigma)/adotoa
+        transfer vel_baryon_cdm    = vb
+        if State%CP%Do21cm:
+            Tspin_t = State%CP%Recomb%T_s(a)
+            xe_t    = State%CP%Recomb%x_e(a)
+            Trad_t  = State%CP%TCMB/a
+
+            tau_eps = a*line21_const*State%Nnow/a**3/adotoa/Tspin_t/1000
+            source2_t = Get21cm_source2(a, clxb, clxg/4, Delta_TM, Delta_xe, Tmat, Trad_t, xe_t,
+                k*(z + vb)/adotoa/3)
+            tau_fac = tau_eps/(exp(tau_eps) - 1)
+            if State%CP%SourceTerms%use_21cm_mK:
+                Tb_1 = (1 - exp(-tau_eps))*a*1000      # times Tspin - Trad, which is zero at high redshift
+                monopole_fac = Tb_1*Trad_t
+                Tb = Tb_1*(Tspin_t - Trad_t)
+            else:
+                Tb = 1
+                monopole_fac = Trad_t/(Tspin_t - Trad_t)
+            transfer monopole = (Tb*clxb + monopole_fac*source2_t
+                + Tb*(tau_fac - 1)*(clxb - (source2_t + clxg/4)))
+            transfer vnewt    = Tb*tau_fac*k*(vb + sigma)/adotoa
+            transfer Tmat     = Tb*Delta_TM
+
+    sources:
+        call a_s, opacity_s, opacity_s', opacity_s'', visibility, visibility', visibility'', exptau, lenswindow = (
+            EV%ThermoData%IonizationFunctionsAtTime(tau))
+
+        phi'   = (1/2)*(adotoa*(-dgpi - 2*k2*phi) + dgq*k - diff_rhopi + k*sigma*(gpres + grho))/k2
+        sigma' = -adotoa*sigma - 1/2*dgpi/k + k*phi    # time derivative of shear
+        # Quadrupole source and derivatives, polter = pi_g/10 + 3/5 E_2
+        polter_s   = pig/10 + 9/15*E2_s
+        polter_s'  = (1/10)*pig' + (3/5)*E2_s'
+        polter_s'' = (-2/25*adotoa*dgq/(k*Kf(1)) - 4/75*adotoa*k*sigma - 4/75*dgpi - 2/75*dgrho/Kf(1)
+            - 3/50*k*octg_s'*Kf(2) + (1/25)*k*qg' - 1/5*k*Kf(2)*E3_s'
+            + (-1/10*pig + (7/10)*polter_s - 3/5*E2_s)*opacity_s'
+            + (-1/10*pig' + (7/10)*polter_s' - 3/5*E2_s')*opacity_s)
+
+        # Temperature source terms, after integrating by parts in conformal time
+        ISW        = 2*phi'*exptau                     # phi' + psi' in Newtonian gauge
+        monopole   = (-etak/(k*Kf(1)) + 2*phi + clxg/4)*visibility
+        doppler    = ((sigma + vb)*visibility' + (sigma' + vb')*visibility)/k
+        quadrupole = ((5/8)*(3*polter_s*visibility'' + 6*polter_s'*visibility'
+            + (k**2*polter_s + 3*polter_s'')*visibility)/k**2)
+
+        source 1 = ISW + doppler + monopole + quadrupole
+        if flat:
+            ang_dist = tau0 - tau                      # f_K(x) = x
+        else:
+            ang_dist = f_K(tau0 - tau)
+        if tau < tau0:
+            source 2 = visibility*polter_s*(15/8)/(ang_dist**2*k2)   # E polarization; factor of four as no 1/16 later
+        if want_lensing:
+            if tau > tau_rec and tau0 - tau > 0.1:
+                # Lensing potential, including the factor of two
+                if flat:
+                    source 3 = -2*phi*(tau - tau_rec)/((tau0 - tau_rec)*ang_dist)
+                else:
+                    source 3 = -2*phi*f_K(tau - tau_rec)/(f_K(tau0 - tau_rec)*ang_dist)
+        if windows and size(OutputSources, 2) > 3:
+            # Window sources need room in OutputSources and EV%OutputStep on the TimeSteps grid; the time evolution
+            # (GetOutputEvolutionFork) passes only the 3 CMB sources, with OutputStep = 0
+            call output_window_sources(EV, OutputSources, ay, ayprime, tau, a, adotoa, grho, gpres, k, etak, z,
+                etak', phi, phi', sigma, sigma', dgrho, clxg, clxb, clxc, clxnu, Delta_TM, Delta_xe, dgq, qg, vb,
+                qg', vb', dgpi, pig, pig', diff_rhopi, polter_s, polter_s', polter_s'', octg_s, octg_s',
+                [E2_s, E3_s], [E2_s', E3_s'], opacity_s, opacity_s', opacity_s'', visibility, visibility',
+                visibility'', exptau, Kf(1), Kf(2))
+        if custom:
+            call cs2_de = DarkEnergySoundSpeed()
+            grhov_nonzero = where(grhov_t /= 0, grhov_t, 1)  # dark energy density can be set to zero early on
+            call custom_sources_func = c_f_procpointer(CP%CustomSources%c_source_func)
+            call custom_sources_func(CustomSources, tau, a, adotoa, grho, gpres, w_dark_energy_t, cs2_de, grhob_t,
+                grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, k, etak, etak', phi, phi', sigma, sigma', dgrho,
+                clxg, clxb, clxc, clxr, clxnu, dgrho_de/grhov_nonzero, delta_p_b, dgq, qg, qr,
+                dgq_de/grhov_nonzero, vb, qg', qr', vb', dgpi, pig, pir, pig', pir', diff_rhopi, polter_s,
+                polter_s', polter_s'', octg_s, octg_s', [E2_s, E3_s], [E2_s', E3_s'], opacity_s, opacity_s',
+                opacity_s'', visibility, visibility', visibility'', exptau, tau0, tau_rec, Kf, f_K)
+
+# ================================================================================================= Integrals
+# Also needed when an eigenstate is changed from momentum to fluid variables (SetNuFluidVariables)
+routine Nu_Integrate_L012(EV, y, a, nu) gives drhonu, fnu, dpnu, pinu:
+    am = a*mass_nu
+    momenta iq:
+        aq = am/nu_q(iq)
+        v  = 1/sqrt(1 + aq*aq)
+        drhonu  = sum(rho_term)
+        fnu     = sum(flux_term)
+        dp_int  = sum(kernel(iq)*Psi(iq, 0)*v)
+        pinu    = sum(stress_term)
+    dpnu = dp_int/3

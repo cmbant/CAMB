@@ -30,7 +30,7 @@
     use results
     use MassiveNu
     use DarkEnergyInterface
-    use RungeKutta75Module, only: TRungeKutta75, rk75_nwork
+    use RungeKutta75Module, only: TRungeKutta75, TStepRecord, rk75_nwork
     use Transfer
     implicit none
     public
@@ -161,7 +161,7 @@
         logical has_nu_relativistic
 
         ! True for eigenstates evolved as a fluid instead of a momentum hierarchy, and the times to switch to it
-        ! (see SwitchToNuFluid)
+        ! (see SetNuFluidVariables)
         logical nu_fluid(max_nu)
         real(dl) NuFluidTime(max_nu)
         ! Time when acoustic oscillations have been erased by diffusion, so the radiation is no longer evolved
@@ -220,6 +220,30 @@
         real(dl) :: no_nu_multpoles, no_phot_multpoles, saha, evolve_TM
     end type TScalarSwitchTimes
 
+    ! Kinds of change of variables recorded for the adjoint: the switch sw of a mode (ApplyScalarSwitch), and giving
+    ! a mode still tightly coupled the variables without tight coupling (PromoteTight in equations_batch.f90)
+    integer, parameter, public :: record_switch = 1, record_promote = 2
+
+    ! A change of variables of one mode of a batch, after step steps%nstep, with the mode and its variables before it
+    type, public :: TScalarSwitchRecord
+        integer :: step = 0, lane = 0, kind = 0
+        real(dl) :: tau = 0
+        type(TScalarSwitchTimes) :: sw
+        type(TEvolutionLayout) :: EV
+        real(dl), allocatable :: y(:)
+        ! Set by the adjoint: the cotangent of the variables after the change
+        real(dl), allocatable :: ybar(:)
+    end type TScalarSwitchRecord
+
+    ! The record of the evolution of a batch of modes: its accepted steps and changes of variables
+    type, public :: TScalarRecord
+        type(TStepRecord) :: steps
+        integer :: nswitch = 0
+        type(TScalarSwitchRecord), allocatable :: switches(:)
+    contains
+    procedure :: AddSwitch => TScalarRecord_AddSwitch
+    end type TScalarRecord
+
     abstract interface
     subroutine TSource_func(sources, tau, a, adotoa, grho, gpres, w_lam, cs2_lam, &
         grhob_t, grhor_t, grhoc_t, grhog_t, grhov_t, grhonu_t, &
@@ -273,7 +297,7 @@
     ! slip_ep and baryon_drag_max_rate scaled by the accuracy settings (set in GaugeInterface_Init)
     real(dl) :: slip_ep_boosted, baryon_drag_max_rate_boosted
 
-    ! Massive neutrino fluid (equations_scalar.f90; derivation in docs/changelog/perturbation_approximations.tex).
+    ! Massive neutrino fluid (equations/scalar.eqs; derivation in docs/changelog/perturbation_approximations.tex).
     ! Replaces the momentum hierarchy of an eigenstate at the first time when, for any element, a*mass > nu_fluid_am
     ! (mass in units of the neutrino temperature) and k*tau > nu_fluid_ktau + 0.15*max(0, mass - 600), all scaled by
     ! the accuracy settings. This is when the initial perturbation has streamed away: that needs a spread in velocities,
@@ -304,6 +328,9 @@
 
     real(dl), allocatable :: nu_tau_notmassless(:, :)
     real(dl) nu_tau_nonrelativistic_physical(max_nu), nu_tau_nonrelativistic(max_nu)
+    ! Neutrino masses used to choose the number of multipoles. Set by GaugeInterface_Init, so that the adjoint can keep
+    ! the variables of the recorded model when using the equations of neighbouring ones
+    real(dl) nu_layout_masses(max_nu)
 
     procedure(state_function), private :: dtauda
 
@@ -518,61 +545,47 @@
 
     end subroutine GetScalarSwitchTimes
 
-    subroutine ApplyScalarSwitch(EV, y, tau, sw, ind)
+    subroutine ApplyScalarSwitch(EV, y, tau, sw)
     ! Change the approximation or variables at tau = sw%next, as found by GetScalarSwitchTimes
-    use Recombination, only: CB1
     type(EvolutionVars) EV
     real(dl) y(EV%nvar)
     real(dl), intent(in) :: tau
     type(TScalarSwitchTimes), intent(in) :: sw
-    integer, intent(inout) :: ind
-    type(TEvolutionLayout) EVout
+    type(TEvolutionLayout) EVin
     real(dl) yout(EV%nvar)
+
+    EVin = EV%TEvolutionLayout
+    call SetScalarSwitchLayout(EVin, EV%TEvolutionLayout, sw)
+    call SwitchScalarVariables(EVin, EV%TEvolutionLayout, y, yout, tau, sw)
+    y = yout
+
+    end subroutine ApplyScalarSwitch
+
+    subroutine SetScalarSwitchLayout(EV, EVout, sw)
+    ! The approximations and variables of the mode EV after the switch at sw%next
+    type(TEvolutionLayout), intent(in) :: EV
+    type(TEvolutionLayout), intent(out) :: EVout
+    type(TScalarSwitchTimes), intent(in) :: sw
     integer nu_i
-    real(dl) cs2, opacity, dopacity, k_tau_c, taupigdot, next_switch
-    real(dl) Delta_TM, xe, a
+    real(dl) next_switch
 
     next_switch = sw%next
-    EVout = EV%TEvolutionLayout
+    EVout = EV
 
     if (next_switch == EV%TightSwitchoffTime) then
         ! TightCoupling
         EVout%TightCoupling = .false.
         EVout%TightSwitchoffTime = sw%noSwitch
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        EV%TEvolutionLayout = EVout
-        y = yout
-        ind = 1
-        ! Set up variables with their tight coupling values
-        y(EV%g_ix + 2) = EV%pig
-        call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
-
-        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs
-        k_tau_c = EV%k_buf/opacity
-        taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
-        y(EV%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
-        ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
-        if (EV%lmaxg > 2) y(EV%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
-        if (EV%lmaxgpol > 2) y(EV%polind + 3) = 3._dl/7*k_tau_c*(y(EV%polind + 2) - taupigdot/4)
     else if (next_switch == sw%ktau) then
         ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
         EVout%high_ktau_neutrino_approx = .true.
         EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%nu_massless) then
         ! Mass starts to become important, start evolving next momentum mode
         do nu_i = 1, CP%Nu_mass_eigenstates
             if (EV%nq(nu_i) /= State%NuPerturbations%nqmax) then
                 if (next_switch == nu_tau_notmassless(next_nu_nq(EV%nq(nu_i)), nu_i)) then
                     EVout%nq(nu_i) = next_nu_nq(EV%nq(nu_i))
-                    call SetupScalarArrayIndices(EVout)
-                    call CopyScalarVariableArray(y, yout, EV, EVout)
-                    EV%TEvolutionLayout = EVout
-                    y = yout
                     exit
                 end if
             end if
@@ -583,65 +596,109 @@
             if (.not. EV%nu_nonrelativistic(nu_i) .and. .not. EV%nu_fluid(nu_i) .and. &
                 next_switch == nu_tau_nonrelativistic(nu_i)) then
                 EVout%nu_nonrelativistic(nu_i) = .true.
-                call SetupScalarArrayIndices(EVout)
-                call CopyScalarVariableArray(y, yout, EV, EVout)
-                EV%TEvolutionLayout = EVout
-                y = yout
                 exit
             end if
         end do
     else if (next_switch == sw%nu_fluid) then
         ! Replace the momentum hierarchy of one or more eigenstates by a fluid
-        call EV%ThermoData%Values(tau, a, cs2, opacity)
-        call SwitchToNuFluid(EV, a, y, EV%NuFluidTime(1:CP%Nu_mass_eigenstates) == next_switch &
-            .and. .not. EV%nu_fluid(1:CP%Nu_mass_eigenstates))
+        do nu_i = 1, CP%Nu_mass_eigenstates
+            if (EV%NuFluidTime(nu_i) == next_switch .and. .not. EV%nu_fluid(nu_i)) then
+                EVout%nu_fluid(nu_i) = .true.
+                EVout%nq(nu_i) = State%NuPerturbations%nqmax
+            end if
+        end do
     else if (next_switch == sw%no_nu_multpoles) then
         ! Turn off neutrino hierarchies at late time where slow and not needed.
-        ind = 1
         EVout%no_nu_multpoles = .true.
         EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%no_phot_multpoles) then
         ! Turn off photon hierarchies at late time where slow and not needed.
-        ind = 1
         EVout%no_phot_multpoles = .true.
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%saha) then
         ! Sources
-        ind = 1
         EVout%saha = .false.
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        call EV%ThermoData%Values(tau, a, cs2, opacity)
-        y = yout
-        EV%TEvolutionLayout = EVout
-        Delta_TM = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
-        xe = CP%Recomb%x_e(a)
-        y(EV%xe_ix) = (1 - xe)/(2 - xe)*(-y(ix_clxb) + (3./2 + CB1/(CP%TCMB/a))*Delta_TM)
     else if (next_switch == sw%evolve_TM) then
         ! Sources
-        ind = 1
         EVout%evolve_TM = .true.
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
-        y(EV%Tg_ix) = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
+    end if
+    call SetupScalarArrayIndices(EVout)
+
+    end subroutine SetScalarSwitchLayout
+
+    subroutine SwitchScalarVariables(EV, EVout, y, yout, tau, sw)
+    ! The variables yout after the switch at tau = sw%next from EV to EVout (from SetScalarSwitchLayout)
+    use Recombination, only: CB1
+    type(TEvolutionLayout), intent(in) :: EV, EVout
+    real(dl), intent(in) :: y(EV%nvar)
+    real(dl), intent(out) :: yout(EV%nvar)
+    real(dl), intent(in) :: tau
+    type(TScalarSwitchTimes), intent(in) :: sw
+    real(dl) cs2, opacity, dopacity, k_tau_c, taupigdot, Delta_TM, xe, a
+
+    call CopyScalarVariableArray(y, yout, EV, EVout)
+
+    if (sw%next == EV%TightSwitchoffTime) then
+        ! Set up variables with their tight coupling values
+        yout(EVout%g_ix + 2) = EV%pig
+        call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
+
+        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs.
+        ! The sources use the same E_2 during tight coupling, but l=3 to lower order (without pigdot): see the
+        ! tight_modes block setting E2_s, octg_s and E3_s in equations/scalar.eqs
+        k_tau_c = EV%k_buf/opacity
+        taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
+        yout(EVout%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
+        ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
+        if (EVout%lmaxg > 2) yout(EVout%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
+        if (EVout%lmaxgpol > 2) yout(EVout%polind + 3) = 3._dl/7*k_tau_c*(yout(EVout%polind + 2) - taupigdot/4)
+    else if (sw%next == sw%nu_fluid) then
+        call SetNuFluidVariables(EV, EVout, y, yout, tau)
+    else if (EV%saha .and. .not. EVout%saha) then
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        Delta_TM = yout(EVout%g_ix)/4 ! assume delta_TM = delta_T_gamma
+        xe = CP%Recomb%x_e(a)
+        yout(EVout%xe_ix) = (1 - xe)/(2 - xe)*(-yout(ix_clxb) + (3./2 + CB1/(CP%TCMB/a))*Delta_TM)
+    else if (EVout%evolve_TM .and. .not. EV%evolve_TM) then
+        yout(EVout%Tg_ix) = yout(EVout%g_ix)/4 ! assume delta_TM = delta_T_gamma
     end if
 
-    end subroutine ApplyScalarSwitch
+    end subroutine SwitchScalarVariables
 
-    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
+    subroutine TScalarRecord_AddSwitch(this, lane, kind, tau, sw, EV, y)
+    class(TScalarRecord) :: this
+    integer, intent(in) :: lane, kind
+    real(dl), intent(in) :: tau
+    type(TScalarSwitchTimes), intent(in) :: sw
+    type(TEvolutionLayout), intent(in) :: EV
+    real(dl), intent(in) :: y(EV%nvar)
+    type(TScalarSwitchRecord), allocatable :: tmp(:)
+
+    if (.not. allocated(this%switches)) allocate(this%switches(8))
+    if (this%nswitch == size(this%switches)) then
+        allocate(tmp(2*this%nswitch))
+        tmp(1:this%nswitch) = this%switches
+        call move_alloc(tmp, this%switches)
+    end if
+    this%nswitch = this%nswitch + 1
+    associate(S => this%switches(this%nswitch))
+        S%step = this%steps%nstep
+        S%lane = lane
+        S%kind = kind
+        S%tau = tau
+        S%sw = sw
+        S%EV = EV
+        S%y = y
+    end associate
+
+    end subroutine TScalarRecord_AddSwitch
+
+    recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w, record)
     type(EvolutionVars) EV
     type(TRungeKutta75), intent(inout) :: rk
     real(dl) w(EV%nvar, rk75_nwork), y(EV%nvar), tol1, tau, tauend
     integer ind
+    ! If present, switches are added to it
+    type(TScalarRecord), intent(inout), optional :: record
     real(dl) next_switch, smallTime
     type(TScalarSwitchTimes) sw
 
@@ -657,11 +714,12 @@
             if (global_error_flag /= 0) return
         end if
 
-        call ApplyScalarSwitch(EV, y, tau, sw, ind)
+        if (present(record)) call record%AddSwitch(1, record_switch, tau, sw, EV%TEvolutionLayout, y)
+        call ApplyScalarSwitch(EV, y, tau, sw)
 
         ! Equations or variable layout changed, so any saved first-stage derivative is stale
         call rk%Restart()
-        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
+        call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w, record)
         return
     end if
 
@@ -838,6 +896,7 @@
             if (allocated(nu_tau_notmassless)) deallocate(nu_tau_notmassless)
             allocate(nu_tau_notmassless(nqmax, max_nu))
             do nu_i = 1, CP%Nu_mass_eigenstates
+                nu_layout_masses(nu_i) = State%nu_masses(nu_i)
                 nu_mass = max(0.1_dl, State%nu_masses(nu_i))
                 a_mass = 1.e-1_dl/nu_mass/CP%Accuracy%lAccuracyBoost
                 time = State%DeltaTime(0._dl, State%NuPerturbations%nu_q(1)*a_mass)
@@ -971,7 +1030,7 @@
                 cycle
             end if
 
-            nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
+            nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(nu_layout_masses(nu_i), EV%q, &
                 nu_tau_nonrelativistic_physical(nu_i))
             if (EV%high_ktau_neutrino_approx) then
                 EV%lmaxnu_tau(nu_i) = int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor
@@ -981,7 +1040,7 @@
                 if (EV%nu_nonrelativistic(nu_i)) EV%lmaxnu_tau(nu_i) = &
                     min(EV%lmaxnu_tau(nu_i), nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
             end if
-            if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
+            if (nu_layout_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
             EV%tail_nu_tau(nu_i) = merge(EV%tail_nu, 0, EV%lmaxnu_tau(nu_i) > 4)
             if (EV%tail_nu_tau(nu_i) > 0) then
@@ -1305,44 +1364,33 @@
 
     end subroutine GetNumEqns
 
-    subroutine SwitchToNuFluid(EV, a, y, change)
-    ! Replace the momentum hierarchies of the eigenstates with change(nu_i) true by a fluid with four variables:
+    subroutine SetNuFluidVariables(EV, EVout, y, yout, tau)
+    ! Set the variables of the eigenstates that are fluids in EVout but have momentum hierarchies in EV, from the
+    ! variables y of EV. The four variables are
     ! perturbations of the density, pressure, heat flux and anisotropic stress, all divided by the mean density
-    ! (equations in equations_scalar.f90, derivation in docs/changelog/perturbation_approximations.tex)
+    ! (equations in equations/scalar.eqs, derivation in docs/changelog/perturbation_approximations.tex)
     integer, parameter :: W = 1
-    type(EvolutionVars) EV
-    type(TEvolutionLayout) EVout
-    real(dl), intent(in) :: a
-    real(dl), intent(inout) :: y(EV%nvar)
-    logical, intent(in) :: change(CP%Nu_mass_eigenstates)
-    real(dl) yout(EV%nvar), rhonu
+    type(TEvolutionLayout), intent(in) :: EV, EVout
+    real(dl), intent(in) :: y(EV%nvar), tau
+    real(dl), intent(inout) :: yout(EV%nvar)
+    real(dl) rhonu, a, cs2, opacity
     real(dl), dimension(W) :: clxnu, qnu, dpnu, pinu
     integer nu_i, ix
 
-    EVout = EV%TEvolutionLayout
-    where (change)
-        EVout%nu_fluid(1:CP%Nu_mass_eigenstates) = .true.
-        EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-    end where
-    call SetupScalarArrayIndices(EVout)
-    call CopyScalarVariableArray(y, yout, EV, EVout)
-
+    call EV%ThermoData%Values(tau, a, cs2, opacity)
     do nu_i = 1, CP%Nu_mass_eigenstates
-        if (.not. change(nu_i)) cycle
+        if (EV%nu_fluid(nu_i) .or. .not. EVout%nu_fluid(nu_i)) cycle
         call ThermalNuBackground%rho(a*State%nu_masses(nu_i), rhonu)
         call Nu_Integrate_L012(EV, y, a, nu_i, clxnu, qnu, dpnu, pinu)
         ix = EVout%nu_ix(nu_i)
         yout(ix:ix + nu_fluid_neq - 1) = [clxnu, dpnu, qnu, pinu]/rhonu
     end do
 
-    EV%TEvolutionLayout = EVout
-    y = yout
-
     contains
 
-    include "equations_scalar_nu.f90"
+    include "equations_scalar_integrals.f90"
 
-    end subroutine SwitchToNuFluid
+    end subroutine SetNuFluidVariables
 
     function Nu_pi(EV, y, a, nu_i) result(pinu)
     type(EvolutionVars) EV
@@ -2194,8 +2242,9 @@
 
     subroutine derivs(EV, n, tau, ay, ayprime)
     ! Evaluate the time derivatives of the scalar perturbations of one mode (and the sources or transfer outputs if
-    ! EV%OutputSources or EV%OutputTransfer are associated). The equations are in equations_scalar.f90, included
-    ! here in derivs_modes with W = 1 (and in derivs_batch with W = batch_width).
+    ! EV%OutputSources or EV%OutputTransfer are associated). The equations are written in equations/scalar.eqs,
+    ! from which equations_scalar.f90 is generated, included here in derivs_modes with W = 1 (and in derivs_batch with
+    ! W = batch_width).
     type(EvolutionVars) EV
     integer n
     real(dl) ay(n), ayprime(n)
@@ -2222,7 +2271,7 @@
         pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
-    ! The arguments supply the names used by the equations (see equations_scalar.f90).
+    ! The arguments supply the names used by the equations (see equations/scalar.eqs).
     use constants, only: barssc0, Compton_CT, line21_const
     use MassiveNu
     use Recombination, only: CB1
@@ -2246,7 +2295,7 @@
 
     end subroutine derivs_modes
 
-    include "equations_scalar_nu.f90"
+    include "equations_scalar_helpers.f90"
 
     end subroutine derivs
 

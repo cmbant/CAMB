@@ -414,6 +414,43 @@
 
     end function CAMBdata_TestBatchedDerivs
 
+    function CAMBdata_TestScalarAdjoint(Data, q, taus, ntau, nrepeat, err_dot, err_inputs, err_background, regimes, &
+        times, batchable) result(error)
+    ! Testing: the transposed scalar equations for batch_width modes q evolved together (see TestScalarAdjoint;
+    ! requires calc_background to have been called for Data). Error if the model is not supported by them.
+    use GaugeInterface, only: SetActiveState
+    use GaugeInterfaceBatch, only: batch_width, test_num_regimes
+    use ScalarAdjointKernels, only: TestScalarAdjoint, ScalarAdjointUnsupported
+    type(CAMBdata), target :: Data
+    integer, intent(in) :: ntau, nrepeat
+    real(dl), intent(in) :: q(batch_width), taus(ntau)
+    real(dl), intent(out) :: err_dot(2, ntau), err_inputs(6, ntau), err_background(ntau), times(3)
+    integer, intent(out) :: regimes(test_num_regimes, ntau)
+    integer, intent(out) :: batchable
+    integer error
+    logical can_batch
+    character(len=:), allocatable :: message
+
+    global_error_flag = 0
+    call SetActiveState(Data)
+    batchable = 0
+    err_dot = 0
+    err_inputs = 0
+    err_background = 0
+    regimes = 0
+    times = 0
+    message = ScalarAdjointUnsupported()
+    if (message /= '') then
+        call GlobalError(message, error_unsupported_params)
+    else
+        call TestScalarAdjoint(q, taus, ntau, nrepeat, err_dot, err_inputs, err_background, regimes, times, &
+            can_batch)
+        batchable = merge(1, 0, can_batch)
+    end if
+    error = global_error_flag
+
+    end function CAMBdata_TestScalarAdjoint
+
     function CAMB_BatchWidth() result(width)
     use GaugeInterfaceBatch, only: batch_width
     integer width

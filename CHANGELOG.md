@@ -87,6 +87,9 @@ Some models and options change by more:
   parameters, at fixed `H0` or `theta`, by finite differences. Nearly degenerate parameters can be varied in uncorrelated
   combinations, and with `H0` other differences are taken at fixed angle, avoiding errors along degeneracies.
   `camb.jax_interface.get_jax_function` provides likelihood gradients with JAX, which is not a required dependency.
+- `camb.get_gradient` gives the gradient of a function of the CMB power spectra, such as a log likelihood, using transposes of
+  the whole calculation, for parameters of the primordial power spectrum and `H0` or `theta`, `ombh2`, `omch2`, `mnu`, `tau`,
+  `zrei`, `YHe` and `nnu` in flat models. `get_jax_function(..., mode="reverse")` uses it.
 - `PTHalofit` non-linear model, using one-loop perturbation theory on quasi-linear scales and HMcode on smaller scales. The
   default model has not changed ([note](docs/changelog/2026-12-24-perturbation-theory.md)).
 - Warm dark matter, with new `set_cosmology` parameters `omwdmh2` and `m_wdm`.
@@ -106,8 +109,10 @@ Some models and options change by more:
 
 ### Changes for modified versions of CAMB
 
-- The scalar equations are now in `fortran/equations_scalar.f90`, compiled both for one mode and for a group of modes. See
-  `docs/source/modifying_code.rst` before changing them, or if you have custom dark energy or recombination classes.
+- The scalar equations are now written in `fortran/equations/scalar.eqs`, from which
+  `python fortran/equations/generate.py` writes the Fortran (`fortran/equations_scalar.f90`), compiled both for one mode and
+  for a group of modes. See `docs/source/modifying_code.rst` before changing them, or if you have custom dark energy or
+  recombination classes. `equations_scalar_nu.f90` is replaced by `equations_scalar_helpers.f90`.
 - `do_bispectrum` and `hard_bispectrum` are removed from `config.f90`, `camb.postborn.cl_kappa_limber` is removed, and so is
   `PowellMinimize.f90`.
 

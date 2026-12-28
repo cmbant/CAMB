@@ -60,7 +60,7 @@ so that `import camb` uses its build.
    Stage C — Function(s): locate where that sub-parameter enters the calculation
      (search for the parameter name); identify the responsible routine(s). Scalar modes
      are evolved in batches (equations_batch.f90) or singly (equations.f90), with
-     shared equations in equations_scalar.f90: say whether both are affected.
+     shared equations in fortran/equations/scalar.eqs: say whether both are affected.
 
    Stage D — Code lines: within those functions, isolate the concrete lines
      (grid spacing dlnk/dk, lognum, sample count, switch z, integration limit)
