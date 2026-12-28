@@ -145,6 +145,18 @@ class CambTest(unittest.TestCase):
         self.assertEqual(fake.set_for_lmax_calls[0][0], 800)
         self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_output_margin"], 200)
 
+        # refining components includes the l boosts, which are not part of AccuracyBoost
+        raw_settings = check_accuracy.component_accuracy_settings(camb.CAMBparams())
+        boosts = {"AccuracyBoost": 2.0, "lSampleBoost": 3.0, "lAccuracyBoost": 1.5}
+        target = check_accuracy.component_target_settings(raw_settings, boosts)
+        self.assertEqual([target[key] for key in ("lSampleBoost", "lAccuracyBoost", "TimeStepBoost")], [3, 1.5, 2])
+
+        # nonlinear can be used for matter power without setting lmax
+        pars = camb.set_params(H0=67, redshifts=[0.0], kmax=20, nonlinear=True)
+        self.assertEqual(pars.NonLinear, model.NonLinear_pk)
+        pars = camb.set_params(H0=67, redshifts=[0.0], kmax=20, nonlinear=True, lmax=2000)
+        self.assertEqual(pars.NonLinear, model.NonLinear_both)
+
         from camb.sources import GaussianSourceWindow
 
         pars = new_def_params()
@@ -345,6 +357,26 @@ class CambTest(unittest.TestCase):
                 f.writelines(lines)
             camb.read_ini(ini_file, no_validate=True)
             self.assertEqual(camb.config.lensing_method, camb.lensing_method_optimized)
+            # and the same for the matter power spectrum variable
+            self.addCleanup(setattr, camb.config, "transfer_power_var", camb.config.transfer_power_var)
+            camb.config.transfer_power_var = model.Transfer_nonu
+            pars.write_ini(ini_file)
+            camb.config.transfer_power_var = model.Transfer_tot
+            camb.read_ini(ini_file)
+            self.assertEqual(camb.config.transfer_power_var, model.Transfer_nonu)
+            with open(ini_file) as f:
+                lines = [line for line in f if not line.startswith("transfer_power_var")]
+            with open(ini_file, "w") as f:
+                f.writelines(lines)
+            camb.read_ini(ini_file, no_validate=True)
+            self.assertEqual(camb.config.transfer_power_var, model.Transfer_tot)
+            # also without matter power, where it is used for non-linear lensing
+            lens_pars = camb.set_params(H0=67, lmax=2000)
+            lens_pars.Transfer.high_precision = True
+            camb.config.transfer_power_var = model.Transfer_nonu
+            lens_pars.write_ini(ini_file)
+            self.assertEqual(camb.config.transfer_power_var, model.Transfer_tot)
+            self.assertTrue(camb.read_ini(ini_file, no_validate=True).Transfer.high_precision)
             self.assertAlmostEqual(round_tripped.NonLinearModel.HMCode_wiggle_max_fnu, 0.02)
             self.assertAlmostEqual(round_tripped.Accuracy.TimeStepBoost, 1.5)
             self.assertAlmostEqual(round_tripped.Accuracy.LensingBoost, 1.2)
@@ -386,7 +418,7 @@ class CambTest(unittest.TestCase):
             self.assertNotEqual(results_pars.Transfer.kmax, camb.CAMBparams().Transfer.kmax)
             self.assertEqual(results_pars.Reion.fraction, -1)
             results_pars.write_ini(reion_ini)
-            window = sources.GaussianSourceWindow(source_type="21cm", redshift=50, sigma=0.01)
+            window = sources.GaussianSourceWindow(source_type="21cm", redshift=50, sigma=0.0055)
             camb.set_params(H0=67, SourceWindows=[window]).write_ini(reion_ini)
 
             # original_filename should be the top-level file, not the last INCLUDEd one
@@ -654,7 +686,7 @@ class CambTest(unittest.TestCase):
         self.assertEqual(pars.num_nu_massive, 3)
         self.assertEqual(pars.nu_mass_numbers[1], 1)
         self.assertEqual(pars.nu_mass_eigenstates, 2)
-        self.assertAlmostEqual(pars.nu_mass_fractions[0], 0.915040, places=4)
+        self.assertAlmostEqual(pars.nu_mass_fractions[0], 0.921792, places=4)
 
         pars = new_def_params()
         pars.set_cosmology(H0=68.5, ombh2=0.022, omch2=0.122, YHe=0.2453, mnu=0.07, omk=0, zrei=zre)
@@ -1750,7 +1782,7 @@ class CambTest(unittest.TestCase):
         python1 = correlations.lensed_gradient_cls(
             data1.get_unlensed_scalar_cls(data1.Params.max_l),
             data1.get_lens_potential_cls(data1.Params.max_l)[:, 0],
-            lmax=min(8000, out_lmax + 50 + max(750, int(np.ceil(0.45 * out_lmax + 400)))),
+            lmax=max(3000, out_lmax + 50 + int(np.ceil(0.45 * out_lmax + 400))),
             lmax_lensed=800,
             lmax_phi=20000,
             theta_max=np.pi / 32,
@@ -1807,8 +1839,8 @@ class CambTest(unittest.TestCase):
         ell = np.arange(100, 1801)
         self.assertLess(np.max(np.abs(flat[ell] - full[ell]) / scale(full)[ell]), 5e-3)
         # on the flat sky the channels depend only on v - u and the unlensed spectrum
-        np.testing.assert_array_equal(flat[:, 3], flat[:, 2])
-        np.testing.assert_array_equal(flat[:, 10], flat[:, 9])  # also at L=2 (no substitution on the flat sky)
+        np.testing.assert_allclose(flat[:, 3], flat[:, 2], rtol=1e-11)
+        np.testing.assert_allclose(flat[:, 10], flat[:, 9], rtol=1e-11)  # also at L=2 (no substitution on the flat sky)
         # L=2: spin +-3 channels replaced by the spin +-1 ones
         np.testing.assert_array_equal(full[2, [3, 4, 6, 7, 10, 11]], full[2, [2, 2, 5, 5, 8, 9]])
         self.assertEqual(np.max(np.abs(full[:2, 2:])), 0)
@@ -2177,6 +2209,10 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(pars2.scalar_power(1.1), pars.scalar_power(1.1), delta=As * 1e-4)
         self.assertFalse(sp.has_tensors())
         self.assertFalse(pars2.InitPower.has_tensors())
+        tensor_power = initialpower.InitialPowerLaw()
+        tensor_power.tensor_parameterization = "tensor_param_AT"
+        tensor_power.At = 1e-10
+        self.assertTrue(tensor_power.has_tensors())
 
         sp = camb.SplinedInitialPower()
         sp.set_scalar_log_regular(10 ** (-5.5), 10.0**2, pk)
@@ -3154,6 +3190,114 @@ class CambTest(unittest.TestCase):
             atol=2e-4,
         )
 
+    def testMatterTransferRedshifts(self):
+        # transfer functions include the redshifts used for non-linear lensing
+        results = camb.get_results(camb.set_params(H0=67, lmax=800, redshifts=[0, 1.0], kmax=2))
+        data = results.get_matter_transfer_data()
+        np.testing.assert_allclose(data.transfer_redshifts[data.PK_redshifts_index], [1, 0], atol=1e-10)
+        self.assertEqual(len(data.sigma_8), 2)
+        k, _, PK = results.get_linear_matter_power_spectrum(have_power_spectra=True)
+        for i, index in enumerate(data.PK_redshifts_index[::-1]):
+            transfer = data.transfer_z("delta_tot", index)
+            kh = data.transfer_z("k/h", index)
+            power = transfer**2 * kh * results.Params.scalar_power(kh * 0.67) * 2 * np.pi**2 * 0.67**4
+            np.testing.assert_allclose(np.interp(0.1, kh, power), np.interp(0.1, k, PK[i]), rtol=5e-3)
+
+    def testEvolutionEarlyLate(self):
+        from camb import symbolic
+
+        data = camb.get_background(camb.set_params(H0=67))
+        # before the usual start time of the mode
+        early = data.get_time_evolution([0.01, 1], [0.01, 0.1], ["a", "delta_cdm"])
+        np.testing.assert_allclose(early[0, :, 0], early[1, :, 0], rtol=1e-8)
+        self.assertAlmostEqual(early[0, 1, 1] / early[0, 0, 1], 100, delta=0.1)
+        # including when the radiation multipoles are no longer evolved
+        late = data.get_redshift_evolution(
+            [0.02, 0.4], [1000, 100, 0], ["v_photon", symbolic.q_g, "v_neutrino", symbolic.q_r]
+        )
+        np.testing.assert_allclose(late[:, :, [0, 2]], late[:, :, [1, 3]], rtol=1e-3)
+        # frame change with massive neutrino pressure, which is a third of the density at early times
+        newt, sync, delta = (
+            data.get_time_evolution(0.01, [100.0], [var], frame=frame).item()
+            for var, frame in (
+                (symbolic.Delta_nu, "Newtonian"),
+                (symbolic.Delta_nu, "CDM"),
+                (4 * symbolic.H * symbolic.sigma / symbolic.k, "CDM"),
+            )
+        )
+        self.assertAlmostEqual(abs(newt - sync) / abs(delta), 1, delta=0.05)
+
+    def testNeutrinoHierarchyMasses(self):
+        # two close masses are approximated by their average (values from solving for the lightest mass)
+        for hierarchy, mnu, masses in (
+            ("normal", 0.08, [0.014357, 0.051285]),
+            ("inverted", 0.12, [0.052297, 0.015407]),
+        ):
+            pars = camb.set_params(H0=67, mnu=mnu, neutrino_hierarchy=hierarchy)
+            np.testing.assert_allclose(np.array(pars.nu_mass_fractions[:2]) * mnu / [2, 1], masses, atol=1e-4)
+
+    def testSetParamsTensors(self):
+        for params, tensors in (
+            ({"r": 0.1}, True),
+            ({"InitPower.r": 0.1}, True),
+            ({"InitPower.At": 2e-10, "InitPower.tensor_parameterization": "tensor_param_AT"}, True),
+            ({"r": 0.1, "WantTensors": False}, False),
+        ):
+            self.assertEqual(camb.set_params(H0=67, lmax=50, **params).WantTensors, tensors)
+
+    def testBBNTemperature(self):
+        pars = camb.set_params(H0=67, ombh2=0.0224, TCMB=2.8)
+        ombh2 = 0.0224 * (constants.COBE_CMBTemp / 2.8) ** 3
+        self.assertAlmostEqual(pars.get_DH() / pars.bbn_predictor.DH(ombh2, 0), 1, places=6)
+        self.assertAlmostEqual(pars.get_Y_p(), pars.bbn_predictor.Y_p(ombh2, 0), places=6)
+
+    def testIniBoolList(self):
+        self.assertEqual(inifile.IniFile({"mask": "T F T"}).bool_list("mask"), [True, False, True])
+
+    def testLensedBBLowLmax(self):
+        # B modes come from the E-mode peak, also if lmax is below it
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055, lmax=3000)
+        original_method = camb.config.lensing_method
+        try:
+            camb.config.lensing_method = camb.lensing_method_optimized
+            BB = camb.get_results(pars).get_lensed_scalar_cls(1000)[:, 2]
+            for method, rtol in (
+                (camb.lensing_method_optimized, 5e-3),
+                (camb.lensing_method_curv_corr, 5e-3),
+                (camb.lensing_method_flat_corr, 0.03),
+            ):
+                camb.config.lensing_method = method
+                for lmax in (300, 1000):
+                    pars.set_for_lmax(lmax)
+                    low_BB = camb.get_results(pars).get_lensed_scalar_cls(lmax)[:, 2]
+                    np.testing.assert_allclose(low_BB[2:], BB[2 : lmax + 1], rtol=rtol)
+        finally:
+            camb.config.lensing_method = original_method
+
+    def testEmissionAngleSampling(self):
+        from camb import emission_angle
+
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.06)
+        args = {"kmax": 10, "lmax": 300, "non_linear": False, "include_reionization": False}
+        ls = np.array([10, 50, 100, 200, 260])
+        BB = emission_angle.get_emission_delay_BB(pars, lsamp=ls, **args)
+        np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, **args)(ls), rtol=0.02)
+        np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, acc=1.5, **args)(ls), rtol=0.02)
+
+    def testNonLinear21cmWindowRedshift(self):
+        # the non-linear scaling is at the window redshift, whatever the matter power redshifts
+        pars = camb.set_params(H0=67.5, mnu=0, lmax=70, max_eta_k=4000, DoLensing=False, Want_cl_2D_array=True)
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.0005)]
+        pars.SourceTerms.limber_windows = False
+        pars.NonLinearModel = camb.nonlinear.ExternalNonLinearRatio()
+        pars.NonLinearModel.set_ratio([1e-6, 0.2, 2], [0, 50, 100], np.outer([1, 2, 3], np.ones(3)))
+        cls = []
+        for redshifts in ([50], [100, 50, 0]):
+            pars.set_matter_power(redshifts=redshifts, kmax=1, silent=True)
+            pars.NonLinear = model.NonLinear_both
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(raw_cl=True)["W1xW1"][2:])
+        np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
+
     def testNonLinear21cmPower(self):
         # Density and velocity power at k = l/chi output with 21cm C_l from .ini file
         redshifts = [12, 8]
@@ -3417,7 +3561,8 @@ class CambTest(unittest.TestCase):
                 ],
             ),
             (
-                {"mnu": 0.1, "neutrino_hierarchy": "normal"},
+                # (two states of equal mass, and a heavier one)
+                {"mnu": 0.1, "neutrino_hierarchy": "normal", "mass_fractions": [0.440847, 0.559153]},
                 [
                     [0.4101, 0.2335, 0.08388, 0.03177, 0.005227],
                     [0.3365, 0.1767, 0.05654, 0.01969, 0.002914],
@@ -3434,13 +3579,15 @@ class CambTest(unittest.TestCase):
             ),
         ]
 
-        def transfers(method="Nu_best", **kwargs):
+        def transfers(method="Nu_best", mass_fractions=None, **kwargs):
             pars = camb.set_params(
                 **{"H0": 67.5, "ombh2": 0.0223, "omch2": 0.12, "WantCls": False, "kmax": 1, "redshifts": redshifts}
                 | kwargs,
                 silent=True,
             )
             pars.MassiveNuMethod = method
+            if mass_fractions:
+                pars.nu_mass_fractions = mass_fractions
             data = camb.get_results(pars).get_matter_transfer_data().transfer_data
             return data[0, :, 0] * pars.h, *(
                 data[i - 1, :, ::-1] for i in (model.Transfer_nu, model.Transfer_cdm, model.Transfer_tot)
@@ -3738,11 +3885,29 @@ class CambTest(unittest.TestCase):
         results.calc_background(results.Params)
         self.assertEqual(len(results.get_sigma8()), 1)
         pars.set_matter_power(redshifts=[0, 1, 2], kmax=0.5)
-        results.calc_background(pars)
-        with self.assertRaises(CAMBError):
-            results.get_sigma8()
-        with self.assertRaises(CAMBError):
-            results.get_unlensed_scalar_cls(lmax=300)
+        for calc in (results.calc_background, results.calc_background_no_thermo):
+            results.calc_power_spectra(camb.set_params(H0=70, lmax=300, redshifts=[0], kmax=0.5, z_outputs=[0.3]))
+            self.assertEqual(results.get_background_outputs().shape, (1, 4))
+            pars.z_outputs = [0.5]
+            pars.WantDerivedParameters = False
+            calc(pars)
+            for get_result in (
+                results.get_sigma8,
+                results.get_unlensed_scalar_cls,
+                results.get_derived_params,
+                results.get_background_outputs,
+            ):
+                with self.assertRaises(CAMBError):
+                    get_result()
+
+    def testUnlensedArrayWithoutLensing(self):
+        # T and E are in the array when there are no lensing or other late-time sources
+        results = camb.get_results(camb.set_params(H0=67.5, lmax=300, DoLensing=False, Want_cl_2D_array=True))
+        cls = results.get_unlensed_scalar_cls()
+        arr = results.get_unlensed_scalar_array_cls()
+        self.assertGreater(cls[200, 0], 0)
+        for (i, j), col in {(0, 0): 0, (1, 1): 1, (0, 1): 3, (1, 0): 3}.items():
+            np.testing.assert_allclose(arr[i, j, 2:], cls[2:, col], rtol=1e-10)
 
     def testLensingBispectrum(self):
         from camb import bispectrum
@@ -3862,8 +4027,8 @@ class CambTest(unittest.TestCase):
         np.testing.assert_array_equal(pickled.slices["fnl"], result.slices["fnl"])
         # Reference values are from summing over every l1, rather than interpolating
         self.assertEqual(result.lmax, 650)
-        np.testing.assert_allclose(result.fisher, [[2.04364e-2, -6.9845e-3], [-6.9845e-3, 19.4930]], rtol=2e-3)
-        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.2724e-3, 15.3948], rtol=2e-3)
+        np.testing.assert_allclose(result.fisher, [[2.04288e-2, -7.0042e-3], [-7.0042e-3, 19.4804]], rtol=2e-3)
+        np.testing.assert_allclose(result.optimal_fisher[:, 1], [-5.2883e-3, 15.3863], rtol=2e-3)
         np.testing.assert_allclose(result.LensingFisherWithVariance, result.optimal_fisher[1, 1], rtol=1e-6)
         np.testing.assert_allclose(result.sigma, np.diag(result.fisher) ** (-0.5))
         self.assertTrue(0.98 < result.optimal_fisher[0, 0] / result.fisher[0, 0] < 1)

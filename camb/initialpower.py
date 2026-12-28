@@ -273,4 +273,4 @@ class InitialPowerLaw(InitialPower):
 
         :return: True if non-zero tensor amplitude
         """
-        return self.r > 0
+        return (self.At if self.tensor_parameterization == "tensor_param_AT" else self.r) > 0

@@ -6,8 +6,8 @@ Fortran compilers
 CAMB internally uses modern (object-oriented) Fortran 2008 for most numerical calculations (see `docs <https://camb.info/doc/>`_),
 and needs a fortran compiler to build the numerical library. The recommended compilers are
 
-- gfortran
-- Intel Fortran (ifort), version 18.0.1 or higher
+- gfortran (version 10 or later is recommended)
+- Intel Fortran (ifx, or ifort version 18.0.1 or higher)
 
 The gfortran compiler is part of the standard "gcc" compiler package, and may be pre-installed on recent unix systems.
 Check the version using "gfortran --version".
@@ -29,6 +29,16 @@ configuration (see `Dev Containers <https://code.visualstudio.com/docs/devcontai
 directly as a `GitHub Codespace <https://docs.github.com/en/codespaces>`_) builds a ready-to-use Linux environment with
 gfortran and other useful tools already installed.
 
+Intel Fortran
+-------------
+
+If the older ``ifort`` is found on ``PATH`` it is used by default. The current ``ifx`` compiler is used if there is no
+ifort or gfortran, or to select it use::
+
+    COMPILER=ifx python setup.py make
+
+Use ``COMPILER=gfortran`` to use gfortran when ifort is also available.
+
 LLVM Flang (experimental)
 --------------------------
 
@@ -42,10 +52,10 @@ To build with flang, either set it explicitly::
 
     COMPILER=flang python setup.py make
 
-or leave ``COMPILER`` unset: it is used automatically as a fallback if neither ifort nor gfortran is found on ``PATH``.
+or leave ``COMPILER`` unset: it is used automatically as a fallback if no other compiler is found on ``PATH``.
 The compiler actually used to build the installed ``camblib.so`` is auto-detected at import time (no separate
 configuration needed) and reported as ``camb.baseconfig.compiler``; the same compiler is then also used for any
-runtime-compiled code (e.g. :mod:`camb.symbolic`), so gfortran/ifort do not need to be installed at all if you only
+runtime-compiled code (e.g. :mod:`camb.symbolic`), so other compilers do not need to be installed at all if you only
 use flang.
 
 This is newer and less battle-tested than gfortran/ifort: the standard test suite passes, but it has not been used
