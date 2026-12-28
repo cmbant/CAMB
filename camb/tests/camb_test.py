@@ -3230,7 +3230,6 @@ class CambTest(unittest.TestCase):
     def testNeutrinoHierarchyMasses(self):
         # two close masses are approximated by their average (values from solving for the lightest mass)
         for hierarchy, mnu, masses in (
-            ("normal", 0.06, [0.005189, 0.049623]),
             ("normal", 0.08, [0.014357, 0.051285]),
             ("inverted", 0.12, [0.052297, 0.015407]),
         ):

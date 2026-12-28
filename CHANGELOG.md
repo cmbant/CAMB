@@ -96,9 +96,8 @@ Some models and options change by more:
   Before, non-linear power with 5% of the dark matter in heavy sterile neutrinos was wrong by up to 2% with the default
   `mead2020`, and 8% with `mead2016` or `takahashi`. Changes are about 5e-3 for standard neutrinos with a total mass of 0.6
   eV, and 1% for 0.9 eV ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
-- **Normal and inverted neutrino hierarchies:** the two close masses are now approximated by their average, and the normal
-  hierarchy is also used for `mnu = 0.06`, where the matter power changes by 0.25%. The default degenerate hierarchy is
-  not changed.
+- **Normal and inverted neutrino hierarchies:** the two close masses are now approximated by their average, changing the
+  matter power by up to 0.16% just above `mnu = 0.06`.
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times, with little effect on the
   total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include

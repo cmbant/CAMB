@@ -307,6 +307,9 @@ class CambSlowTest(unittest.TestCase):
         pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055)
         BB = [postborn.get_field_rotation_BB(pars, lmax=lmax)(85) for lmax in (100, 1000)]
         self.assertAlmostEqual(BB[0] / BB[1], 1, delta=1e-3)
+        # output range not on the default L sampling
+        BB = [postborn.get_field_rotation_BB(pars, lmax=lmax)(2900) for lmax in (2900, 5000)]
+        self.assertAlmostEqual(BB[0] / BB[1], 1, delta=5e-3)
         # no reionization
         pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, tau=0)
         BB = emission_angle.get_emission_delay_BB(pars, kmax=2, lmax=300, non_linear=False, lsamp=[10, 30, 80, 120])

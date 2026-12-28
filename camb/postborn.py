@@ -255,7 +255,7 @@ def get_field_rotation_BB(
     CE = results.get_unlensed_scalar_cls(lmax, CMB_unit=CMB_unit, raw_cl=True)[:, 1]
     CEsp = InterpolatedUnivariateSpline(np.arange(CE.shape[0]), CE)
     lsamp, clcurl = get_field_rotation_power(params, lmax=max(lmax, 20000), acc=acc, flat=flat, definition=definition)
-    lsamp_out = lsamp[lsamp <= lmax_out]
+    lsamp_out = np.append(lsamp[lsamp < lmax_out], lmax_out)
     lsamp, BB = get_field_rotation_BB_integral(lsamp, clcurl, CEsp, lmax, lsamp_out, acc=acc, raw_cl=raw_cl)
     if spline:
         return InterpolatedUnivariateSpline(lsamp, BB)
