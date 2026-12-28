@@ -1583,7 +1583,7 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3])
         np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
         np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.86194e-03, 5.81528e-06, 6.21518e-08], rtol=3e-3)
-        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.27062e01, 1.51289e-02, 8.72526e-06], rtol=3e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.23321e01, 1.51289e-02, 8.72526e-06], rtol=3e-3)
         # hierarchy ending at the quadrupole
         pars.set_accuracy(lAccuracyBoost=0.1)
         cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
@@ -2137,6 +2137,17 @@ class CambTest(unittest.TestCase):
             cls += [results.get_total_cls(CMB_unit="muK")]
         np.testing.assert_allclose((cls[1] - cls[0])[2:300, 2] * 2, (cls[2] - cls[0])[2:300, 2], rtol=1e-3)
 
+    def testTensorQuadrupoleBesselSampling(self):
+        # The tensor temperature source has a 1/x^2 factor, so the l=2 result depends on j_2 near x=0,
+        # where the flat Bessel table must not assume a vanishing second derivative
+        pars = def_set_params(H0=67.5, ombh2=0.022, omch2=0.122, As=2e-9, ns=0.965, r=0.1)
+        pars.WantScalars = False
+        cls = []
+        for boost in (1, 8):
+            pars.Accuracy.BesselBoost = boost
+            cls.append(camb.get_results(pars).get_tensor_cls(4, raw_cl=True))
+        np.testing.assert_allclose(cls[0][2:, :3], cls[1][2:, :3], rtol=1e-3)
+
     def testDarkEnergy(self):
         pars = new_def_params()
         pars.set_cosmology(H0=71)
@@ -2564,8 +2575,8 @@ class CambTest(unittest.TestCase):
         # E at L = 2, and E and B at L = 17, from ending tight coupling much earlier. With a large baryon density
         # recombination starts soon after the tight coupling approximation becomes inaccurate
         for vector_cls, converged in (
-            (spectra(0.022), [8.68199e-05, 2.13364e-09, 6.42818e-09]),
-            (spectra(0.08), [1.47745e-04, 4.83964e-10, 1.34637e-09]),
+            (spectra(0.022), [8.67587e-05, 2.13364e-09, 6.42818e-09]),
+            (spectra(0.08), [1.47636e-04, 4.83964e-10, 1.34637e-09]),
         ):
             np.testing.assert_allclose(vector_cls[[1, 1, 2], [0, 14, 14]], converged, rtol=1e-4)
 
