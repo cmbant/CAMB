@@ -46,7 +46,12 @@ rho_nu = Function(
 rho_de = Function("rho_de", description="dark energy density", camb_var="grhov_t", camb_sub="grhov_t/kappa/a**2")(t)
 
 p_b = Function("p_b", description="baryon pressure", camb_sub="0")(t)
-p_nu = Function("p_nu", description="massive neutrino pressure")(t)
+p_nu = Function(
+    "p_nu",
+    description="massive neutrino pressure",
+    camb_var=("gpres", "grhog_t", "grhor_t", "grhov_t", "w_lam"),
+    camb_sub="(gpres - (grhog_t + grhor_t)/3 - w_lam*grhov_t)/kappa/a**2",
+)(t)
 w_de = Function("w_de", camb_var="w_lam", description="fluid dark energy equation of state")(t)
 p_g = rho_g / 3
 p_r = rho_r / 3
@@ -320,7 +325,7 @@ Delta_g = LinearPerturbation(
     "Delta_g",
     species="g",
     camb_var="clxg",
-    description="fractional CDM density perturbation",
+    description="fractional photon density perturbation",
     frame_dependence=4 * H * delta_frame / k,
 )
 Delta_de = LinearPerturbation(
@@ -346,7 +351,7 @@ csqhat_de = LinearPerturbation(
 # Anisotropic stress
 pi_g = LinearPerturbation("pi_g", species="g", camb_var="pig", description="photon anisotropic stress")
 pi_r = LinearPerturbation("pi_r", species="r", camb_var="pir", description="massless neutrino anisotropic stress")
-pi_nu = LinearPerturbation("pi_nu", species="r", camb_var="pinu", description="massive neutrino anisotropic stress")
+pi_nu = LinearPerturbation("pi_nu", species="nu", camb_var="pinu", description="massive neutrino anisotropic stress")
 
 E_2 = LinearPerturbation("E_2", species="E", description="E polarization quadrupole")
 E_3 = LinearPerturbation("E_3", species="E", description="E polarization octopole")
@@ -892,8 +897,10 @@ def get_default_compiler():
         _default_flags = "-shared -fPIC -O1 -fmax-errors=4"
     else:
         import platform
+        import shutil
 
-        _default_compiler = "ifort"
+        # (ifort and ifx are compatible, and not distinguished by loaded_compiler)
+        _default_compiler = "ifort" if shutil.which("ifort") else "ifx"
         if platform.system() == "Darwin":
             _default_flags = "-dynamiclib -O1 -W0 -WB"
         else:

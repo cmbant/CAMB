@@ -307,6 +307,7 @@
                 if (mnu > mnu_min_normal + 1e-4_dl) then
                     ! Two eigenstate approximation.
                     m1 = Newton_Raphson2(0._dl, mnu, sum_mnu_for_m1, mnu, 1._dl)
+                    m3 = sqrt(m1**2 + delta_mnu31)
                     this%Num_Nu_massive = 3
                 else
                     ! One eigenstate
@@ -316,7 +317,6 @@
                 if (mnu > sqrt(delta_mnu31) + sqrt(delta_mnu31 + delta_mnu21) + 1e-4_dl) then
                     ! Valid case, two eigenstates
                     m3 = Newton_Raphson2(0._dl, mnu, sum_mnu_for_m3, mnu, 0._dl)
-                    m1 = sqrt(m3**2 + delta_mnu31)
                     this%Num_Nu_massive = 3
                 else
                     ! Unphysical low mass case: take one (2-degenerate) eigenstate
@@ -333,11 +333,11 @@
                 neff_massive_standard = nnu
             end if
             if (this%Num_Nu_massive == 3) then
-                ! two with mass m1, one with m3
+                ! two with the average of the two close masses, one with m3
                 this%Nu_mass_eigenstates = 2
                 this%Nu_mass_degeneracies(1) = neff_massive_standard*2/3._dl
                 this%Nu_mass_degeneracies(2) = neff_massive_standard*1/3._dl
-                m3 = mnu - 2*m1
+                m1 = (mnu - m3)/2
                 this%Nu_mass_fractions(1) = 2*m1/mnu*normal_frac
                 this%Nu_mass_fractions(2) = m3/mnu*normal_frac
                 this%Nu_mass_numbers(1) = 2

@@ -333,7 +333,7 @@ def get_bispectrum(params, bispectrum_params=None, output_root="", _debug_params
     if _debug_params:
         print(params)
     if params.SourceWindows:
-        # Not used here, but the lensing cross-correlations are not calculated at l >= limber_phi_lmin with windows
+        # Not used here
         params = params.copy()
         params.SourceWindows = []
     res = CAMBdata()

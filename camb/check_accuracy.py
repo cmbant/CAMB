@@ -20,7 +20,7 @@ convergence: the physical ``k_max`` is not normally changed between the input an
 reference.  Exceptions include optional lensing parameters that increase the
 convolution margin or ``k_max``, and nonlinear lensing runs where
 ``AccuracyBoost * NonlinSourceBoost`` can increase the nonlinear source
-``Transfer.kmax`` through ``P%kmax = max(P%kmax, 10 * NL_Boost)`` in
+``Transfer.kmax`` through ``P%kmax = max(P%kmax, 5 * NL_Boost)`` in
 ``results.f90``.  Nonlinear power-spectrum modelling uncertainties may of course
 be much larger than either numerical or ``k_max`` effects.
 
@@ -613,13 +613,13 @@ def run_params_case(
     cpu_start = time.process_time()
     wall_start = time.perf_counter()
     results = camb.get_results(params)
-    cpu_time = time.process_time() - cpu_start
-    wall_time = time.perf_counter() - wall_start
-
     derived = results.get_derived_params() if params.WantDerivedParameters else {}
     lensed_cls = get_lensed_cls(results, lmax)
     lens_potential_cls = get_lens_potential_cls(results, lmax)
+    # non-linear corrections to the matter power are only calculated here
     matter_power = get_matter_power(results, mpk_kmin, mpk_npoints, requested_kmax=requested_matter_kmax)
+    cpu_time = time.process_time() - cpu_start
+    wall_time = time.perf_counter() - wall_start
 
     return RunOutput(
         label=label,
@@ -674,7 +674,8 @@ def run_timing_key(run: RunOutput) -> tuple[float, float]:
 
 def get_lensed_cls(results, lmax: int | None) -> np.ndarray | None:
     params = results.Params
-    if not (params.WantCls and params.Want_CMB):
+    # (total Cls do not include vector modes)
+    if not (params.WantCls and params.Want_CMB and (params.WantScalars or params.WantTensors)):
         return None
     if bool(params.WantTensors) and not bool(params.WantScalars):
         tensor_lmax = int(params.max_l_tensor)
@@ -687,11 +688,10 @@ def get_lensed_cls(results, lmax: int | None) -> np.ndarray | None:
 
 def get_lens_potential_cls(results, lmax: int | None) -> np.ndarray | None:
     params = results.Params
-    if not (params.WantCls and params.Want_CMB_lensing):
+    if not (params.WantCls and params.WantScalars and params.DoLensing and params.Want_CMB_lensing):
         return None
-    if bool(params.DoLensing):
-        requested_lmax = max(0, int(params.max_l) - int(params.lens_output_margin))
-        lmax = requested_lmax if lmax is None else min(lmax, requested_lmax)
+    requested_lmax = max(0, int(params.max_l) - int(params.lens_output_margin))
+    lmax = requested_lmax if lmax is None else min(lmax, requested_lmax)
     return results.get_lens_potential_cls(lmax)
 
 
@@ -1182,12 +1182,18 @@ def compare_runs(
     derived_tolerance: float,
     mpk_tolerance: float | MatterPowerToleranceSpec,
 ) -> ComparisonResult:
-    return ComparisonResult(
+    params = standard.params
+    if params.WantCls and params.WantVectors and not (params.WantScalars or params.WantTensors):
+        raise ValueError("Vector mode spectra are not compared")
+    comparison = ComparisonResult(
         derived_rows=compare_derived(standard, reference, derived_tolerance),
         cl_rows=compare_cls(standard, reference),
         lensing_rows=compare_lensing(standard, reference),
         mpk_rows=compare_matter_power(standard, reference, mpk_tolerance),
     )
+    if not comparison_rows(comparison):
+        raise ValueError("No CMB, lensing or matter power spectra to compare (source windows are not compared)")
+    return comparison
 
 
 def compare_params_accuracy(
@@ -1680,7 +1686,7 @@ def raw_accuracy_settings(params) -> dict[str, float | bool]:
 
 def component_accuracy_settings(params) -> dict[str, float | bool]:
     settings = {"AccuracyBoost": 1.0}
-    for key in component_refinement_keys(params):
+    for key in ("lSampleBoost", "lAccuracyBoost", *component_refinement_keys(params)):
         settings[key] = float(getattr(params.Accuracy, key))
     settings["DoLateRadTruncation"] = bool(params.DoLateRadTruncation)
     return settings
@@ -1737,11 +1743,7 @@ def component_target_settings(
         )
         target[key] = next_meaningful_accuracy_value(key, float(raw_settings[key]), target_value)
     for key in ("lSampleBoost", "lAccuracyBoost"):
-        if key in raw_settings:
-            target[key] = max(
-                float(raw_settings[key]),
-                float(passing_settings.get(key, raw_settings[key])),
-            )
+        target[key] = max(float(raw_settings[key]), float(passing_settings.get(key, raw_settings[key])))
     return target
 
 

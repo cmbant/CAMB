@@ -783,7 +783,7 @@
 
     w = 0
     y = 0
-    taustart = GetTauStart(min(500._dl, EV%q))
+    taustart = min(times(1), GetTauStart(min(500._dl, EV%q)))
     ! No dense output; set explicitly since EV is an OpenMP private copy (not reliably default-initialized)
     EV%tau_dense_limit = 0
     call initial(EV, y, taustart)
@@ -796,8 +796,6 @@
     tol1 = min(tol1, max(tol1/100, 1.e-8_dl))
     do j = 1, size(times)
         tauend = times(j)
-        if (tauend < taustart) cycle
-
         call GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
         yprime = 0
         EV%OutputTransfer => Arr
@@ -825,9 +823,14 @@
                 outputs(Transfer_max + 6, j, EV%q_ix) = y(EV%g_ix + 2) ! pi_g
                 outputs(Transfer_max + 7, j, EV%q_ix) = y(EV%polind + 2) ! E_2
             end if
+        else
+            ! late-time approximation, as in equations_scalar.f90 (the others are zero), using clxcdot = -k*z
+            outputs(Transfer_max + 5, j, EV%q_ix) = 4*yprime(ix_clxc)/(3*EV%k_buf)
         end if
         if (.not. EV%no_nu_multpoles) then
             outputs(Transfer_max + 8, j, EV%q_ix) = y(EV%r_ix + 1) ! v_r
+        else
+            outputs(Transfer_max + 8, j, EV%q_ix) = 4*yprime(ix_clxc)/(3*EV%k_buf)
         end if
         outputs(Transfer_max + 9:Transfer_max + 9 + nsources - 1, j, EV%q_ix) = sources
         if (ncustomsources > 0) then

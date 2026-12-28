@@ -1024,6 +1024,7 @@ class CAMBparams(F2003Class):
         """
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
+            ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
             delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
             return self.bbn_predictor.Y_p(ombh2, delta_neff)
         except AttributeError:
@@ -1042,6 +1043,7 @@ class CAMBparams(F2003Class):
         """
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
+            ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
             delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
             return self.bbn_predictor.DH(ombh2, delta_neff)
         except AttributeError:
@@ -1133,6 +1135,9 @@ class CAMBparams(F2003Class):
         Note this does not fix the actual output L range, spectra may be calculated above l_max
         (but may not be accurate there). To fix the l_max for output arrays use the optional input argument
         to :meth:`.results.CAMBdata.get_cmb_power_spectra` etc.
+
+        Lensed B modes at all L depend on the E modes to L of about 3000, which are extrapolated above l_max using a
+        template, so use lmax of at least 1000 if they need to be accurate.
 
         :param lmax: :math:`\ell_{\rm max}` you want
         :param max_eta_k: maximum value of :math:`k \eta_0\approx k\chi_*` to use, which indirectly sets k_max.
