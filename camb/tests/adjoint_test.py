@@ -410,13 +410,14 @@ class GradientTest(unittest.TestCase):
 
     def test_neutrino_hierarchy(self):
         # Near the smallest mass of the normal hierarchy the number of eigenstates changes within the usual step, so
-        # the difference is taken on the side of the base model
+        # the difference is taken on the side of the base model. That has one eigenstate, as for degenerate masses.
         args = model_args | {"mnu": 0.06, "neutrino_hierarchy": "normal", "NonLinear": "NonLinear_none"}
         cls = camb.get_results(camb.set_params(**args)).get_cmb_power_spectra(lmax=500, raw_cl=True)
         weight = np.zeros_like(cls["lens_potential"])
         weight[30:400, 0] = 1 / cls["lens_potential"][30:400, 0] / 370
         gradient = camb.get_gradient("mnu", {"lens_potential": weight}, raw_cl=True, **args).gradient["mnu"]
-        derivatives = camb.get_derivatives("mnu", **args).get_cmb_power_spectra(lmax=500, raw_cl=True)
+        reference = camb.get_derivatives("mnu", **(args | {"neutrino_hierarchy": "degenerate"}))
+        derivatives = reference.get_cmb_power_spectra(lmax=500, raw_cl=True)
         self.assertAlmostEqual(gradient / np.sum(weight * derivatives["mnu"]["lens_potential"]), 1, delta=0.02)
 
     def test_unsupported_parameters(self):

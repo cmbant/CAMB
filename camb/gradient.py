@@ -428,7 +428,9 @@ def _nonlinear_evolution_terms(
         if name in _no_ratio_names:
             continue
         index, params = next(
-            (index, params) for (_, index), params in zip(models.stencils[name], models.params[name]) if index
+            (index, params)
+            for (_, index), params in zip(models.stencils[name], models.params[name])
+            if index and models.model_values[index][name] != models.values[name]
         )
         delta = models.model_values[index][name] - models.values[name]
         changed[name] = delta, adjoint.matter_transfers(params)
@@ -561,6 +563,10 @@ def get_gradient(
         mnu, tau and zrei
     :param CMB_unit: units of the spectra, as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
     :param raw_cl: as for :meth:`~.results.CAMBdata.get_cmb_power_spectra`
+    In the normal and inverted neutrino hierarchies close to the minimum mass, where the number of eigenstates changes
+    with mnu, the gradient is that of the model with the number used at the value given. get_derivatives instead takes
+    the difference from larger masses there, which can be quite different.
+
     :param nonlinear_ratio_derivatives: with non-linear lensing, include the dependence of the non-linear correction
         on the parameters other than the primordial ones. This calculates the matter transfer functions of one
         neighbouring model for each parameter except tau, zrei and YHe (about half the time of an ordinary
@@ -571,7 +577,7 @@ def get_gradient(
     """
     if getattr(_thread, "in_cotangents", False):
         raise CAMBError("get_gradient cannot be called from the cotangents function of another get_gradient call")
-    models = _NeighbourModels(names, params, steps, set_params_args, _gradient_steps)
+    models = _NeighbourModels(names, params, steps, set_params_args, _gradient_steps, keep_eigenstates=True)
     base_params = models.base_params
     evolution_names = [name for name in models.names if models.kinds[name] != "power"]
     if unsupported := [name for name in evolution_names if name not in _evolution_names]:

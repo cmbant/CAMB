@@ -29,6 +29,11 @@ to :math:`\log A_s`). Other arguments are held fixed. In particular, if ``thetas
 then theta is held fixed when varying other parameters, with :math:`H_0` solved for each neighbouring model (to much
 higher precision than :func:`~.camb.set_params` uses, which is also done for the base model).
 
+A :class:`~.model.CAMBparams` can be given as the ``params`` argument to start from, but note that
+:func:`~.camb.set_params` uses default values for the other arguments of any method that it calls: for example giving
+``H0`` calls :meth:`~.model.CAMBparams.set_cosmology`, so ``ombh2``, ``omch2``, ``mnu`` etc. are needed too. It is an
+error if values set in ``params`` would be replaced in this way.
+
 Matter power spectra
 --------------------
 
@@ -58,6 +63,16 @@ still relativistic when their effects arise, so the result is the average slope 
 it; at fixed theta the derivative with respect to ``mnu`` is also small, and only accurate to a few percent with
 default accuracy. At :math:`\ell<30`, the TT derivative with respect to ``omch2`` is only accurate to about one
 percent, and that with respect to ``mnu`` to about ten percent.
+
+In the ``normal`` and ``inverted`` neutrino hierarchies CAMB uses two mass eigenstates, but only one at about the
+minimum mass or below (:math:`\sum m_\nu\lesssim 0.06` and 0.1 eV). The differences never mix the two: the step for ``mnu``
+is reduced if needed or, if ``mnu`` is too close to the change, the difference is one-sided, using only larger masses
+with two eigenstates (with one extra run if ``mnu`` is at the minimum, as the base model is then not used). Very close to
+the minimum the derivative changes quickly with mass, since the lightest neutrinos are still relativistic, so as at
+``mnu=0`` the result depends on the step and is effectively an average over larger masses.
+
+The number of neutrino momenta also depends on the largest mass (e.g. changing at about 0.72 eV), so models that are
+differenced use the larger of their numbers (with one extra run if the base model is one of them and needs more).
 
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).
