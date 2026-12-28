@@ -1,6 +1,9 @@
 import os
+import platform
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 import numpy as np
@@ -230,6 +233,43 @@ class CambSlowTest(unittest.TestCase):
         }
         for name, expected_value in expected_derived.items():
             self.assertAlmostEqual(derived[name], expected_value, delta=5e-5 * abs(expected_value))
+
+    def test_memory(self):
+        # Memory in use must not grow over repeated calls (mainly to detect compiler bugs). This uses a new process, as otherwise leaks can go into
+        # memory freed by earlier tests, with glibc set to return freed memory immediately (peak memory is no use, as
+        # it can include use before the loop).
+        if platform.system() != "Windows":
+            code = textwrap.dedent("""
+                import gc, os, resource, subprocess
+                import camb
+
+                def memory():
+                    # Current resident memory in MB
+                    if os.path.exists("/proc/self/statm"):
+                        with open("/proc/self/statm") as f:
+                            return int(f.read().split()[1]) * resource.getpagesize() / 1024**2
+                    return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) / 1024
+
+                for i in range(25):
+                    if i == 5:
+                        start = memory()
+                    pars = camb.CAMBparams()
+                    pars.set_cosmology(H0=70, ombh2=0.022, omch2=0.12, mnu=0.06, omk=0, tau=0.17)
+                    results = camb.get_results(pars)
+                    del pars, results
+                    gc.collect()
+                print(memory() - start)
+            """)
+            env = os.environ | {
+                "MALLOC_TRIM_THRESHOLD_": "0",
+                "MALLOC_TOP_PAD_": "0",
+                "MALLOC_MMAP_THRESHOLD_": "65536",
+            }
+            package_dir = os.path.dirname(os.path.dirname(os.path.abspath(camb.__file__)))
+            output = subprocess.check_output([sys.executable, "-c", code], env=env, cwd=package_dir, text=True)
+            self.assertLess(float(output.split()[-1]), 1, "Apparent memory leak (MB increase over 20 calls)")
+
+        camb.free_global_memory()
 
     def testSymbolic(self):
         import sympy

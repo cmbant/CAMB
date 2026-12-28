@@ -229,6 +229,7 @@ class BatchedEvolutionTest(unittest.TestCase):
         self._compare_cmb(res, 2500)
         pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=4, npoints=100)[2] for r in res]
         np.testing.assert_allclose(pk[1], pk[0], rtol=1e-4)
+        self.assertFalse(np.array_equal(pk[1], pk[0]), "batched_k_evolution has no effect")
 
     def test_transfer_no_late_rad_truncation(self):
         # Photon and massless neutrino hierarchies evolved to the end: all transfer functions at low k (where
