@@ -160,7 +160,7 @@
     real(dl), intent(in) :: requested_xmax
 
     integer j, min_ix, i, jb, m
-    real(dl) dx_final, h2over6, xlim, d_end
+    real(dl) dx_final, h2over6, xlim, d_start, d_end
     ! allocatable, not automatic: num_xx can be ~1e5, and compilers such as
     ! flang put automatic arrays on the stack (gfortran heap-allocates them)
     real(dl), allocatable :: knot_vals(:), spline_y2(:)
@@ -214,7 +214,7 @@
     bessel_horner(:, :, :, (max_ix - 1)/bessel_block + 1) = 0
 
 !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block), &
-!$OMP PRIVATE(h2over6, xlim, d_end, knot_vals, spline_y2, min_ix, i, jb, m)
+!$OMP PRIVATE(h2over6, xlim, d_start, d_end, knot_vals, spline_y2, min_ix, i, jb, m)
     do j = 1, max_ix
         jb = (j - 1)/bessel_block + 1
         m = j - (jb - 1)*bessel_block
@@ -231,7 +231,10 @@
         end do
 
         call BJL_deriv(lSamp%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
-        call spline(BessRanges%points, knot_vals, num_xx, SPLINE_DANGLE, d_end, spline_y2)
+        ! Use the exact j_l'(0) rather than a natural boundary: j_2''(0) = 2/15 is not zero, and sources with a
+        ! 1/x^2 factor (e.g. tensor temperature) are sensitive to the first intervals of the l=2 table
+        call BJL_deriv(lSamp%l(j), 0._dl, 0._dl, d_start)
+        call spline(BessRanges%points, knot_vals, num_xx, d_start, d_end, spline_y2)
 
         bessel_horner(m, :, 1:max(min_ix - 1, 1), jb) = 0
 
