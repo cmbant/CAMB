@@ -1,0 +1,40 @@
+name: macOS timing
+
+# Temporary: time this branch against 2.0.5 (not for merging)
+on:
+  push:
+    branches: [claude/admiring-ptolemy-84jivl]
+
+concurrency:
+  group: mac-timing
+  cancel-in-progress: true
+
+jobs:
+  timing:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Build both versions from source
+        run: |
+          ln -s $(which gfortran-14) /usr/local/bin/gfortran
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          gfortran --version
+          python -m venv "$RUNNER_TEMP/old"
+          python -m venv "$RUNNER_TEMP/new"
+          "$RUNNER_TEMP/old/bin/pip" install -q --no-binary camb camb==2.0.5 &
+          old_build=$!
+          "$RUNNER_TEMP/new/bin/pip" install -q . &
+          new_build=$!
+          wait $old_build
+          wait $new_build
+
+      - name: Time 2.0.5 and this version with 1 and 2 threads
+        run: python .github/scripts/mac_timing.py "$RUNNER_TEMP/old/bin/python" "$RUNNER_TEMP/new/bin/python"
