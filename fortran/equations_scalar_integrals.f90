@@ -5,7 +5,7 @@
     ! defines the integer parameter W.
 
     subroutine Nu_Integrate_L012(EV, y, a, nu, drhonu, fnu, dpnu, pinu)
-    type(EvolutionVars), intent(in) :: EV
+    type(TEvolutionLayout), intent(in) :: EV
     real(dl), intent(in) :: y(W, *), a
     integer, intent(in) :: nu
     real(dl), intent(out), dimension(W) :: drhonu, fnu, dpnu, pinu

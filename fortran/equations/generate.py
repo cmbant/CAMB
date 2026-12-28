@@ -1217,7 +1217,7 @@ class Generator:
         if line.comment:
             head.append(f"    ! {line.comment}")
         head += [
-            "    type(EvolutionVars), intent(in) :: EV",
+            "    type(TEvolutionLayout), intent(in) :: EV",
             "    real(dl), intent(in) :: y(W, *), a",
             "    integer, intent(in) :: nu",
             f"    real(dl), intent(out), dimension(W) :: {', '.join(results)}",

@@ -306,19 +306,19 @@
     type(TEvolutionBatch) B
     real(dl) y(batch_width, B%lane(1)%nvar)
     real(dl) ylane(B%lane(1)%nvar), yout(B%lane(1)%nvar)
-    type(EvolutionVars) EVout
+    type(TEvolutionLayout) EVin
     integer m
 
     do m = 1, batch_width
         if (B%lane(m)%TightCoupling) then
-            EVout = B%lane(m)
-            EVout%TightCoupling = .false.
-            call SetupScalarArrayIndices(EVout)
+            EVin = B%lane(m)%TEvolutionLayout
+            B%lane(m)%TightCoupling = .false.
+            call SetupScalarArrayIndices(B%lane(m))
             ylane = y(m, :)
-            call CopyScalarVariableArray(ylane, yout, B%lane(m), EVout)
-            if (associated(B%record)) call B%record%AddSwitch(m, record_promote, -1._dl, B%sw(m), B%lane(m), ylane)
+            call CopyScalarVariableArray(ylane, yout, EVin, B%lane(m))
+            if (associated(B%record)) &
+                call B%record%AddSwitch(m, record_promote, -1._dl, B%sw(m), EVin, ylane)
             y(m, :) = yout
-            B%lane(m) = EVout
         end if
     end do
 
@@ -378,7 +378,7 @@
     integer ind
     real(dl) next_switch, tau_lane(batch_width)
     real(dl), allocatable :: ylane(:)
-    integer m, ind_lane
+    integer m
 
     if (B%nmodes == 1) then
         call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk, w, B%record)
@@ -404,10 +404,8 @@
                 B%lane(m)%pigdot = B%pigdot(m)
                 ylane = y(m, :)
                 if (associated(B%record)) &
-                    call B%record%AddSwitch(m, record_switch, tau, B%sw(m), B%lane(m), ylane)
-                ind_lane = ind
-                call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m), ind_lane)
-                if (ind_lane == 1) ind = 1
+                    call B%record%AddSwitch(m, record_switch, tau, B%sw(m), B%lane(m)%TEvolutionLayout, ylane)
+                call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m))
                 y(m, :) = ylane
                 tau_lane(m) = tau
             end if

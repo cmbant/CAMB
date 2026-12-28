@@ -68,7 +68,7 @@
     real(dl), parameter :: eps_input = 3e-5_dl, eps_background = 1e-5_dl
     type(TEvolutionBatch), allocatable :: B
     type(TRungeKutta75) :: rk
-    type(TScalarBackground) :: background, perturbed, background_bar
+    type(TScalarBackground) :: background, perturbed
     real(dl), allocatable :: y(:, :), rkwork(:, :), yprime(:, :), apbar(:, :), work(:, :), aybar(:, :), &
         direction(:, :), values(:), values_bar(:), shifted(:), saved_input(:, :)
     real(dl), target :: src(W, 3)
@@ -76,7 +76,7 @@
     real(dl) kbar(W), k2bar(W), floor_value, g_scale
     real(dl), allocatable, dimension(:, :) :: denlkbar, denlk2bar, polfackbar, Kfbar
     real(dl), allocatable :: input_bar(:, :), input(:, :)
-    integer m, i, it, ind, neq, nvar, group, side, num_values
+    integer m, i, it, ind, neq, nvar, group, side, num_values, neig, nmom
     integer(int64) :: t0, t1, rate
     logical sources
 
@@ -93,7 +93,9 @@
     allocate(yprime(W, nvar), apbar(W, nvar), work(W, nvar), aybar(W, nvar), direction(W, max_l_evolve))
     allocate(denlkbar(W, max_l_evolve), denlk2bar(W, max_l_evolve), polfackbar(W, max_l_evolve), &
         Kfbar(W, max_l_evolve))
-    num_values = ScalarBackgroundSize(max_nu, max_nq)
+    neig = State%CP%Nu_mass_eigenstates
+    nmom = State%NuPerturbations%nqmax
+    num_values = ScalarBackgroundSize(neig, nmom)
     allocate(values(num_values), values_bar(num_values), shifted(num_values))
     call system_clock(count_rate=rate)
     ind = 1
@@ -173,14 +175,13 @@
 
         ! the magnitude of the terms of g, the dot product differenced below
         g_scale = sum(scale) + sum(abs(aybar(:, 1:neq)*y(:, 1:neq)))
-        call ScalarBackgroundToArray(background, max_nu, max_nq, values)
-        call ScalarBackgroundToArray(background_bar, max_nu, max_nq, values_bar)
+        call ScalarBackgroundToArray(background, neig, nmom, values)
         do i = 1, num_values
             if (values(i) == 0) cycle
             do side = 1, 2
                 shifted = values
                 shifted(i) = values(i)*(1 + merge(eps_background, -eps_background, side == 1))
-                call ArrayToScalarBackground(perturbed, max_nu, max_nq, shifted)
+                call ArrayToScalarBackground(perturbed, neig, nmom, shifted)
                 call Transpose(.true., perturbed, keep=.false.)
                 g(side) = sum(work(:, 1:neq)*y(:, 1:neq))
             end do
@@ -251,14 +252,14 @@
     logical, intent(in) :: with_sources
     type(TScalarBackground), intent(in) :: bg
     logical, intent(in), optional :: keep
-    type(TScalarBackground) :: discard
-    real(dl) :: apwork(W, neq), lane_bar(W, 2), array_bar(W, max_l_evolve, 4)
+    real(dl) :: discard(num_values), apwork(W, neq), lane_bar(W, 2), array_bar(W, max_l_evolve, 4)
     logical store
 
     store = .true.
     if (present(keep)) store = keep
     apwork = apbar(:, 1:neq)
     work(:, 1:neq) = 0
+    discard = 0
     lane_bar = 0
     array_bar = 0
     call ScalarAdjointKernel(B%lane(1), W*neq, tau, bg, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, B%tight, &
@@ -266,7 +267,7 @@
         array_bar(:, :, 1), array_bar(:, :, 2), array_bar(:, :, 3), array_bar(:, :, 4))
     if (store) then
         aybar = work
-        background_bar = discard
+        values_bar = discard
         kbar = lane_bar(:, 1)
         k2bar = lane_bar(:, 2)
         denlkbar = array_bar(:, :, 1)
@@ -279,11 +280,11 @@
 
     subroutine TimeTranspose
     ! nrepeat calls of the kernel alone, with the cotangents of the inputs accumulating from call to call
-    type(TScalarBackground), save :: total_bar
-    real(dl) :: apwork(W, neq), lane_bar(W, 2), array_bar(W, max_l_evolve, 4)
+    real(dl) :: total_bar(num_values), apwork(W, neq), lane_bar(W, 2), array_bar(W, max_l_evolve, 4)
     integer i
 
     work(:, 1:neq) = 0
+    total_bar = 0
     lane_bar = 0
     array_bar = 0
     call system_clock(t0)

@@ -183,7 +183,10 @@ class GradientTest(unittest.TestCase):
         # primordial parameters need no evolution, so compare with finite differences of the whole calculation,
         # including non-linear lensing
         names = ["As", "ns"]
-        derivs = camb.get_derivatives(names, NonLinear="NonLinear_lens", **model_args)
+        # (with the default steps the finite differences have errors of 3e-4 from the non-linear correction, and with much
+        # smaller ones numerical noise in the lensed B modes)
+        steps = {"As": 2e-13, "ns": 5e-5}
+        derivs = camb.get_derivatives(names, steps=steps, NonLinear="NonLinear_lens", **model_args)
         cls = derivs.results.get_cmb_power_spectra(lmax=500, CMB_unit="muK")
         rng = np.random.default_rng(1)
         keys = ["total", "unlensed_scalar", "lens_potential"]

@@ -329,8 +329,9 @@
     ! apbar: cotangent of ayprime; used as work space, so destroyed. pig_tcbar, pigdot_tcbar: cotangents of the
     ! tight coupling values pig and pigdot of the tightly coupled modes (must be zero for the others, whose values
     ! derivs_batch may also set but which are not used).
-    ! All other arguments are accumulated into: aybar, Bbar (summed over modes), and for each mode kbar, k2bar,
-    ! denlkbar, denlk2bar, polfackbar and Kfbar.
+    ! All other arguments are accumulated into: aybar, Bbar (summed over modes, as the array that
+    ! ScalarBackgroundToArray gives for the numbers of eigenstates and momenta of the model), and for each mode
+    ! kbar, k2bar, denlkbar, denlk2bar, polfackbar and Kfbar.
     type(EvolutionVars), intent(in) :: EV
     integer, intent(in) :: n
     real(dl), intent(in) :: tau
@@ -341,11 +342,11 @@
     real(dl), intent(in) :: ay(W, n/W), sbar(W, 3), pig_tcbar(W), pigdot_tcbar(W)
     real(dl), intent(inout) :: apbar(W, n/W)
     real(dl), intent(inout) :: aybar(W, n/W)
-    type(TScalarBackground), intent(inout) :: Bbar
+    real(dl), intent(inout) :: Bbar(*)
     real(dl), intent(inout) :: kbar(W), k2bar(W)
     real(dl), intent(inout), dimension(W, max_l_evolve) :: denlkbar, denlk2bar, polfackbar, Kfbar
     real(dl) :: ayprime(W, n/W)
-    integer l, ix, iq, nu
+    integer l, ix, iq, nu, neig, nmom
     logical mixed
     real(dl), dimension(W) :: clx_int, clx_nu, clx_nu_s1, clx_rate, clxb, clxbdot
     real(dl), dimension(W) :: clxc, clxg, clxg_s1, clxg_s2, clxgdot, clxr
@@ -474,19 +475,19 @@
     real(dl) Bb_visibilitydot(W)
     real(dl) Bb_xe(W)
     real(dl) Bb_Yhe(W)
-    real(dl) Bb_am_f(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_gpnu_o(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_grho_o(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_grhonu_i(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_nu_cs2(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_nu_masses(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_nu_pdot(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_rhonu(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_rhonudot(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_wnu(W, State%CP%Nu_mass_eigenstates)
-    real(dl) Bb_aq(W, State%CP%Nu_mass_eigenstates, State%NuPerturbations%nqmax)
-    real(dl) Bb_v(W, State%CP%Nu_mass_eigenstates, State%NuPerturbations%nqmax)
-    real(dl) Bb_vdot(W, State%CP%Nu_mass_eigenstates, State%NuPerturbations%nqmax)
+    real(dl) Bb_am_f(W, max_nu)
+    real(dl) Bb_gpnu_o(W, max_nu)
+    real(dl) Bb_grho_o(W, max_nu)
+    real(dl) Bb_grhonu_i(W, max_nu)
+    real(dl) Bb_nu_cs2(W, max_nu)
+    real(dl) Bb_nu_masses(W, max_nu)
+    real(dl) Bb_nu_pdot(W, max_nu)
+    real(dl) Bb_rhonu(W, max_nu)
+    real(dl) Bb_rhonudot(W, max_nu)
+    real(dl) Bb_wnu(W, max_nu)
+    real(dl) Bb_aq(W, max_nu, max_nq)
+    real(dl) Bb_v(W, max_nu, max_nq)
+    real(dl) Bb_vdot(W, max_nu, max_nq)
 
     ! Only some modes of a batch tightly coupled
     mixed = any(tight) .and. .not. EV%TightCoupling
@@ -1165,6 +1166,8 @@
     z_m_b = 0
     pig_tc_b = pig_tcbar
     pigdot_tc_b = pigdot_tcbar
+    neig = State%CP%Nu_mass_eigenstates
+    nmom = State%NuPerturbations%nqmax
     Bb_a = 0
     Bb_a2 = 0
     Bb_adotdota = 0
@@ -1206,19 +1209,19 @@
     Bb_visibilitydot = 0
     Bb_xe = 0
     Bb_Yhe = 0
-    Bb_am_f = 0
-    Bb_gpnu_o = 0
-    Bb_grho_o = 0
-    Bb_grhonu_i = 0
-    Bb_nu_cs2 = 0
-    Bb_nu_masses = 0
-    Bb_nu_pdot = 0
-    Bb_rhonu = 0
-    Bb_rhonudot = 0
-    Bb_wnu = 0
-    Bb_aq = 0
-    Bb_v = 0
-    Bb_vdot = 0
+    Bb_am_f(:, 1:neig) = 0
+    Bb_gpnu_o(:, 1:neig) = 0
+    Bb_grho_o(:, 1:neig) = 0
+    Bb_grhonu_i(:, 1:neig) = 0
+    Bb_nu_cs2(:, 1:neig) = 0
+    Bb_nu_masses(:, 1:neig) = 0
+    Bb_nu_pdot(:, 1:neig) = 0
+    Bb_rhonu(:, 1:neig) = 0
+    Bb_rhonudot(:, 1:neig) = 0
+    Bb_wnu(:, 1:neig) = 0
+    Bb_aq(:, 1:neig, 1:nmom) = 0
+    Bb_v(:, 1:neig, 1:nmom) = 0
+    Bb_vdot(:, 1:neig, 1:nmom) = 0
     if (sources) then
         if (sources) then
             if (tau > (State%tau_maxvis) .and. (State%tau0) - tau > 0.1_dl) then
@@ -2854,66 +2857,68 @@
     clxc_b = 0
     aybar(:, ix_etak) = aybar(:, ix_etak) + etak_b
     etak_b = 0
-    Bbar%a = Bbar%a + sum(Bb_a)
-    Bbar%a2 = Bbar%a2 + sum(Bb_a2)
-    Bbar%adotdota = Bbar%adotdota + sum(Bb_adotdota)
-    Bbar%adotoa = Bbar%adotoa + sum(Bb_adotoa)
-    Bbar%akthom = Bbar%akthom + sum(Bb_akthom)
-    Bbar%ang_dist = Bbar%ang_dist + sum(Bb_ang_dist)
-    Bbar%cothxor = Bbar%cothxor + sum(Bb_cothxor)
-    Bbar%cothxor_phot = Bbar%cothxor_phot + sum(Bb_cothxor_phot)
-    Bbar%cs2 = Bbar%cs2 + sum(Bb_cs2)
-    Bbar%curv = Bbar%curv + sum(Bb_curv)
-    Bbar%dln_tau_c = Bbar%dln_tau_c + sum(Bb_dln_tau_c)
-    Bbar%dln_tau_slip = Bbar%dln_tau_slip + sum(Bb_dln_tau_slip)
-    Bbar%drag = Bbar%drag + sum(Bb_drag)
-    Bbar%exptau = Bbar%exptau + sum(Bb_exptau)
-    Bbar%f_k_1 = Bbar%f_k_1 + sum(Bb_f_k_1)
-    Bbar%f_k_2 = Bbar%f_k_2 + sum(Bb_f_k_2)
-    Bbar%fb = Bbar%fb + sum(Bb_fb)
-    Bbar%fHe = Bbar%fHe + sum(Bb_fHe)
-    Bbar%gpres = Bbar%gpres + sum(Bb_gpres)
-    Bbar%grho = Bbar%grho + sum(Bb_grho)
-    Bbar%grhob_t = Bbar%grhob_t + sum(Bb_grhob_t)
-    Bbar%grhoc_t = Bbar%grhoc_t + sum(Bb_grhoc_t)
-    Bbar%grhog_t = Bbar%grhog_t + sum(Bb_grhog_t)
-    Bbar%grhor_t = Bbar%grhor_t + sum(Bb_grhor_t)
-    Bbar%opacity = Bbar%opacity + sum(Bb_opacity)
-    Bbar%opacity_s = Bbar%opacity_s + sum(Bb_opacity_s)
-    Bbar%opacity_sdot = Bbar%opacity_sdot + sum(Bb_opacity_sdot)
-    Bbar%pb43 = Bbar%pb43 + sum(Bb_pb43)
-    Bbar%photbar = Bbar%photbar + sum(Bb_photbar)
-    Bbar%slip_fac = Bbar%slip_fac + sum(Bb_slip_fac)
-    Bbar%tau0 = Bbar%tau0 + sum(Bb_tau0)
-    Bbar%tau_c = Bbar%tau_c + sum(Bb_tau_c)
-    Bbar%tau_maxvis = Bbar%tau_maxvis + sum(Bb_tau_maxvis)
-    Bbar%tau_slip = Bbar%tau_slip + sum(Bb_tau_slip)
-    Bbar%Tmat = Bbar%Tmat + sum(Bb_Tmat)
-    Bbar%Trad = Bbar%Trad + sum(Bb_Trad)
-    Bbar%visibility = Bbar%visibility + sum(Bb_visibility)
-    Bbar%visibilityddot = Bbar%visibilityddot + sum(Bb_visibilityddot)
-    Bbar%visibilitydot = Bbar%visibilitydot + sum(Bb_visibilitydot)
-    Bbar%xe = Bbar%xe + sum(Bb_xe)
-    Bbar%Yhe = Bbar%Yhe + sum(Bb_Yhe)
-    Bbar%am_f(:State%CP%Nu_mass_eigenstates) = Bbar%am_f(:State%CP%Nu_mass_eigenstates) + sum(Bb_am_f, dim=1)
-    Bbar%gpnu_o(:State%CP%Nu_mass_eigenstates) = Bbar%gpnu_o(:State%CP%Nu_mass_eigenstates) + sum(Bb_gpnu_o, dim=1)
-    Bbar%grho_o(:State%CP%Nu_mass_eigenstates) = Bbar%grho_o(:State%CP%Nu_mass_eigenstates) + sum(Bb_grho_o, dim=1)
-    Bbar%grhonu_i(:State%CP%Nu_mass_eigenstates) = Bbar%grhonu_i(:State%CP%Nu_mass_eigenstates) + sum(Bb_grhonu_i, &
-        dim=1)
-    Bbar%nu_cs2(:State%CP%Nu_mass_eigenstates) = Bbar%nu_cs2(:State%CP%Nu_mass_eigenstates) + sum(Bb_nu_cs2, dim=1)
-    Bbar%nu_masses(:State%CP%Nu_mass_eigenstates) = Bbar%nu_masses(:State%CP%Nu_mass_eigenstates) + &
-        sum(Bb_nu_masses, dim=1)
-    Bbar%nu_pdot(:State%CP%Nu_mass_eigenstates) = Bbar%nu_pdot(:State%CP%Nu_mass_eigenstates) + sum(Bb_nu_pdot, dim=1)
-    Bbar%rhonu(:State%CP%Nu_mass_eigenstates) = Bbar%rhonu(:State%CP%Nu_mass_eigenstates) + sum(Bb_rhonu, dim=1)
-    Bbar%rhonudot(:State%CP%Nu_mass_eigenstates) = Bbar%rhonudot(:State%CP%Nu_mass_eigenstates) + sum(Bb_rhonudot, &
-        dim=1)
-    Bbar%wnu(:State%CP%Nu_mass_eigenstates) = Bbar%wnu(:State%CP%Nu_mass_eigenstates) + sum(Bb_wnu, dim=1)
-    Bbar%aq(:State%CP%Nu_mass_eigenstates, :State%NuPerturbations%nqmax) = Bbar%aq(:State%CP%Nu_mass_eigenstates, &
-        :State%NuPerturbations%nqmax) + sum(Bb_aq, dim=1)
-    Bbar%v(:State%CP%Nu_mass_eigenstates, :State%NuPerturbations%nqmax) = Bbar%v(:State%CP%Nu_mass_eigenstates, &
-        :State%NuPerturbations%nqmax) + sum(Bb_v, dim=1)
-    Bbar%vdot(:State%CP%Nu_mass_eigenstates, :State%NuPerturbations%nqmax) = &
-        Bbar%vdot(:State%CP%Nu_mass_eigenstates, :State%NuPerturbations%nqmax) + sum(Bb_vdot, dim=1)
+    Bbar(1) = Bbar(1) + sum(Bb_a)
+    Bbar(2) = Bbar(2) + sum(Bb_a2)
+    Bbar(3) = Bbar(3) + sum(Bb_adotdota)
+    Bbar(4) = Bbar(4) + sum(Bb_adotoa)
+    Bbar(5) = Bbar(5) + sum(Bb_akthom)
+    Bbar(6) = Bbar(6) + sum(Bb_ang_dist)
+    Bbar(7) = Bbar(7) + sum(Bb_cothxor)
+    Bbar(8) = Bbar(8) + sum(Bb_cothxor_phot)
+    Bbar(9) = Bbar(9) + sum(Bb_cs2)
+    Bbar(10) = Bbar(10) + sum(Bb_curv)
+    Bbar(11) = Bbar(11) + sum(Bb_dln_tau_c)
+    Bbar(12) = Bbar(12) + sum(Bb_dln_tau_slip)
+    Bbar(13) = Bbar(13) + sum(Bb_drag)
+    Bbar(14) = Bbar(14) + sum(Bb_exptau)
+    Bbar(15) = Bbar(15) + sum(Bb_f_k_1)
+    Bbar(16) = Bbar(16) + sum(Bb_f_k_2)
+    Bbar(17) = Bbar(17) + sum(Bb_fb)
+    Bbar(18) = Bbar(18) + sum(Bb_fHe)
+    Bbar(19) = Bbar(19) + sum(Bb_gpres)
+    Bbar(20) = Bbar(20) + sum(Bb_grho)
+    Bbar(21) = Bbar(21) + sum(Bb_grhob_t)
+    Bbar(22) = Bbar(22) + sum(Bb_grhoc_t)
+    Bbar(23) = Bbar(23) + sum(Bb_grhog_t)
+    Bbar(24) = Bbar(24) + sum(Bb_grhor_t)
+    Bbar(25) = Bbar(25) + sum(Bb_opacity)
+    Bbar(26) = Bbar(26) + sum(Bb_opacity_s)
+    Bbar(27) = Bbar(27) + sum(Bb_opacity_sdot)
+    Bbar(28) = Bbar(28) + sum(Bb_pb43)
+    Bbar(29) = Bbar(29) + sum(Bb_photbar)
+    Bbar(30) = Bbar(30) + sum(Bb_slip_fac)
+    Bbar(31) = Bbar(31) + sum(Bb_tau0)
+    Bbar(32) = Bbar(32) + sum(Bb_tau_c)
+    Bbar(33) = Bbar(33) + sum(Bb_tau_maxvis)
+    Bbar(34) = Bbar(34) + sum(Bb_tau_slip)
+    Bbar(35) = Bbar(35) + sum(Bb_Tmat)
+    Bbar(36) = Bbar(36) + sum(Bb_Trad)
+    Bbar(37) = Bbar(37) + sum(Bb_visibility)
+    Bbar(38) = Bbar(38) + sum(Bb_visibilityddot)
+    Bbar(39) = Bbar(39) + sum(Bb_visibilitydot)
+    Bbar(40) = Bbar(40) + sum(Bb_xe)
+    Bbar(41) = Bbar(41) + sum(Bb_Yhe)
+    do nu = 1, neig
+        ix = 41 + nu
+        Bbar(ix + 0*neig) = Bbar(ix + 0*neig) + sum(Bb_am_f(:, nu))
+        Bbar(ix + 1*neig) = Bbar(ix + 1*neig) + sum(Bb_gpnu_o(:, nu))
+        Bbar(ix + 2*neig) = Bbar(ix + 2*neig) + sum(Bb_grho_o(:, nu))
+        Bbar(ix + 3*neig) = Bbar(ix + 3*neig) + sum(Bb_grhonu_i(:, nu))
+        Bbar(ix + 4*neig) = Bbar(ix + 4*neig) + sum(Bb_nu_cs2(:, nu))
+        Bbar(ix + 5*neig) = Bbar(ix + 5*neig) + sum(Bb_nu_masses(:, nu))
+        Bbar(ix + 6*neig) = Bbar(ix + 6*neig) + sum(Bb_nu_pdot(:, nu))
+        Bbar(ix + 7*neig) = Bbar(ix + 7*neig) + sum(Bb_rhonu(:, nu))
+        Bbar(ix + 8*neig) = Bbar(ix + 8*neig) + sum(Bb_rhonudot(:, nu))
+        Bbar(ix + 9*neig) = Bbar(ix + 9*neig) + sum(Bb_wnu(:, nu))
+    end do
+    do iq = 1, nmom
+        do nu = 1, neig
+            ix = 41 + 10*neig + (iq - 1)*neig + nu
+            Bbar(ix + 0*neig*nmom) = Bbar(ix + 0*neig*nmom) + sum(Bb_aq(:, nu, iq))
+            Bbar(ix + 1*neig*nmom) = Bbar(ix + 1*neig*nmom) + sum(Bb_v(:, nu, iq))
+            Bbar(ix + 2*neig*nmom) = Bbar(ix + 2*neig*nmom) + sum(Bb_vdot(:, nu, iq))
+        end do
+    end do
 
     end subroutine ScalarAdjointKernel
 
@@ -2930,7 +2935,7 @@
     type(TScalarBackground), intent(in) :: B
     integer, intent(in) :: nnu, nq
     real(dl), intent(out) :: values(ScalarBackgroundSize(nnu, nq))
-    integer i
+    integer i, iq
 
     i = 0
     i = i + 1
@@ -3035,12 +3040,18 @@
     i = i + nnu
     values(i + 1:i + nnu) = B%wnu(1:nnu)
     i = i + nnu
-    values(i + 1:i + nnu*nq) = reshape(B%aq(1:nnu, 1:nq), [nnu*nq])
-    i = i + nnu*nq
-    values(i + 1:i + nnu*nq) = reshape(B%v(1:nnu, 1:nq), [nnu*nq])
-    i = i + nnu*nq
-    values(i + 1:i + nnu*nq) = reshape(B%vdot(1:nnu, 1:nq), [nnu*nq])
-    i = i + nnu*nq
+    do iq = 1, nq
+        values(i + 1:i + nnu) = B%aq(1:nnu, iq)
+        i = i + nnu
+    end do
+    do iq = 1, nq
+        values(i + 1:i + nnu) = B%v(1:nnu, iq)
+        i = i + nnu
+    end do
+    do iq = 1, nq
+        values(i + 1:i + nnu) = B%vdot(1:nnu, iq)
+        i = i + nnu
+    end do
 
     end subroutine ScalarBackgroundToArray
 
@@ -3049,7 +3060,7 @@
     type(TScalarBackground), intent(inout) :: B
     integer, intent(in) :: nnu, nq
     real(dl), intent(in) :: values(ScalarBackgroundSize(nnu, nq))
-    integer i
+    integer i, iq
 
     i = 0
     i = i + 1
@@ -3154,12 +3165,18 @@
     i = i + nnu
     B%wnu(1:nnu) = values(i + 1:i + nnu)
     i = i + nnu
-    B%aq(1:nnu, 1:nq) = reshape(values(i + 1:i + nnu*nq), [nnu, nq])
-    i = i + nnu*nq
-    B%v(1:nnu, 1:nq) = reshape(values(i + 1:i + nnu*nq), [nnu, nq])
-    i = i + nnu*nq
-    B%vdot(1:nnu, 1:nq) = reshape(values(i + 1:i + nnu*nq), [nnu, nq])
-    i = i + nnu*nq
+    do iq = 1, nq
+        B%aq(1:nnu, iq) = values(i + 1:i + nnu)
+        i = i + nnu
+    end do
+    do iq = 1, nq
+        B%v(1:nnu, iq) = values(i + 1:i + nnu)
+        i = i + nnu
+    end do
+    do iq = 1, nq
+        B%vdot(1:nnu, iq) = values(i + 1:i + nnu)
+        i = i + nnu
+    end do
 
     end subroutine ArrayToScalarBackground
 

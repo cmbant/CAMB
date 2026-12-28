@@ -684,7 +684,7 @@ if associated(OutputTransfer) or associated(OutputSources):
                 opacity_s'', visibility, visibility', visibility'', exptau, tau0, tau_rec, Kf, f_K)
 
 # ================================================================================================= Integrals
-# Also needed when an eigenstate is changed from momentum to fluid variables (SwitchToNuFluid)
+# Also needed when an eigenstate is changed from momentum to fluid variables (SetNuFluidVariables)
 routine Nu_Integrate_L012(EV, y, a, nu) gives drhonu, fnu, dpnu, pinu:
     am = a*mass_nu
     momenta iq:

@@ -123,7 +123,8 @@
     end if
     Params%Transfer%PK_num_redshifts = n
     Params%Transfer%PK_redshifts(1:n) = State%transfer_redshifts(1:n)
-    Params%Transfer%kmax = State%CP%Transfer%kmax
+    ! smaller scales have little effect on the lensing, and GetNeighbourNonlinearSources extrapolates to them
+    Params%Transfer%kmax = min(1._dl, State%CP%Transfer%kmax)
     ! the usual sampling, which resolves the baryon oscillations of the change of the matter power
     Params%Transfer%k_per_logint = 0
     Params%WantCls = .false.
@@ -142,7 +143,7 @@
     real(dl), intent(out) :: S(nk, nsrc, ntime)
     type(TCubicSpline) :: base_spline, ratio
     real(dl), allocatable :: x(:), xn(:), yn(:)
-    real(dl) h, hn
+    real(dl) h, hn, dy
     integer var, itf, ik, n, nbase, i
 
     S = 0
@@ -178,8 +179,13 @@
         yn = log(abs(real(Neighbour%MT%TransferData(var, ik + 1:ik + n, itf), dl))) - yn
         call ratio%Init(xn, yn)
         do i = 1, nbase
-            State%CAMB_PK%matpower(i, itf) = State%CAMB_PK%matpower(i, itf) &
-                + 2*ratio%Value(max(xn(1), min(xn(n), x(i))))
+            if (x(i) > xn(n)) then
+                ! nearly a power law on small scales
+                dy = yn(n) + (yn(n) - yn(n - 1))/(xn(n) - xn(n - 1))*(x(i) - xn(n))
+            else
+                dy = ratio%Value(max(xn(1), x(i)))
+            end if
+            State%CAMB_PK%matpower(i, itf) = State%CAMB_PK%matpower(i, itf) + 2*dy
         end do
     end do
     ! in the h units of the neighbouring model

@@ -966,5 +966,5 @@
             end if
         end if
         ! ================================================================================================= Integrals
-        ! Also needed when an eigenstate is changed from momentum to fluid variables (SwitchToNuFluid)
+        ! Also needed when an eigenstate is changed from momentum to fluid variables (SetNuFluidVariables)
     end block

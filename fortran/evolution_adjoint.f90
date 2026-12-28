@@ -38,8 +38,10 @@
     ! The state of the backward evolution of a batch
     type TSweep
         type(TEvolutionBatch), allocatable :: B
-        type(TScalarBackground) :: background, background_bar
+        type(TScalarBackground) :: background
         integer :: nv = 0 ! array size of the variables of a mode
+        ! Cotangent of the background from one evaluation, before it is added to the grid
+        real(dl), allocatable :: background_bar(:)
         ! Cotangents of k, k2 and the hierarchy coefficients
         real(dl) :: kbar(W) = 0, k2bar(W) = 0
         real(dl), dimension(W, max_l_evolve) :: denlkbar = 0, denlk2bar = 0, polfackbar = 0, Kfbar = 0
@@ -55,7 +57,7 @@
     real(dl), allocatable :: node_weights(:, :) ! inverse denominators of the cubic through nodes i to i+3
     integer, allocatable :: interval_node(:) ! the first node of each uniform interval
     ! Largest error of the linear interpolation of ln(opacity) between nodes, and largest division of an interval
-    real(dl), parameter :: grid_tolerance = 3e-6_dl
+    real(dl), parameter :: grid_tolerance = 1e-5_dl
     integer, parameter :: max_division = 128
     integer :: num_nu = 0, num_q = 0
 
@@ -243,6 +245,7 @@
     !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Sweep, ib)
     allocate(Sweep)
     allocate(Sweep%grid(nb, ngrid), source=0._dl)
+    allocate(Sweep%background_bar(nb), source=0._dl)
     !$OMP DO SCHEDULE(DYNAMIC)
     do ib = 1, size(EvolutionStore%batch)
         call BatchSweep(Sweep, ib, nk, nsrc, nt, S_bar, k_bar)
@@ -260,20 +263,28 @@
     integer, intent(in) :: ib, nk, nsrc, nt
     real(dl), intent(in) :: S_bar(nk, nsrc, nt)
     real(dl), intent(inout) :: k_bar(nk)
-    ! ybar: cotangent of the variables at the current time; chain: cotangent of the derivative at the end of a step
-    real(dl), allocatable :: ybar(:, :), endbar(:, :), y1(:, :), yn(:, :), yi(:, :), f(:, :, :), fbar(:, :, :), &
-        ynbar(:, :), g(:, :)
-    real(dl) x, h, xend, t_boundary, weights(8), sbar(W, 3), zero(W), k, eps
-    integer m, s, i, j, isw, it, n, ne, lmax, q
-    logical chain, has_out
+    ! Variables of all modes are arrays of length W*nv, with the mode index first.
+    ! ybar: cotangent of the variables at the current time
+    ! y, f: the variables and derivatives for the stages of a step, and at its end (index end_stage)
+    ! g: cotangents of the variables from the derivative of each stage; g(:, end_stage) that of the end of the step
+    ! fbar: cotangents of the derivatives from outputs interpolated within the step
+    ! endbar: cotangent of the derivative at the end of the step from it being the first stage of the next one
+    real(dl), allocatable :: ybar(:), endbar(:), y(:, :), f(:, :), g(:, :), fbar(:, :), apbar(:), yt(:), gt(:)
+    real(dl) x, h, xend, t_boundary, weights(end_stage), c(end_stage), sbar(W, 3), k, eps
+    integer m, s, i, isw, it, n, ny, lmax, q
+    ! chain: the next step starts with the end of this one. active: something later depends on the current variables.
+    ! dense: fbar is not zero
+    logical chain, active, dense
 
     associate(rec => EvolutionStore%batch(ib), R => EvolutionStore%batch(ib)%modes)
         call StartBatch(Sweep, rec)
-        allocate(ybar(W, Sweep%nv), endbar(W, Sweep%nv), source=0._dl)
-        zero = 0
+        ny = W*Sweep%nv
+        allocate(ybar(ny), endbar(ny), source=0._dl)
+        allocate(y(ny, end_stage), f(ny, end_stage), g(ny, end_stage), fbar(ny, end_stage), apbar(ny), yt(ny), gt(ny))
         isw = R%nswitch
         it = nt
         chain = .false.
+        active = .false.
         do s = R%steps%nstep, 1, -1
             x = R%steps%x(s)
             h = R%steps%h(s)
@@ -286,90 +297,116 @@
                 call UndoChange(Sweep, rec%nmodes, R%switches(isw), ybar)
                 isw = isw - 1
             end do
+            if (.not. active) then
+                ! (some sources are zero at late times)
+                do while (it >= 2)
+                    if (State%TimeSteps%points(it) <= x) exit
+                    call SourceCotangents(rec, nsrc, it, nk, S_bar, sbar)
+                    active = any(sbar /= 0)
+                    if (active) exit
+                    it = it - 1
+                end do
+                if (.not. active) cycle
+            end if
 
             n = R%steps%n(s)
-            ne = merge(n, n/W, rec%nmodes == 1)
-            if (allocated(y1)) then
-                if (size(y1, 2) /= ne) deallocate(y1, yn, yi, f, fbar, ynbar, g)
-            end if
-            if (.not. allocated(y1)) allocate(y1(W, ne), yn(W, ne), yi(W, ne), f(W, ne, end_stage), &
-                fbar(W, ne, end_stage), ynbar(W, ne), g(W, ne))
-            if (rec%nmodes == 1) then
-                do m = 1, W
-                    y1(m, :) = R%steps%y(R%steps%first(s) + 1:R%steps%first(s) + n)
-                end do
-            else
-                y1 = reshape(real(R%steps%y(R%steps%first(s) + 1:R%steps%first(s) + n), dl), [W, ne])
-            end if
-            call Stages(Sweep, x, h, xend, ne, y1, f, yn)
-            has_out = .false.
-            if (it >= 2) has_out = State%TimeSteps%points(it) > x
-            if (chain .or. has_out .or. t_boundary < xend) call Evaluate(Sweep, xend, yn, f(:, :, end_stage))
+            if (rec%nmodes == 1) n = W*n
+            dense = t_boundary < xend
+            if (it >= 2) dense = dense .or. (State%TimeSteps%points(it) > x)
 
-            fbar = 0
-            if (chain) fbar(:, :, end_stage) = endbar(:, 1:ne)
-            ynbar = 0
-            ! Cotangent of y1, accumulated in ybar below
-            g = ybar(:, 1:ne)
-            ybar = 0
-            if (t_boundary < xend) then
-                ! the changes were made part way through the step, at the interpolated solution
-                call DenseWeights(x, h, xend, t_boundary, weights)
-                ybar(:, 1:ne) = g
-                call AddDense(weights, g, fbar)
-            else
-                ynbar = g
+            ! Repeat the step
+            if (chain) then
+                y(1:n, end_stage) = y(1:n, 1)
+                f(1:n, end_stage) = f(1:n, 1)
             end if
+            associate(ys => R%steps%y(R%steps%first(s) + 1:R%steps%first(s) + R%steps%n(s)))
+                if (rec%nmodes == 1) then
+                    do i = 1, size(ys)
+                        y(W*(i - 1) + 1:W*i, 1) = ys(i)
+                    end do
+                else
+                    y(1:n, 1) = ys
+                end if
+            end associate
+            call Evaluate(Sweep, n, x, y(:, 1), f(:, 1))
+            do i = 2, num_stages
+                y(1:n, i) = y(1:n, 1)
+                call AddColumns(n, ny, i - 1, h*rk75_a(i, 1:i - 1), f, y(:, i))
+                ! The last one is only needed for the solution at the end and to interpolate
+                if (i < num_stages .or. dense .or. .not. chain) &
+                    call Evaluate(Sweep, n, StageTime(x, h, xend, i), y(:, i), f(:, i))
+            end do
+            if (.not. chain) then
+                y(1:n, end_stage) = y(1:n, 1)
+                call AddColumns(n, ny, num_stages, h*rk75_b, f, y(:, end_stage))
+                if (dense) call Evaluate(Sweep, n, xend, y(:, end_stage), f(:, end_stage))
+            end if
+
+            ! Changes of variables part way through the step, at the interpolated solution
+            if (dense) fbar(1:n, :) = 0
+            if (t_boundary < xend) then
+                call DenseWeights(x, xend, t_boundary, weights)
+                call AddToColumns(n, ny, weights, ybar, fbar)
+                g(1:n, end_stage) = 0
+            else
+                g(1:n, end_stage) = ybar(1:n)
+                ybar = 0
+            end if
+            ! Sources
             do while (it >= 2)
                 if (State%TimeSteps%points(it) <= x) exit
                 associate(tau => State%TimeSteps%points(it))
                     call SourceCotangents(rec, nsrc, it, nk, S_bar, sbar)
                     if (any(sbar /= 0)) then
-                        g = 0
+                        apbar(1:n) = 0
                         if (tau < xend) then
-                            call DenseWeights(x, h, xend, tau, weights)
-                            call DenseState(weights, y1, f, yi)
-                            call Transpose(Sweep, tau, ne, yi, sbar=sbar, aybar=g)
-                            ybar(:, 1:ne) = ybar(:, 1:ne) + g
-                            call AddDense(weights, g, fbar)
+                            call DenseWeights(x, xend, tau, weights)
+                            yt(1:n) = y(1:n, 1)
+                            call AddColumns(n, ny, end_stage, weights, f, yt)
+                            gt(1:n) = 0
+                            call Transpose(Sweep, tau, n, yt, apbar, gt, sbar=sbar)
+                            ybar(1:n) = ybar(1:n) + gt(1:n)
+                            call AddToColumns(n, ny, weights, gt, fbar)
                         else
-                            call Transpose(Sweep, tau, ne, yn, sbar=sbar, aybar=g)
-                            ynbar = ynbar + g
+                            call Transpose(Sweep, tau, n, y(:, end_stage), apbar, g(:, end_stage), sbar=sbar)
                         end if
                     end if
                 end associate
                 it = it - 1
             end do
-            if (any(fbar(:, :, end_stage) /= 0)) &
-                call Transpose(Sweep, xend, ne, yn, apbar=fbar(:, :, end_stage), aybar=ynbar)
-            ybar(:, 1:ne) = ybar(:, 1:ne) + ynbar
-            do j = 1, num_stages
-                if (rk75_b(j) /= 0) fbar(:, :, j) = fbar(:, :, j) + h*rk75_b(j)*ynbar
-            end do
-            do i = num_stages, 2, -1
-                if (all(fbar(:, :, i) == 0)) cycle
-                call StageState(h, i, y1, f, yi)
-                g = 0
-                call Transpose(Sweep, StageTime(x, h, xend, i), ne, yi, apbar=fbar(:, :, i), aybar=g)
-                ybar(:, 1:ne) = ybar(:, 1:ne) + g
-                do j = 1, i - 1
-                    if (rk75_a(i, j) /= 0) fbar(:, :, j) = fbar(:, :, j) + h*rk75_a(i, j)*g
-                end do
-            end do
+            ! The derivative at the end, then the stages in reverse order
+            if (chain .or. dense) then
+                apbar(1:n) = 0
+                if (chain) apbar(1:n) = endbar(1:n)
+                if (dense) apbar(1:n) = apbar(1:n) + fbar(1:n, end_stage)
+                call Transpose(Sweep, xend, n, y(:, end_stage), apbar, g(:, end_stage))
+            end if
             ! The first stage is the derivative at the end of the previous step if nothing changed in between
             chain = .false.
             if (s > 1) then
-                chain = R%steps%xend(s - 1) == x .and. R%steps%n(s - 1) == n
+                chain = R%steps%xend(s - 1) == x .and. R%steps%n(s - 1) == R%steps%n(s)
                 if (chain .and. isw > 0) chain = R%switches(isw)%step < s - 1
             end if
-            if (chain) then
-                endbar = 0
-                endbar(:, 1:ne) = fbar(:, :, 1)
-            else if (any(fbar(:, :, 1) /= 0)) then
-                g = 0
-                call Transpose(Sweep, x, ne, y1, apbar=fbar(:, :, 1), aybar=g)
-                ybar(:, 1:ne) = ybar(:, 1:ne) + g
-            end if
+            do i = num_stages, 1, -1
+                if (dense) then
+                    apbar(1:n) = fbar(1:n, i)
+                else
+                    apbar(1:n) = 0
+                end if
+                c = 0
+                c(i + 1:num_stages) = h*rk75_a(i + 1:num_stages, i)
+                c(end_stage) = h*rk75_b(i)
+                call AddColumns(n, ny, end_stage, c, g, apbar)
+                if (i == 1 .and. chain) then
+                    endbar(1:n) = apbar(1:n)
+                else
+                    g(1:n, i) = 0
+                    call Transpose(Sweep, StageTime(x, h, xend, i), n, y(:, i), apbar, g(:, i))
+                end if
+            end do
+            c = 1
+            if (chain) c(1) = 0
+            call AddColumns(n, ny, end_stage, c, g, ybar)
         end do
         do while (isw > 0)
             call UndoChange(Sweep, rec%nmodes, R%switches(isw), ybar)
@@ -378,7 +415,7 @@
 
         ! Initial conditions, and their dependence on k
         Adjoints(ib)%start = Sweep%B%lane
-        allocate(Adjoints(ib)%ybar0, source=ybar)
+        allocate(Adjoints(ib)%ybar0, source=reshape(ybar, [W, Sweep%nv]))
         do m = 1, rec%nmodes
             q = rec%q_first + m - 1
             associate(B => Sweep%B)
@@ -389,8 +426,8 @@
                 k_bar(q) = k_bar(q) + sum(Sweep%denlkbar(m, 1:lmax)*B%denlk(m, 1:lmax) &
                     + Sweep%denlk2bar(m, 1:lmax)*B%denlk2(m, 1:lmax) &
                     + Sweep%polfackbar(m, 1:lmax)*B%polfack(m, 1:lmax))/k
-                k_bar(q) = k_bar(q) + (InitialTerm(B%lane(m), ybar(m, :), rec%taustart, 1 + eps) &
-                    - InitialTerm(B%lane(m), ybar(m, :), rec%taustart, 1 - eps))/(2*eps*k)
+                k_bar(q) = k_bar(q) + (InitialTerm(B%lane(m), Adjoints(ib)%ybar0(m, :), rec%taustart, 1 + eps) &
+                    - InitialTerm(B%lane(m), Adjoints(ib)%ybar0(m, :), rec%taustart, 1 - eps))/(2*eps*k)
             end associate
         end do
     end associate
@@ -451,90 +488,78 @@
 
     end function StageTime
 
-    subroutine StageState(h, i, y1, f, yi)
-    real(dl), intent(in) :: h
-    integer, intent(in) :: i
-    real(dl), intent(in) :: y1(:, :), f(:, :, :)
-    real(dl), intent(out) :: yi(:, :)
+    subroutine AddColumns(n, ny, ncol, c, f, y)
+    ! y = y + sum_j c(j)*f(:, j)
+    integer, intent(in) :: n, ny, ncol
+    real(dl), intent(in) :: c(ncol), f(ny, ncol)
+    real(dl), intent(inout) :: y(n)
+    integer j, m, col(end_stage)
+
+    m = 0
+    do j = 1, ncol
+        if (c(j) /= 0) then
+            m = m + 1
+            col(m) = j
+        end if
+    end do
+    ! Several at a time, to need fewer passes through y
+    do j = 1, m - 3, 4
+        associate(j1 => col(j), j2 => col(j + 1), j3 => col(j + 2), j4 => col(j + 3))
+            y = y + (c(j1)*f(1:n, j1) + c(j2)*f(1:n, j2) + c(j3)*f(1:n, j3) + c(j4)*f(1:n, j4))
+        end associate
+    end do
+    select case (mod(m, 4))
+    case (1)
+        y = y + c(col(m))*f(1:n, col(m))
+    case (2)
+        y = y + (c(col(m - 1))*f(1:n, col(m - 1)) + c(col(m))*f(1:n, col(m)))
+    case (3)
+        y = y + (c(col(m - 2))*f(1:n, col(m - 2)) + c(col(m - 1))*f(1:n, col(m - 1)) + c(col(m))*f(1:n, col(m)))
+    end select
+
+    end subroutine AddColumns
+
+    subroutine AddToColumns(n, ny, c, ybar, fbar)
+    ! Transpose of AddColumns for f
+    integer, intent(in) :: n, ny
+    real(dl), intent(in) :: c(end_stage), ybar(n)
+    real(dl), intent(inout) :: fbar(ny, end_stage)
     integer j
 
-    yi = y1
-    do j = 1, i - 1
-        if (rk75_a(i, j) /= 0) yi = yi + h*rk75_a(i, j)*f(:, :, j)
+    do j = 1, end_stage
+        if (c(j) /= 0) fbar(1:n, j) = fbar(1:n, j) + c(j)*ybar
     end do
 
-    end subroutine StageState
+    end subroutine AddToColumns
 
-    subroutine Stages(Sweep, x, h, xend, ne, y1, f, yn)
-    ! The stage derivatives f and the result yn of a step
+    subroutine Evaluate(Sweep, n, t, y, yprime)
     type(TSweep), intent(inout) :: Sweep
-    real(dl), intent(in) :: x, h, xend
-    integer, intent(in) :: ne
-    real(dl), intent(in) :: y1(W, ne)
-    real(dl), intent(out) :: f(W, ne, end_stage), yn(W, ne)
-    real(dl) yi(W, ne)
-    integer i
-
-    call Evaluate(Sweep, x, y1, f(:, :, 1))
-    do i = 2, num_stages
-        call StageState(h, i, y1, f, yi)
-        call Evaluate(Sweep, StageTime(x, h, xend, i), yi, f(:, :, i))
-    end do
-    yn = y1
-    do i = 1, num_stages
-        if (rk75_b(i) /= 0) yn = yn + h*rk75_b(i)*f(:, :, i)
-    end do
-
-    end subroutine Stages
-
-    subroutine Evaluate(Sweep, t, y, yprime)
-    type(TSweep), intent(inout) :: Sweep
-    real(dl), intent(in) :: t
-    real(dl), intent(in), contiguous :: y(:, :)
-    real(dl), intent(out), contiguous :: yprime(:, :)
+    integer, intent(in) :: n
+    real(dl), intent(in) :: t, y(n)
+    real(dl), intent(out) :: yprime(n)
 
     yprime = 0
-    call derivs_batch(Sweep%B, size(y), t, y, yprime)
+    call derivs_batch(Sweep%B, n, t, y, yprime)
 
     end subroutine Evaluate
 
-    subroutine DenseWeights(x, h, xend, t, weights)
-    ! y(t) = y1 + sum_i weights(i) f_i, with f_i for stages 1, 4-9 and the end of the step (see RungeKutta75)
-    real(dl), intent(in) :: x, h, xend, t
-    real(dl), intent(out) :: weights(8)
+    subroutine DenseWeights(x, xend, t, weights)
+    ! The solution at t interpolated in a step is y(x) + sum_i weights(i) f_i (see RungeKutta75)
+    real(dl), intent(in) :: x, xend, t
+    real(dl), intent(out) :: weights(end_stage)
+    integer, parameter :: stages(8) = [1, 4, 5, 6, 7, 8, 9, end_stage]
     real(dl) theta
     integer j
 
     theta = (t - x)/(xend - x)
+    weights = 0
     do j = 1, 8
-        weights(j) = (xend - x)*theta*(rk75_interp(1, j) + theta*(rk75_interp(2, j) + theta*(rk75_interp(3, j) &
-            + theta*(rk75_interp(4, j) + theta*(rk75_interp(5, j) + theta*rk75_interp(6, j))))))
+        weights(stages(j)) = (xend - x)*theta*(rk75_interp(1, j) + theta*(rk75_interp(2, j) &
+            + theta*(rk75_interp(3, j) + theta*(rk75_interp(4, j) + theta*(rk75_interp(5, j) &
+            + theta*rk75_interp(6, j))))))
     end do
 
     end subroutine DenseWeights
-
-    subroutine DenseState(weights, y1, f, y)
-    real(dl), intent(in) :: weights(8), y1(:, :), f(:, :, :)
-    real(dl), intent(out) :: y(:, :)
-
-    y = y1 + weights(1)*f(:, :, 1) + weights(2)*f(:, :, 4) + weights(3)*f(:, :, 5) + weights(4)*f(:, :, 6) &
-        + weights(5)*f(:, :, 7) + weights(6)*f(:, :, 8) + weights(7)*f(:, :, 9) + weights(8)*f(:, :, end_stage)
-
-    end subroutine DenseState
-
-    subroutine AddDense(weights, ybar, fbar)
-    ! Transpose of DenseState for the stage derivatives (the cotangent of y1 is ybar itself)
-    real(dl), intent(in) :: weights(8), ybar(:, :)
-    real(dl), intent(inout) :: fbar(:, :, :)
-    integer j
-
-    fbar(:, :, 1) = fbar(:, :, 1) + weights(1)*ybar
-    do j = 2, 7
-        fbar(:, :, j + 2) = fbar(:, :, j + 2) + weights(j)*ybar
-    end do
-    fbar(:, :, end_stage) = fbar(:, :, end_stage) + weights(8)*ybar
-
-    end subroutine AddDense
 
     subroutine SourceCotangents(rec, nsrc, it, nk, S_bar, sbar)
     ! dL/d(source) of each mode at time step it
@@ -553,70 +578,79 @@
 
     end subroutine SourceCotangents
 
-    subroutine Transpose(Sweep, t, ne, y, apbar, sbar, pig_bar, pigdot_bar, aybar)
+    subroutine Transpose(Sweep, t, n, y, apbar, aybar, sbar, pig_bar, pigdot_bar)
     ! Transposed equations (and sources, if sbar is present) of all modes at (t, y), accumulating into aybar and the
-    ! cotangents of the inputs. Modes with different variables are evaluated in groups.
+    ! cotangents of the inputs. apbar is destroyed. Modes with different variables are evaluated in groups.
     type(TSweep), intent(inout) :: Sweep
     real(dl), intent(in) :: t
-    integer, intent(in) :: ne
-    real(dl), intent(in) :: y(W, ne)
-    real(dl), intent(in), optional :: apbar(W, ne), sbar(W, 3), pig_bar(W), pigdot_bar(W)
-    real(dl), intent(inout) :: aybar(W, ne)
-    logical done(W), group(W), active(W)
+    integer, intent(in) :: n
+    real(dl), intent(in) :: y(W, n/W)
+    real(dl), intent(inout) :: apbar(W, n/W), aybar(W, n/W)
+    real(dl), intent(in), optional :: sbar(W, 3), pig_bar(W), pigdot_bar(W)
+    logical done(W), group(W)
     integer m, r, neq
-    real(dl) ap(W, ne), sb(W, 3), pig(W), pigdot(W)
+    real(dl) sb(W, 3), pig(W), pigdot(W)
+    real(dl), allocatable :: ap(:, :)
 
-    active = .false.
-    do m = 1, W
-        if (present(apbar)) active(m) = any(apbar(m, :) /= 0)
-        if (present(sbar)) active(m) = active(m) .or. any(sbar(m, :) /= 0)
-        if (present(pig_bar)) active(m) = active(m) .or. pig_bar(m) /= 0 .or. pigdot_bar(m) /= 0
-    end do
-    done = .false.
+    sb = 0
+    pig = 0
+    pigdot = 0
+    if (present(sbar)) sb = sbar
+    if (present(pig_bar)) pig = pig_bar
+    if (present(pigdot_bar)) pigdot = pigdot_bar
     associate(B => Sweep%B)
-        do r = 1, W
-            if (done(r) .or. .not. active(r)) cycle
-            if (B%uniform) then
-                group = .true.
-            else
+        if (B%uniform) then
+            call Kernel(1, apbar, sb, pig, pigdot)
+        else
+            ! Modes without cotangents are not needed (and can have more than n/W variables)
+            done = [(all(apbar(m, :) == 0) .and. all(sb(m, :) == 0) .and. pig(m) == 0 .and. pigdot(m) == 0, m=1, W)]
+            do r = 1, W
+                if (done(r)) cycle
                 do m = 1, W
                     group(m) = SameScalarVariables(B%lane(r), B%lane(m))
                 end do
-            end if
-            done = done .or. group
-            neq = B%lane(r)%ScalEqsToPropagate
-            ap = 0
-            sb = 0
-            pig = 0
-            pigdot = 0
-            do m = 1, W
-                if (.not. group(m)) cycle
-                if (present(apbar)) ap(m, :) = apbar(m, :)
-                if (present(sbar)) sb(m, :) = sbar(m, :)
-                if (present(pig_bar)) then
-                    pig(m) = pig_bar(m)
-                    pigdot(m) = pigdot_bar(m)
-                end if
+                done = done .or. group
+                neq = B%lane(r)%ScalEqsToPropagate
+                if (allocated(ap)) deallocate(ap)
+                allocate(ap(W, n/W), source=0._dl)
+                do m = 1, neq
+                    ap(:, m) = merge(apbar(:, m), 0._dl, group)
+                end do
+                call Kernel(r, ap, merge(sb, 0._dl, spread(group, 2, 3)), merge(pig, 0._dl, group), &
+                    merge(pigdot, 0._dl, group))
             end do
-            call ScalarBackground(B%lane(r), t, present(sbar), Sweep%background)
-            call ScalarAdjointKernel(B%lane(r), W*neq, t, Sweep%background, B%k, B%k2, B%denlk, B%denlk2, &
-                B%polfack, B%Kf, B%tight, present(sbar), y(:, 1:neq), ap(:, 1:neq), sb, pig, pigdot, &
-                aybar(:, 1:neq), Sweep%background_bar, Sweep%kbar, Sweep%k2bar, Sweep%denlkbar, Sweep%denlk2bar, &
-                Sweep%polfackbar, Sweep%Kfbar)
-            call Deposit(Sweep, t)
-        end do
+        end if
     end associate
+    call Deposit(Sweep, size(Sweep%background_bar), t)
+
+    contains
+
+    subroutine Kernel(r, ap, sb, pig, pigdot)
+    ! for the modes with the variables of mode r, with the cotangents of the others zero
+    integer, intent(in) :: r
+    real(dl), intent(inout) :: ap(W, n/W)
+    real(dl), intent(in) :: sb(W, 3), pig(W), pigdot(W)
+
+    associate(B => Sweep%B)
+        call ScalarBackground(B%lane(r), t, present(sbar), Sweep%background)
+        call ScalarAdjointKernel(B%lane(r), W*B%lane(r)%ScalEqsToPropagate, t, Sweep%background, B%k, B%k2, &
+            B%denlk, B%denlk2, B%polfack, B%Kf, B%tight, present(sbar), y, ap, sb, pig, pigdot, aybar, &
+            Sweep%background_bar, Sweep%kbar, Sweep%k2bar, Sweep%denlkbar, Sweep%denlk2bar, Sweep%polfackbar, &
+            Sweep%Kfbar)
+    end associate
+
+    end subroutine Kernel
 
     end subroutine Transpose
 
-    subroutine Deposit(Sweep, t)
+    subroutine Deposit(Sweep, nb, t)
     ! Move the background cotangent at time t to the grid, with cubic interpolation weights
     type(TSweep), intent(inout) :: Sweep
+    integer, intent(in) :: nb
     real(dl), intent(in) :: t
-    real(dl) values(size(Sweep%grid, 1)), u, d(4), weights(4)
-    integer i, j, n
+    real(dl) u, d(4), weights(4)
+    integer i, n
 
-    call ScalarBackgroundToArray(Sweep%background_bar, num_nu, num_q, values)
     n = size(node_u)
     u = log(t)
     i = interval_node(max(1, min(size(interval_node), int((u - node_u(1))/grid_du) + 1)))
@@ -628,11 +662,23 @@
     i = max(1, min(n - 3, i - 1))
     d = u - node_u(i:i + 3)
     weights = node_weights(:, i)*[d(2)*d(3)*d(4), d(1)*d(3)*d(4), d(1)*d(2)*d(4), d(1)*d(2)*d(3)]
-    do j = 1, 4
-        Sweep%grid(:, i + j - 1) = Sweep%grid(:, i + j - 1) + weights(j)*values
+    call AddNodes(Sweep%background_bar, Sweep%grid(:, i:i + 3))
+
+    contains
+
+    subroutine AddNodes(values, grid)
+    real(dl), intent(inout) :: values(nb), grid(nb, 4)
+    integer j
+
+    do j = 1, nb
+        grid(j, 1) = grid(j, 1) + weights(1)*values(j)
+        grid(j, 2) = grid(j, 2) + weights(2)*values(j)
+        grid(j, 3) = grid(j, 3) + weights(3)*values(j)
+        grid(j, 4) = grid(j, 4) + weights(4)*values(j)
+        values(j) = 0
     end do
-    values = 0
-    call ArrayToScalarBackground(Sweep%background_bar, num_nu, num_q, values)
+
+    end subroutine AddNodes
 
     end subroutine Deposit
 
@@ -643,81 +689,86 @@
     integer, intent(in) :: nmodes
     type(TScalarSwitchRecord), intent(inout) :: S
     real(dl), intent(inout) :: ybar(W, Sweep%nv)
-    type(EvolutionVars) EV, EVout
-    real(dl) after(Sweep%nv), column(Sweep%nv), shifted(Sweep%nv), before(Sweep%nv), pig_bar(W), pigdot_bar(W)
-    real(dl), allocatable :: y(:, :), g(:, :)
-    integer i, m, ind, neq
+    type(TEvolutionLayout) EV, EVout
+    real(dl) after(Sweep%nv), column(Sweep%nv), before(Sweep%nv), pig_bar(W), pigdot_bar(W)
+    logical active
+    real(dl), allocatable :: y(:, :), apbar(:, :), g(:, :)
+    integer i, m, neq
 
     m = S%lane
     after = ybar(m, :)
     S%ybar = after
     neq = S%EV%ScalEqsToPropagate
     before = 0
-    pig_bar = 0
-    pigdot_bar = 0
+    active = any(after /= 0)
+    column = 0
+    EV = S%EV
     if (S%kind == record_promote) then
-        EVout = S%EV
+        EVout = EV
         EVout%TightCoupling = .false.
         call SetupScalarArrayIndices(EVout)
+    else
+        call SetScalarSwitchLayout(EV, EVout, S%sw)
     end if
-    do i = 1, neq
-        column = 0
+    EV%pig = 0
+    EV%pigdot = 0
+    do i = 1, merge(neq, 0, active)
         column(i) = 1
-        if (S%kind == record_promote) then
-            call CopyScalarVariableArray(column, shifted, S%EV, EVout)
-            before(i) = dot_product(after, shifted)
-        else
-            EV = S%EV
-            EV%pig = 0
-            EV%pigdot = 0
-            ind = 1
-            call ApplyScalarSwitch(EV, column, S%tau, S%sw, ind)
-            before(i) = dot_product(after, column)
-        end if
+        before(i) = Changed(column)
+        column(i) = 0
     end do
-    if (S%kind == record_switch .and. S%sw%next == S%EV%TightSwitchoffTime) then
+    pig_bar = 0
+    pigdot_bar = 0
+    if (active .and. S%kind == record_switch .and. S%sw%next == S%EV%TightSwitchoffTime) then
         ! The variables after tight coupling also depend on the photon anisotropic stress and its derivative
-        ! (and on the wavenumber, through k/opacity multiplying them for l=3: the i = 3 probe)
-        do i = 1, 3
-            EV = S%EV
-            EV%pig = merge(1, 0, i == 1)
-            EV%pigdot = merge(1, 0, i == 2)
-            column = 0
-            ind = 1
-            if (i == 3) then
-                EV%pig = S%EV%pig
-                EV%pigdot = S%EV%pigdot
-                EV%k_buf = 1
-            end if
-            call ApplyScalarSwitch(EV, column, S%tau, S%sw, ind)
-            if (i == 1) then
-                pig_bar(m) = dot_product(after, column)
-            else if (i == 2) then
-                pigdot_bar(m) = dot_product(after, column)
-            else
-                EV = S%EV
-                EV%k_buf = 0
-                shifted = 0
-                ind = 1
-                call ApplyScalarSwitch(EV, shifted, S%tau, S%sw, ind)
-                Sweep%kbar(m) = Sweep%kbar(m) + dot_product(after, column - shifted)
-            end if
-        end do
+        ! (and on the wavenumber, through k/opacity multiplying them for l=3)
+        EV%pig = 1
+        pig_bar(m) = Changed(column)
+        EV%pig = 0
+        EV%pigdot = 1
+        pigdot_bar(m) = Changed(column)
+        EV%pig = S%EV%pig
+        EV%pigdot = S%EV%pigdot
+        EV%k_buf = 1
+        Sweep%kbar(m) = Sweep%kbar(m) + Changed(column)
+        EV%k_buf = 0
+        Sweep%kbar(m) = Sweep%kbar(m) - Changed(column)
     end if
 
-    Sweep%B%lane(m) = S%EV
-    if (nmodes == 1) Sweep%B%lane(:) = S%EV
+    if (nmodes == 1) then
+        do i = 1, W
+            Sweep%B%lane(i)%TEvolutionLayout = S%EV
+        end do
+    else
+        Sweep%B%lane(m)%TEvolutionLayout = S%EV
+    end if
     call SetLayout(Sweep%B)
     ybar(m, :) = before
     if (pig_bar(m) /= 0 .or. pigdot_bar(m) /= 0) then
-        allocate(y(W, neq), g(W, neq))
+        allocate(y(W, neq))
         do i = 1, W
             y(i, :) = S%y(1:neq)
         end do
-        g = 0
-        call Transpose(Sweep, S%tau, neq, y, pig_bar=pig_bar, pigdot_bar=pigdot_bar, aybar=g)
+        allocate(apbar(W, neq), g(W, neq), source=0._dl)
+        call Transpose(Sweep, S%tau, W*neq, y, apbar, g, pig_bar=pig_bar, pigdot_bar=pigdot_bar)
         ybar(m, 1:neq) = ybar(m, 1:neq) + g(m, :)
     end if
+
+    contains
+
+    real(dl) function Changed(y)
+    ! after . (the variables y before the change, of the mode EV, as changed)
+    real(dl), intent(in) :: y(Sweep%nv)
+    real(dl) yout(Sweep%nv)
+
+    if (S%kind == record_promote) then
+        call CopyScalarVariableArray(y, yout, EV, EVout)
+    else
+        call SwitchScalarVariables(EV, EVout, y, yout, S%tau, S%sw)
+    end if
+    Changed = dot_product(after, yout)
+
+    end function Changed
 
     end subroutine UndoChange
 
@@ -768,11 +819,12 @@
     integer, intent(in) :: ngrid, nb
     real(dl), intent(in) :: B_grid(nb, ngrid)
     real(dl), intent(out) :: value
-    type(EvolutionVars) EV, EVfull, EVfree
+    type(EvolutionVars) EVfull, EVfree
+    type(TEvolutionLayout) EV, EVout
     type(TScalarBackground) background
     real(dl) values(nb), tau, grid_sum
     real(dl), allocatable :: y(:)
-    integer i, ib, m, isw, ind
+    integer i, ib, m, isw
 
     value = 0
     if (.not. allocated(Adjoints) .or. nb /= ScalarBackgroundSize(num_nu, num_q)) then
@@ -824,9 +876,10 @@
                         if (all(S%ybar == 0)) cycle
                         EV = S%EV
                         EV%ThermoData => State%ThermoData
-                        y = S%y
-                        ind = 1
-                        call ApplyScalarSwitch(EV, y, S%tau, S%sw, ind)
+                        call SetScalarSwitchLayout(EV, EVout, S%sw)
+                        if (allocated(y)) deallocate(y)
+                        allocate(y(EV%nvar))
+                        call SwitchScalarVariables(EV, EVout, S%y, y, S%tau, S%sw)
                         value = value + dot_product(S%ybar, y)
                     end associate
                 end do

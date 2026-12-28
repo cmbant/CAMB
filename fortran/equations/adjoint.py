@@ -1184,8 +1184,9 @@ KERNEL_ARGUMENTS = """\
     ! apbar: cotangent of ayprime; used as work space, so destroyed. pig_tcbar, pigdot_tcbar: cotangents of the
     ! tight coupling values pig and pigdot of the tightly coupled modes (must be zero for the others, whose values
     ! derivs_batch may also set but which are not used).
-    ! All other arguments are accumulated into: aybar, Bbar (summed over modes), and for each mode kbar, k2bar,
-    ! denlkbar, denlk2bar, polfackbar and Kfbar.
+    ! All other arguments are accumulated into: aybar, Bbar (summed over modes, as the array that
+    ! ScalarBackgroundToArray gives for the numbers of eigenstates and momenta of the model), and for each mode
+    ! kbar, k2bar, denlkbar, denlk2bar, polfackbar and Kfbar.
     type(EvolutionVars), intent(in) :: EV
     integer, intent(in) :: n
     real(dl), intent(in) :: tau
@@ -1196,7 +1197,7 @@ KERNEL_ARGUMENTS = """\
     real(dl), intent(in) :: ay(W, n/W), sbar(W, 3), pig_tcbar(W), pigdot_tcbar(W)
     real(dl), intent(inout) :: apbar(W, n/W)
     real(dl), intent(inout) :: aybar(W, n/W)
-    type(TScalarBackground), intent(inout) :: Bbar
+    real(dl), intent(inout) :: Bbar(*)
     real(dl), intent(inout) :: kbar(W), k2bar(W)
     real(dl), intent(inout), dimension(W, max_l_evolve) :: denlkbar, denlk2bar, polfackbar, Kfbar
     real(dl) :: ayprime(W, n/W)
@@ -1251,7 +1252,7 @@ def module_text(adjoint: Adjoint | None, reason: str = "") -> str:
     temporaries = used_in(body, [f"adj{i}" for i in range(adjoint.temporaries + 1)] + ["speed_b", "coupling_b",
                                                                                        "scatter_b"])  # fmt: skip
     declarations = [
-        "    integer l, ix, iq, nu",
+        "    integer l, ix, iq, nu, neig, nmom",
         "    logical mixed",
         *declare("real(dl), dimension(W)", reals + sorted(gen.outputs, key=str.lower)),
         *declare("real(dl), dimension(W)", [x for x in bars if x.lower() not in {y.lower() for y in reals}]),
@@ -1262,20 +1263,43 @@ def module_text(adjoint: Adjoint | None, reason: str = "") -> str:
     start += ["    pig_tc_b = pig_tcbar", "    pigdot_tc_b = pigdot_tcbar"]
     # variables that may be copied before they are first assigned
     initial = [f"    {name} = 0" for name in used_in(body, adjoint.saves.values())]
-    finish = []
+    # (of fixed size, as allocating small arrays on each call takes a significant time)
+    start += ["    neig = State%CP%Nu_mass_eigenstates", "    nmom = State%NuPerturbations%nqmax"]
+    sizes = {"nu": "neig", "iq": "nmom"}
     for key in accumulators:
         dims = members[key]["dims"]
-        if not dims:
-            declarations.append(f"    real(dl) Bb_{key}(W)")
-            start.append(f"    Bb_{key} = 0")
-            finish.append(f"    Bbar%{key} = Bbar%{key} + sum(Bb_{key})")
+        declarations.append(f"    real(dl) Bb_{key}({', '.join(['W', *(BOUNDS[x] for x in dims)])})")
+        section = f"({', '.join([':', *('1:' + sizes[x] for x in dims)])})" if dims else ""
+        start.append(f"    Bb_{key}{section} = 0")
+    # added to the array Bbar, in the order of ScalarBackgroundToArray
+    scalars, vectors, matrices = ([x for x in members if len(members[x]["dims"]) == n] for n in range(3))
+    start_vectors = len(scalars)
+    start_matrices = f"{start_vectors} + {len(vectors)}*neig"
+    finish = [f"    Bbar({i}) = Bbar({i}) + sum(Bb_{x})" for i, x in enumerate(scalars, 1) if x in accumulators]
+    for keys, first, size, index in (
+        (vectors, start_vectors, "neig", "nu"),
+        (matrices, start_matrices, "neig*nmom", "nu, iq"),
+    ):
+        lines = []
+        for i, key in enumerate(keys):
+            if key in accumulators:
+                lines.append(f"Bbar(ix + {i}*{size}) = Bbar(ix + {i}*{size}) + sum(Bb_{key}(:, {index}))")
+        if not lines:
+            continue
+        if index == "nu":
+            finish += [
+                "    do nu = 1, neig",
+                f"        ix = {first} + nu",
+                *["        " + x for x in lines],
+                "    end do",
+            ]
         else:
-            sizes = {"iq": "State%NuPerturbations%nqmax", "nu": "State%CP%Nu_mass_eigenstates"}
-            shape = [sizes[x] for x in dims]
-            declarations.append(f"    real(dl) Bb_{key}(W, {', '.join(shape)})")
-            start.append(f"    Bb_{key} = 0")
-            section = f"Bbar%{key}({', '.join(':' + x for x in shape)})"
-            finish.append(f"    {section} = {section} + sum(Bb_{key}, dim=1)")
+            finish += [
+                "    do iq = 1, nmom",
+                "        do nu = 1, neig",
+                f"            ix = {first} + (iq - 1)*neig + nu",
+            ]
+            finish += [*["            " + x for x in lines], "        end do", "    end do"]
 
     out = [HEADER + MODULE_COMMENT.rstrip(), "    module ScalarAdjointKernels"]
     out += [f"    use {x}" for x in ("precision", "model", "results", "MassiveNu", "GaugeInterface")]
@@ -1349,7 +1373,6 @@ def module_text(adjoint: Adjoint | None, reason: str = "") -> str:
             "    integer, intent(in) :: nnu, nq", "",
             f"    ScalarBackgroundSize = {count_values(members)}", "",
             "    end function ScalarBackgroundSize", ""]  # fmt: skip
-    sizes = {"nu": "nnu", "iq": "nq"}
     for name, store in (("ScalarBackgroundToArray", True), ("ArrayToScalarBackground", False)):
         out += [f"    subroutine {name}(B, nnu, nq, values)",
                 "    ! The members of B for nnu eigenstates and nq momenta as an array" if store else
@@ -1357,20 +1380,14 @@ def module_text(adjoint: Adjoint | None, reason: str = "") -> str:
                 f"    type(TScalarBackground), intent({'in' if store else 'inout'}) :: B",
                 "    integer, intent(in) :: nnu, nq",
                 f"    real(dl), intent({'out' if store else 'in'}) :: values(ScalarBackgroundSize(nnu, nq))",
-                "    integer i", "", "    i = 0"]  # fmt: skip
+                "    integer i, iq", "", "    i = 0"]  # fmt: skip
         for key, member in members.items():
             if dims := member["dims"]:
-                shape = [sizes[x] for x in dims]
-                section = f"B%{key}({', '.join('1:' + x for x in shape)})"
-                size = "*".join(shape)
-                part = f"values(i + 1:i + {size})"
-                if store:
-                    source = f"reshape({section}, [{size}])" if len(shape) > 1 else section
-                    out.append(f"    {part} = {source}")
-                else:
-                    source = f"reshape({part}, [{', '.join(shape)}])" if len(shape) > 1 else part
-                    out.append(f"    {section} = {source}")
-                out.append(f"    i = i + {size}")
+                loop = len(dims) > 1
+                pad = "        " if loop else "    "
+                section, part = f"B%{key}(1:nnu{', iq' if loop else ''})", "values(i + 1:i + nnu)"
+                lines = [f"{pad}{part} = {section}" if store else f"{pad}{section} = {part}", f"{pad}i = i + nnu"]
+                out += ["    do iq = 1, nq", *lines, "    end do"] if loop else lines
             else:
                 out += ["    i = i + 1", f"    values(i) = B%{key}" if store else f"    B%{key} = values(i)"]
         out += ["", f"    end subroutine {name}", ""]

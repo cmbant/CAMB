@@ -2971,6 +2971,7 @@
             if (hi >= lo) call IntegrateBlockPairTranspose(hi - lo + 1, bessel_horner(1, 1, 1, jb), &
                 bessel_horner(1, 1, 1, jb + 1), bes_index(lo, i), left_weight(lo, i), cbar, Sbar(1, lo, i), three)
             do k = 1, 2
+                if (n2(k) < n1(k)) cycle
                 call IntegrateRangeTranspose(three, n1(k), merge(min(n2(k), lo - 1), n2(k), hi >= lo), &
                     bessel_horner(1, 1, 1, jb + k - 1), bes_index(1, i), left_weight(1, i), cbar(1, 1, k), &
                     Sbar(1, 1, i))
