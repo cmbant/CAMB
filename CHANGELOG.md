@@ -15,7 +15,8 @@ for repeated calculations with changed settings, and many invalid settings now g
 
 For the default lensed CMB the scalar perturbations are evolved nearly 30 times faster, and more accurately. New approximations
 give a factor of about 4, and the rest is from the integrator, vectorization and faster code. The derivations, tests and
-where the time is saved are in [perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf).
+where the time is saved are in [perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf). It also compares them with the related
+integral equation methods of CLASSIER ([arXiv:2612.23137](https://arxiv.org/abs/2612.23137)).
 
 - **Multipole hierarchies** for photons and neutrinos end in a few damped modes, rather than being truncated (except on
   large scales in non-flat models).

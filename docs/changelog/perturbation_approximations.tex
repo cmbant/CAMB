@@ -55,7 +55,7 @@ by following radiation and neutrino multipoles that are no longer needed, or tha
 step without affecting the result. This note derives the approximations that now avoid this: multipole hierarchies closed
 by a few damped modes in place of a truncation, a fluid for massive neutrinos with the correct free-streaming response,
 an expansion for the baryon-photon slip that continues after tight coupling, and dropping radiation once it is damped by
-diffusion. The first two are both approximations to an exact memory integral that describes phase mixing. The note also summarizes the numerical changes. The notation is that of the CAMB notes.
+diffusion. The first two are both approximations to an exact memory integral that describes phase mixing, an idea that is also used by Lee and Kamionkowski (\arxiv{2612.23137}) in CLASSIER. The note also summarizes the numerical changes. The notation is that of the CAMB notes.
 \end{abstract}
 
 \maketitle
@@ -77,7 +77,7 @@ individual directions or momenta gives an exact \emph{memory integral}: the low 
 weighted by a kernel that decays with the free-streaming distance. The
 kernels are known functions. We approximate them by a sum of a few damped exponentials, because an integral over an exponential kernel is equivalent to
 one ordinary differential equation. This is what is done both for the multipoles $l>3$ (Sec.~\ref{sec:closure}) and for the
-momentum distribution of massive neutrinos (Sec.~\ref{sec:fluid}).
+momentum distribution of massive neutrinos (Sec.~\ref{sec:fluid}). Ref.~\cite{Lee:2026classier} uses the same idea to solve integral equations to high precision, see Sec.~\ref{sec:classier}.
 \item \emph{The quasi-static solution.} Once the oscillations have been erased by phase mixing or diffusion, a component that is well inside its
 free-streaming or sound horizon only responds to the slowly-changing potential. The solution is algebraic (Sec.~\ref{sec:static}), so nothing needs to be evolved.
 \end{itemize}
@@ -1433,6 +1433,25 @@ Linear matter power & $z=0$ & 8e-4 & 3e-4 & 8e-4 & 4e-4
 \end{ruledtabular}
 \end{table}
 
+\section{Comparison with integral equation methods}\label{sec:classier}
+
+Lee and Kamionkowski \cite{Lee:2026classier} have recently developed the same idea in a different way, in CLASSIER v2 (based on CLASS). They write the shear of the photons and massless
+neutrinos, and the $l\le2$ perturbations of massive neutrinos for each momentum, as integrals over the past sources. The kernels are approximated by sums of decaying exponentials so that the integrals can be updated at each time step.
+This follows their earlier work on massive neutrinos \cite{Lee:2025zym,Lee:2025ssa}, and the use of the same method for open boundaries in other wave problems \cite{Alpert:2000}. They also have an equivalent of dropping the damped
+photons (Sec.~\ref{sec:damped}): a quasi-steady state is used once $(k/k_D)^2>13.8$, rather than 10 here. The main differences are:
+\begin{itemize}
+\item \emph{Kernels.} They use 30--50 exponentials for $k\Delta\tau>3$ and the exact kernel at smaller separations, with errors of about $10^{-5}$ at all times. Here the higher multipoles are eliminated one step later (above $l=3$ rather than $l=2$), and
+3--5 exponentials are fitted to the whole kernel. This has larger errors and a limited range, but is only a few more differential equations.
+\item \emph{Massive neutrinos.} They solve for each momentum, so there is no closure error and any distribution can be used. The fluid of Sec.~\ref{sec:fluid} is much faster, but has a fixed accuracy and is fitted to a thermal distribution.
+\item \emph{Late times.} Their small-scale approximation keeps the oscillations from free streaming, which are dropped in Sec.~\ref{sec:late}. This makes no difference to the spectra, but gives much more accurate radiation multipoles.
+\end{itemize}
+Their aim is high precision at a cost that increases slowly with $k$, rather than speed at default accuracy. With one thread on the same machine, linear matter power to $k_{\rm max}=100\,\Mpc^{-1}$ takes 10\,s with CLASSIER, 13\,s with CLASS 3.4.5, and 0.08\,s here (0.8\,s with
+\code{AccuracyBoost} and \code{lAccuracyBoost} of 3). A lensed CMB calculation to $l_{\rm max}=4000$ takes 19, 4.3 and 0.15\,s.
+
+CLASSIER is also a good independent test of the approximations here. For $\sum m_\nu=0.06\,\eV$, with the accuracy settings of CLASSIER increased, $\Delta_\nu/\Delta_c$ agrees to about 0.2\% for $0.001\le k\le1\,\Mpc^{-1}$ at $z=0$, 1 and 5, and 1.4\% for $k$ up to
+$30\,\Mpc^{-1}$. The shape of the total matter transfer function at $z=0$ agrees to about $10^{-4}$ for $k\le5\,\Mpc^{-1}$, and to the same accuracy for $k$ up to $90\,\Mpc^{-1}$ if there is no reionization. With reionization there is a difference of 0.8\% at $k=90\,\Mpc^{-1}$, which
+was the same in 2.0.0. It is from the baryon pressure: CLASS includes the Compton heating of the reionized gas by the CMB, but by default CAMB calculates the sound speed as if there were no reionization (neither includes photo-heating by default, which has a much larger effect).
+
 \section{Where this is in the code}
 
 \begin{itemize}
@@ -1451,6 +1470,14 @@ expansion against the code.
 JCAP {\bf 07}, 034 (2011), \arxiv{1104.2933}.
 \bibitem{Lewis:2002nc} A.~Lewis and A.~Challinor, ``Evolution of cosmological dark matter perturbations'', Phys. Rev. D {\bf 66}, 023531 (2002),
 \href{https://arxiv.org/abs/astro-ph/0203507}{arXiv:astro-ph/0203507}.
+\bibitem{Lee:2026classier} N.~Lee and M.~Kamionkowski, ``Cosmological perturbations with integral equations: an efficient method for photons, massless neutrinos and massive neutrinos'',
+\arxiv{2612.23137}. Code: \href{https://github.com/nanoomlee/CLASSIER}{github.com/nanoomlee/CLASSIER}.
+\bibitem{Lee:2025zym} N.~Lee, J.~L.~Bernal, S.~G\"unther, L.~Ji and M.~Kamionkowski, ``Rapid and accurate numerical evolution of linear cosmological perturbations with non-cold relics'',
+Phys. Rev. D {\bf 112}, 043529 (2025), \arxiv{2506.01956}.
+\bibitem{Lee:2025ssa} N.~Lee, Y.~Ali-Ha\"imoud and M.~Kamionkowski, ``Efficient analytic approximation for small-scale non-cold relic perturbations'',
+Phys. Rev. D {\bf 113}, 043525 (2026), \arxiv{2510.20821}.
+\bibitem{Alpert:2000} B.~Alpert, L.~Greengard and T.~Hagstrom, ``Rapid evaluation of nonreflecting boundary kernels for time-domain wave propagation'',
+SIAM J. Numer. Anal. {\bf 37}, 1138 (2000).
 \end{thebibliography}
 
 \end{document}
