@@ -64,6 +64,9 @@ _min_step_fraction = 0.25
 # of AccuracyBoost*neutrino_q_boost that give them. Must match massive_nu_transfer_q_boost_mass etc. in results.f90.
 _nu_momenta_switches = ((600.0, 1.001), (4300.0, 2.001))
 
+# Parameters that change the number of active neutrino eigenstates in the normal and inverted hierarchies
+_active_neutrino_names = ("mnu", "omnuh2_active")
+
 _theta_names = ("thetastar", "cosmomc_theta")
 
 _class_names = (
@@ -413,11 +416,16 @@ class _NeighbourModels:
 
         def neutrino_switch(name: str, side: int, reach: float) -> tuple[float, float] | None:
             # Changes of the parameter just before and after the neutrino species or eigenstates become different from the
-            # base model (mnu in the normal and inverted hierarchies), or None if they are the same at a change of reach
+            # base model (or for a massless base model, a very small mass), or None if they are the same at a change of reach
             args = (fixed_H0_args if theta_name else base_args) | quiet_args
 
+            def changed_params(change: float) -> CAMBparams:
+                return make_params(args | {name: values[name] + side * change})
+
+            reference = base_params if values[name] else changed_params(1e-6 * reach)
+
             def same(change: float) -> bool:
-                return _same_neutrino_content(base_params, make_params(args | {name: values[name] + side * change}))
+                return _same_neutrino_content(reference, changed_params(change))
 
             if same(reach):
                 return None
@@ -437,7 +445,7 @@ class _NeighbourModels:
             to_bound = values[name] - _lower_bounds.get(name, -np.inf)
             if to_bound < step:
                 one_sided_start[name] = 0.0
-            if kinds[name] != "other" or name in _theta_names or not base_params.num_nu_massive:
+            if name not in _active_neutrino_names:
                 continue
             above = neutrino_switch(name, 1, 2 * step if to_bound < step else step)
             below = neutrino_switch(name, -1, step) if to_bound >= step else None
@@ -447,22 +455,22 @@ class _NeighbourModels:
             if room >= _min_step_fraction * step:
                 step_sizes[name] = room
                 one_sided_start.pop(name, None)
-            elif above and above[0] < _min_step_fraction * step:
+            elif above and values[name] and above[0] < _min_step_fraction * step:
                 one_sided_start[name] = above[1] / step
             else:
                 one_sided_start[name] = 0.0
                 if above:
                     step_sizes[name] = above[0] / 2
 
-        matched: list[list[int]] = []  # indices of models that should use the same neutrino momenta
+        # indices of models that should use the same neutrino momenta
+        matched: list[list[int]] = []
         two_sided = [name for name in names if name not in one_sided_start]
         for name, start in one_sided_start.items():
             # derivative at the base value of the quadratic through three equally spaced points
             indices = [add_model({name: start + i}) if start + i else 0 for i in range(3)]
             for weight, index in zip((-1.5 - start, 2 + 2 * start, -0.5 - start), indices):
                 stencils[name].append((weight / step_sizes[name], index))
-            if start:
-                matched.append(indices)
+            matched.append(indices)
         if two_sided:
             directions = np.identity(len(two_sided))
             if covariance is not None:
@@ -480,8 +488,16 @@ class _NeighbourModels:
         neighbour_pars = [None, *(make_neighbour(changed) for changed in models[1:])]
         model_kinds = [{kinds[name] for name in changed} for changed in models]
         for indices in matched:
-            if "other" in model_kinds[indices[0]]:
-                _match_neutrino_momenta([neighbour_pars[index] for index in indices])
+            if "other" not in model_kinds[indices[-1]]:
+                continue
+            group = [neighbour_pars[index] if index else base_params.copy() for index in indices]
+            _match_neutrino_momenta(group)
+            if not indices[0] and group[0].Accuracy.neutrino_q_boost != base_params.Accuracy.neutrino_q_boost:
+                # the base model is part of a one-sided difference that needs more momenta, so use a separate version of it
+                (name,) = models[indices[-1]]
+                stencils[name] = [(weight, index or len(neighbour_pars)) for weight, index in stencils[name]]
+                neighbour_pars.append(group[0])
+                model_kinds.append({kinds[name]})
 
         # if any neighbour has tensors (e.g. varying r from zero), all need to calculate them
         if any(pars.WantTensors for pars in neighbour_pars if pars is not None):

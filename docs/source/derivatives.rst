@@ -67,7 +67,7 @@ less accurate than the spectra because of the two-eigenstate approximation: for 
 by about 20% from that with three different masses.
 
 The number of neutrino momenta also depends on the largest mass (e.g. changing at about 0.72 eV), so models that are
-differenced use the larger of their numbers.
+differenced use the larger of their numbers (with one extra run if the base model is one of them and needs more).
 
 The calculation takes about two runs for each parameter. Parameters that only change the initial power spectrum or
 the non-linear model re-use the transfer functions, so are much cheaper (and free without non-linear lensing).

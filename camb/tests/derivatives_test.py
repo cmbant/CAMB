@@ -239,6 +239,14 @@ class DerivativesTest(unittest.TestCase):
         derivs = camb.get_derivatives("mnu", steps={"mnu": 0.05}, mnu=0.08, neutrino_hierarchy="normal", **args)
         self.assertEqual({pars.nu_mass_eigenstates for pars in neighbours(derivs)}, {2})
         self.assertLess(derivs.steps["mnu"], 0.021)
+        derivs = camb.get_derivatives("mnu", steps={"mnu": 0.04}, mnu=0, neutrino_hierarchy="normal", **args)
+        self.assertEqual([pars.nu_mass_eigenstates for pars in neighbours(derivs)], [0, 1, 1])
+
+        # with a covariance, only the models that are used have to be valid, not changes by a full step
+        derivs = camb.get_derivatives(
+            ["nnu", "ns"], covariance=np.diag([0.005, 0.003]) ** 2, nnu=3.06, meffsterile=0.1, **params
+        )
+        self.assertEqual(derivs.results.Params.nu_mass_eigenstates, 2)
 
     def test_neutrino_momenta(self):
         # the number of momenta changes between the two sides, so use the larger number for both
@@ -256,6 +264,16 @@ class DerivativesTest(unittest.TestCase):
         same.Accuracy.neutrino_q_boost = 2.5
         expected = camb.get_derivatives("mnu", params=same, mnu=0.72, **params).diff(get_cls, "mnu")
         np.testing.assert_allclose(derivs.diff(get_cls, "mnu"), expected, atol=0.02 * np.abs(expected).max())
+
+        # a one-sided difference including the base model, which is not itself changed
+        args = params | {"meffsterile": 0.005, "nnu": 3.064}
+        # (with H0, the reference also has more momenta for the H0 differences used to convert from fixed theta)
+        for names, tol in ((["meffsterile"], 1e-3), (["H0", "meffsterile"], 0.01)):
+            derivs = camb.get_derivatives(names, **args)
+            self.assertEqual(derivs.results.Params.Accuracy.neutrino_q_boost, 1)
+            self.assertGreater(derivs._neighbours["meffsterile"][0][1].Params.Accuracy.neutrino_q_boost, 2)
+            expected = camb.get_derivatives(names, params=same, **args).diff(get_cls, "meffsterile")
+            np.testing.assert_allclose(derivs.diff(get_cls, "meffsterile"), expected, atol=tol * np.abs(expected).max())
 
     def test_transfers_only(self):
         args = {
