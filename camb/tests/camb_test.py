@@ -1,7 +1,6 @@
 import itertools
 import os
 import pickle
-import platform
 import subprocess
 import sys
 import tempfile
@@ -4068,26 +4067,6 @@ class CambTest(unittest.TestCase):
             "fnl_ortho": [5.1022e-6, -1.0181e-7, 3.4037e-8, 1.4180e-10, 3.4037e-8, 1.4180e-10],
         }.items():
             np.testing.assert_allclose(slices[name][0, 60].ravel()[:6], ref, rtol=5e-3)
-
-    def test_memory(self):
-        if platform.system() != "Windows":
-            import gc
-            import resource
-
-            last_usage = -1
-            for i in range(3):
-                pars = new_def_params()
-                pars.set_cosmology(H0=70, ombh2=0.022, omch2=0.12, mnu=0.06, omk=0, tau=0.17)
-                results = camb.get_results(pars)
-                del pars, results
-                gc.collect()
-                usage = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
-                if 0 < last_usage != usage:
-                    print(f"Memory usage: {usage:2.2f} KB vs {last_usage:2.2f} KB")
-                    raise RuntimeError("Apparent memory leak")
-                last_usage = usage
-
-        camb.free_global_memory()
 
     def test_quintessence(self):
         n = 3

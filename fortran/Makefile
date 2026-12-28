@@ -38,11 +38,15 @@ ifneq ($(INTELF90),)
 
 #Intel compiler
 COMPILER = $(INTELF90)
-F90C     = $(INTELF90)
+#(-fpscomp logicals makes .true. equal to 1 and any non-zero value true, as in gfortran. The Python wrapper sets
+# logicals to 1, which otherwise gives a value where both x and .not. x are true. Exported so forutils uses it too)
+export F90C = $(INTELF90) -fpscomp logicals
 
 #(recent versions of ifort also print a deprecation message)
 compiler_ver := $(shell $(INTELF90) -v 2>&1 | grep version)
 ifortVer_major := $(shell echo "$(compiler_ver)" | sed 's/.*version \([0-9]*\).*/\1/')
+#(so that older builds without -fpscomp are rebuilt)
+compiler_ver := $(compiler_ver) fpscomp-logicals
 #other tests will be done by forutils
 ifeq ($(shell test $(ifortVer_major) -lt 18; echo $$?),0)
 $(warning ** ifort version lower than 18.0.1 may not work with the Python wrapper **)

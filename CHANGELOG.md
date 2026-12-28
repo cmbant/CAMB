@@ -15,7 +15,8 @@ for repeated calculations with changed settings, and many invalid settings now g
 
 For the default lensed CMB the scalar perturbations are evolved nearly 30 times faster, and more accurately. New approximations
 give a factor of about 4, and the rest is from the integrator, vectorization and faster code. The derivations, tests and
-where the time is saved are in [perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf).
+where the time is saved are in [perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf). It also compares them with the related
+integral equation methods of CLASSIER ([arXiv:2612.23137](https://arxiv.org/abs/2612.23137)).
 
 - **Multipole hierarchies** for photons and neutrinos end in a few damped modes, rather than being truncated (except on
   large scales in non-flat models).
@@ -83,8 +84,9 @@ Some models and options change by more:
 ### New features and changed defaults
 
 - `camb.get_derivatives` gives derivatives of the power spectra, derived parameters and other results with respect to input
-  parameters, at fixed `H0` or `theta`, by finite differences. `camb.jax_interface.get_jax_function` provides likelihood
-  gradients with JAX, which is not a required dependency.
+  parameters, at fixed `H0` or `theta`, by finite differences. Nearly degenerate parameters can be varied in uncorrelated
+  combinations, and with `H0` other differences are taken at fixed angle, avoiding errors along degeneracies.
+  `camb.jax_interface.get_jax_function` provides likelihood gradients with JAX, which is not a required dependency.
 - `camb.get_gradient` gives the gradient of a function of the CMB power spectra, such as a log likelihood, using transposes of
   the whole calculation, for parameters of the primordial power spectrum and `H0` or `theta`, `ombh2`, `omch2`, `mnu`, `tau`,
   `zrei`, `YHe` and `nnu` in flat models. `get_jax_function(..., mode="reverse")` uses it.
