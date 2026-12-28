@@ -20,7 +20,7 @@ Changes (`FlatSourceTransfers` in `cmbmain.f90`, used for all flat models):
   routine for these looped over all multipoles at each time step, which is slow when the table is stored in blocks.)
 - The Bessel function loop has an `!$OMP SIMD` directive, as gfortran 13 with `-march=native` otherwise gives code three times slower.
 - Batches have fewer than 32 wavenumbers if needed to share the work between many threads.
-- The lensing potential now uses the Limber approximation above the `k` resolved by the late time steps, about `2 pi*500/tau0` by default.
+- The lensing potential now uses the Limber approximation above the `k` resolved by the late time steps, about `2 pi*500/tau0` by default (1.5 times lower with [longer late-time steps](2026-12-24-late-time-sources.md)).
   Above that the steps are longer than the period of the Bessel functions, which are then aliased. The integral went further with
   increased `BessIntBoost` (errors of 2-5% at `L` of 300-400), reduced `TimeStepBoost` (10% for 0.5), or `LimberBoost` or `limber_phi_lmin` large enough
   not to use Limber above `L = 850` (3-16%), when changed on their own. It also did by default in closed models, where the error for

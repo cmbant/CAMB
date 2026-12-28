@@ -1,5 +1,9 @@
 # Scalar photon and neutrino approximation switches
 
+**Later changes:** for the current maximum step sizes see [2026-12-25-low-dispersion-integrator.md](2026-12-25-low-dispersion-integrator.md),
+and for the hierarchy lengths [2026-12-23-hierarchy-closure.md](2026-12-23-hierarchy-closure.md). The approximation switches are as
+described here.
+
 ## Change
 
 What is evolved for the photons and neutrinos is changed in the scalar equations, to remove steps that were limited by quantities

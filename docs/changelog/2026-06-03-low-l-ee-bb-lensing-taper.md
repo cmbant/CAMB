@@ -1,5 +1,8 @@
 # low-l EE lensing taper: regularize fast large-scale polarization
 
+**Later changes:** the taper is now also used in the default Gauss-Legendre lensing method without `AccurateBB`, see
+[2026-12-18-lensing-shared-kernel-default.md](2026-12-18-lensing-shared-kernel-default.md).
+
 - Date / issue id: 2026-06-03, modern accuracy `params_tau_0p11_lmax3000.ini` lensed scalar BB.
 - Symptom & reproducer: `python -m camb.check_accuracy fortran/testfiles/modern_accuracy_inis/params_tau_0p11_lmax3000.ini` failed `BB 2 <= L <= 3000`, max abs `0.0441 > 0.02` at `L=2`.
 - Root cause: the optimized full-sky short-range lensing correction reuses the low-L reionization-bump EE spectrum in the BB correction; that physical contribution is negligible for large-scale lensed BB but makes the truncated BB integral sensitive at the lowest multipoles.

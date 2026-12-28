@@ -1,5 +1,9 @@
 # HMcode BAO wiggle re-use and batched non-linear matter power
 
+**Later changes:** the neutrino condition now uses `omnuh2` relative to the matter density, the early dark energy classes
+only reuse the `z = 0` wiggle for `zc > 50` (and `n >= 2` for `EarlyQuintessence`), and `Transfer_CacheNonLinRatios` is
+used for all non-linear power requests (`Transfer_GetNonLinRatio_index` is removed).
+
 ## Summary
 
 Three related speed changes:

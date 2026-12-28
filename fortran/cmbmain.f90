@@ -3625,6 +3625,9 @@
     end subroutine DoCurvedOlverIntegration
 
     real(dl) function HypersphericalPhiOnsetChi(l, nu, K) result(chi_start)
+    ! Chi below which |phi| is less than about 1e-4 of its peak. Generalizes the flat rule x = lambda - c*lambda**(1/3),
+    ! lambda = l + 1/2, by keeping the same WKB action below the turning point, expanded about that point.
+    ! c_start was fitted numerically for l <= 4000 (c = 5 gives about 1e-5 of the peak except for open nu/lambda << 1).
     implicit none
     integer, intent(in) :: l, K
     real(dl), intent(in) :: nu

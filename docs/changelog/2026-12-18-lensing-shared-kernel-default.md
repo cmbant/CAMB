@@ -15,7 +15,7 @@ vectorize) and the back-transform. It is used by
 
 The default `lensing_method_optimized = 5` now uses method 4 also when `AccurateBB = False`
 (previously method 1, `CorrFuncFullSkyApodized`, which is still available as `lensing_method = 1`).
-This supersedes the `AccurateBB = False` timing and accuracy comparisons in `lensing_curv_corr_direct.md`.
+The choice of truncation range is described in [lensing_curv_corr_direct.md](lensing_curv_corr_direct.md).
 
 The C2 taper at the truncation angle is now at most a quarter of the integrated range
 (`min(theta_max/4, 48*pi/lmax)`, in Fortran and in `correlations._apodize_theta_width`). At lmax

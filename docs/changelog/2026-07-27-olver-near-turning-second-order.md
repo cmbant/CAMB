@@ -118,6 +118,4 @@ Speed, from the timing harness in `fortran/tests/phi_olver_gate_validation.f90`
   dropping `pure` from `compute_olver_z_amp`.
 - `docs/changelog/hyperspherical_bessels.tex` updated (eq. `turning-limit` extended to
   second order plus a new `turning-expansion`, and the `invert_flat_action` branch-cut
-  placement); `docs/changelog/Olvers_hyperspherical_bessel.md` updated for the removed
-  `raw`/`phi_olver_smallchi` symbols, the corrected module location of
-  `invert_flat_action`, and to flag its historical gate constants as superseded.
+  placement).
