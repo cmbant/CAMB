@@ -1,6 +1,6 @@
 # lensing-template-tail-fit: fit the high-L template tail over the last few acoustic peaks
 
-- Date / issue id: 2026-12-16. Follow-up to `2026-11-27-lensing-template-tail-acoustic-shift.md`, from a review of
+- Date / issue id: 2026-12-16. Follow-up to shifting the template tail by `State%scale`, from a review of
   the merged lensing code.
 - Symptom: with the tail shifted by `State%scale` and matched in amplitude at the single point `CP%Max_l`, lensed
   spectra over the top ~500 output multipoles are still biased for models whose acoustic scale or damping differs from
@@ -49,8 +49,8 @@
   `CP%Max_l`, matched to the template only at `CP%Max_l`: the template's slope differs from linear-lensing models
   (template/model `1.10, 1.31, 1.60` at `Max_l + 500, 1500, 3000`; `1.01-1.06` for non-linear lensing). In Python
   with identical inputs, the phi tail alone gives `+1.2e-2` in BB at `L = 2834`, the CMB tail alone `-4e-4`.
-  `FitPhiTail` fits `log(CPP/template)` by a straight line over the last (up to) 600 L with the same slope clip and
-  blend as TT/EE; `correlations._fit_phi_tail` mirrors it. Fortran output with `C_L^phiphi` fixed, `L` 2234-2834,
+  `FitPhiTail` fits `log(CPP/template)` over the last (up to) 600 L with the same blend as TT/EE (now linear in
+  `log L`, see [2026-12-16-lensing-potential-above-template.md](2026-12-16-lensing-potential-above-template.md)); `correlations._fit_phi_tail` mirrors it. Fortran output with `C_L^phiphi` fixed, `L` 2234-2834,
   old -> new (TT, EE, BB, TE): `ombh2 = 0.025` `5.3e-4, 1.2e-3, 7.2e-3, 1.4e-3 -> 3.4e-4, 3.3e-4, 2.4e-4, 7.7e-5`;
   `omch2 = 0.08` `4.3e-4, 1.3e-3, 7.7e-3, 2.9e-4 -> 1.6e-5, 8.5e-5, 1.7e-3, 4.2e-6`; `omk = 0.04`
   `3.6e-4, 1.2e-3, 1.6e-2, 2.2e-4 -> 5.3e-5, 5.7e-5, 6.8e-4, 9.0e-6`; `ombh2 = 0.022`

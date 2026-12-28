@@ -1,7 +1,10 @@
 # High-L accuracy stability follow-up
-# [Note first commit does not include lensing or non-high-acccuracy mpk-related changes discussed below]
 
-This follow-up tightens the previous `HighL_accuracy_stability.md` patch. The earlier patch covered
+**Later changes:** the lensing sampling settings below only apply to `lensing_method_curv_corr`, which is no longer the default
+([2026-12-18-lensing-shared-kernel-default.md](2026-12-18-lensing-shared-kernel-default.md)), and the hierarchy lengths were replaced
+([2026-12-23-hierarchy-closure.md](2026-12-23-hierarchy-closure.md)).
+
+This follow-up tightens a previous patch. The earlier patch covered
 `params_nolens.ini`, `params_HMcode.ini`, `params_lmax6000.ini`, and `params_all_nonlinhigh.ini` against
 `check_accuracy.py`, but several of its floors and gates were broader than necessary. The changes below
 narrow each lever to a physically-motivated regime and remove the cases where low-`k` evolution depended
@@ -193,10 +196,8 @@ sections that matter for the BAO-scale matter-power stability.
 The `nonlinear .and. high_precision` and `nonlinear .and. kmax > 20` floors described above, and the
 `dkn1`/`dkn2` tightening to 2.25 for `highPrecisionTransferSources`, are not present in the current
 code; only the plain `if (CP%Transfer%high_precision) boost = boost*1.5` multiplier remains. The
-HMcode low-`k` matter-power case that motivated the `dlog_highk` floor here was instead fixed via the
-massless-neutrino/photon hierarchy retuning in
-[matter_power_transfer_accuracy_review.md](matter_power_transfer_accuracy_review.md), which is the
-current behavior.
+HMcode low-`k` matter-power case that motivated the `dlog_highk` floor here was instead fixed by the lengths of the
+massless neutrino and photon hierarchies.
 
 ## Photon and neutrino hierarchy lengths
 
@@ -222,11 +223,8 @@ tolerance still fails (matter P `0.00388` at `k/h = 100`), so the elseif is need
 `transfer_high_precision = F`.
 
 **Superseded:** the flat `EV%lmaxnr = 35` elseif (gated on `EV%q > 0.05`) described above is no
-longer in `fortran/equations.f90`. It was replaced by the monotone `transfer_high_precision .or.
-CP%Do21cm` ramp documented in
-[matter_power_transfer_accuracy_review.md](matter_power_transfer_accuracy_review.md#hierarchy-tuning)
-(`8*lAccuracyBoost` at `q=0.010` rising to `45*lAccuracyBoost` at `q=0.12`), which is the current
-behavior and also removes the `q=0.12` discontinuity noted there.
+longer in `fortran/equations.f90`. The lengths no longer depend on `q`, see
+[2026-12-23-hierarchy-closure.md](2026-12-23-hierarchy-closure.md).
 
 Late photon-multipole truncation gets a single-line `latePhotSwitchBoost = max(switchBoost, 2)`
 when `AccuracyTarget > 0 .and. WantTransfer .and. high_precision` (refactored from the prior

@@ -18,7 +18,7 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 `/home/vscode/.local/share/camb-devcontainer/.venv/`
 
 ## Fortran
-- Use modern Fortran 2003, compiled with **gfortran** or **ifort** (or - less tested - flang).
+- Use modern Fortran 2003, compiled with **gfortran** or Intel **ifx**/**ifort** (or - less tested - flang).
 - `/forutils` is a git submodule containing shared Fortran utilities and classes.
 - Use lowercase for fortran keywords (uppercase for $OMP lines); max line length 120
 - For guidance on modifying Fortran or wrapped Fortran code, see `/docs/source/modifying_code.rst`.
@@ -65,6 +65,7 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 - Changes to the scalar equations must work for both single modes and batches of modes, see
   `/docs/source/modifying_code.rst`.
 - Approximations used for the perturbations are described in
-  `/docs/changelog/perturbation_approximations.tex`; numerical changes have a short note in `/docs/changelog`.
+  `/docs/changelog/perturbation_approximations.tex`.
+- Do not add a `CHANGELOG.md` entry or `/docs/changelog` note by default: see "Change log" in `CONTRIBUTING.md`.
 - Use `python -m camb.check_accuracy` to assess numerical stability by comparing a default run to a high-accuracy run.
 - When testing timing, always discard first camb call (which precompute Bessels etc.)

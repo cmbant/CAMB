@@ -572,6 +572,21 @@ The local approximation is then
 \end{equation}
 In source-integration code this appears as an argument \(x=\nu\chi F\) for the flat Bessel table and a weight proportional to \(F/\sqrt D\), together with the geometrical factor \(\chi/\SK(\chi)\).
 
+At large \(\alpha\chi\) the first omitted term is
+\(\delta F\simeq-h\,a^3/9450\), giving an error in the Bessel argument of
+\begin{equation}
+  \abs{\nu\chi\,\delta F}\simeq\frac{l(l+1)\chi^7}{9450\,\nu},
+  \label{eq:smallchi-error}
+\end{equation}
+which is why the gates below use \(l^2\chi^7/\nu\). The other omitted terms are
+higher order in \(h\), and are limited by the cuts on \(\nu/l\).
+
+The map uses the exact \(\ell^2=l(l+1)\) rather than the Langer value
+\((l+1/2)^2\). For \(2\le l<20\) and \(\chi\le0.3\) the largest errors relative to
+the peak are \(1.9\times10^{-6}\), \(1.2\times10^{-5}\) and \(5.8\times10^{-5}\) for
+\(l/\nu\) up to about \(0.1\), \(0.2\) and \(0.3\), compared to \(3.2\times10^{-4}\),
+\(5.2\times10^{-4}\) and \(1.2\times10^{-3}\) with \((l+1/2)^2\).
+
 \section{Shifted-\texorpdfstring{\(\nu\)}{nu}: the constant-map small-\texorpdfstring{\(\chi\)}{chi} shortcut}
 
 Flat-Bessel replacements in the near-flat regime were also the central acceleration idea in the \textsc{CLASS} flat-rescaling approximation \cite{lesgourgues-tram2013}.  The shortcut here has the same computational purpose, but its constant rescaling is the constant part of CAMB's local Olver map rather than the \textsc{CLASS} turning-point rescaling \(\gamma\) with a fitted smooth amplitude.
@@ -875,51 +890,15 @@ For a target of about \(10^{-4}\) of peak, the largest sampled error was
 Let \(B_{\rm acc}\) be the non-flat integration accuracy boost, bounded
 below by one.
 
-Before Numerov, near-flat scalar source ranges can be filled directly from flat
-Bessel tables.  These shortcuts are also tied to a peak-position sampling ratio,
-defined via the sampling proxy
-\begin{equation}
-  \vartheta_{\rm samp}
-  =\frac{r_s(z_{\rm drag})}{D_M(\tau_0)},\qquad
-  \vartheta_{\rm samp}^{\rm P18}
-  =\left[
-  \frac{r_s(z_{\rm drag})}{D_M(\tau_0)}
-  \right]_{\rm Planck\,2018},
-\end{equation}
-where \(D_M(\tau_0)\) is the comoving angular-diameter distance corresponding to
-the full present conformal time \(\tau_0\).  Although the numerator uses
-\(r_s(z_{\rm drag})\), \(\vartheta_{\rm samp}\) is deliberately not the usual
-drag or acoustic angular scale: the standard quantity divides the sound horizon
-by the comoving angular-diameter distance \emph{to the drag (or last-scattering)
-epoch}, whereas here the denominator is the distance over the \emph{total}
-present conformal time.  It is used only as a cheap, close approximate proxy for
-the acoustic peak positions in the sampling-ratio gate below.  The sampling
-ratio is
-\begin{equation}
-  s_{\rm peak}=\frac{\vartheta_{\rm samp}^{\rm P18}}{\vartheta_{\rm samp}}.
-\end{equation}
-The gate is one-sided, matching the current \(l\)-sampling logic.  When
-\(s_{\rm peak}\ge1-0.03\), CAMB keeps the fiducial \(l\)-sampling strategy and
-can reuse the flat spherical-Bessel table machinery, enlarging the maximum
-tabulated argument when needed for shifted-\(\nu\) calls.  If \(s_{\rm peak}>1\),
-the acoustic peaks are wider-spaced in \(l\) than in the fiducial model, but the
-code does not coarsen the sampled \(l\) grid, so the existing Bessel-table
-sampling remains conservative.  Only when \(s_{\rm peak}<1-0.03\) are the peaks
-compressed enough that the \(l\)-sampling is made denser; in that case these
-near-flat table shortcuts are not assumed.  This avoids recomputing a different
-Bessel sampling for small geometric rescalings while keeping the compressed-peak
-case safe.  In ordinary CMB parameter fits this bookkeeping gate almost always
-passes: models that fit the acoustic peaks have \(\theta_*\) measured very
-accurately, and this proxy tracks the same peak-position shift closely enough to
-keep \(s_{\rm peak}\) near unity.  The gate mainly protects exploratory
-geometries whose peak scale is already far from the data-supported value.
-
-Passing this bookkeeping gate does not by itself choose a Bessel
-approximation.  It only allows CAMB to consider the two source-integration
-branches that reuse the flat spherical-Bessel table: the shifted-\(\nu\) lookup
-and the local small-\(\chi\) Olver-map lookup.  Both of these branches must then
-pass their Bessel-accuracy gates.  They first require the common near-flat range
-gate
+Near-flat scalar sources can be filled directly from the flat spherical-Bessel
+table, without Numerov integration. \code{DoSourceIntegration} first applies the
+gates below to all the source times of a wavenumber, with \(\chi_{\max}\) at the
+earliest one, and if they pass calls \code{DoNearFlatIntegration}
+(shifted-\(\nu\)) or \code{DoNearFlatSmallChiIntegration}. Otherwise
+\code{DoRangeInt} applies them to each time range. The table is extended to the
+largest argument needed for the shifted-\(\nu\) lookup by
+\code{ShiftedNuBesselTableMaxEtak}. Both the shifted-\(\nu\) lookup and the local
+small-\(\chi\) Olver-map lookup require the common near-flat range gate
 \begin{equation}
   \left[\frac{\nu}{l}>2.5\quad\hbox{or}\quad
   \left(l\ge50\ \hbox{and}\ \frac{\nu}{l}>1\right)\right],\qquad
@@ -939,6 +918,15 @@ uses \(j_l(\nu\chi F_0)\) with the amplitude \(\sqrt{F_0}\).
 \item Otherwise \code{FillSmallChiPhiVals} can use \(j_l(\nu\chi F)\) with
 the weight \(F/\sqrt D\) if the range gate passes.
 \end{enumerate}
+Both gates were tested against \code{phi_recurs} for random open and closed modes
+with \(3\le l\le6000\) and \(0.03<\chi_{\max}<1.5\), with \(B_{\rm acc}=1\). Of the
+ranges passing \eqref{eq:source-range-gate}, 70\% can use the shifted-\(\nu\) form.
+Its largest error in the range, relative to the peak, is at most
+\(1.1\,\epsilon_{\rm shift}\) for \(\epsilon_{\rm shift}>3\times10^{-5}\), so at most
+\(1.1\times10^{-3}\) (at \(l<10\), and \(7.4\times10^{-4}\) for \(l\ge50\)), and usually far
+smaller. For the other ranges the largest error of the small-\(\chi\) form is
+\(2.3\times10^{-4}\). These gates are looser than those for pointwise calls, as the
+errors increase with \(\chi\), so are largest only at the end of the range.
 Both fillers include the \(\chi/\SK(\chi)\) geometric factor. The pointwise
 gate in Sec.~\ref{sec:pointwise-bessels} uses a separate threshold.
 
@@ -1144,11 +1132,12 @@ Each mode needs values at many neighbouring source times. A table lookup or
 a step of the radial equation is usually cheaper than evaluating the
 pointwise approximation independently at every sample.
 
-For flat models, \code{DoFlatIntegration} uses precomputed flat Bessel tables.  It converts each time point to a flat argument \(x=q(\tau_0-\tau)\), finds the bracketing table point, and evaluates a cubic spline in Horner form.  This is the baseline fast method.
+For flat models, \code{FlatSourceTransfers} uses precomputed flat Bessel tables.  It converts each time point to a flat argument \(x=q(\tau_0-\tau)\), finds the bracketing table point, and evaluates a cubic spline in Horner form.  This is the baseline fast method.
 
-For curved models, \code{IntegrateSourcesBessels} uses the turning condition
-\eqref{eq:turning-condition} to locate the onset of oscillations. It
-evaluates \(u\) at a nearby source sample and starts both integration
+For curved models, \code{IntegrateScalarSourcesBessels} and
+\code{IntegrateTensorSourcesBessels} use the turning condition
+\eqref{eq:turning-condition} to locate the onset of oscillations. They
+evaluate \(u\) at a nearby source sample and start both integration
 directions there. In the direction of smaller \(\chi\) the physical
 solution decays towards the origin. In the other direction it enters the
 oscillatory region. Time ranges set the source spacing for the substeps.
@@ -1229,9 +1218,12 @@ At each source grid point the stored value is
   \phi_l^\nu(\chi_n)=\frac{y_n}{\SK(\chi_n)}.
 \end{equation}
 Two implementation details keep this loop both cheap and stable.  First, the
-metric factor \(\SK(\chi)\) (and \(\CK(\chi)\), needed to advance it) is not
-recomputed with a fresh \code{sin}/\code{sinh} call at every substep.  Instead
-the code steps \(\SK,\CK\) forward by the fixed substep \(\Delta\chi_{\rm sub}\)
+metric factor \(\SK(\chi)\) is not
+recomputed with a fresh \code{sin}/\code{sinh} call at every substep.  The scalar
+integrator steps \(s_n=\SK(\chi_n)\) by the second-difference recurrence
+\(d_{n+1}=d_n+a s_n\), \(s_{n+1}=s_n+d_{n+1}\), with
+\(a=-4K\,\SK^2(\Delta\chi_{\rm sub}/2)\) (\code{SinKStepInit}).  The tensor
+integrator steps \(\SK,\CK\) forward by the fixed substep \(\Delta\chi_{\rm sub}\)
 using the angle-addition formulae, which for the constant step reduce to a
 two-term linear update with precomputed coefficients
 \(\SK(\Delta\chi_{\rm sub}),\CK(\Delta\chi_{\rm sub})\):
@@ -1250,13 +1242,15 @@ two-term linear update with precomputed coefficients
   \end{aligned}
 \end{equation}
 Here \(s_n=\SK(\chi_n)\) gives \(Q_n\) and \(c_n=\CK(\chi_n)\)
-advances the metric factor. During scalar integration, the two Numerov seeds
+advances the metric factor for tensors. During scalar integration, the two Numerov seeds
 are periodically refreshed with \code{u_olver}. The interval is 200 substeps,
 or 50 for effective multipoles below 25 and for modes with \(\nu<1000\)
 and \(\nu/l>2\) (25 for effective multipoles below 25 when an accuracy
 target is set), before scaling by the non-flat accuracy boost. Re-seeding
 these low-\(l\) modes only every 200 substeps changed open-model \(EE\) by
 \(2\times10^{-3}\), so the shorter interval is needed there.
+Going down in \(\chi\) into the dissipative region, where Numerov integration is not
+stable, the interval is at most 10.
 Both integrators can terminate a range in a decaying tail using the
 amplitude and the sign of a two-point derivative estimate.
 
@@ -1294,7 +1288,8 @@ single source-grid step then requires
   n_{\rm sub}=\max\!\left(1,\left\lceil
   \frac{\Delta\chi_{\rm source}}{\Delta\chi_{\max}}\right\rceil\right)
 \end{equation}
-Numerov substeps. When \(n_{\rm sub}\ge10\), the scalar integrator calls
+Numerov substeps. When \(n_{\rm sub}\ge10\), or \(n_{\rm sub}>1\) going down into the
+dissipative region (except for multipoles using Limber), the scalar integrator calls
 \code{FillDirectOlverPhiVals} to evaluate \code{phi_olver} at the source
 points. With many substeps, a single point evaluation can cost less than
 propagating the equation across the interval and also avoids the accumulated
@@ -1337,7 +1332,7 @@ Mathematical quantity & Code name or code path \\
 \(\SK(\chi)\) & \code{State\%rofChi(chi)} or \code{curved_radius} \\
 \(u_l^\nu\) & \code{u_olver} / Numerov variable \code{y1} \\
 \(\phi_l^\nu=u/\SK\) & \code{phi_olver}; in source integration \code{phi=y1/sh} \\
-\(Q=l(l+1)/\SK^2-\nu^2\) & \code{q_now}, \code{q_prev}, \code{q_next} in Numerov stepping \\
+\(Q=l(l+1)/\SK^2-\nu^2\) & \code{q_now}, \code{q_prev}, \code{q_next} for tensors; scalars step \code{w1} \(=(1-\eta^2Q/12)u\) \\
 \(z(\chi),A(\chi)\) & \code{compute_olver_z_amp} / \code{compute_olver_z_amp_smallchi} \\
 \(\nu_{\rm eff}=\nu F_0\), \(\nu_{\rm amp}=\sqrt{F_0}\) & \code{F0}, \code{nu_eff}, \code{nu_amp} in near-flat shifted-\(\nu\) paths \\
 \(F,D\) small-\(\chi\) map & \code{F0,F2,F4,D0,D2,D4} polynomial coefficients \\

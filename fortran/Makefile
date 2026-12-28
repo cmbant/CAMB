@@ -25,24 +25,28 @@ ifneq ($(CLUSTER_SAFE), 0)
 NONNATIVE = 1
 endif
 
-#Will detect ifort/gfortran/flang or edit for your compiler
-ifneq ($(COMPILER),gfortran)
-ifneq ($(COMPILER),flang)
-ifortErr = $(shell which ifort >/dev/null 2>&1; echo $$?)
-else
-ifortErr = 1
-endif
-else
-ifortErr = 1
+#Uses ifort if found, then gfortran, then ifx, then flang, or set COMPILER to gfortran, ifx or flang
+#(INTELF90 is ifort or ifx if using Intel, otherwise empty)
+ifeq ($(COMPILER),ifx)
+INTELF90 := ifx
+else ifeq ($(filter gfortran flang,$(COMPILER)),)
+INTELF90 := $(shell if which ifort >/dev/null 2>&1; then echo ifort; \
+	elif ! which gfortran >/dev/null 2>&1 && which ifx >/dev/null 2>&1; then echo ifx; fi)
 endif
 
-ifeq "$(ifortErr)" "0"
+ifneq ($(INTELF90),)
 
 #Intel compiler
-F90C     = ifort
+COMPILER = $(INTELF90)
+#(-fpscomp logicals makes .true. equal to 1 and any non-zero value true, as in gfortran. The Python wrapper sets
+# logicals to 1, which otherwise gives a value where both x and .not. x are true. Exported so forutils uses it too)
+export F90C = $(INTELF90) -fpscomp logicals
 
-ifortVer_major = $(shell ifort -v 2>&1 | cut -d " " -f 3 | cut -d. -f 1)
-compiler_ver = $(shell ifort -v 2>&1)
+#(recent versions of ifort also print a deprecation message)
+compiler_ver := $(shell $(INTELF90) -v 2>&1 | grep version)
+ifortVer_major := $(shell echo "$(compiler_ver)" | sed 's/.*version \([0-9]*\).*/\1/')
+#(so that older builds without -fpscomp are rebuilt)
+compiler_ver := $(compiler_ver) fpscomp-logicals
 #other tests will be done by forutils
 ifeq ($(shell test $(ifortVer_major) -lt 18; echo $$?),0)
 $(warning ** ifort version lower than 18.0.1 may not work with the Python wrapper **)
@@ -56,7 +60,14 @@ COMMON_FFLAGS = -fpp -openmp
 endif
 COMMON_FFLAGS += -gen-dep=$$*.d
 
-FFLAGS = -fp-model precise -W0 -WB $(COMMON_FFLAGS)
+ifeq ($(INTELF90),ifx)
+#(-fp-model precise turns off fused multiply-add in ifx, which is much slower. These are similar to the gfortran rules:
+# sums are not reordered and NaNs are handled)
+FPFLAGS = -fp-model fast -fhonor-nans -fhonor-infinities -fno-associative-math -fno-reciprocal-math -assume protect_parens
+else
+FPFLAGS = -fp-model precise
+endif
+FFLAGS = $(FPFLAGS) -W0 -WB $(COMMON_FFLAGS)
 DEBUGFLAGS =  -g -check all -check noarg_temp_created -traceback -fpe0 $(COMMON_FFLAGS)
 
 ifeq ($(shell uname -s),Darwin)
@@ -65,10 +76,17 @@ else
 SFFLAGS = -shared -fpic
 endif
 
+ifeq ($(INTELF90),ifx)
+#(no interprocedural optimization, as it needs a different archiver)
+FFLAGS+=-O3 $(if $(NONNATIVE),-axCORE-AVX2,-xHost)
+AR     = ar
+else
 ifdef NONNATIVE
 FFLAGS+=-O3 -ipo -axCORE-AVX2
 else
 FFLAGS+=-fast
+endif
+AR     = xiar
 endif
 
 ## This is flag is passed to the Fortran compiler allowing it to link C++ if required (not usually):
@@ -79,7 +97,6 @@ else
 F90CRLINK += -vec_report0
 endif
 MODOUT = -module $(OUTPUT_DIR)
-AR     = xiar
 SMODOUT = -module $(DLL_DIR)
 
 else
@@ -135,12 +152,12 @@ endif
 
 else
 #LLVM flang (experimental): used if explicitly requested with COMPILER=flang,
-#or as a last-resort fallback when neither ifort nor gfortran is found.
+#or as a last-resort fallback when no other compiler is found.
 #Set F90C to override which flang executable is used.
 FLANGCC := $(shell command -v flang-new 2>/dev/null || command -v flang 2>/dev/null || \
 	ls /usr/bin/flang-new-[0-9]* /usr/bin/flang-[0-9]* /usr/lib/llvm-*/bin/flang 2>/dev/null | sort -V | tail -n1)
 ifeq ($(FLANGCC),)
-$(error No supported Fortran compiler found (checked ifort, gfortran, flang). Install one, or set COMPILER/F90C)
+$(error No supported Fortran compiler found (checked ifort, gfortran, ifx, flang). Install one, or set COMPILER/F90C)
 endif
 
 compiler_ver = flang-$(shell $(FLANGCC) --version 2>&1 | head -n1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)

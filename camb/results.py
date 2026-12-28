@@ -1,6 +1,6 @@
 import ctypes
 import logging
-from ctypes import POINTER, byref, c_bool, c_double, c_float, c_int
+from ctypes import POINTER, addressof, byref, c_bool, c_double, c_float, c_int
 from typing import overload
 
 from scipy.interpolate import RectBivariateSpline, interp1d
@@ -118,6 +118,9 @@ class MatterTransferData:
     :ivar sigma2_vdelta_8: array of v-delta8 correlation, so sigma2_vdelta_8/sigma_8 can define growth
     :ivar transfer_data: numpy array T[entry, q_index, z_index] storing transfer functions for each redshift and q;
                          entry+1 can be one of the Transfer_xxx variables above.
+    :ivar transfer_redshifts: array of redshifts for the z_index of transfer_data. With non-linear lensing this includes
+                         more redshifts than those requested (which sigma_8 and sigma2_vdelta_8 are for)
+    :ivar PK_redshifts_index: array of the z_index of each requested redshift (from highest to lowest redshift, as sigma_8)
     """
 
     nq: int
@@ -125,13 +128,16 @@ class MatterTransferData:
     sigma_8: np.ndarray | None
     sigma2_vdelta_8: np.ndarray | None
     transfer_data: np.ndarray
+    transfer_redshifts: np.ndarray
+    PK_redshifts_index: np.ndarray
 
     def transfer_z(self, name, z_index=0):
         """
         Get transfer function (function of q, for each q in self.q_trans) by name for given redshift index
 
         :param name:  parameter name
-        :param z_index: which redshift
+        :param z_index: index of the redshift in self.transfer_redshifts (use self.PK_redshifts_index[i] for the i-th
+                        requested redshift)
         :return: array of transfer function values for each calculated k
         """
 
@@ -148,7 +154,7 @@ class ClTransferData:
     With redshift windows, extra :math:`\ell` samples may be added (to resolve the projected BAO in the window
     spectra). These are only used for window spectra and their crosses with the lensing potential: the CMB and
     custom-source transfer functions are zero there, and the lensing potential is only calculated as far as needed
-    for these crosses. :attr:`cmb_ix` gives the indices into :attr:`L` of the samples used for the CMB (all of them
+    for these crosses. ``cmb_ix`` gives the indices into ``L`` of the samples used for the CMB (all of them
     when no samples were added), and :meth:`get_transfer` returns only these for CMB and custom sources.
 
     With redshift windows and limber_windows=True, the lensing potential transfer function uses the Limber approximation
@@ -178,7 +184,7 @@ class ClTransferData:
 
         :param source: index of source: e.g. 0 for temperature, 1 for E polarization, 2 for lensing potential
         :return: array of computed L, array of computed q, transfer functions T(L,q). For CMB and custom sources,
-           only the L samples used for the CMB (:attr:`cmb_ix`).
+           only the L samples used for the CMB (``cmb_ix``).
         """
         window = 3 <= source % max(1, self.delta_p_l_k.shape[0]) < 3 + self.num_window_sources
         if window or len(self.cmb_ix) == len(self.L):
@@ -280,6 +286,7 @@ class CAMBdata(F2003Class):
         ("get_zstar", [], c_double),
         ("lensing_template_l_scale", [], c_double),
         ("SetParams", [POINTER(CAMBparams), int_arg, int_arg, int_arg, int_arg]),
+        ("Free", []),
     )
 
     def __init__(self):
@@ -307,6 +314,8 @@ class CAMBdata(F2003Class):
                  whatever their mass. Only species as heavy as warm dark matter (more than 17 eV at the neutrino
                  temperature), which are cold well before equality, are counted as matter instead.
         """
+        if not self.ThermoDerivedParams[0]:
+            raise CAMBError("Derived parameters not calculated (needs thermal history and WantDerivedParameters)")
         return dict(zip(model.derived_names, self.ThermoDerivedParams))
 
     def get_background_outputs(self):
@@ -356,6 +365,9 @@ class CAMBdata(F2003Class):
         :param do_reion: whether to initialize the reionization model
         """
         self._check_params(params)
+        if addressof(params) != addressof(self.Params):
+            # transfer functions and power spectra from previous parameters are not valid for new ones
+            self.f_Free()
         self.f_SetParams(byref(params), None, byref(c_int(1 if do_reion else 0)), None, byref(c_int(1)))
         config.check_global_error("calc_background_no_thermo")
 
@@ -646,9 +658,14 @@ class CAMBdata(F2003Class):
         calculated as derived parameters; they may be numerically unstable far outside the horizon.
         (use the series expansion result if needed far outside the horizon)
 
+        The photon and massless neutrino perturbations are approximated well after recombination on scales inside the
+        horizon (their anisotropic stress is then zero); set ``DoLateRadTruncation=False`` in the parameters if these are
+        needed accurately.
+
         :param q: wavenumber values to calculate (or array of k values)
         :param eta: array of requested conformal times to output
         :param vars: list of variable names or sympy symbolic expressions to output (using camb.symbolic)
+                     (growth is for CDM and baryons only)
         :param lAccuracyBoost: factor by which to increase l_max in hierarchies compared to default - often
           needed to get nice smooth curves of acoustic oscillations for plotting.
         :param frame: for symbolic expressions, can specify frame name if the variable is not gauge invariant.
@@ -886,6 +903,8 @@ class CAMBdata(F2003Class):
         else:
             data.sigma2_vdelta_8 = None
         data.transfer_data = fortran_array(cdata.TransferData, cdata.TransferData_size, dtype=np.float32)
+        data.transfer_redshifts = np.array(self.transfer_redshifts)
+        data.PK_redshifts_index = np.array(self.PK_redshifts_index[: self.Params.Transfer.PK_num_redshifts]) - 1
         return data
 
     @staticmethod
@@ -1532,13 +1551,13 @@ class CAMBdata(F2003Class):
         Get lensed gradient scalar CMB power spectra, in the flat sky approximation
         (`arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_) or on the full sky.
         The full-sky calculation uses the same curved-sky correlation-function method and accuracy as the
-        lensed power spectra (full angular range only if :attr:`.model.AccuracyParams.AccurateBB`), and is faster;
+        lensed power spectra (full angular range only if ``Accuracy.AccurateBB``), and is faster;
         the flat-sky approximation has errors of about 1% in the
         spectra that are generated by lensing (:math:`B\nabla B`, :math:`PP_\perp`, :math:`TP_\perp`),
         and larger at low L.
         The l ranges and high-L template extrapolation match the main lensing routines, so
         results are output over the same l range and are similarly insensitive to the input
-        lmax; as there, :attr:`.model.AccuracyParams.LensingBoost` can be used to check
+        lmax; as there, ``Accuracy.LensingBoost`` can be used to check
         numerical convergence. Lensed power spectra must be already calculated.
 
         :param lmax: lmax to output to
@@ -1557,7 +1576,7 @@ class CAMBdata(F2003Class):
                  The two transverse spectra :math:`PP_\perp` and :math:`TP_\perp` follow the appendix C
                  definitions with the sign of the printed Eq. (C20) corrected (it should be
                  :math:`-2\pi`, as in Eq. (C22), which is derived identically). Both had the opposite
-                 overall sign before CAMB 2.0.6: :math:`PP_\perp` followed the printed Eq. (C20), and
+                 overall sign before CAMB 2.1.0: :math:`PP_\perp` followed the printed Eq. (C20), and
                  :math:`TP_\perp` had a separate sign error in the code. The other six columns are unchanged.
                  The full-sky spectra use the same conventions (in the flat-sky limit, with
                  :math:`\epsilon_{12}=+1`). At L=2, where the spin -3 derivative of the polarization has no
@@ -1663,7 +1682,7 @@ class CAMBdata(F2003Class):
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :param lensing_method: optional temporary override for :attr:`camb.config.lensing_method`
+        :param lensing_method: optional temporary override for ``camb.config.lensing_method``
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
         self._check_lensed_scalars()
@@ -1700,7 +1719,7 @@ class CAMBdata(F2003Class):
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :param lensing_method: optional temporary override for :attr:`camb.config.lensing_method`
+        :param lensing_method: optional temporary override for ``camb.config.lensing_method``
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
         clpp = self.get_lens_potential_cls()[:, 0]
@@ -2061,7 +2080,7 @@ class CAMBdata(F2003Class):
         :math:`L` in this model has the acoustic phase of about :math:`L/{\rm scale}` in the template. Pass this as
         ``template_l_scale`` to :func:`~.correlations.lensed_cls` (with ``lmax_phi=20000``)
         to match the Fortran lensing. Requires the thermal
-        history (as calculated for C_L); otherwise returns the drag-epoch ratio :attr:`scale`.
+        history (as calculated for C_L); otherwise returns the ratio for the drag epoch.
 
         :return: acoustic scale ratio
         """

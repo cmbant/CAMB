@@ -1104,9 +1104,6 @@
             call GlobalError('Must turn on lensing to get lensing bispectra', error_unsupported_params)
             return
         end if
-        if (Calc%lens_ix > 0 .and. State%num_redshiftwindows > 0 .and. CP%SourceTerms%limber_windows .and. &
-            CP%SourceTerms%limber_phi_lmin > 0 .and. CP%SourceTerms%limber_phi_lmin < lmax_lensing_corrT .and. &
-            print_fortran_warnings) write(*, *) 'WARNING: lensing bispectra are zero for l1 >= limber_phi_lmin'
         if (HasPrimordial(ThisParams) .and. .not. State%flat) then
             call GlobalError('Primordial bispectra are only implemented for flat models', error_unsupported_params)
             return

@@ -10,7 +10,7 @@ document spells out where each is set and how the values relate.
 ## 1. The user-facing cut-offs on `CAMBparams`
 
 The Fortran type `CAMBparams` (mirrored in Python as
-[`camb.model.CAMBparams`](../camb/model.py)) carries these fields:
+[`camb.model.CAMBparams`](../../camb/model.py)) carries these fields:
 
 - `min_l` — minimum L for the scalar `C_L` (1 or 2; `L=1` dipoles are
   Newtonian gauge).
@@ -35,8 +35,8 @@ interface.
 
 ## 2. Setting `l_max` from a `.ini` file
 
-The `.ini` reader is in [`fortran/camb.f90`](../fortran/camb.f90) (see
-`CAMBparams_ReadParams`, lines ~387–420):
+The `.ini` reader is in [`fortran/camb.f90`](../../fortran/camb.f90) (see
+`CAMB_ReadParams`):
 
 | `.ini` key            | Fortran field             | Default if not set                                   |
 |-----------------------|---------------------------|------------------------------------------------------|
@@ -47,11 +47,11 @@ The `.ini` reader is in [`fortran/camb.f90`](../fortran/camb.f90) (see
 | `l_max_tensor`        | `P%Max_l_tensor`          | *required when `get_tensor_cls = T`*                 |
 | `k_eta_max_tensor`    | `P%Max_eta_k_tensor`      | `max(500, 2 * l_max_tensor)`                         |
 
-The sample [`inifiles/params.ini`](../inifiles/params.ini) sets:
+The sample [`inifiles/params.ini`](../../inifiles/params.ini) sets:
 
 ```
-l_max_scalar       = 2200
-# k_eta_max_scalar = 4000    (commented out, so default 2.5*l_max_scalar used)
+l_max_scalar       = 3000
+k_eta_max_scalar   = 20000
 # lens_output_margin = 200   (commented out, so default 200 used)
 l_max_tensor       = 1500
 k_eta_max_tensor   = 3000
@@ -79,8 +79,8 @@ covers the L range they actually care about.
 
 The lensed output upper limit lives in `CLout%lmax_lensed` and is
 computed identically by all lensing methods. From
-[`fortran/lensing.f90`](../fortran/lensing.f90), shared by all lensing
-methods in `InitLensedClArrays` (around line 232):
+[`fortran/lensing.f90`](../../fortran/lensing.f90), shared by all lensing
+methods in `InitLensedClArrays`:
 
 ```fortran
 max_lensed_ix = lSamp%nl-1
@@ -91,7 +91,7 @@ CLout%lmax_lensed = max(lSamp%l(max_lensed_ix), CP%Max_l - CP%lens_output_margin
 ```
 
 where `lens_convolution_gap = 50` is a parameter in
-[`fortran/config.f90`](../fortran/config.f90) — the fixed gap between
+[`fortran/config.f90`](../../fortran/config.f90) — the fixed gap between
 the lensed output margin and the unlensed-spectrum convolution margin.
 So if we write `M = CP%lens_output_margin` and `G = 50`:
 
@@ -125,11 +125,12 @@ through to the lensing convolution and the L-sampling logic.
 When convolving the unlensed `C_L` with the lensing potential, the
 unlensed `C_L` is extrapolated past `Max_l` using a fiducial high-L
 template up to
-`min(lmax_extrap_lensing, output_lmax + lens_convolution_gap + extrap_margin)`,
+`min(lmax_extrap_lensing, output_lmax + lens_convolution_gap + extrap_margin)`
+(and at least to `lensing_extrap_lmax_min` when `AccuracyTarget > 0`, and to `Max_l`),
 where `output_lmax = Max_l - lens_output_margin`,
 `extrap_margin = max(750, ceiling((0.45 * output_lmax + 400) * LensAccuracyBoost))`
 when `AccuracyTarget > 0`, and `lmax_extrap_lensing = 20000` is a
-`parameter` constant in [`fortran/config.f90`](../fortran/config.f90). The
+`parameter` constant in [`fortran/config.f90`](../../fortran/config.f90). The
 template data stop at `lmax_extrap_highl = 8000`; above that the template is
 continued (lensing potential as a power law, unlensed `C_L` decaying
 exponentially), since lensed `C_L` near `L ~ 6000-8000` need the lensing
@@ -142,7 +143,7 @@ There are two convenience setters; both end up writing to `max_l`,
 
 ### 4a. `CAMBparams.set_for_lmax`
 
-[`camb/model.py`](../camb/model.py), method `set_for_lmax`. Signature:
+[`camb/model.py`](../../camb/model.py), method `set_for_lmax`. Signature:
 
 ```python
 pars.set_for_lmax(
@@ -170,10 +171,8 @@ Behaviour:
 - If `lens_potential_accuracy is None`, CAMB uses the automatic high-accuracy
   default `max(4, (lmax - 1500) / 500)`, or 0 if `DoLensing` is false. Set
   `lens_potential_accuracy=0` to reproduce the previous low-accuracy default.
-- The automatic rule is calibrated for target accuracy in the lensed CMB
-  spectra. The lensing potential spectrum may not be equally converged at every
-  multipole, but is expected to be easily good enough for CMB lensing
-  reconstruction applications.
+- The floor of 4 is set by convergence of the lensing potential (the lensed CMB
+  needs less).
 - If `lens_potential_accuracy > 0`, `max_eta_k` is further bumped up to at
   least `lens_k_eta_reference * lens_potential_accuracy` (default
   `18000 * lens_potential_accuracy`). This is what controls `k_max` for
@@ -190,7 +189,7 @@ spectra may be returned above `lmax`. Use the `lmax` argument on the
 
 ### 4b. `camb.set_params(..., lmax=..., lens_potential_accuracy=..., max_eta_k=...)`
 
-[`camb/camb.py`](../camb/camb.py), function `set_params`. This is a
+[`camb/camb.py`](../../camb/camb.py), function `set_params`. This is a
 convenience wrapper that forwards relevant kwargs to the individual
 setters in a fixed order; `lmax`, `lens_potential_accuracy`,
 `lens_output_margin`, `k_eta_fac`, `lens_k_eta_reference`, `nonlinear`,
@@ -219,8 +218,8 @@ skips it.
 
 ## 5. `lmax` on the Python output accessors
 
-[`camb/results.py`](../camb/results.py) defines `_lmax_setting`
-(lines ~447–458) and the per-spectrum accessors. The rule is:
+[`camb/results.py`](../../camb/results.py) defines `_lmax_setting`
+and the per-spectrum accessors. The rule is:
 
 - For lensed outputs (`get_total_cls`, `get_lensed_scalar_cls`,
   `get_cmb_power_spectra` default, `get_cmb_correlation_functions`,
@@ -244,15 +243,15 @@ skips it.
 These are not the same as `max_l`; they control the Boltzmann hierarchy
 length per `k`:
 
-- [`fortran/equations.f90`](../fortran/equations.f90):
+- [`fortran/equations.f90`](../../fortran/equations.f90):
   `max_l_evolve = 256` is the compile-time cap for any one mode's
   hierarchy length. Per-mode `EV%lmaxg`, `EV%lmaxgpol`, `EV%lmaxnr`,
-  `EV%lmaxnu` are chosen as functions of `q` and
-  `Accuracy%lAccuracyBoost` (lines ~870–940). The aggregate
+  `EV%lmaxnu` depend on the approximations used and
+  `Accuracy%lAccuracyBoost` (see
+  [2026-12-23-hierarchy-closure.md](2026-12-23-hierarchy-closure.md)). The aggregate
   `EV%MaxlNeeded` is required to stay below `max_l_evolve`.
 - The L-sampling on which `C_L` is interpolated is built in
-  `lSamples_init` in [`fortran/results.f90`](../fortran/results.f90)
-  (line ~1336). It runs from `CP%Min_l` up to `Max_l`, with denser
+  `lSamples_init` in [`fortran/results.f90`](../../fortran/results.f90). It runs from `CP%Min_l` up to `Max_l`, with denser
   sampling controlled by `Accuracy%lSampleBoost` and the
   `CP%min_l_logl_sampling` parameter (sparser log spacing above that L).
   When `DoLensing` is on, the sampler also tries to insert a point at
@@ -260,9 +259,7 @@ length per `k`:
   has a sample to interpolate from there. When it is off, extra points are
   added just below `Max_l` so that unlensed `C_L` are accurate up to there.
 - Inside lensing (`lensing.f90`), the per-method internal extrapolation
-  upper bound is
-  `min(lmax_extrap_lensing, output_lmax + lens_convolution_gap + extrap_margin)`
-  (see §3).
+  upper bound is set by `LensingExtrapLmax` (see §3).
 
 ## 7. Quick checklist
 
@@ -275,13 +272,12 @@ If you want the **lensed** scalar `C_L` accurate to some target `L*`:
    (≥ `2.5 * pars.max_l`, and ≥ `18000 * k` for accurate lensing) by
    hand. The two margins must agree.
 2. Read the lensed spectrum back with
-   `results.get_lensed_scalar_cls(lmax=L*)`; values above `L*` are
-   zero-padded.
+   `results.get_lensed_scalar_cls(lmax=L*)`.
 
 If you want the **unlensed** scalar `C_L` accurate to `L*`:
 
-1. Set `pars.max_l = L* + 50` or so (the last ~50 are inaccurate; see
-   the `.ini` comment in §2). Default `max_eta_k = 2 * max_l` suffices.
+1. Set `pars.max_l = L*` with `DoLensing` false, or `L* + 50` or so otherwise
+   (the last ~50 can then be inaccurate). `max_eta_k = 2.5 * max_l` suffices.
 2. Read back with `results.get_unlensed_scalar_cls(lmax=L*)`.
 
 If you are reading parameters from a `.ini` file, `l_max_scalar` plays

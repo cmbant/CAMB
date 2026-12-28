@@ -167,7 +167,7 @@ def set_params(cp=None, verbose=False, **params):
 
     * :meth:`.model.CAMBparams.set_accuracy`
     * :meth:`.model.CAMBparams.set_classes`
-    * :meth:`.recombination.RecombinationModel.set_params` (or equivalent if a different recombination class used)
+    * :meth:`.recombination.Recfast.set_params` (or equivalent if a different recombination class used)
     * :meth:`.dark_energy.DarkEnergyEqnOfState.set_params` (or equivalent if a different dark energy model class used)
     * :meth:`.reionization.TanhReionization.set_extra_params` (or equivalent if a different reionization class used)
     * :meth:`.model.CAMBparams.set_cosmology`
@@ -214,12 +214,11 @@ def set_params(cp=None, verbose=False, **params):
         # set_for_lmax depends on whether lensing is wanted
         cp.DoLensing = params["DoLensing"]
         used_params.add("DoLensing")
-    do_set(cp.set_for_lmax)
+    if params.keys() & _get_setter_spec(cp.set_for_lmax).keys() != {"nonlinear"}:
+        # (nonlinear is also an argument of set_matter_power, so can be used without lmax)
+        do_set(cp.set_for_lmax)
     do_set(cp.InitPower.set_params)
     do_set(cp.NonLinearModel.set_params)
-
-    if cp.InitPower.has_tensors():
-        cp.WantTensors = True
 
     if unused_params := set(params) - used_params:
         if "share_delta_neff" in unused_params:
@@ -243,6 +242,9 @@ def set_params(cp=None, verbose=False, **params):
                 setattr(obj, par, params[k])
             else:
                 raise CAMBUnknownArgumentError(f"Unrecognized parameter: {k}")
+
+    if "WantTensors" not in params and cp.InitPower.has_tensors():
+        cp.WantTensors = True
     return cp
 
 
@@ -486,7 +488,7 @@ def get_matter_power_interpolator(
     :param params: :class:`.model.CAMBparams` instance
     :param zmin: minimum z (use 0 or smaller than you want for good interpolation)
     :param zmax: maximum z (use larger than you want for good interpolation)
-    :param nz_step: number of log steps to sample in z (default 100; max allowed 226)
+    :param nz_step: number of log steps to sample in z (default 100; max allowed 256)
     :param zs: instead of zmin, zmax, and nz_step, can specify an explicit array of z values to spline from
     :param kmax: maximum k in :math:`{\rm Mpc}^{-1}` (with ``nonlinear=True`` the power is calculated to at least 1)
     :param nonlinear: include non-linear correction from halo model

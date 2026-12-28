@@ -129,8 +129,17 @@ Note: You may need to configure global VS Code settings for Fortran tool paths.
 2. **Test your changes** locally
 3. **Write clear commit messages**
 4. **Keep PRs focused** on a single feature or fix
-5. **Update documentation** if needed
+5. **Update documentation** if needed, and the change log for significant changes (see below)
 6. **Ensure CI passes** - GitHub Actions will check formatting and run tests
+
+### Change log
+
+- Most changes only need a clear PR description, with before/after numbers if results or speed change, and a short code
+  comment where the reason is not obvious.
+- Add a line to `CHANGELOG.md` if results or speed change significantly for typical use, or if users need to know about
+  a new option, changed behaviour or an important bug fix.
+- Add a note in `docs/changelog` only if the change is complex, or needs a derivation or careful justification that will
+  still be useful later. Keep it short, and link to it from `CHANGELOG.md` if there is an entry there.
 
 ## Questions?
 

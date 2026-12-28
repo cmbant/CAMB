@@ -6,7 +6,7 @@ POWERSPECTRUM_FILES ?= InitialPower
 REIONIZATION_FILES ?= reionization
 RECOMBINATION_FILES ?= recfast
 NONLINEAR_FILES     ?= halofit SecondOrderPK PTHalofit SPkNonLinear ExternalNonLinearRatio
-DARKENERGY_FILES  ?= DarkEnergyFluid DarkEnergyPPF PowellMinimize DarkEnergyQuintessence
+DARKENERGY_FILES  ?= DarkEnergyFluid DarkEnergyPPF DarkEnergyQuintessence
 
 BISPECTRUM ?= SeparableBispectrum
 
@@ -155,7 +155,7 @@ libforutils_so:
 	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) compiler_ver="$(compiler_ver)" $(notdir $(DLL_DIR))
 
 libforutils:
-	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) $(notdir $(OUTPUT_DIR))
+	+@$(MAKE) -C "$(FORUTILSPATH)" $(MAKEOPT) compiler_ver="$(compiler_ver)" $(notdir $(OUTPUT_DIR))
 
 
 ifneq ($(CAMB_BUILD_DIR),)

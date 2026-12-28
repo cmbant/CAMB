@@ -121,7 +121,7 @@ with the builds alternated over 2 rounds on an otherwise idle 4-core VM:
 
 - Tried: OpenMP `SCHEDULE(DYNAMIC)` for the `q` loop. From the measured per-`q` costs,
   `STATIC, 4` is within 2% of ideal balance at 4 threads for open, closed and flat models,
-  so it is unchanged.
+  so it was not changed here (it is now `DYNAMIC, 4`).
 - Tried: integrating four `l` values together as SIMD lanes in the upward Numerov pass. It
   saved only about 10-15% for `omk = +/-0.05` and nothing measurable for `+/-0.01`, for about
   300 extra lines, so it was removed.

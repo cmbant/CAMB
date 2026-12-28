@@ -299,7 +299,7 @@ class SPkNonLinear(NonLinearModel):
         :param HMCode_wiggle_max_fnu: Largest neutrino mass fraction for reusing the HMcode-2020 BAO wiggle.
                                      Default 0.01.
         :return: Self, for fluent configuration.
-        :raises CAMBValueError: If parameters are invalid or incompatible with the base model.
+        :raises camb.baseconfig.CAMBValueError: If parameters are invalid or incompatible with the base model.
 
         **Cobaya usage:**
 

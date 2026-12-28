@@ -307,9 +307,9 @@ The actual retained correction formula is easiest to read by setting
 The inlined below-peak branch uses the following collected combinations:
 \begin{align}
   B_1 &= \frac{(2+3r)c^3}{24},\\
-  B_2 &= \frac{(4+r)r c^{12}}{16},\\
-  B_3 &= \frac{\left[16-\left(1512+(3654+375r)r\right)r\right]c^{15}}{5760},\\
-  B_4 &= \frac{\left[32+\left(288+(232+13r)r\right)r\right]r c^{18}}{128}.
+  B_2 &= \frac{(4+r)r c^{6}}{16},\\
+  B_3 &= \frac{\left[16-\left(1512+(3654+375r)r\right)r\right]c^{9}}{5760},\\
+  B_4 &= \frac{\left[32+\left(288+(232+13r)r\right)r\right]r c^{12}}{128}.
   \label{eq:below-debye-polys}
 \end{align}
 Derivationally, start from the usual Debye series
@@ -323,15 +323,15 @@ After converting from $J_\nu$ to $j_\ell$, the code evaluates
   j_\ell(a) \approx \frac{1}{2\nu}\sqrt{\frac{c}{z}}\,
   \exp\left[-\nu\beta+u-E_{<}\right],
   \qquad
-  E_{<}=\frac{B_1}{\nu^2}-\frac{B_2}{\nu^3}
-        -\frac{B_3}{\nu^4}-\frac{B_4}{\nu^5}.
+  E_{<}=\frac{B_1}{\nu}-\frac{B_2}{\nu^2}
+        -\frac{B_3}{\nu^3}-\frac{B_4}{\nu^4}.
   \label{eq:below-debye-code}
 \end{equation}
 The term $E_{<}$ is the code's \code{EXPTERM}.  Writing the correction in the
 exponent is numerically sensible because the branch is already dominated by an
 exponential scale.  The first correction is proportional to
 \begin{equation}
-  \frac{(2+3\code{SECB}^2)\code{COTB}^3}{24\nu^2},
+  \frac{(2+3\code{SECB}^2)\code{COTB}^3}{24\nu},
 \end{equation}
 with higher nested terms carrying additional powers of $\code{COTB}^3$ and $1/\nu$.  The powers of \code{COTB} are the warning sign: as $a\to\nu$ they become large, so this branch is deliberately kept away from the turning point even though the true Bessel function remains finite.
 
@@ -602,13 +602,13 @@ $6.5<\tau\le25.77$ & First-corrected decaying asymptotic fallback & Positive tai
 \end{tabular}
 \end{center}
 
-The source comments record checked Airy errors on $[-6.5,6.5]$ of roughly
+The absolute Airy errors on $[-6.5,6.5]$ are
 \begin{equation}
-  \max |\Delta\Ai|\sim7.52\times10^{-8},
+  \max |\Delta\Ai|<5\times10^{-8},
   \qquad
-  \max |\Delta\Aip|\sim7.36\times10^{-8}.
+  \max |\Delta\Aip|<7\times10^{-8}.
 \end{equation}
-The same comments quote asymptotic-tail absolute errors of about
+The source comments quote asymptotic-tail absolute errors of about
 $2.3\times10^{-8}$/$5.9\times10^{-8}$ for $\Ai/\Aip$ on the negative side
 and $7.9\times10^{-10}$/$2.4\times10^{-9}$ on the positive side before the
 zero cutoff.
@@ -637,9 +637,9 @@ call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/CP%Accuracy%BesselBoost)
 call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/CP%Accuracy%BesselBoost)
 file_acc = CP%Accuracy%BesselBoost*CP%Accuracy%AccuracyBoost
 call BessRanges%Add_delta(25._dl, 150._dl, 0.5_dl/file_acc)
-call BessRanges%Add_delta(150._dl, requested_xmax, 0.7_dl/file_acc) ! 2e-4 accuracy
+call BessRanges%Add_delta(150._dl, x_end, 0.7_dl/file_acc) ! 2e-4 accuracy
 \end{lstlisting}
-If \code{do\_bispectrum} is true, the requested endpoint is doubled before the grid is made.
+Here \code{x\_end} is the first point $150+0.7n/\code{file\_acc}$ at or above the requested endpoint, so that results do not depend on the maximum $x$.  The splines use the exact derivatives $j_\ell'(x)$ at both ends.  (A natural boundary condition at $x=0$ would be wrong for $\ell=2$, where $j_2''(0)=2/15$.)
 
 The generator also skips values that are below the useful pre-peak floor.  It starts each $\ell$ at approximately
 \begin{equation}

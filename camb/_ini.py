@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import numbers
 import os
+import re
 from ctypes import c_double
 
 from . import model
@@ -23,7 +24,8 @@ _initial_condition_names = [
 _massive_nu_method_names = ["Nu_int", "Nu_trunc", "Nu_approx", "Nu_best"]
 # AccuracyParams written under legacy ini names; other boosts are read by field name in camb.f90
 _legacy_accuracy_names = {"AccuracyBoost", "lAccuracyBoost", "lSampleBoost", "KmaxBoost"}
-_roundtrip_float_tolerance_paths = {"params.Transfer.kmax"}
+# Parameters saved in different units (without array indices)
+_roundtrip_float_tolerance_paths = {"params.Transfer.kmax", "params.SourceWindows.sigma"}
 
 
 class CambIniFile(IniFile):
@@ -170,8 +172,9 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
     params.Recomb.write_ini(state)
     _update_source_terms_ini(params, state)
 
-    if params.WantTransfer:
+    if params.WantTransfer or (params.DoLensing and params.NonLinear in (model.NonLinear_lens, model.NonLinear_both)):
         state.set("transfer_high_precision", params.Transfer.high_precision)
+    if params.WantTransfer:
         state.set("accurate_massive_neutrino_transfers", params.Transfer.accurate_massive_neutrinos)
         state.set("transfer_kmax", params.Transfer.kmax / (params.H0 / 100.0))
         state.set("transfer_k_per_logint", params.Transfer.k_per_logint)
@@ -179,6 +182,7 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
         for index, redshift in enumerate(params.Transfer.PK_redshifts[: params.Transfer.PK_num_redshifts], start=1):
             state.set(f"transfer_redshift({index})", redshift)
         state.set("transfer_21cm_cl", params.transfer_21cm_cl)
+        state.set("transfer_power_var", config.transfer_power_var)
 
     try:
         params.NonLinearModel.write_ini(state)
@@ -209,6 +213,16 @@ def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
         # other reionization parameters are only read when Reionization is True
         expected.Reion = type(expected.Reion)()
         expected.Reion.Reionization = False
+    elif expected.Reion.use_optical_depth:
+        # only one of the optical depth and redshift is read (the redshift is set from the optical depth in results)
+        expected.Reion.redshift = type(expected.Reion)().redshift
+    else:
+        expected.Reion.optical_depth = 0
+    if not expected.WantTransfer:
+        # only read for transfer functions, and set by the calculation (as in the parameters of results)
+        expected.Transfer.kmax = model.CAMBparams().Transfer.kmax
+    if any(window.source_type == "21cm" for window in expected.SourceWindows):
+        expected.Do21cm = True  # as set by the calculation
     if not expected.WantTensors and isinstance(expected.InitPower, InitialPowerLaw):
         # tensor parameters only read for tensors
         expected.InitPower.r = 0
@@ -245,7 +259,7 @@ def _roundtrip_mismatch(actual, expected, path: str = "params") -> str | None:
         and not isinstance(actual, (bool, numbers.Integral))
         and not isinstance(expected, (bool, numbers.Integral))
     ):
-        if path in _roundtrip_float_tolerance_paths:
+        if re.sub(r"\[\d+\]", "", path) in _roundtrip_float_tolerance_paths:
             if not math.isclose(float(actual), float(expected), rel_tol=1e-12, abs_tol=1e-14):
                 return f"{path} differs: {actual!r} != {expected!r}"
             return None

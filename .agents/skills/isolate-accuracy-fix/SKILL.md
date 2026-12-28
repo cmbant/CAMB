@@ -19,7 +19,7 @@ subagents, start a general subagent (or a separate session) and tell it to follo
 that file.
 
 Work strictly ONE physically distinct issue at a time, each as its own unstaged
-diff plus its own changelog entry. Never combine fixes for different issues.
+diff plus its own report. Never combine fixes for different issues.
 
 ## Disposable tracked copy
 
@@ -157,7 +157,7 @@ Act on the verdict:
 - PASS_WITH_NOTES: proceed only when the notes are clearly optional extensions,
   residual caveats, or documentation notes that do not require changing the code,
   scope, evidence bundle, acceptance matrix, or final claim. Record them in the
-  changelog/final report.
+  final report.
 - BLOCK, or any PASS_WITH_NOTES item that actually requires refinement: continue
   the fix loop. Fix the issue or gather the missing evidence LOCALLY yourself,
   rebuild, re-run the affected acceptance-matrix rows, then run one new checker
@@ -168,13 +168,15 @@ Act on the verdict:
 
 ## Step 7 — Finalize this issue (you)
 
-- Leave ONLY this issue's minimal fix and its changelog as unstaged changes.
+- Leave ONLY this issue's minimal fix (and any change log edits) as unstaged changes.
   Nothing else from another issue or from exploration may remain in the tree.
-- Write docs/changelog/<YYYY-MM-DD>-<slug>.md using the template below.
+- Give the final report using the template below, for use in the PR description.
+- Only edit CHANGELOG.md, or add a short docs/changelog/<YYYY-MM-DD>-<slug>.md,
+  if "Change log" in CONTRIBUTING.md calls for it. Do not copy the report there.
 - Clean up: remove /tmp build copies (`remove_command`), revert debug prints and
   temporary boosts.
 
-Changelog template:
+Report template:
 
   # <slug>: <one-line summary>
   - Date / issue id
@@ -196,7 +198,7 @@ Changelog template:
 
 If untreated distinct issues remain, surface the list again and ASK whether to
 continue. Each accepted issue starts a fresh probe -> implement -> acceptance
-matrix -> checker -> diff -> changelog cycle. Never carry an in-progress change
+matrix -> checker -> diff -> report cycle. Never carry an in-progress change
 between issues.
 
 ## Hard rules

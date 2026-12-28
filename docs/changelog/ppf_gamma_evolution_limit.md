@@ -1,5 +1,8 @@
 # PPF Gamma Experiment Summary
 
+**Current code:** `PPFStressEnergy` in `DarkEnergyPPF.f90` uses what is called mode 4 with `ppf_test_param = 31` below, without a
+`ckH^2 > 1000` cutoff. The other modes and test parameters are not in the code, and "current" below means before this change.
+
 ## Motivation
 
 The PPF dark-energy Gamma equation is numerically fragile for high-redshift, high-`k/H` modes when dark energy is dynamically negligible. With the extra dark-energy source tolerance boost in `cmbmain.f90` commented out:

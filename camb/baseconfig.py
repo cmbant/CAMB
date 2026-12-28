@@ -122,10 +122,22 @@ class _dll_value:
         self.f.value = value
 
 
+class _dll_logical(_dll_value):
+    # Fortran logicals are 4 bytes (setting one byte with c_bool does not make the -1 used for .true. by Intel false)
+    __slots__ = []
+
+    def __get__(self, instance, owner):
+        return self.f.value != 0
+
+    def __set__(self, instance, value):
+        self.f.value = int(bool(value))
+
+
 def import_property(tp, module, func):
     name = _NAME_MANGLERS[compiler](module.lower(), func.lower(), kind="data")
-    f = tp.in_dll(camblib, name)
-    return _dll_value(f)
+    if tp is c_bool:
+        return _dll_logical(c_int.in_dll(camblib, name))
+    return _dll_value(tp.in_dll(camblib, name))
 
 
 def _check_cpu():
@@ -420,11 +432,11 @@ def fortran_array(c_pointer, shape, dtype: type = np.float64, order="F", own_dat
 
 
 class CAMBError(Exception):
-    pass
+    """Error in a calculation, or parameters that a model does not support."""
 
 
 class CAMBValueError(ValueError):
-    pass
+    """Invalid value of an argument or parameter."""
 
 
 class CAMBUnknownArgumentError(ValueError):

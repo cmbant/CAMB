@@ -739,6 +739,9 @@
     end select
     call P%NonLinearModel%ReadParams(Ini)
 
+    ! Global settings, so do not keep values from an earlier file (also used for non-linear lensing)
+    transfer_power_var = Transfer_tot
+    transfer_interp_matterpower = .true.
     if (PK_WantTransfer) then
         P%WantTransfer = .true.
         P%Transfer%kmax = Ini%Read_Double('transfer_kmax')*(P%H0/100._dl)
@@ -774,6 +777,14 @@
 
     call Ini%Read('Alens', P%Alens)
 
+    S = UpperCase(Ini%Read_String_Default('reionization_model', 'TanhReionization'))
+    if (S == 'EXPREIONIZATION') then
+        deallocate(P%Reion)
+        allocate(TExpReionization :: P%Reion)
+    else if (S /= 'TANHREIONIZATION') then
+        ErrMsg = 'Unknown reionization_model: ' // trim(S)
+        return
+    end if
     call P%Reion%ReadParams(Ini)
     call P%InitPower%ReadParams(Ini)
 
@@ -893,8 +904,6 @@
 
     PK_WantTransfer = Ini%Read_Logical('get_transfer')
     if (PK_WantTransfer) then
-        call Ini%Read('transfer_interp_matterpower', transfer_interp_matterpower)
-        call Ini%Read('transfer_power_var', transfer_power_var)
         allocate(TransferFileNames(P%Transfer%PK_num_redshifts))
         allocate(MatterPowerFileNames(P%Transfer%PK_num_redshifts))
         allocate(TransferClFileNames(P%Transfer%PK_num_redshifts))

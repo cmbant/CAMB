@@ -33,6 +33,9 @@ For a standard non-editable installation use::
     pip install camb [--user]
 
 The --user is optional and only required if you don't have write permission to your main python installation.
+On Linux and Windows x86-64 the pre-compiled wheels need a CPU with AVX2 and FMA (most since about 2015); otherwise install
+from conda-forge or from source.
+
 To install from source, clone from github using::
 
     git clone --recursive https://github.com/cmbant/CAMB
@@ -48,8 +51,8 @@ For development, install with dev dependencies and setup pre-commit hooks::
 
 See `CONTRIBUTING.md <CONTRIBUTING.md>`_ for full development setup instructions.
 
-You will need gfortran installed to compile (usually included with gcc by default; ifort and, experimentally,
-LLVM flang also work, see `fortran_compilers.rst <docs/source/fortran_compilers.rst>`_).
+You will need gfortran installed to compile (usually included with gcc by default; Intel ifx or ifort and,
+experimentally, LLVM flang also work, see `fortran_compilers.rst <docs/source/fortran_compilers.rst>`_).
 If you have gfortran installed, "python setup.py make" (and other standard setup commands) will build the Fortran
 library on all systems (including Windows without directly using a Makefile).
 

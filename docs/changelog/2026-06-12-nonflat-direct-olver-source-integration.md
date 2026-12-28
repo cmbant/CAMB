@@ -1,5 +1,8 @@
 # Non-flat source integration: direct Olver evaluation for high-substep ranges
 
+**Later changes:** the Numerov step is now `0.525/nu`, and direct evaluation is also used when integrating down in `chi` with more
+than one substep (except for Limber `L`). See `hyperspherical_bessels.tex`.
+
 ## Change
 
 In `DoRangeInt` (`fortran/cmbmain.f90`), when a single source time step would need
