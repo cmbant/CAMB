@@ -244,7 +244,10 @@ def get_field_rotation_BB(
     """
 
     par_CMB = params.copy()
-    lmax = (lmax or 10000) * 2
+    lmax_out = lmax or 10000
+    # B modes at all L are generated from the peak of the E-mode power, even if the output lmax is small
+    lmax = max(lmax_out * 2, 3000)
+    par_CMB.DoLensing = False  # only need the unlensed E modes
     par_CMB.set_for_lmax(lmax, lens_potential_accuracy=0)
     par_CMB.WantScalars = True
     par_CMB.WantCls = True
@@ -252,7 +255,8 @@ def get_field_rotation_BB(
     CE = results.get_unlensed_scalar_cls(lmax, CMB_unit=CMB_unit, raw_cl=True)[:, 1]
     CEsp = InterpolatedUnivariateSpline(np.arange(CE.shape[0]), CE)
     lsamp, clcurl = get_field_rotation_power(params, lmax=max(lmax, 20000), acc=acc, flat=flat, definition=definition)
-    lsamp, BB = get_field_rotation_BB_integral(lsamp, clcurl, CEsp, lmax, acc=acc, raw_cl=raw_cl)
+    lsamp_out = np.append(lsamp[lsamp < lmax_out], lmax_out)
+    lsamp, BB = get_field_rotation_BB_integral(lsamp, clcurl, CEsp, lmax, lsamp_out, acc=acc, raw_cl=raw_cl)
     if spline:
         return InterpolatedUnivariateSpline(lsamp, BB)
     else:

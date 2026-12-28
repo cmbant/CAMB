@@ -63,6 +63,7 @@
     real(dl), parameter :: low_l_ee_lensing_taper_lmin = 2._dl
     real(dl), parameter :: low_l_ee_lensing_taper_lmax = 20._dl
     integer, parameter :: default_lensing_extrap_lmax_margin = 750
+    integer, parameter :: lensing_extrap_lmax_min = 3000
 
     ! flat method stores
     real(dl), parameter :: dbessel = 0.05_dl
@@ -219,10 +220,21 @@
     end if
 
     lmax = output_lmax + lens_convolution_gap + extrap_margin
+    ! B modes at all L are generated from the peak of the E-mode power, even if output_lmax is small
+    if (AccuracyTarget > 0) lmax = max(lmax, lensing_extrap_lmax_min)
     lmax = min(lmax_extrap_lensing, lmax)
     lmax = max(lmax, State%CP%Max_l)
 
     end function LensingExtrapLmax
+
+    integer function LensingSampleLmax(State) result(lmax)
+    ! L that sets the angular sampling when summing spectra up to LensingExtrapLmax: at least lensing_extrap_lmax_min if
+    ! they are extended that far
+    class(CAMBdata), intent(in) :: State
+
+    lmax = max(State%CP%Max_l, min(LensingExtrapLmax(State), lensing_extrap_lmax_min))
+
+    end function LensingSampleLmax
 
     integer function LensingPhiLmax(lmax_sum) result(lmax_phi)
     ! Largest L of the lensing potential for the deflection correlations sigma^2 and C_gl,2 in the curved-sky
@@ -972,7 +984,7 @@
         end if
         call InitLensedClArrays(State, CLout, lmin)
 
-        npoints = CP%Max_l*2*ThetaSampleBoost
+        npoints = LensingSampleLmax(State)*2*ThetaSampleBoost
         short_integral_range = .not. CP%Accuracy%AccurateBB
         dtheta = const_pi/npoints
         apodize_width = 0.012_dl
@@ -1409,7 +1421,7 @@
         call InitLensedClArrays(State, CL, lmin)
         allocate(Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax), lfacs(lmin:lmax))
 
-        npoints = CP%Max_l*2
+        npoints = LensingSampleLmax(State)*2
         if (CP%Accuracy%AccurateBB) npoints = npoints*2
 
         dtheta = const_pi/npoints
@@ -1597,7 +1609,7 @@
         allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), &
             CTE(lmin:lmax_sum), lfacs(lmin:lmax_sum))
 
-        npoints = nint(CP%Max_l*4*LensAccuracyBoost)
+        npoints = nint(LensingSampleLmax(State)*4*LensAccuracyBoost)
 
         dtheta = const_pi/npoints
 
@@ -2540,7 +2552,7 @@
             source(:, l) = spec(gradgrad_kind)
         end do
 
-        npoints = nint(CP%Max_l*4*LensAccuracyBoost)
+        npoints = nint(LensingSampleLmax(State)*4*LensAccuracyBoost)
         dtheta = const_pi/npoints
         call GetBessels(npoints*dtheta*lmax_sum)
         dbessfac = dbessel**2/6

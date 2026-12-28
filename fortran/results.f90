@@ -452,6 +452,9 @@
 
     if (.not. calling_again) then
         this%ThermoData%HasThermoData = .false.
+        this%ThermoDerivedParams = 0
+        if (allocated(this%BackgroundOutputs%H)) deallocate(this%BackgroundOutputs%H, &
+            this%BackgroundOutputs%DA, this%BackgroundOutputs%rs_by_D_v)
         ! (lensing_template_l_scale uses z_star when set by the thermal history for these parameters)
         this%ThermoData%z_star = 0
         if (this%CP%Num_Nu_massive /= sum(this%CP%Nu_mass_numbers(1:this%CP%Nu_mass_eigenstates))) then
@@ -1303,6 +1306,9 @@
                         error_unsupported_params)
                     return
                 end if
+
+                if (Params%DoLensing .and. Params%Want_CMB_lensing .and. print_fortran_warnings) write(*, *) &
+                    'WARNING: non-linear corrections are not applied to CMB lensing with 21cm windows'
 
                 P%kmax = max(P%kmax, eta_k_max/10000._dl)
 
@@ -4588,18 +4594,13 @@
     integer, save :: i_last = 1
 
     logk = log(k)
-    if (logk < PK%log_k(1)) then
+    if (logk < PK%log_k(1) .or. logk > PK%log_k(PK%num_k)) then
         monopole = 0
         vv = 0
+        vd = 0
         return
-    end if
-    if (logk > PK%log_k(PK%num_k)) then
-        monopole = 0
-        vv = 0
-        return
-        ! stop 'MatterPower21cm_k: out of bounds'
     else
-        llo = min(i_last, PK%num_k)
+        llo = min(i_last, PK%num_k - 1)
         do while (PK%log_k(llo) > logk)
             llo = llo - 1
         end do

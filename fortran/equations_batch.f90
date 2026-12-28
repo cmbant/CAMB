@@ -71,6 +71,8 @@
         real(dl), allocatable :: yprime(:)
         ! If associated, the accepted steps and changes of variables are added to it, for the adjoint
         type(TScalarRecord), pointer :: record => null()
+        ! Workspace for LaneView (rather than a local variable, which would be initialized on each call even if not used)
+        type(EvolutionVars) :: view
     end type TEvolutionBatch
 
     ! The evolution of a batch of source wavenumbers q_first:q_first+nmodes-1, kept for the adjoint: the record, and
@@ -323,22 +325,25 @@
     end subroutine PromoteTight
 
     subroutine LaneView(B, y, m, EV, ylane)
-    ! The state of mode m with the variables used when evolved alone (see PromoteTight)
-    type(TEvolutionBatch) B
+    ! The state of mode m with the variables used when evolved alone (see PromoteTight). EV is only a copy if the
+    ! variables are different, as EvolutionVars is large.
+    type(TEvolutionBatch), target :: B
     real(dl), intent(in) :: y(batch_width, B%lane(1)%nvar)
     integer, intent(in) :: m
-    type(EvolutionVars), intent(out) :: EV
+    type(EvolutionVars), pointer, intent(out) :: EV
     real(dl), intent(out) :: ylane(B%lane(1)%nvar)
     real(dl) yfull(B%lane(1)%nvar)
 
-    EV = B%lane(m)
-    yfull = y(m, :)
-    if (B%tight(m) .and. .not. EV%TightCoupling) then
+    if (B%tight(m) .and. .not. B%lane(m)%TightCoupling) then
+        EV => B%view
+        EV = B%lane(m)
         EV%TightCoupling = .true.
         call SetupScalarArrayIndices(EV)
+        yfull = y(m, :)
         call CopyScalarVariableArray(yfull, ylane, B%lane(m), EV)
     else
-        ylane = yfull
+        EV => B%lane(m)
+        ylane = y(m, :)
     end if
 
     end subroutine LaneView
@@ -424,13 +429,13 @@
     subroutine derivs_lanes(B, neq, tau, ay, ayprime)
     ! Derivatives mode by mode with the scalar code, used when the modes have different variables. Lanes beyond
     ! B%nmodes repeat the last mode, so are copied rather than evaluated again.
-    type(TEvolutionBatch) B
+    type(TEvolutionBatch), target :: B
     integer, intent(in) :: neq
     real(dl), intent(in) :: tau, ay(batch_width, neq)
     real(dl), intent(out) :: ayprime(batch_width, neq)
     real(dl) yfull(batch_width, B%lane(1)%nvar), ylane(B%lane(1)%nvar), yprime(B%lane(1)%nvar), &
         yprime_full(B%lane(1)%nvar)
-    type(EvolutionVars) EV
+    type(EvolutionVars), pointer :: EV
     integer m, n
 
     yfull(:, 1:neq) = ay
@@ -462,13 +467,13 @@
 
     subroutine OutputBatch(B, y, j, tau, sources, num_custom_sources)
     ! Sources for the line of sight integration at time step j for each mode, sources(mode, source index)
-    type(TEvolutionBatch) B
+    type(TEvolutionBatch), target :: B
     real(dl) y(batch_width, B%lane(1)%nvar)
     integer, intent(in) :: j, num_custom_sources
     real(dl), intent(in) :: tau
     real(dl), target :: sources(:, :)
     real(dl), allocatable :: ylane(:)
-    type(EvolutionVars) EV
+    type(EvolutionVars), pointer :: EV
     integer m
 
     if (B%nmodes == 1) then
@@ -495,13 +500,13 @@
 
     subroutine OutTransfBatch(B, y, tau, TransferData, itf)
     ! Matter transfer function outputs at redshift index itf (done for each mode with the scalar code)
-    type(TEvolutionBatch) B
+    type(TEvolutionBatch), target :: B
     real(dl) y(batch_width, B%lane(1)%nvar)
     real(dl), intent(in) :: tau
     real, intent(inout) :: TransferData(:, :, :)
     integer, intent(in) :: itf
     real(dl) ylane(B%lane(1)%nvar)
-    type(EvolutionVars) EV
+    type(EvolutionVars), pointer :: EV
     integer m
 
     if (B%nmodes == 1) then
@@ -580,13 +585,13 @@
     real(dl), intent(out) :: err_derivs(ntau), err_sources(ntau)
     integer, intent(out) :: regimes(test_num_regimes, ntau)
     logical, intent(out) :: batchable
-    type(TEvolutionBatch), allocatable :: B
+    type(TEvolutionBatch), allocatable, target :: B
     type(TRungeKutta75) :: rk
     real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:), yprime_full(:), &
         yprime_view(:)
     real(dl) tau, src_lane(3)
     real(dl), target :: src(batch_width, 3)
-    type(EvolutionVars) EV
+    type(EvolutionVars), pointer :: EV
     integer m, it, ind, neq
 
     err_derivs = 0

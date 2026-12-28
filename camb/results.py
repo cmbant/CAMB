@@ -1,6 +1,6 @@
 import ctypes
 import logging
-from ctypes import POINTER, byref, c_bool, c_double, c_float, c_int
+from ctypes import POINTER, addressof, byref, c_bool, c_double, c_float, c_int
 from typing import overload
 
 from scipy.interpolate import RectBivariateSpline, interp1d
@@ -118,6 +118,9 @@ class MatterTransferData:
     :ivar sigma2_vdelta_8: array of v-delta8 correlation, so sigma2_vdelta_8/sigma_8 can define growth
     :ivar transfer_data: numpy array T[entry, q_index, z_index] storing transfer functions for each redshift and q;
                          entry+1 can be one of the Transfer_xxx variables above.
+    :ivar transfer_redshifts: array of redshifts for the z_index of transfer_data. With non-linear lensing this includes
+                         more redshifts than those requested (which sigma_8 and sigma2_vdelta_8 are for)
+    :ivar PK_redshifts_index: array of the z_index of each requested redshift (from highest to lowest redshift, as sigma_8)
     """
 
     nq: int
@@ -125,13 +128,16 @@ class MatterTransferData:
     sigma_8: np.ndarray | None
     sigma2_vdelta_8: np.ndarray | None
     transfer_data: np.ndarray
+    transfer_redshifts: np.ndarray
+    PK_redshifts_index: np.ndarray
 
     def transfer_z(self, name, z_index=0):
         """
         Get transfer function (function of q, for each q in self.q_trans) by name for given redshift index
 
         :param name:  parameter name
-        :param z_index: which redshift
+        :param z_index: index of the redshift in self.transfer_redshifts (use self.PK_redshifts_index[i] for the i-th
+                        requested redshift)
         :return: array of transfer function values for each calculated k
         """
 
@@ -280,6 +286,7 @@ class CAMBdata(F2003Class):
         ("get_zstar", [], c_double),
         ("lensing_template_l_scale", [], c_double),
         ("SetParams", [POINTER(CAMBparams), int_arg, int_arg, int_arg, int_arg]),
+        ("Free", []),
     )
 
     def __init__(self):
@@ -307,6 +314,8 @@ class CAMBdata(F2003Class):
                  whatever their mass. Only species as heavy as warm dark matter (more than 17 eV at the neutrino
                  temperature), which are cold well before equality, are counted as matter instead.
         """
+        if not self.ThermoDerivedParams[0]:
+            raise CAMBError("Derived parameters not calculated (needs thermal history and WantDerivedParameters)")
         return dict(zip(model.derived_names, self.ThermoDerivedParams))
 
     def get_background_outputs(self):
@@ -356,6 +365,9 @@ class CAMBdata(F2003Class):
         :param do_reion: whether to initialize the reionization model
         """
         self._check_params(params)
+        if addressof(params) != addressof(self.Params):
+            # transfer functions and power spectra from previous parameters are not valid for new ones
+            self.f_Free()
         self.f_SetParams(byref(params), None, byref(c_int(1 if do_reion else 0)), None, byref(c_int(1)))
         config.check_global_error("calc_background_no_thermo")
 
@@ -653,6 +665,7 @@ class CAMBdata(F2003Class):
         :param q: wavenumber values to calculate (or array of k values)
         :param eta: array of requested conformal times to output
         :param vars: list of variable names or sympy symbolic expressions to output (using camb.symbolic)
+                     (growth is for CDM and baryons only)
         :param lAccuracyBoost: factor by which to increase l_max in hierarchies compared to default - often
           needed to get nice smooth curves of acoustic oscillations for plotting.
         :param frame: for symbolic expressions, can specify frame name if the variable is not gauge invariant.
@@ -890,6 +903,8 @@ class CAMBdata(F2003Class):
         else:
             data.sigma2_vdelta_8 = None
         data.transfer_data = fortran_array(cdata.TransferData, cdata.TransferData_size, dtype=np.float32)
+        data.transfer_redshifts = np.array(self.transfer_redshifts)
+        data.PK_redshifts_index = np.array(self.PK_redshifts_index[: self.Params.Transfer.PK_num_redshifts]) - 1
         return data
 
     @staticmethod

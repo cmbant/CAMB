@@ -343,6 +343,7 @@
         b(j) = h*theta*(rk75_interp(1, j) + theta*(rk75_interp(2, j) + theta*(rk75_interp(3, j) &
             + theta*(rk75_interp(4, j) + theta*(rk75_interp(5, j) + theta*rk75_interp(6, j))))))
     end do
+    !$OMP SIMD
     do j = 1, n
         y(j) = w(j, ix_y0) + b(1)*w(j, 1) + b(2)*w(j, 4) + b(3)*w(j, 5) + b(4)*w(j, 6) + b(5)*w(j, 7) &
             + b(6)*w(j, 8) + b(7)*w(j, 9) + b(8)*w(j, ix_end)

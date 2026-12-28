@@ -171,6 +171,10 @@ class ExpReionization(BaseTauWithHeReionization):
     An ionization fraction that decreases exponentially at high z, saturating to fully ionized at fixed redshift.
     This model has a minimum non-zero tau around 0.04 for reion_redshift_complete=6.1.
     Similar to e.g. arXiv:1509.02785, arXiv:2006.16828, but not attempting to fit shape near x_e~1 at z<6.1
+
+    The reionization redshift parameter is where the exponential is a half before including the smoothing
+    (reion_exp_smooth_width). The ionization fraction is then larger than a half there, mainly if it is close to
+    reion_redshift_complete.
     """
 
     _fields_ = (

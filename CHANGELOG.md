@@ -65,6 +65,8 @@ Some models and options change by more:
   change by up to several 1e-3, and BB by a few percent ([note](docs/changelog/2026-12-16-lensing-template-tail-fit.md)).
   Including deflections from smaller-scale lenses decreases TT and EE at high `l` by up to 1e-3 (about 2e-3 for more extreme
   models), and increases BB near `lmax` ([note](docs/changelog/2026-12-25-lensing-small-scale-deflections.md)).
+- **`lmax` below about 1500:** lensed BB was too low at all `L`, by 3% for `lmax = 1000` and 10% for 200. Use
+  `lmax >= 1000` for accurate BB, as the E modes that generate it are extrapolated above `lmax`.
 - **`lmax` above 5000:** lensed spectra had errors of 1% at `lmax = 6000` and 20-30% at 8000, which are now about 1e-3
   ([note](docs/changelog/2026-12-16-lensing-potential-above-template.md)).
 - **Models far from Planck:** interpolation in `l` is more accurate, changing EE by up to 3e-3 near minima for parameters
@@ -94,6 +96,8 @@ Some models and options change by more:
   Before, non-linear power with 5% of the dark matter in heavy sterile neutrinos was wrong by up to 2% with the default
   `mead2020`, and 8% with `mead2016` or `takahashi`. Changes are about 5e-3 for standard neutrinos with a total mass of 0.6
   eV, and 1% for 0.9 eV ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
+- **Normal and inverted neutrino hierarchies:** the two close masses are now approximated by their average, changing the
+  matter power by up to 0.16% just above `mnu = 0.06`.
 - **Light massive neutrinos:** the neutrino transfer functions were up to 15% low at late times, with little effect on the
   total matter power.
 - **21cm:** window spectra were 1% too high at `z = 50` and 3% at `z = 100`, as redshift distortions did not include
@@ -143,6 +147,8 @@ Some models and options change by more:
 - `ExpReionization` can be used from `.ini` files, with `reionization_model = ExpReionization`.
 - RECFAST supports `YHe = 0`. The settings `use_rosenbrock`, `rosenbrock_handoff_xH` and `rosenbrock_tol` are ignored, with a
   warning.
+- The current Intel compiler `ifx` is supported (`COMPILER=ifx`), and recent versions of `ifort` work again. Both are about
+  as fast as gfortran.
 - Building with MinGW gfortran 13 on Windows no longer crashes the compiler.
 - The PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015), and give an error on
   import without them. In that case install from conda-forge, or compile from source.
@@ -198,6 +204,9 @@ CMB, lensing and source window spectra:
 - The time of peak visibility `tau_maxvis`, used as the source distance for CMB lensing, was rounded to a time step. The
   lensing potential now varies more smoothly with parameters, so numerical derivatives are more accurate.
 - The 21cm options `line_reionization`, `line_phot_quadrupole` and `line_extra`, and the sharp-shell 21cm files, were wrong.
+- Non-linear 21cm window spectra used the scaling at the highest matter power redshift, rather than at the window.
+- `get_field_rotation_BB` was too low for small `lmax`, and `get_DH` and `get_Y_p` did not allow for `TCMB`.
+- `get_time_evolution` outputs of `v_photon` and `v_neutrino` were zero at late times.
 
 Results that depended on earlier calculations:
 

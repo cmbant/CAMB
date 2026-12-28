@@ -1700,7 +1700,7 @@
     ! keep_ratios: use the ratios in State%CAMB_PK as they are
     use NonLinear
     logical, intent(in), optional :: keep_ratios
-    integer i, ik, first_step
+    integer i, ik, first_step, iz_21cm
     real (dl) tau
     real(dl) scaling(State%num_transfer_redshifts), ddScaling(State%num_transfer_redshifts)
     real(dl) ho, a0, b0, ascale
@@ -1718,11 +1718,14 @@
         if (global_error_flag /= 0) return
     end if
 
+    ! 21cm windows are scaled at the (single) window redshift; matter power outputs can be at other redshifts
+    if (CP%Do21cm) iz_21cm = minloc(abs(State%transfer_redshifts - State%Redshift_W(1)%Redshift), dim=1)
+
     ! Non-linear models can give NaN outside their valid range (e.g. SPkNonLinear). This is allowed for the matter
     ! power spectrum, but would make the lensed or source window C_l NaN. Only check values that are used below.
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
-            valid = abs(State%CAMB_PK%nonlin_ratio(ik, 1)) <= huge(1._dl)
+            valid = abs(State%CAMB_PK%nonlin_ratio(ik, iz_21cm)) <= huge(1._dl)
         else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
             valid = all(abs(State%CAMB_PK%nonlin_ratio(ik, 1:State%num_transfer_redshifts)) <= huge(1._dl))
         else
@@ -1755,7 +1758,7 @@
     !$OMP PRIVATE(i, scaling, ddScaling, tf_lo, tf_hi, tau, ho, a0, b0, ascale)
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
-            ScaledSrc(ik, 4:, :) = ScaledSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, 1)
+            ScaledSrc(ik, 4:, :) = ScaledSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, iz_21cm)
         else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
             ! Interpolate non-linear scaling in conformal time
             ! Do not use an associate for scaling. It does not work.
@@ -2508,7 +2511,7 @@
 
     end function NonFlatLimberLensing
 
-    pure subroutine IntegrateBlock3(nsteps, horner, bes_index, weight, src, sum1, sum2, sum3, J_all)
+    subroutine IntegrateBlock3(nsteps, horner, bes_index, weight, src, sum1, sum2, sum3, J_all)
     ! Sum three sources times Bessel functions over time steps, for one block of multipoles, also returning the Bessel
     ! functions for use with any other sources. The local totals are needed for the compiler to keep them in registers.
     integer, intent(in) :: nsteps, bes_index(nsteps)
@@ -2531,6 +2534,7 @@
             J_l(m) = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
         end do
         J_all(:, n) = J_l
+        !$OMP SIMD
         do m = 1, bessel_block
             t1(m) = t1(m) + src(1, n)*J_l(m)
             t2(m) = t2(m) + src(2, n)*J_l(m)
@@ -2543,7 +2547,7 @@
 
     end subroutine IntegrateBlock3
 
-    pure subroutine IntegrateBlock2(nsteps, horner, bes_index, weight, src, sum1, sum2)
+    subroutine IntegrateBlock2(nsteps, horner, bes_index, weight, src, sum1, sum2)
     ! As IntegrateBlock3, for the first two sources only
     integer, intent(in) :: nsteps, bes_index(nsteps)
     real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
@@ -2559,6 +2563,7 @@
     do n = 1, nsteps
         ix = bes_index(n)
         a2 = real(weight(n), bessel_kind)
+        !$OMP SIMD PRIVATE(J_l)
         do m = 1, bessel_block
             J_l = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
             t1(m) = t1(m) + src(1, n)*J_l
@@ -2570,7 +2575,7 @@
 
     end subroutine IntegrateBlock2
 
-    pure subroutine BesselBlock(nsteps, horner, bes_index, weight, J_all)
+    subroutine BesselBlock(nsteps, horner, bes_index, weight, J_all)
     ! Bessel functions for one block of multipoles at each time step
     integer, intent(in) :: nsteps, bes_index(nsteps)
     real(bessel_kind), intent(in) :: horner(bessel_block, 4, *)
@@ -4765,19 +4770,16 @@
     lens_cmb = allocated(CTrans%Delta_lens_cmb)
     nout = min(CTrans%NumSources, 3)
     if (State%CP%Want_cl_2D_Array) nout = CTrans%NumSources - State%num_extra_redshiftwindows
-    is_cmb = [(w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows, w_ix=1, size(is_cmb))]
     ! Pairs of sources use the direct Limber result (from CalcLimberScalCls) from the larger limber_min
     do w_ix = 1, nout
+        is_cmb(w_ix) = w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows
         limber_min(w_ix) = huge(1)
-        if (w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows) cycle
+        if (is_cmb(w_ix)) cycle
         if (CTrans%Limber_l_min(w_ix) /= 0) limber_min(w_ix) = CTrans%Limber_l_min(w_ix)
     end do
 
-#ifndef __INTEL_COMPILER
-    ! Can't use OpenMP here on ifort. Does not terminate.
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 1), PRIVATE(j, j1, j2, m, n, q_ix, w_ix, w_ix2), &
     !$OMP PRIVATE(weight, ell, ctnorm, dbletmp, delta, delta_lens_cmb, sums, fac, nscal, i, cl, cl_arr)
-#endif
     do j1 = 1, CTrans%ls%nl, l_block
         j2 = min(j1 + l_block - 1, CTrans%ls%nl)
         ! Integrate dk/k Delta_l_q**2 * Power(k)
@@ -4850,9 +4852,7 @@
             if (State%CP%Want_cl_2D_Array) iCl_Array(j, :, :) = cl_arr
         end do
     end do
-#ifndef __INTEL_COMPILER
     !$OMP END PARALLEL DO
-#endif
 
     contains
 
@@ -4991,7 +4991,7 @@
 
     subroutine InterpolateCls
     implicit none
-    integer i, j
+    integer i, j, n
     integer, dimension(2, 2), parameter :: ind = reshape([1, 3, 3, 2], shape(ind))
     ! use verbose form above for gfortran consistency  [[1,3],[3,2]]
     type(lSamples) :: lCMB
@@ -5009,9 +5009,13 @@
                     State%CLdata%Cl_scalar(lSet%lmin, i), lCMB%nl, i)
             end do
 
-            if (State%CLdata%CTransScal%NumSources > 2 .and. State%CP%Want_cl_2D_Array) then
-                do i = 1, 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
-                    do j = i, 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
+            if (State%CP%Want_cl_2D_Array) then
+                ! (only T and E if there are no late-time sources)
+                n = 2
+                if (State%CLdata%CTransScal%NumSources > 2) &
+                    n = 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
+                do i = 1, n
+                    do j = i, n
                         if (i < 3 .and. j < 3) then
                             State%CLdata%Cl_Scalar_Array(:, i, j) = State%CLdata%Cl_scalar(:, ind(i, j))
                         else if (i < 3 .or. j == 3 .or. j > 3 + State%num_redshiftwindows) then

@@ -150,8 +150,10 @@ def make_library(cluster=False):
             is_flang = False
         else:
             _compile.check_gfortran(msg=True)
-    elif not _compile.check_ifort():
-        ok, gfortran_version = _compile.check_gfortran(msg=True)
+    elif os.environ.get("COMPILER") not in ("flang", "ifx") and not _compile.check_ifort():
+        # (the Makefile uses ifx or flang if there is no gfortran)
+        other_compiler = shutil.which("ifx") or _compile.find_flang_command()
+        ok, gfortran_version = _compile.check_gfortran(msg=not other_compiler)
         if ok and "8.2.0" in gfortran_version:
             print("WARNING: gfortran 8.2.0 may be buggy and give unreliable results or crashes, upgrade gfortran.")
     if _compile.is_windows:
@@ -363,10 +365,15 @@ def make_library(cluster=False):
         if os.path.exists(lib_file) and not os.access(lib_file, os.W_OK):
             os.remove(lib_file)
         print("Compiling source...")
-        subprocess.call(
-            f"make python PYCAMB_OUTPUT_DIR={pycamb_path}/camb/ CLUSTER_SAFE={cluster_safe}",
-            shell=True,
-        )
+        if (
+            subprocess.call(
+                f"make python PYCAMB_OUTPUT_DIR={pycamb_path}/camb/ CLUSTER_SAFE={cluster_safe}",
+                shell=True,
+            )
+            != 0
+        ):
+            # (not using any existing library from a previous build)
+            sys.exit("Compilation failed")
 
         if os.path.isfile(lib_file):
             subprocess.call(f"chmod 755 {lib_file}", shell=True)
