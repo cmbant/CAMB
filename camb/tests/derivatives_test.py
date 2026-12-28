@@ -299,6 +299,33 @@ class DerivativesTest(unittest.TestCase):
             camb.get_derivatives(["ns", "w"], redshifts=[0, 1], kmax=0.5, **args)
         self.assertEqual(output.getvalue().count("re-sorted"), 1)
 
+    def test_template_values(self):
+        args = {"H0": 70.0, "ombh2": 0.0224, "omch2": 0.118, "mnu": 0.1, "As": 2.1e-9, "ns": 0.97, "lmax": 300}
+        template = camb.set_params(**args)
+
+        def check(names, reset, template=template, **kwargs):
+            with self.assertRaisesRegex(CAMBValueError, f"give {reset} as keyword arguments"):
+                camb.get_derivatives(names, params=template, **kwargs)
+
+        check(["ns"], "As", ns=0.97)
+        check(["H0"], "mnu, ombh2, omch2", H0=70.0)
+        check(["H0"], "mnu", H0=70.0, ombh2=0.0224, omch2=0.118)
+        massless = camb.set_params(**args | {"mnu": 0})
+        check(["H0"], "mnu", massless, H0=70.0, ombh2=0.0224, omch2=0.118)
+        normal = camb.set_params(**args, neutrino_hierarchy="normal")
+        check(["ns"], "neutrino_hierarchy", normal, **{key: args[key] for key in args if key != "lmax"})
+        dark_energy = camb.set_params(**args, w=-0.9, wa=0.1)
+        check(["w"], "wa", dark_energy, w=-0.9)
+
+        # nothing is replaced if the arguments that are not given have their values in the template
+        derivs = camb.get_derivatives(["ns"], params=template, ns=0.97, As=2.1e-9)
+        self.assertEqual(derivs.results.Params.ombh2, args["ombh2"])
+        # the values being changed can differ from the template's, also with theta rather than H0
+        changed = args | {"H0": 68.0, "ombh2": 0.022, "ns": 0.96}
+        camb.get_derivatives(["H0"], params=template, **changed)
+        fixed_theta = {key: value for key, value in changed.items() if key != "H0"}
+        camb.get_derivatives(["ns"], params=template, thetastar=0.01041, **fixed_theta)
+
     def test_errors(self):
         with self.assertRaisesRegex(CAMBValueError, "No numerical value of H0"):
             camb.get_derivatives(["H0"], thetastar=0.0104, ombh2=0.022, omch2=0.12)

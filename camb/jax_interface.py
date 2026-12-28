@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 
 from .baseconfig import CAMBError, CAMBValueError, np
 from .camb import get_results, set_params
-from .derivatives import _solve_H0, _theta_names, get_derivatives
+from .derivatives import _check_template, _solve_H0, _theta_names, get_derivatives
 from .model import CAMBparams
 from .results import CAMBdata
 
@@ -89,6 +89,8 @@ def get_jax_function(
     def run(values):
         args = arguments(values)
         pars = set_params(params.copy() if params is not None else None, **args)
+        if params is not None:
+            _check_template(params, pars, args)
         # solve for H0 as accurately as get_derivatives does, so that the values agree
         for theta_name in _theta_names:
             if args.get(theta_name) is not None:

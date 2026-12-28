@@ -29,6 +29,11 @@ to :math:`\log A_s`). Other arguments are held fixed. In particular, if ``thetas
 then theta is held fixed when varying other parameters, with :math:`H_0` solved for each neighbouring model (to much
 higher precision than :func:`~.camb.set_params` uses, which is also done for the base model).
 
+A :class:`~.model.CAMBparams` can be given as the ``params`` argument to start from, but note that
+:func:`~.camb.set_params` uses default values for the other arguments of any method that it calls: for example giving
+``H0`` calls :meth:`~.model.CAMBparams.set_cosmology`, so ``ombh2``, ``omch2``, ``mnu`` etc. are needed too. It is an
+error if values set in ``params`` would be replaced in this way.
+
 Matter power spectra
 --------------------
 
