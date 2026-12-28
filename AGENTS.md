@@ -65,6 +65,7 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 - Changes to the scalar equations must work for both single modes and batches of modes, see
   `/docs/source/modifying_code.rst`.
 - Approximations used for the perturbations are described in
-  `/docs/changelog/perturbation_approximations.tex`; numerical changes have a short note in `/docs/changelog`.
+  `/docs/changelog/perturbation_approximations.tex`.
+- Do not add a `CHANGELOG.md` entry or `/docs/changelog` note by default: see "Change log" in `CONTRIBUTING.md`.
 - Use `python -m camb.check_accuracy` to assess numerical stability by comparing a default run to a high-accuracy run.
 - When testing timing, always discard first camb call (which precompute Bessels etc.)
