@@ -9,7 +9,7 @@ see the GitHub history, and the notes under `docs/changelog/` for tuning, valida
 ## Changes in 2.1.0
 
 Most calculations are 10-30 times faster than 2.0.5, and more accurate. There are also many fixes for less common options and
-for repeated calculations with changed settings, and invalid settings now give errors rather than crashes or wrong values.
+for repeated calculations with changed settings, and many invalid settings now give errors rather than crashes.
 
 ### Speed
 
@@ -51,20 +51,19 @@ Some models and options change by more:
 - **Lensed spectra:** these are more accurate near `lmax` for models unlike Planck
   ([note](docs/changelog/2026-12-16-lensing-template-tail-fit.md)), and for `lmax` above 5000, where errors were 1% at 6000
   and 20-30% at 8000 ([note](docs/changelog/2026-12-16-lensing-potential-above-template.md)). BB was too low for `lmax` below
-  about 1500, by 3% for `lmax = 1000`.
-- **Quadrupole:** tensor TT and TE at `L = 2` were 0.5% and 0.9% too large, and scalar EE and TE
-  by up to 0.03% (0.3% with some source windows).
+  about 1500, by 3% for `lmax = 1000` (use at least this for accurate BB).
+- **Quadrupole:** at `L = 2`, tensor TT and TE were 0.5% and 0.9% too large, and scalar EE and TE by up to 0.3%.
 - **Tensors and vectors:** tensors change by up to 1% in flat models, and by more in non-flat models or with neutrino masses
   above about 0.4 eV. Vector modes had errors of 1-2% at `L < 50`.
 - **Isocurvature:** pure isocurvature `C_l` calculated from Python had very large errors
   ([note](docs/changelog/2026-12-25-cl-interpolation-template.md)).
 - **Source windows:** errors fall from about 1% to 0.1-0.4%, with a next-order Limber approximation for number counts
   ([note](docs/changelog/2026-12-21-redshift-window-accuracy.md), [note](docs/changelog/2026-12-22-next-order-limber.md)).
-  Correlations of the lensing potential with T and E were wrong by up to about 40% in runs with windows, and 21cm spectra
-  were 1-3% too high.
-- **Very closed models:** TT and EE without lensing were too low at high `l`, by up to 4% at `l = 2000` for `omk = -0.3`.
+  Correlations of the lensing potential with T and E were wrong by up to about 40% in runs with windows, and 21cm window
+  spectra were 1% too high at `z = 50` and 3% at `z = 100`.
+- **Very closed models:** in runs without lensing, TT and EE were too low at high `l` (by 4% at `l = 2000` for `omk = -0.3`).
 - **Heavy or sterile neutrinos:** species that behave as cold matter are treated as such in non-linear models, changing the
-  power by 5e-3 for a total mass of 0.6 eV, and up to 2% for heavy sterile neutrinos with the default model
+  power by 5e-3 for a total mass of 0.6 eV, and up to 2% with 5% of the dark matter in heavy sterile neutrinos
   ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
 - **Early quintessence:** EE changes by up to 5e-3, and `H` today could be wrong by 0.6% for `n` close to 1
   ([note](docs/changelog/2026-12-25-low-dispersion-integrator.md#early-quintessence-backgrounds)).
@@ -74,6 +73,8 @@ Some models and options change by more:
 - **Lensing bispectra:** these use the lensed gradient spectra, rather than the lensed spectra, and the relative sign of
   terms in parity-odd bispectra is corrected ([note](docs/changelog/2026-12-25-bispectra.md)).
 - **Baryon-CDM relative velocity:** `v_baryon_cdm` had errors of order unity at `k < 0.01` in runs without CMB spectra.
+- **Features in the primordial power spectrum:** as fewer wavenumbers are used, oscillations faster than about `cos(6000 k)`
+  (`k` in 1/Mpc) can need `IntkAccuracyBoost` of 2.
 
 ### New features and changed defaults
 
@@ -85,19 +86,19 @@ Some models and options change by more:
 - `get_lensed_gradient_cls` has a more accurate `full_sky=True` option, and `get_lensed_gradient_gradient_cls` is new
   ([note](docs/changelog/2026-12-18-lensed-gradient-gradient-cls.md)). **Sign change:** the `PP_perp` and `TP_perp` columns
   of `get_lensed_gradient_cls` have the opposite sign to before.
-- Gauss-Legendre lensing is used for all runs. The previous default is `lensing_method_curv_corr`.
+- The default lensing method is Gauss-Legendre integration for all runs. The previous default is `lensing_method_curv_corr`.
 - `camb.set_params(..., DoLensing=False)` only calculates what is needed for the unlensed spectra.
 - Transfer functions include the Newtonian-gauge potentials, so transfer function files have two extra columns.
 - `EarlyQuintessence` and `ExpReionization` can be used from `.ini` files, and `EarlyQuintessence` has `theta_i = 3.1` by
   default.
 - The Intel `ifx` compiler is supported (`COMPILER=ifx`).
-- The PyPI wheels for x86-64 need a CPU with AVX2 and FMA (most since about 2015). Otherwise use conda-forge, or compile from
-  source.
+- The PyPI wheels for Linux and Windows on x86-64 need a CPU with AVX2 and FMA (most since about 2015). Otherwise use
+  conda-forge, or compile from source.
 
 ### Changes for modified versions of CAMB
 
 - The scalar equations are now in `fortran/equations_scalar.f90`, compiled both for one mode and for a group of modes. See
-  `docs/source/modifying_code.rst` before changing them, or for new dark energy or recombination classes.
+  `docs/source/modifying_code.rst` before changing them, or if you have custom dark energy or recombination classes.
 - `do_bispectrum` and `hard_bispectrum` are removed from `config.f90`, `camb.postborn.cl_kappa_limber` is removed, and so is
   `PowellMinimize.f90`.
 
