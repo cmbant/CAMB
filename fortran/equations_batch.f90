@@ -283,18 +283,18 @@
     type(TEvolutionBatch) B
     real(dl) y(batch_width, B%lane(1)%nvar)
     real(dl) ylane(B%lane(1)%nvar), yout(B%lane(1)%nvar)
-    type(EvolutionVars) EVout
+    type(TEvolutionLayout) EVout
     integer m
 
     do m = 1, batch_width
         if (B%lane(m)%TightCoupling) then
-            EVout = B%lane(m)
+            EVout = B%lane(m)%TEvolutionLayout
             EVout%TightCoupling = .false.
             call SetupScalarArrayIndices(EVout)
             ylane = y(m, :)
             call CopyScalarVariableArray(ylane, yout, B%lane(m), EVout)
             y(m, :) = yout
-            B%lane(m) = EVout
+            B%lane(m)%TEvolutionLayout = EVout
         end if
     end do
 
