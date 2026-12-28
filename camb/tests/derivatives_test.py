@@ -196,6 +196,85 @@ class DerivativesTest(unittest.TestCase):
             with self.assertRaisesRegex(CAMBValueError, "covariance must be"):
                 camb.get_derivatives(["As", "ns"], covariance=bad, **params)
 
+    def test_neutrino_hierarchies(self):
+        def neighbours(derivs):
+            return [results.Params for _, results in derivs._neighbours["mnu"]]
+
+        def get_cls(results):
+            return np.log(results.get_lens_potential_cls(lmax=400)[2:, 0])
+
+        args = {key: value for key, value in params.items() if key != "H0"} | {"thetastar": 0.01041}
+        covariance = np.diag([0.05, 2e-4]) ** 2
+        # above the change in the number of eigenstates, just below it (at about the minimum mass), and well below it
+        for hierarchy, mnu, eigenstates, runs in (
+            ("normal", 0.07, 2, 2),
+            ("normal", 0.061, 2, 3),
+            ("normal", 0.06, 2, 3),
+            ("normal", 0.045, 1, 2),
+            ("inverted", 0.1, 2, 3),
+            ("inverted", 0.11, 2, 2),
+            ("degenerate", 0.1, 1, 2),
+        ):
+            with self.subTest(hierarchy=hierarchy, mnu=mnu):
+                model = args | {"mnu": mnu, "neutrino_hierarchy": hierarchy}
+                derivs = camb.get_derivatives(["mnu", "ombh2"], **model)
+                self.assertEqual([pars.nu_mass_eigenstates for pars in neighbours(derivs)], [eigenstates] * runs)
+                self.assertLessEqual(derivs.steps["mnu"], 0.02)
+                omnuh2 = derivs.diff(lambda results: results.Params.omnuh2, "mnu")
+                self.assertAlmostEqual(omnuh2 * 93.14, 1, delta=0.05)  # (the lightest are not quite non-relativistic)
+                # the same with a covariance
+                combined = camb.get_derivatives(["mnu", "ombh2"], covariance=covariance, **model)
+                self.assertEqual({pars.nu_mass_eigenstates for pars in neighbours(combined)}, {eigenstates})
+                expected = derivs.diff(get_cls, "mnu")
+                np.testing.assert_allclose(combined.diff(get_cls, "mnu"), expected, atol=0.02 * np.abs(expected).max())
+
+        # derivatives do not jump between just below and just above the change in the number of eigenstates
+        below, above = (
+            camb.get_derivatives("mnu", mnu=mnu, neutrino_hierarchy="normal", **args).diff(get_cls, "mnu")
+            for mnu in (0.0600, 0.0602)
+        )
+        np.testing.assert_allclose(below, above, atol=0.03 * np.abs(above).max())
+
+        # steps that are too large are reduced
+        derivs = camb.get_derivatives("mnu", steps={"mnu": 0.05}, mnu=0.08, neutrino_hierarchy="normal", **args)
+        self.assertEqual({pars.nu_mass_eigenstates for pars in neighbours(derivs)}, {2})
+        self.assertLess(derivs.steps["mnu"], 0.025)
+        derivs = camb.get_derivatives("mnu", steps={"mnu": 0.04}, mnu=0, neutrino_hierarchy="normal", **args)
+        self.assertEqual([pars.nu_mass_eigenstates for pars in neighbours(derivs)], [0, 1, 1])
+
+        # with a covariance, only the models that are used have to be valid, not changes by a full step
+        derivs = camb.get_derivatives(
+            ["nnu", "ns"], covariance=np.diag([0.005, 0.003]) ** 2, nnu=3.06, meffsterile=0.1, **params
+        )
+        self.assertEqual(derivs.results.Params.nu_mass_eigenstates, 2)
+
+    def test_neutrino_momenta(self):
+        # the number of momenta changes between the two sides, so use the larger number for both
+        derivs = camb.get_derivatives(["mnu", "ombh2"], mnu=0.72, **params)
+        (_, plus), (_, minus) = derivs._neighbours["mnu"][:2]
+        self.assertGreater(minus.Params.Accuracy.neutrino_q_boost, 2)
+        self.assertEqual(plus.Params.Accuracy.neutrino_q_boost, 1)
+        for results in [derivs.results, *(results for _, results in derivs._neighbours["ombh2"][:2])]:
+            self.assertEqual(results.Params.Accuracy.neutrino_q_boost, 1)
+
+        def get_cls(results):
+            return np.log(results.get_cmb_power_spectra(spectra=["total"])["total"][30:, 0])
+
+        same = camb.CAMBparams()
+        same.Accuracy.neutrino_q_boost = 2.5
+        expected = camb.get_derivatives("mnu", params=same, mnu=0.72, **params).diff(get_cls, "mnu")
+        np.testing.assert_allclose(derivs.diff(get_cls, "mnu"), expected, atol=0.02 * np.abs(expected).max())
+
+        # a one-sided difference including the base model, which is not itself changed
+        args = params | {"meffsterile": 0.005, "nnu": 3.064}
+        # (with H0, the reference also has more momenta for the H0 differences used to convert from fixed theta)
+        for names, tol in ((["meffsterile"], 1e-3), (["H0", "meffsterile"], 0.01)):
+            derivs = camb.get_derivatives(names, **args)
+            self.assertEqual(derivs.results.Params.Accuracy.neutrino_q_boost, 1)
+            self.assertGreater(derivs._neighbours["meffsterile"][0][1].Params.Accuracy.neutrino_q_boost, 2)
+            expected = camb.get_derivatives(names, params=same, **args).diff(get_cls, "meffsterile")
+            np.testing.assert_allclose(derivs.diff(get_cls, "meffsterile"), expected, atol=tol * np.abs(expected).max())
+
     def test_transfers_only(self):
         args = {
             "H0": 67.5,
@@ -219,6 +298,33 @@ class DerivativesTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             camb.get_derivatives(["ns", "w"], redshifts=[0, 1], kmax=0.5, **args)
         self.assertEqual(output.getvalue().count("re-sorted"), 1)
+
+    def test_template_values(self):
+        args = {"H0": 70.0, "ombh2": 0.0224, "omch2": 0.118, "mnu": 0.1, "As": 2.1e-9, "ns": 0.97, "lmax": 300}
+        template = camb.set_params(**args)
+
+        def check(names, reset, template=template, **kwargs):
+            with self.assertRaisesRegex(CAMBValueError, f"give {reset} as keyword arguments"):
+                camb.get_derivatives(names, params=template, **kwargs)
+
+        check(["ns"], "As", ns=0.97)
+        check(["H0"], "mnu, ombh2, omch2", H0=70.0)
+        check(["H0"], "mnu", H0=70.0, ombh2=0.0224, omch2=0.118)
+        massless = camb.set_params(**args | {"mnu": 0})
+        check(["H0"], "mnu", massless, H0=70.0, ombh2=0.0224, omch2=0.118)
+        normal = camb.set_params(**args, neutrino_hierarchy="normal")
+        check(["ns"], "neutrino_hierarchy", normal, **{key: args[key] for key in args if key != "lmax"})
+        dark_energy = camb.set_params(**args, w=-0.9, wa=0.1)
+        check(["w"], "wa", dark_energy, w=-0.9)
+
+        # nothing is replaced if the arguments that are not given have their values in the template
+        derivs = camb.get_derivatives(["ns"], params=template, ns=0.97, As=2.1e-9)
+        self.assertEqual(derivs.results.Params.ombh2, args["ombh2"])
+        # the values being changed can differ from the template's, also with theta rather than H0
+        changed = args | {"H0": 68.0, "ombh2": 0.022, "ns": 0.96}
+        camb.get_derivatives(["H0"], params=template, **changed)
+        fixed_theta = {key: value for key, value in changed.items() if key != "H0"}
+        camb.get_derivatives(["ns"], params=template, thetastar=0.01041, **fixed_theta)
 
     def test_errors(self):
         with self.assertRaisesRegex(CAMBValueError, "No numerical value of H0"):
