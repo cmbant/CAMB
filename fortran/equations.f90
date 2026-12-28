@@ -116,7 +116,9 @@
         initial_iso_baryon = 3, initial_iso_neutrino = 4, initial_iso_neutrino_vel = 5, initial_vector = 0
     integer, parameter :: initial_nummodes = initial_iso_neutrino_vel
 
-    type EvolutionVars
+    ! The wavenumber, approximations and variables of a mode: everything about it except the long arrays, so that a
+    ! change of variables only needs to copy this
+    type TEvolutionLayout
         real(dl) q, q2
         ! If non-zero, scalar evolution steps may run past the requested output time, up to this time,
         ! with the output interpolated (dense output)
@@ -187,11 +189,7 @@
         integer lmaxnu_tau(max_nu) ! lmax for massive neutinos at time being integrated
         logical nu_nonrelativistic(max_nu)
 
-        real(dl) denlk(max_l_evolve), denlk2(max_l_evolve), polfack(max_l_evolve)
-        real(dl) Kf(max_l_evolve)
-
         integer E_ix, B_ix ! tensor polarizatisdon indices
-        real(dl) denlkt(4, max_l_evolve), Kft(max_l_evolve)
 
         logical :: saha ! still high x_e
         logical :: evolve_TM ! \delta T_g evolved separately
@@ -205,6 +203,13 @@
         real(dl), pointer :: CustomSources(:) => null()
         integer :: OutputStep = 0
 
+    end type TEvolutionLayout
+
+    type, extends(TEvolutionLayout) :: EvolutionVars
+        ! Coefficients of the hierarchies, for scalars and tensors
+        real(dl) denlk(max_l_evolve), denlk2(max_l_evolve), polfack(max_l_evolve)
+        real(dl) Kf(max_l_evolve)
+        real(dl) denlkt(4, max_l_evolve), Kft(max_l_evolve)
     end type EvolutionVars
 
     ! Times of the next switches between approximations in the scalar evolution (see GetScalarSwitchTimes)
@@ -521,14 +526,14 @@
     real(dl), intent(in) :: tau
     type(TScalarSwitchTimes), intent(in) :: sw
     integer, intent(inout) :: ind
-    type(EvolutionVars) EVout
+    type(TEvolutionLayout) EVout
     real(dl) yout(EV%nvar)
     integer nu_i
     real(dl) cs2, opacity, dopacity, k_tau_c, taupigdot, next_switch
     real(dl) Delta_TM, xe, a
 
     next_switch = sw%next
-    EVout = EV
+    EVout = EV%TEvolutionLayout
 
     if (next_switch == EV%TightSwitchoffTime) then
         ! TightCoupling
@@ -536,7 +541,7 @@
         EVout%TightSwitchoffTime = sw%noSwitch
         call SetupScalarArrayIndices(EVout)
         call CopyScalarVariableArray(y, yout, EV, EVout)
-        EV = EVout
+        EV%TEvolutionLayout = EVout
         y = yout
         ind = 1
         ! Set up variables with their tight coupling values
@@ -557,7 +562,7 @@
         call SetupScalarArrayIndices(EVout)
         call CopyScalarVariableArray(y, yout, EV, EVout)
         y = yout
-        EV = EVout
+        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%nu_massless) then
         ! Mass starts to become important, start evolving next momentum mode
         do nu_i = 1, CP%Nu_mass_eigenstates
@@ -566,7 +571,7 @@
                     EVout%nq(nu_i) = next_nu_nq(EV%nq(nu_i))
                     call SetupScalarArrayIndices(EVout)
                     call CopyScalarVariableArray(y, yout, EV, EVout)
-                    EV = EVout
+                    EV%TEvolutionLayout = EVout
                     y = yout
                     exit
                 end if
@@ -580,7 +585,7 @@
                 EVout%nu_nonrelativistic(nu_i) = .true.
                 call SetupScalarArrayIndices(EVout)
                 call CopyScalarVariableArray(y, yout, EV, EVout)
-                EV = EVout
+                EV%TEvolutionLayout = EVout
                 y = yout
                 exit
             end if
@@ -598,7 +603,7 @@
         call SetupScalarArrayIndices(EVout)
         call CopyScalarVariableArray(y, yout, EV, EVout)
         y = yout
-        EV = EVout
+        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%no_phot_multpoles) then
         ! Turn off photon hierarchies at late time where slow and not needed.
         ind = 1
@@ -606,7 +611,7 @@
         call SetupScalarArrayIndices(EVout)
         call CopyScalarVariableArray(y, yout, EV, EVout)
         y = yout
-        EV = EVout
+        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%saha) then
         ! Sources
         ind = 1
@@ -615,7 +620,7 @@
         call CopyScalarVariableArray(y, yout, EV, EVout)
         call EV%ThermoData%Values(tau, a, cs2, opacity)
         y = yout
-        EV = EVout
+        EV%TEvolutionLayout = EVout
         Delta_TM = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
         xe = CP%Recomb%x_e(a)
         y(EV%xe_ix) = (1 - xe)/(2 - xe)*(-y(ix_clxb) + (3./2 + CB1/(CP%TCMB/a))*Delta_TM)
@@ -626,7 +631,7 @@
         call SetupScalarArrayIndices(EVout)
         call CopyScalarVariableArray(y, yout, EV, EVout)
         y = yout
-        EV = EVout
+        EV%TEvolutionLayout = EVout
         y(EV%Tg_ix) = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
     end if
 
@@ -875,7 +880,7 @@
     ! Set up array indices after the lmax have been decided
     use MassiveNu
     ! Set the numer of equations in each hierarchy, and get total number of equations for this k
-    type(EvolutionVars) EV
+    class(TEvolutionLayout) EV
     integer, intent(out), optional :: max_num_eqns
     integer neq, maxeq, nu_i
     real(dl) nu_l_accuracy_boost
@@ -1000,7 +1005,7 @@
     end subroutine SetupScalarArrayIndices
 
     subroutine CopyScalarVariableArray(y, yout, EV, EVOut)
-    type(EvolutionVars) EV, EVOut
+    class(TEvolutionLayout), intent(in) :: EV, EVOut
     real(dl), intent(in) :: y(EV%nvar)
     real(dl), intent(out) :: yout(EVOut%nvar)
     integer lmax, i, nq
@@ -1305,7 +1310,8 @@
     ! perturbations of the density, pressure, heat flux and anisotropic stress, all divided by the mean density
     ! (equations in equations_scalar.f90, derivation in docs/changelog/perturbation_approximations.tex)
     integer, parameter :: W = 1
-    type(EvolutionVars) EV, EVout
+    type(EvolutionVars) EV
+    type(TEvolutionLayout) EVout
     real(dl), intent(in) :: a
     real(dl), intent(inout) :: y(EV%nvar)
     logical, intent(in) :: change(CP%Nu_mass_eigenstates)
@@ -1313,7 +1319,7 @@
     real(dl), dimension(W) :: clxnu, qnu, dpnu, pinu
     integer nu_i, ix
 
-    EVout = EV
+    EVout = EV%TEvolutionLayout
     where (change)
         EVout%nu_fluid(1:CP%Nu_mass_eigenstates) = .true.
         EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
@@ -1329,7 +1335,7 @@
         yout(ix:ix + nu_fluid_neq - 1) = [clxnu, dpnu, qnu, pinu]/rhonu
     end do
 
-    EV = EVout
+    EV%TEvolutionLayout = EVout
     y = yout
 
     contains
