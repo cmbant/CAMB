@@ -308,6 +308,7 @@
     end select
     call State%SetParams(P2, error)
     if (error /= 0) then
+        global_error_flag = 0 ! error is returned as -1, so must not affect later calls
         TBaseTauWithHeReionization_GetZreFromTau = -1
     else
         select type (Reion => State%CP%Reion)

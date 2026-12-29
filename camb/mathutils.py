@@ -282,7 +282,7 @@ _coupling_3j.argtypes = [
 
 def threej_coupling(W, lmax, pol=False):
     r"""
-    Calculate symmetric coupling matrix :math`\Xi` for given weights :math:`W_{\ell}`,
+    Calculate symmetric coupling matrix :math:`\Xi` for given weights :math:`W_{\ell}`,
     where :math:`\langle\tilde{C}_\ell\rangle = \Xi_{\ell \ell'} (2\ell'+1) C_\ell`.
     The weights are related to the power spectrum of the mask P
     by :math:`W_\ell = (2 \ell + 1) P_\ell / 4 \pi`.
@@ -290,6 +290,10 @@ def threej_coupling(W, lmax, pol=False):
 
     If pol is False and W is an array of weights, produces array of temperature couplings, otherwise for pol is True
     produces set of TT, TE, EE, EB couplings (and weights must have one spectrum - for same masks - or three).
+
+    The matrices are calculated by recursion between their elements, with cost scaling as lmax^2. Elements that are
+    very small compared to nearby ones have larger fractional errors, e.g. due to cancellation if the weights are not all
+    positive, or if they are only non-zero for a very narrow range of L.
 
     Use :func:`scalar_coupling_matrix` or :func:`pcl_coupling_matrix` to get the coupling matrix directly from the
     mask power spectrum.
@@ -308,7 +312,7 @@ def threej_coupling(W, lmax, pol=False):
         assert len(W) == 3
     else:
         n = len(W)
-    M = np.zeros((n, lmax + 1, lmax + 1))
+    M = np.empty((n, lmax + 1, lmax + 1))
     nW = len(W)
     lmax_w = min(2 * lmax, len(W[0]) - 1)
     for m in W[1:]:
@@ -348,10 +352,9 @@ def scalar_coupling_matrix(P, lmax):
     fac = (2 * np.arange(lmax_power + 1) + 1) / 4 / np.pi
     M = threej_coupling([fac * power[: lmax_power + 1] for power in P], lmax)
     factor = 2 * np.arange(lmax + 1) + 1
-    if len(P) == 1:
-        return M * factor
-    else:
-        return [m * factor for m in M]
+    for mat in [M] if len(P) == 1 else M:
+        mat *= factor
+    return M
 
 
 def pcl_coupling_matrix(P, lmax, pol=False):
@@ -376,7 +379,9 @@ def pcl_coupling_matrix(P, lmax, pol=False):
 
     factor = 2 * np.arange(lmax + 1) + 1
     if pol:
-        return [mat * factor for mat in M]
+        for mat in M:
+            mat *= factor
+        return M
     else:
         return M * factor
 

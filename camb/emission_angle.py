@@ -119,12 +119,21 @@ def get_emission_delay_BB(
 
     assert lmax > 250
     if lsamp is None:
-        lsamp = np.hstack((np.arange(2, 20, 2), np.arange(25, 200, int(20 / acc)), np.arange(220, lmax, int(40 / acc))))
+        lsamp = np.hstack(
+            (np.arange(2, 20, 2), np.arange(25, 200, int(20 / acc)), np.arange(220, lmax, int(40 / acc)), [lmax])
+        )
     lsampvelcl = np.asarray(lsamp, dtype=int)
 
     lmax_e = max(1500, lmax * 2)
     pars = params.copy()
-    pars.set_for_lmax(lmax_e, lens_potential_accuracy=1)
+    # only the linear unlensed scalar spectra are used
+    pars.WantCls = True
+    pars.WantScalars = True
+    pars.Want_CMB = True
+    pars.WantTransfer = False
+    pars.DoLensing = False
+    pars.NonLinear = model.NonLinear_none
+    pars.set_for_lmax(lmax_e)
     cmb = get_source_cmb_cl(pars, CMB_unit=CMB_unit)
 
     totautoB = np.zeros(lsampvelcl.shape)

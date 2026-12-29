@@ -3,7 +3,7 @@ CAMB Variables and Gauge Conventions
 
 This page provides a comprehensive guide to the variable naming conventions used in CAMB and their relationship to different gauge choices, particularly the synchronous gauge. For detailed mathematical derivations and symbolic manipulation, see the `ScalEqs notebook <https://camb.readthedocs.io/en/latest/ScalEqs.html>`_, the :doc:`symbolic` module documentation, and the `technical notes <https://cosmologist.info/notes/CAMB.pdf>`_.
 
-**Units Convention:** CAMB uses natural units where :math:`c = 1` and distances are measured in Mpc. The gravitational coupling is :math:`\kappa = 8\pi G` with units of :math:`\text{Mpc}^{-2}`.
+**Units Convention:** CAMB uses natural units where :math:`c = 1` and distances are measured in Mpc. The gravitational coupling is :math:`\kappa = 8\pi G`, so that :math:`\kappa\rho a^2` has units of :math:`\text{Mpc}^{-2}`.
 
 Overview
 --------
@@ -130,7 +130,7 @@ This shows the correspondence between symbolic variables (in CDM frame) and CAMB
      - Description
    * - :math:`\eta`
      - ``etak``
-     - Three-curvature (:math:`\mathrm{etak} = k\eta_s = -k\eta/2` in CDM frame)
+     - Three-curvature (:math:`\mathrm{etak} = k K_{\mathrm{fac}}\eta_s = -k\eta/2` in CDM frame)
    * - :math:`\delta` (total)
      - ``dgrho``
      - Total density perturbation (:math:`\kappa a^2 \sum_i \rho_i\Delta_i`)
@@ -228,7 +228,7 @@ where the metric perturbation :math:`h_{ij}` can be decomposed into scalar, vect
 
 * :math:`\eta_s`: Related to the trace of :math:`h_{ij}` (synchronous gauge curvature)
 * :math:`\dot{h}_s`: Time derivative of the trace
-* **etak**: :math:`k\eta_s` (the variable actually stored in CAMB)
+* **etak**: :math:`-k\eta/2` in the CDM frame (the variable actually stored in CAMB)
 
 **Conversion Relations:**
 
@@ -238,12 +238,12 @@ From CAMB's covariant variables to synchronous gauge:
    \eta_s = -\frac{\eta}{2K_{\mathrm{fac}}} \quad \text{where} \quad K_{\mathrm{fac}} = 1 - \frac{3K}{k^2}
 
 .. math::
-   \mathrm{etak} = k\eta_s = -\frac{k\eta}{2K_{\mathrm{fac}}}
+   \mathrm{etak} = k K_{\mathrm{fac}}\eta_s = -\frac{k\eta}{2}
 
 In the flat case (:math:`K = 0`), this simplifies to:
 
 .. math::
-   \mathrm{etak} = -\frac{k\eta}{2}
+   \mathrm{etak} = k\eta_s = -\frac{k\eta}{2}
 
 In the CDM frame (:math:`v_c = 0`, :math:`A = 0`), the relationship of CAMB's `hdot` to the synchronous
 gauge variable is given by:

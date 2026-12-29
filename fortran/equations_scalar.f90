@@ -78,8 +78,8 @@
         real(dl) tau_c, tau_slip, dln_tau_c, dln_tau_slip, slip_fac, fb, drag
         ! Massive neutrino fluid
         logical nu_fluid
-        real(dl) am, wnu, nu_pdot, nu_cs2
-        real(dl), dimension(W) :: dpnu, pinu, qnu, Hsigma_k, psi_N, nu_G11, nu_relax, nu_damp, nu_static
+        real(dl) am, wnu, nu_pdot, nu_cs2, nu_growth
+        real(dl), dimension(W) :: dpnu, pinu, qnu, Hsigma_k, psi_N, nu_G11, nu_relax, nu_damp, nu_static, nu_target
         real(dl), dimension(W) :: dgpi, dgrho_matter, clxnu
         real(dl), dimension(W) :: Delta_TM, Delta_TCMB, delta_p_b, Delta_source2, polter_line, Delta_xe
         ! Variables for source calculation
@@ -578,6 +578,8 @@
                         ! Truncate the neutrino expansion
                         ix = EV%r_ix + EV%lmaxnr
                         ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxnr + 1)*cothxor*ay(:, ix)
+                        if (State%closed) ayprime(:, ix) = merge(denlk(:, EV%lmaxnr)*ay(:, ix - 1), &
+                            ayprime(:, ix), abs(Kf(:, EV%lmaxnr)) < 1e-6_dl)
                     end if
                 else
                     pirdot = denlk(:, 2)*qr + 8._dl/15._dl*k*sigma
@@ -702,20 +704,24 @@
                     ayprime(:, off_ix + 2) = (3*wnu - 1)*adotoa*qnu + k*(dpnu - 2._dl/3*Kf(:, 1)*pinu)
                     ayprime(:, off_ix + 3) = nu_damp*pinu + 0.4_dl*k*nu_G11
 
-                    nu_static = 1 - min(1._dl, nu_fluid_max_rate*adotoa/nu_relax)**2
-                    if (any(nu_static > 0)) then
+                    nu_static = 1 - min(1._dl, nu_fluid_max_rate_boosted*adotoa/nu_relax)**2
+                    if (EV%no_phot_multpoles .and. any(nu_static > 0)) then
                         ! Relaxation too fast to be worth following (when the density perturbation is tiny): change
-                        ! continuously to following the response to a static potential psi_N at a limited rate
+                        ! continuously to following the response to a slowly-growing potential psi_N at a limited rate.
+                        ! nu_growth is about dln(static density)/dln(a), which gives the lag behind the static response
                         psi_N = -(dgrho + 3*adotoa*dgq/k)/(2*k2*Kf(:, 1))
-                        ayprime(:, off_ix) = (1 - nu_static)*ayprime(:, off_ix) + nu_static* &
-                            nu_fluid_max_rate*adotoa*((1 + wnu)*(3*Hsigma_k - psi_N/nu_cs2) - clxnu)
+                        nu_growth = 1 - 6*nu_cs2 + (grho_matter/(3*adotoa**2))**0.55_dl
+                        nu_target = -(1 + wnu)*psi_N/nu_cs2/ &
+                            (1 + nu_fluid_lag/(1 + 10*nu_cs2)*nu_growth*adotoa/nu_relax)
+                        ayprime(:, off_ix) = (1 - nu_static)*ayprime(:, off_ix) + nu_static*adotoa* &
+                            (nu_fluid_max_rate_boosted*((1 + wnu)*3*Hsigma_k + nu_target - clxnu) + nu_growth*nu_target)
                         ayprime(:, off_ix + 1) = (1 - nu_static)*ayprime(:, off_ix + 1) + nu_static* &
-                            nu_fluid_max_rate*adotoa*(nu_pdot*Hsigma_k - (1 + wnu)*psi_N - dpnu)
+                            nu_fluid_max_rate_boosted*adotoa*(nu_pdot*Hsigma_k - (1 + wnu)*psi_N - dpnu)
                         ayprime(:, off_ix + 2) = (1 - nu_static)*ayprime(:, off_ix + 2) + nu_static* &
-                            (adotoa*((3*wnu - 1)*qnu + nu_pdot*sigma &
-                            - nu_fluid_max_rate*((1 + wnu)*sigma + qnu)) - k*(1 + wnu)*psi_N)
+                            (adotoa*((3*wnu - 1)*qnu + nu_pdot*sigma - nu_fluid_max_rate_boosted* &
+                            ((1 + wnu)*sigma + nu_growth*adotoa/k*nu_target + qnu)) - k*(1 + wnu)*psi_N)
                         ayprime(:, off_ix + 3) = (1 - nu_static)*ayprime(:, off_ix + 3) &
-                            - nu_static*nu_fluid_max_rate*adotoa*pinu
+                            - nu_static*nu_fluid_max_rate_boosted*adotoa*pinu
                     end if
                 else
                     ind = EV%nu_ix(nu_i)
@@ -748,6 +754,9 @@
                                 ! Truncate moment expansion.
                                 ind = ind + EV%lmaxnu_tau(nu_i)
                                 ayprime(:, ind) = k*v*ay(:, ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(:, ind)
+                                if (State%closed) ayprime(:, ind) = merge( &
+                                    v*denlk(:, EV%lmaxnu_tau(nu_i))*ay(:, ind - 1), &
+                                    ayprime(:, ind), abs(Kf(:, EV%lmaxnu_tau(nu_i))) < 1e-6_dl)
                             end if
                         end if
                         ind = ind + 1
@@ -776,6 +785,9 @@
                     end do
                 else
                     ayprime(:, ind) = k*(ay(:, ind - 1) - a2*ay(:, ind2 - 1)) - (EV%lmaxnu_pert + 1)*cothxor*ay(:, ind)
+                    if (State%closed) ayprime(:, ind) = merge( &
+                        denlk(:, EV%lmaxnu_pert)*(ay(:, ind - 1) - a2*ay(:, ind2 - 1)), &
+                        ayprime(:, ind), abs(Kf(:, EV%lmaxnu_pert)) < 1e-6_dl)
                 end if
             end if
         end if

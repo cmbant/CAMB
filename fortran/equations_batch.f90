@@ -33,6 +33,9 @@
     integer, parameter, public :: batch_width = 4
     ! Largest ratio of k values in a batch (steps are shared, so are limited by the largest k)
     real(dl), parameter, public :: batch_max_k_ratio = 1.3_dl
+    ! The same once radiation is dropped when damped: the number of steps then depends little on k, and the ratio is
+    ! large enough for the widest spacing of transfer function wavenumbers to fill a batch
+    real(dl), parameter, public :: batch_max_k_ratio_damped = 2.1_dl
     ! A mode is not batched if a batch of modes like it would be more than this fraction of the total
     ! estimated work, to keep load balance between threads (the result must not depend on thread number)
     real(dl), parameter, public :: batch_max_work_fraction = 0.16_dl
@@ -105,7 +108,7 @@
     real(dl), intent(in) :: tau
     integer, intent(out) :: key(batch_key_size)
     real(dl), intent(out) :: cost
-    type(EvolutionVars) EVs
+    type(TEvolutionLayout) EVs
     type(TScalarSwitchTimes) sw
     real(dl), allocatable :: y(:)
     integer nu_i, ix
@@ -136,41 +139,45 @@
             key(ix + 2) = merge(1, 0, EV%NuFluidTime(nu_i) < State%tau0)
             ! massive neutrino hierarchy lmax in each regime
             key(ix + 3) = merge(1, -1, EV%tail_nu_tau(nu_i) > 0)*EV%lmaxnu_tau(nu_i)
-            EVs = EV
+            EVs = EV%TEvolutionLayout
             EVs%nu_nonrelativistic(nu_i) = .true.
             call SetupScalarArrayIndices(EVs)
             key(ix + 4) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
-            EVs = EV
+            EVs = EV%TEvolutionLayout
             EVs%high_ktau_neutrino_approx = .true.
             call SetupScalarArrayIndices(EVs)
             key(ix + 5) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
             ix = ix + 5
         end do
     end if
-    ! Oscillation-limited steps make high k more expensive
-    cost = EV%nvar*(1 + EV%q/merge(0.06_dl, 0.25_dl, EV%TransferOnly))
+    ! Oscillation-limited steps make high k more expensive, until the radiation is dropped when damped (k > 1.3/Mpc)
+    cost = EV%nvar*(1 + merge(min(EV%q, 1.5_dl), EV%q, EV%DampedTime < State%tau0)/ &
+        merge(0.06_dl, 0.25_dl, EV%TransferOnly))
 
     end subroutine ScalarBatchKey
 
-    subroutine MakeScalarBatches(keys, costs, q, batch_first, batch_n, nbatch)
+    subroutine MakeScalarBatches(keys, costs, total_cost, q, batch_first, batch_n, nbatch)
     ! Divide modes into batches. Modes are taken in decreasing order (the order of the q arrays, from the end),
     ! with neighbouring modes batched if their keys are equal and k values close; modes that would make a
     ! batch too expensive are left on their own. Depends only on the modes, not on the number of threads.
     integer, intent(in) :: keys(:, :)
-    real(dl), intent(in) :: costs(:), q(:)
+    real(dl), intent(in) :: costs(:), total_cost, q(:)
     integer, intent(out) :: batch_first(:), batch_n(:), nbatch
     integer n, cur, lo
+    real(dl) max_k_ratio
     logical heavy(size(costs))
     n = size(costs)
-    heavy = batch_width*costs > batch_max_work_fraction*sum(costs)
+    heavy = batch_width*costs > batch_max_work_fraction*total_cost
     nbatch = 0
     cur = n
     do while (cur >= 1)
         lo = cur
+        ! (key 8 is at least 2 if the radiation is dropped when damped)
+        max_k_ratio = merge(batch_max_k_ratio_damped, batch_max_k_ratio, keys(8, cur) >= 2)
         if (keys(1, cur) == 1 .and. .not. heavy(cur)) then
             do while (lo > 1 .and. cur - lo + 1 < batch_width)
                 if (heavy(lo - 1) .or. any(keys(:, lo - 1) /= keys(:, cur)) .or. &
-                    q(cur) > batch_max_k_ratio*q(lo - 1)) exit
+                    q(cur) > max_k_ratio*q(lo - 1)) exit
                 lo = lo - 1
             end do
         end if
@@ -507,22 +514,17 @@
     real(dl) tau
     real(dl) ay(batch_width, n/batch_width), ayprime(batch_width, n/batch_width)
     integer, parameter :: W = batch_width
-    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
-    real, pointer :: OutputTransfer(:, :)
 
     if (.not. B%uniform) then
         call derivs_lanes(B, n/batch_width, tau, ay, ayprime)
         return
     end if
-    OutputSources => B%OutputSources
-    CustomSources => B%CustomSources
-    nullify(OutputTransfer)
     if (B%lane(1)%ThermoData%num_rayleigh_channels > 0) then
         call derivs_batch_rayleigh(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
-            B%tight, B%pig, B%pigdot, OutputSources, CustomSources, OutputTransfer)
+            B%tight, B%pig, B%pigdot, B%OutputSources, B%CustomSources, null())
     else
         call derivs_modes(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
-            B%tight, B%pig, B%pigdot, OutputSources, CustomSources, OutputTransfer)
+            B%tight, B%pig, B%pigdot, B%OutputSources, B%CustomSources, null())
     end if
 
     contains

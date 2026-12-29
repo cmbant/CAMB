@@ -73,9 +73,7 @@
     end type TNuPerturbations
 
     type TThermalNuBackground
-        ! Thermal massive-neutrino background. rho/P are direct fit evaluations;
-        ! target_rho is only temporary state for the mass-inversion root solve.
-        real(dl), private :: target_rho
+        ! Thermal massive-neutrino background; stateless so safe for concurrent use.
     contains
     procedure :: rho_P => ThermalNuBackground_rho_P
     procedure :: rho => ThermalNuBackground_rho
@@ -83,6 +81,11 @@
     procedure :: find_nu_mass_for_rho => ThermalNuBackground_find_nu_mass_for_rho
     procedure :: omnuh2_from_mass => ThermalNuBackground_omnuh2_from_mass
     end type TThermalNuBackground
+
+    type, private :: TNuMassRootSolver
+        class(TThermalNuBackground), pointer :: bg => null()
+        real(dl) :: target_rho = 0._dl
+    end type TNuMassRootSolver
 
     type(TThermalNuBackground) :: ThermalNuBackground
 
@@ -173,7 +176,8 @@
             this%nu_int_kernel(i) = dq*q**3/(exp(q) + 1._dl)*(-0.25_dl*dlfdlq) ! now evolve 4F_l/dlfdlq(i)
         end do
     end if
-    this%nu_int_kernel = this%nu_int_kernel/fermi_dirac_const
+    ! Normalize by the quadrature sum so the relativistic limit (v -> 1) satisfies exact energy-momentum conservation
+    this%nu_int_kernel = this%nu_int_kernel/sum(this%nu_int_kernel)
 
     end subroutine TNuPerturbations_init
 
@@ -266,12 +270,12 @@
     real(dl), intent(in) :: nu_mass
     real(dl) rho_err, rhonu
 
-    select type (this => obj)
-    class is (TThermalNuBackground)
-        call this%rho(nu_mass, rhonu)
-        rho_err = rhonu - this%target_rho
+    select type (solver => obj)
+    type is (TNuMassRootSolver)
+        call solver%bg%rho(nu_mass, rhonu)
+        rho_err = rhonu - solver%target_rho
     class default
-        error stop 'rho_err: expected TThermalNuBackground'
+        error stop 'rho_err: expected TNuMassRootSolver'
     end select
 
     end function rho_err
@@ -284,11 +288,12 @@
     !  then m = Omega_nu/N_nu rho_crit /n if non-relativistic
     use MathUtils
     use config
-    class(TThermalNuBackground) :: this
+    class(TThermalNuBackground), target :: this
     real(dl), intent(in) :: rho
     real(dl) nu_mass, rhonu, delta, y, B, rhonudot, xzero
     real(dl) fzero
     integer iflag
+    type(TNuMassRootSolver) :: solver
 
     if (rho <= 1._dl) then
         ! rho < 1 is unphysical (massless is the minimum); can occur since the input rho is
@@ -324,8 +329,9 @@
             nu_mass = nu_mass - nu_mass*(rhonu - rho)/rhonudot
         else
             ! Directly solve to avoid issues with perturbative result when no longer very relativistic
-            this%target_rho = rho
-            call brentq(this, rho_err, 0._dl, nu_mass, 1.e-6_dl, xzero, fzero, iflag)
+            solver%bg => this
+            solver%target_rho = rho
+            call brentq(solver, rho_err, 0._dl, nu_mass, 1.e-6_dl, xzero, fzero, iflag)
             if (iflag /= 0) call GlobalError('find_nu_mass_for_rho failed to find neutrino mass')
             nu_mass = xzero
         end if

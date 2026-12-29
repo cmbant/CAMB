@@ -49,8 +49,8 @@
 \date{December 2026}
 
 \begin{abstract}
-A lensed CMB calculation to $l_{\rm max}=4000$ takes about 20 times less time than in CAMB 2.0.0 and is more accurate. The
-largest change is in the evolution of the scalar perturbations, which is nearly 30 times faster. The time was limited
+A lensed CMB calculation to $l_{\rm max}=4000$ takes about 25 times less time than in CAMB 2.0.0 and is more accurate. The
+largest change is in the evolution of the scalar perturbations, which is more than 30 times faster. The time was limited
 by following radiation and neutrino multipoles that are no longer needed, or that relax so quickly that they limit the time
 step without affecting the result. This note derives the approximations that now avoid this: multipole hierarchies closed
 by a few damped modes in place of a truncation, a fluid for massive neutrinos with the correct free-streaming response,
@@ -109,20 +109,20 @@ where $N_{\rm eval}$ is the number of times that the derivatives are evaluated f
 variables being evolved (averaged over evaluations), and $t_{\rm var}$ the time for each variable. All three are smaller.
 For the default lensed $l_{\rm max}=4000$ calculation, with one massive neutrino of $0.06\,\eV$:
 \begin{itemize}
-\item There are 5.2 times fewer evaluations. The integrator is explicit, so its step cannot be much larger than the inverse
+\item There are 6.7 times fewer evaluations. The integrator is explicit, so its step cannot be much larger than the inverse
 of the fastest rate in the equations, whether or not that rate matters for the answer. Most of the changes below remove such
 rates.
-\item There are 1.4 times fewer variables. The hierarchies are shorter, except for the photon intensity on small scales, and
+\item There are 1.2 times fewer variables. The hierarchies are shorter, except for the photon intensity on small scales, and
 components are dropped or become fluids earlier.
-\item Each variable takes 3.9 times less time. A factor of 2.3 of this is from evolving four wavenumbers together with vector
+\item Each variable takes 4.1 times less time. A factor of 2.3 of this is from evolving four wavenumbers together with vector
 instructions, and the rest from simpler equations (for example, no integrals over neutrino momenta once they are a fluid), less than half as many
 calculations of the CMB sources, and faster code.
 \end{itemize}
-The product is a factor of 29 in the evolution. Figure~\ref{fig:cost} shows how the first two depend on $k$. In 2.0.0 the
+The product is a factor of 34 in the evolution. Figure~\ref{fig:cost} shows how the first two depend on $k$. In 2.0.0 the
 number of evaluations increased in proportion to $k$ on small scales, because the free streaming of the massive neutrinos was
 followed until today. It now rises much more slowly, and is
 nearly constant above a few $\Mpc^{-1}$. The gain is therefore larger the smaller the scales: transfer functions
-to $k_{\rm max}=100\,\Mpc^{-1}$ are about 100 times faster.
+to $k_{\rm max}=100\,\Mpc^{-1}$ are about 150 times faster.
 
 \begin{figure}
 \begin{tikzpicture}
@@ -139,11 +139,12 @@ to $k_{\rm max}=100\,\Mpc^{-1}$ are about 100 times faster.
 };
 \addlegendentry{2.0.0}
 \addplot[now, line width=1.1pt] table [row sep=\\] {
-0.000178 1712\\ 0.000355 1727\\ 0.000708 1743\\ 0.00141 1780\\ 0.00224 1797\\ 0.00282 1822\\ 0.00355 1849\\
-0.00447 1871\\ 0.00562 1780\\ 0.00708 2015\\ 0.00891 2102\\ 0.0112 2193\\ 0.0141 2356\\ 0.0178 2555\\ 0.0224 2942\\
-0.0282 2692\\ 0.0355 1947\\ 0.0447 2023\\ 0.0562 2116\\ 0.0708 2205\\ 0.0891 2264\\ 0.112 2431\\ 0.141 2677\\
-0.178 3043\\ 0.224 3502\\ 0.282 3963\\ 0.355 4503\\ 0.447 5127\\ 0.562 6230\\ 0.708 7231\\ 0.891 8254\\ 1.12 9299\\
-1.41 9924\\ 1.78 10845\\ 2.24 11712\\ 2.82 12778\\ 3.55 13337\\ 4.47 13721\\ 5.62 13930\\ 7.08 12756\\ 11.2 12264\\
+0.000178 1179\\ 0.000224 1190\\ 0.000282 1183\\ 0.000355 1189\\ 0.000447 1192\\ 0.000562 1192\\ 0.000708 1201\\
+0.000891 1220\\ 0.00112 1224\\ 0.00141 1224\\ 0.00178 1238\\ 0.00224 1242\\ 0.00282 1267\\ 0.00355 1314\\
+0.00447 1315\\ 0.00562 1299\\ 0.00708 1473\\ 0.00891 1569\\ 0.0112 1663\\ 0.0141 1821\\ 0.0178 2022\\ 0.0224 2400\\
+0.0282 2178\\ 0.0355 1387\\ 0.0447 1478\\ 0.0562 1568\\ 0.0708 1659\\ 0.0891 1749\\ 0.112 1924\\ 0.141 2156\\
+0.178 2342\\ 0.224 2628\\ 0.282 2860\\ 0.355 3109\\ 0.447 3423\\ 0.562 4038\\ 0.708 4582\\ 0.891 5181\\ 1.12 5835\\
+1.41 4984\\ 1.78 5571\\ 2.24 6114\\ 2.82 6728\\ 3.55 7061\\ 4.47 7242\\ 5.62 7269\\ 7.08 6172\\
 };
 \addlegendentry{now}
 \addplot[old, line width=1.1pt, dashed, forget plot] table [row sep=\\] {
@@ -156,13 +157,14 @@ to $k_{\rm max}=100\,\Mpc^{-1}$ are about 100 times faster.
 56.2 1654399\\ 70.8 2071321\\ 89.1 2591689\\ 112 3240823\\
 };
 \addplot[now, line width=1.1pt, dashed, forget plot] table [row sep=\\] {
-0.000178 1173\\ 0.000355 1193\\ 0.000708 1204\\ 0.00141 1241\\ 0.00282 1319\\ 0.00355 1354\\ 0.00447 1405\\
-0.00562 1414\\ 0.00708 1470\\ 0.00891 1500\\ 0.0112 1537\\ 0.0141 1550\\ 0.0178 1570\\ 0.0224 1424\\ 0.0282 1429\\
-0.0355 1460\\ 0.0447 1501\\ 0.0562 1559\\ 0.0708 1606\\ 0.0891 1743\\ 0.112 1950\\ 0.141 2155\\ 0.178 2601\\
-0.224 3042\\ 0.282 3466\\ 0.355 4052\\ 0.447 4474\\ 0.562 6130\\ 0.708 6093\\ 0.891 8476\\ 1.12 8439\\ 1.41 8496\\
-1.78 10331\\ 2.24 10294\\ 2.82 11766\\ 3.55 12972\\ 4.47 12935\\ 5.62 12890\\ 7.08 12853\\ 8.91 12990\\ 11.2 12953\\
-14.1 14349\\ 17.8 14312\\ 22.4 14132\\ 28.2 14766\\ 35.5 15352\\ 44.7 15834\\ 56.2 16472\\ 70.8 16983\\ 89.1 17535\\
-112 18358\\
+0.000178 1172\\
+0.000282 1181\\ 0.000355 1192\\ 0.000562 1201\\ 0.000708 1203\\ 0.00112 1231\\ 0.00141 1240\\ 0.00178 1249\\
+0.00282 1318\\ 0.00355 1367\\ 0.00447 1404\\ 0.00562 1413\\ 0.00708 1469\\ 0.00891 1500\\ 0.0112 1536\\ 0.0141 1549\\
+0.0178 1569\\ 0.0224 1422\\ 0.0282 1412\\ 0.0355 1392\\ 0.0447 1438\\ 0.0562 1545\\ 0.0708 1592\\ 0.0891 1695\\
+0.112 1917\\ 0.141 2108\\ 0.178 2396\\ 0.224 2697\\ 0.282 2924\\ 0.355 3216\\ 0.447 3387\\ 0.562 4138\\ 0.708 4138\\
+0.891 5440\\ 1.12 5440\\ 1.41 4417\\ 1.78 7435\\ 2.24 7435\\ 2.82 7435\\ 3.55 10412\\ 4.47 10412\\ 5.62 10412\\
+7.08 10412\\ 8.91 9711\\ 11.2 9711\\ 14.1 9711\\ 17.8 9711\\ 22.4 10633\\ 28.2 10633\\ 35.5 10633\\ 44.7 10633\\
+56.2 12800\\ 70.8 12800\\ 89.1 12800\\ 112 12800\\
 };
 \node[font=\scriptsize, text=ink, anchor=west] at (axis cs:2e-4,1.6e4) {CMB};
 \node[font=\scriptsize, text=ink, anchor=west] at (axis cs:2e-4,6.2e3) {matter power};
@@ -175,11 +177,12 @@ to $k_{\rm max}=100\,\Mpc^{-1}$ are about 100 times faster.
 1.12 31.3\\ 1.41 31.1\\ 1.78 31.0\\ 2.24 30.7\\ 2.82 32.2\\ 3.55 31.4\\ 4.47 31.2\\ 5.62 30.9\\ 7.08 27.5\\
 };
 \addplot[now, line width=1.1pt] table [row sep=\\] {
-0.000178 45.8\\ 0.000355 45.8\\ 0.000708 45.6\\ 0.00141 46.4\\ 0.00224 46.0\\ 0.00282 45.2\\ 0.00355 43.7\\
-0.00447 43.9\\ 0.00562 44.8\\ 0.00708 43.3\\ 0.00891 41.8\\ 0.0112 40.7\\ 0.0141 39.7\\ 0.0178 38.7\\ 0.0224 37.7\\
-0.0282 35.5\\ 0.0355 29.2\\ 0.0447 28.4\\ 0.0562 27.5\\ 0.0708 26.5\\ 0.0891 25.2\\ 0.112 24.7\\ 0.141 24.2\\
-0.178 24.1\\ 0.224 24.0\\ 0.282 23.7\\ 0.355 23.2\\ 0.447 22.9\\ 0.562 23.4\\ 0.708 23.3\\ 0.891 23.5\\ 1.12 23.8\\
-1.41 20.7\\ 1.78 21.0\\ 2.24 20.9\\ 2.82 20.8\\ 3.55 20.8\\ 4.47 20.7\\ 5.62 20.5\\ 7.08 19.1\\ 11.2 18.0\\
+0.000178 44.9\\ 0.000224 44.8\\ 0.000282 44.8\\ 0.000355 44.7\\ 0.000447 44.7\\ 0.000562 44.7\\ 0.000708 44.5\\
+0.000891 45.2\\ 0.00112 45.1\\ 0.00141 45.1\\ 0.00178 45.0\\ 0.00224 44.8\\ 0.00282 44.2\\ 0.00355 43.0\\
+0.00447 43.5\\ 0.00562 43.7\\ 0.00708 42.7\\ 0.00891 41.1\\ 0.0112 40.0\\ 0.0141 39.0\\ 0.0178 37.9\\ 0.0224 36.8\\
+0.0282 35.2\\ 0.0355 30.6\\ 0.0447 29.5\\ 0.0562 28.4\\ 0.0708 27.1\\ 0.0891 26.9\\ 0.112 25.8\\ 0.141 25.7\\
+0.178 26.1\\ 0.224 26.8\\ 0.282 27.7\\ 0.355 28.4\\ 0.447 29.1\\ 0.562 30.4\\ 0.708 31.2\\ 0.891 31.8\\ 1.12 32.4\\
+1.41 28.4\\ 1.78 28.3\\ 2.24 27.1\\ 2.82 25.5\\ 3.55 24.9\\ 4.47 24.3\\ 5.62 23.6\\ 7.08 21.5\\
 };
 \addplot[old, line width=1.1pt, dashed] table [row sep=\\] {
 0.000178 46.9\\ 0.000355 46.9\\ 0.000708 46.9\\ 0.00141 42.6\\ 0.00282 31.2\\ 0.00355 28.6\\ 0.00447 27.9\\
@@ -191,13 +194,14 @@ to $k_{\rm max}=100\,\Mpc^{-1}$ are about 100 times faster.
 112 25.2\\
 };
 \addplot[now, line width=1.1pt, dashed] table [row sep=\\] {
-0.000178 44.8\\ 0.000355 44.5\\ 0.000708 44.2\\ 0.00141 44.7\\ 0.00282 41.1\\ 0.00355 38.6\\ 0.00447 38.9\\
-0.00562 41.6\\ 0.00708 41.0\\ 0.00891 40.0\\ 0.0112 39.2\\ 0.0141 38.4\\ 0.0178 37.7\\ 0.0224 37.5\\ 0.0282 36.4\\
-0.0355 35.5\\ 0.0447 33.7\\ 0.0562 31.8\\ 0.0708 30.5\\ 0.0891 29.9\\ 0.112 29.5\\ 0.141 29.0\\ 0.178 29.4\\
-0.224 28.8\\ 0.282 28.0\\ 0.355 27.1\\ 0.447 26.7\\ 0.562 26.3\\ 0.708 26.3\\ 0.891 26.8\\ 1.12 26.8\\ 1.41 20.5\\
-1.78 21.7\\ 2.24 21.7\\ 2.82 21.3\\ 3.55 21.2\\ 4.47 21.2\\ 5.62 19.9\\ 7.08 19.9\\ 8.91 19.1\\ 11.2 19.1\\
-14.1 19.8\\ 17.8 19.7\\ 22.4 19.3\\ 28.2 19.6\\ 35.5 20.0\\ 44.7 20.5\\ 56.2 21.7\\ 70.8 23.2\\ 89.1 24.8\\
-112 24.9\\
+0.000178 44.8\\
+0.000282 44.6\\ 0.000355 44.5\\ 0.000562 44.4\\ 0.000708 44.2\\ 0.00112 44.8\\ 0.00141 44.7\\ 0.00178 44.6\\
+0.00282 41.1\\ 0.00355 38.8\\ 0.00447 38.9\\ 0.00562 41.6\\ 0.00708 41.0\\ 0.00891 40.0\\ 0.0112 39.2\\ 0.0141 38.5\\
+0.0178 37.7\\ 0.0224 37.2\\ 0.0282 35.7\\ 0.0355 32.8\\ 0.0447 30.4\\ 0.0562 28.8\\ 0.0708 27.4\\ 0.0891 26.8\\
+0.112 26.4\\ 0.141 25.8\\ 0.178 27.0\\ 0.224 27.3\\ 0.282 28.0\\ 0.355 28.8\\ 0.447 29.2\\ 0.562 30.6\\ 0.708 30.6\\
+0.891 32.2\\ 1.12 32.1\\ 1.41 27.2\\ 1.78 31.5\\ 2.24 31.5\\ 2.82 31.4\\ 3.55 27.3\\ 4.47 27.3\\ 5.62 27.3\\
+7.08 27.3\\ 8.91 24.0\\ 11.2 24.0\\ 14.1 24.0\\ 17.8 24.0\\ 22.4 22.7\\ 28.2 22.6\\ 35.5 22.6\\ 44.7 22.6\\
+56.2 23.5\\ 70.8 23.5\\ 89.1 23.5\\ 112 23.5\\
 };
 \end{groupplot}
 \end{tikzpicture}
@@ -210,32 +214,32 @@ from the photon hierarchy that was evolved to $l=64$ for reionization.}
 Table~\ref{tab:stages} gives the times for each part of the calculation, and Table~\ref{tab:ablation} what happens when the
 approximations are switched off one at a time in the current code. The gains do not simply multiply. Each
 approximation removes one limit on the time step, and the step is then set by the next one. For $k_{\rm max}=100\,\Mpc^{-1}$,
-going back to any one of the old treatments of the neutrinos, slip, or damped radiation would be three or more times as much
-work. With the first five switched off there are still 1.6 to 2 times fewer evaluations than in 2.0.0, from the integrator, its step limits and
-interpolated outputs (Sec.~\ref{sec:numerics}). For the CMB the approximations account for a factor of 4.3 of the reduction by 7.4 in
+going back to any one of the old treatments of the neutrinos, slip, or damped radiation would be about three or more times as much
+work. With the first five switched off there are still 1.5 to 2 times fewer evaluations than in 2.0.0, from the integrator, its step limits and
+interpolated outputs (Sec.~\ref{sec:numerics}). For the CMB the approximations account for a factor of 5.0 of the reduction by 8.3 in
 $N_{\rm eval}N_{\rm var}$. For the matter power the work is then similar to 2.0.0, as the truncated hierarchies used in
 their place are longer than those 2.0.0 used when only calculating transfer functions.
 
 \begin{table}
 \caption{Time in ms with one thread, after the first call, for the flat $\Lambda$CDM model used throughout ($H_0=67.4$,
-$\Omega_bh^2=0.0224$, $\Omega_ch^2=0.12$, one massive neutrino with $\sum m_\nu=0.06\,\eV$, and optical depth 0.055).
-\label{tab:stages}}
+$\Omega_bh^2=0.0224$, $\Omega_ch^2=0.12$, one massive neutrino with $\sum m_\nu=0.06\,\eV$, and optical depth 0.055). The times
+now include later changes, with their effect measured on a different machine and scaled to this one.\label{tab:stages}}
 \begin{ruledtabular}
 \begin{tabular}{lccc}
 Lensed CMB, $l_{\rm max}=4000$ & 2.0.0 & now & ratio\\
 \colrule
-Scalar perturbation evolution & 1879 & 65 & 29\\
-Line-of-sight integration & 692 & 43 & 16\\
+Scalar perturbation evolution & 1879 & 56 & 34\\
+Line-of-sight integration & 692 & 32 & 22\\
 Non-linear corrections (HMcode) & 268 & 11 & 24\\
 Lensing & 54 & 9 & 6\\
 $C_l$ integration over $k$ & 11 & 4 & 3\\
 Background and recombination & 4 & 4 & 1\\
 \colrule
-Total (including other parts) & 2942 & 139 & 21\\
+Total (including other parts) & 2942 & 118 & 25\\
 \colrule
-Lensed CMB, $l_{\rm max}=2500$ & 2297 & 122 & 19\\
-Matter transfer functions, $k_{\rm max}=10\,\Mpc^{-1}$ & 901 & 39 & 23\\
-Matter transfer functions, $k_{\rm max}=100\,\Mpc^{-1}$ & 5660 & 55 & about 100
+Lensed CMB, $l_{\rm max}=2500$ & 2297 & 107 & 21\\
+Matter transfer functions, $k_{\rm max}=10\,\Mpc^{-1}$ & 901 & 30 & 30\\
+Matter transfer functions, $k_{\rm max}=100\,\Mpc^{-1}$ & 5660 & 36 & about 150
 \end{tabular}
 \end{ruledtabular}
 \end{table}
@@ -252,15 +256,15 @@ The second group compares with 2.0.0, which also had a different integrator.
  \multicolumn{2}{c}{$k_{\rm max}=100\,\Mpc^{-1}$}\\
 Switched off & evaluations & work & evaluations & work & evaluations & work\\
 \colrule
-Massive neutrino fluid (Sec.~\ref{sec:fluid}) & 1.8 & 1.8 & 1.8 & 1.8 & 6.4 & 5.2\\
-Closure by damped modes (Sec.~\ref{sec:closure}) & 1.0 & 1.6 & 1.1 & 1.8 & 1.0 & 1.7\\
-Slip expansion after tight coupling (Sec.~\ref{sec:tight}) & 1.7 & 2.1 & 1.8 & 2.0 & 5.1 & 6.8\\
-Dropping damped radiation (Sec.~\ref{sec:damped}) & 1.1 & 1.2 & 1.2 & 1.3 & 3.2 & 3.7\\
-Limit on the baryon drag rate (Sec.~\ref{sec:damped}) & 1.1 & 1.0 & 1.1 & 1.0 & 3.3 & 1.8\\
-Dropping radiation at late times (Sec.~\ref{sec:late}) & 4.9 & 6.0 & 5.2 & 6.2 & 24 & 30\\
+Massive neutrino fluid (Sec.~\ref{sec:fluid}) & 2.4 & 2.0 & 2.3 & 2.0 & 11 & 7.4\\
+Closure by damped modes (Sec.~\ref{sec:closure}) & 1.0 & 1.6 & 1.0 & 1.7 & 1.0 & 1.6\\
+Slip expansion after tight coupling (Sec.~\ref{sec:tight}) & 1.4 & 1.5 & 1.4 & 1.5 & 3.3 & 3.7\\
+Dropping damped radiation (Sec.~\ref{sec:damped}) & 1.2 & 1.3 & 1.1 & 1.2 & 2.7 & 2.9\\
+Limit on the baryon drag rate (Sec.~\ref{sec:damped}) & 1.1 & 1.0 & 1.1 & 1.0 & 2.9 & 1.5\\
+Dropping radiation at late times (Sec.~\ref{sec:late}) & 6.8 & 7.3 & 5.7 & 6.2 & 30 & 34\\
 \colrule
-First five all off & 2.6 & 4.3 & 2.7 & 4.7 & 13 & 23\\
-2.0.0 & 5.2 & 7.4 & 4.7 & 4.8 & 21 & 20
+First five all off & 3.5 & 5.0 & 3.0 & 4.5 & 17 & 25\\
+2.0.0 & 6.7 & 8.3 & 5.3 & 5.1 & 25 & 22
 \end{tabular}
 \end{ruledtabular}
 \end{table}
@@ -268,8 +272,8 @@ First five all off & 2.6 & 4.3 & 2.7 & 4.7 & 13 & 23\\
 \subsection{What is evolved when}
 
 Figure~\ref{fig:map} shows which equations are used for each component, and Table~\ref{tab:compare} compares this with 2.0.0.
-The full hierarchies are only used for modes between tight coupling and the time when the component is either well
-inside the horizon ($k\tau\gg1$) and streaming freely, or damped.
+The neutrino hierarchies start with the evolution. The photon hierarchy starts at the end of tight coupling if still needed. They are only used until the component is either well
+inside the horizon ($k\tau\gg1$) and streaming freely, or damped. (Modes that are evolved together change some of the equations at the same time, which can be slightly later than shown.)
 
 \begin{figure}
 \begin{tikzpicture}
@@ -278,17 +282,17 @@ inside the horizon ($k\tau\gg1$) and streaming freely, or damped.
     xtick={1e-2,1e-1,1,1e1}, xlabel={$k\ [\Mpc^{-1}]$}, axis on top]
 \nextgroupplot[title={Photons}, ylabel={$\tau\ [\Mpc]$}]
 \addplot[fill=third!35, draw=none] table [row sep=\\] {
-0.001 5\\ 31.62 5\\ 31.62 15.3\\ 28.18 16.15\\ 22.39 18.09\\ 19.95 19.1\\ 17.78 20.21\\ 15.85 21.34\\ 14.13 22.58\\
-12.59 23.84\\ 11.22 25.23\\ 8.913 28.12\\ 7.943 29.76\\ 4.467 39.05\\ 3.981 41.13\\ 3.162 45.85\\ 2.818 48.29\\
-2.512 50.99\\ 2.239 53.7\\ 1.995 56.7\\ 1.585 62.91\\ 1.413 66.11\\ 1.259 68.98\\ 1.122 71.63\\ 1 74.92\\
+0.001 5\\ 31.62 5\\ 31.62 23.73\\ 28.18 25.08\\ 22.39 27.99\\ 19.95 29.57\\ 17.78 31.23\\ 15.85 32.98\\ 14.13 34.82\\
+12.59 36.76\\ 11.22 38.81\\ 8.913 43.21\\ 7.943 45.59\\ 4.467 59.4\\ 3.981 62.57\\ 3.162 68.66\\ 2.818 71.4\\
+2.512 74.63\\ 2.239 78.44\\ 1.995 82.54\\ 1.585 91.33\\ 1.413 96.02\\ 1.259 68.98\\ 1.122 71.63\\ 1 74.92\\
 0.8913 78.91\\ 0.7943 82.92\\ 0.7079 87.34\\ 0.3162 123.6\\ 0.2239 142.4\\ 0.1585 162.9\\ 0.1413 170\\ 0.1 191.7\\
 0.08913 200.5\\ 0.07943 209.2\\ 0.07079 213.7\\ 0.001 213.7\\
 } \closedcycle;
 \addplot[fill=now!22, draw=none] table [row sep=\\] {
 0.08913 200.5\\ 0.1 191.7\\ 0.1413 170\\ 0.1585 162.9\\ 0.2239 142.4\\ 0.3162 123.6\\ 0.7079 87.34\\ 0.7943 82.92\\
-0.8913 78.91\\ 1 74.92\\ 1.122 71.63\\ 1.259 68.98\\ 1.413 66.11\\ 1.585 62.91\\ 1.995 56.7\\ 2.239 53.7\\
-2.512 50.99\\ 2.818 48.29\\ 3.162 45.85\\ 3.981 41.13\\ 4.467 39.05\\ 7.943 29.76\\ 8.913 28.12\\ 11.22 25.23\\
-12.59 23.84\\ 14.13 22.58\\ 15.85 21.34\\ 17.78 20.21\\ 19.95 19.1\\ 22.39 18.09\\ 28.18 16.15\\ 31.62 15.3\\
+0.8913 78.91\\ 1 74.92\\ 1.122 71.63\\ 1.259 68.98\\ 1.413 96.02\\ 1.585 91.33\\ 1.995 82.54\\ 2.239 78.44\\
+2.512 74.63\\ 2.818 71.4\\ 3.162 68.66\\ 3.981 62.57\\ 4.467 59.4\\ 7.943 45.59\\ 8.913 43.21\\ 11.22 38.81\\
+12.59 36.76\\ 14.13 34.82\\ 15.85 32.98\\ 17.78 31.23\\ 19.95 29.57\\ 22.39 27.99\\ 28.18 25.08\\ 31.62 23.73\\
 31.62 44.67\\ 28.18 46.28\\ 25.12 48.06\\ 22.39 49.8\\ 19.95 51.71\\ 15.85 55.51\\ 14.13 57.65\\ 10 64.11\\
 7.943 68.49\\ 7.079 70.46\\ 6.31 72.65\\ 5.012 77.62\\ 1.413 114.3\\ 0.7943 135.5\\ 0.7079 140.4\\ 0.5012 155\\
 0.4467 159.8\\ 0.3981 165.2\\ 0.2239 192.6\\ 0.1778 205.8\\ 0.1585 212.2\\ 0.1413 213.7\\ 0.08913 213.7\\
@@ -307,10 +311,10 @@ inside the horizon ($k\tau\gg1$) and streaming freely, or damped.
 } \closedcycle;
 \addplot[black!45, line width=0.6pt] table [row sep=\\] {
 0.001 213.7\\ 0.07079 213.7\\ 0.07943 209.2\\ 0.08913 200.5\\ 0.1 191.7\\ 0.1413 170\\ 0.1585 162.9\\ 0.2239 142.4\\
-0.3162 123.6\\ 0.7079 87.34\\ 0.7943 82.92\\ 0.8913 78.91\\ 1 74.92\\ 1.122 71.63\\ 1.259 68.98\\ 1.413 66.11\\
-1.585 62.91\\ 1.995 56.7\\ 2.239 53.7\\ 2.512 50.99\\ 2.818 48.29\\ 3.162 45.85\\ 3.981 41.13\\ 4.467 39.05\\
-7.943 29.76\\ 8.913 28.12\\ 11.22 25.23\\ 12.59 23.84\\ 14.13 22.58\\ 15.85 21.34\\ 17.78 20.21\\ 19.95 19.1\\
-22.39 18.09\\ 28.18 16.15\\ 31.62 15.3\\
+0.3162 123.6\\ 0.7079 87.34\\ 0.7943 82.92\\ 0.8913 78.91\\ 1 74.92\\ 1.122 71.63\\ 1.259 68.98\\ 1.413 96.02\\
+1.585 91.33\\ 1.995 82.54\\ 2.239 78.44\\ 2.512 74.63\\ 2.818 71.4\\ 3.162 68.66\\ 3.981 62.57\\ 4.467 59.4\\
+7.943 45.59\\ 8.913 43.21\\ 11.22 38.81\\ 12.59 36.76\\ 14.13 34.82\\ 15.85 32.98\\ 17.78 31.23\\ 19.95 29.57\\
+22.39 27.99\\ 28.18 25.08\\ 31.62 23.73\\
 };
 \addplot[black!45, line width=0.6pt] table [row sep=\\] {
 0.001 213.7\\ 0.1413 213.7\\ 0.1585 212.2\\ 0.1778 205.8\\ 0.2239 192.6\\ 0.3981 165.2\\ 0.4467 159.8\\ 0.5012 155\\
@@ -331,7 +335,7 @@ inside the horizon ($k\tau\gg1$) and streaming freely, or damped.
 \node[font=\scriptsize, text=ink, align=center] at (axis cs:0.0055,1800) {hierarchy\\($5+3$\\modes)};
 \node[font=\scriptsize, text=ink, align=center] at (axis cs:1.0,3000) {follows metric\\and baryons};
 \node[font=\scriptsize, text=ink, anchor=south] at (axis cs:3.6,330) {slip expansion};
-\draw[ink, line width=0.4pt] (axis cs:3.6,330) -- (axis cs:3.6,62);
+\draw[ink, line width=0.4pt] (axis cs:3.6,330) -- (axis cs:3.6,83);
 \nextgroupplot[title={Massless neutrinos}]
 \addplot[fill=now!50, draw=none] table [row sep=\\] {
 0.001 5\\ 31.62 5\\ 31.62 5\\ 8.913 5\\ 7.943 5.162\\ 0.003162 1.297e+04\\ 0.002818 1.4e+04\\ 0.001 1.4e+04\\
@@ -384,8 +388,8 @@ $k<0.03\,\Mpc^{-1}$ for the photons, which is needed for scattering at reionizat
 \end{figure}
 
 \begin{table}
-\caption{Changes in the scalar equations. The 2.0.0 hierarchy lengths are for CMB calculations with default accuracy. Here
-$\tau_{\rm end}$ is the end of recombination, and $\tau_{5\rm eq}$ the time when the matter density is five times that of the radiation.\label{tab:compare}}
+\caption{Changes in the scalar equations for flat CMB calculations with default accuracy and one $0.06\,\eV$ neutrino, except where indicated. Here
+$\tau_{\rm end}$ is the end of recombination, and $\tau_{5\rm eq}$ the time when the combined CDM and baryon density is five times that of the photons and massless neutrinos (standard masses, default boosts).\label{tab:compare}}
 \begin{ruledtabular}
 \begin{tabular}{p{0.19\textwidth}p{0.36\textwidth}p{0.38\textwidth}}
  & 2.0.0 & now\\
@@ -394,14 +398,14 @@ Photon intensity & truncated at $l=11$ or 13, up to 64 at low $k$ for reionizati
 Photon polarization & truncated at $l=11$ or 14, up to 16 at low $k$ & $l=2,3$ and 3 modes\\
 Massless neutrinos & truncated at $l=14$, less at low $k$ (up to 45 for matter power with \code{high\_precision}); fluid after $k\tau=20$
 (41 with \code{high\_precision}); dropped after $k\tau=15$ and $\tau>\min(\tau_{\rm end},\tau_{5{\rm eq}})$ &
-$l\le3$ and 3 modes; fluid after $k\tau=41$; dropped after $k\tau=45$, with the same limit on $\tau$, or when the photons are damped\\
+$l\le3$ and 3 modes; fluid after $k\tau=41$; dropped after $k\tau=45$, with the same limit on $\tau$, or earlier at the photon diffusion switch\\
 Massive neutrinos & 3 momenta truncated at $l=10$ (25 with \code{high\_precision}), reduced to 4 once non-relativistic or in the fluid regime of the massless neutrinos; velocity
 expansion for $k\lesssim0.02\,\Mpc^{-1}$ (for $0.06\,\eV$), otherwise evolved until today &
-3 momenta with $l\le3$ and 3 modes, or truncated at $l\le4$ once non-relativistic, after $k\tau=41$ and at low $k$; then a fluid with 4 variables, at all $k$ that meet the conditions of Sec.~\ref{sec:fluidswitch} before today\\
-Tight coupling & until $k\tau_c=0.065$ (0.02 for $k<0.035\,\Mpc^{-1}$) or $\tau_c/\tau=0.005$ & until $k\tau_c=0.08$ or
-$\tau_c/\tau=0.005$, with higher-order terms\\
-Baryon-photon slip & from the difference of velocities after tight coupling & from the expansion while $k\tau_c/(1+R)<0.05$ and $\tau_c/\tau<0.005$\\
-Photons after recombination & dropped after $k\tau=15$ and $\tau>\tau_{\rm end}$, if $k>0.03\,\Mpc^{-1}$ or there is no CMB & same, or earlier once damped by diffusion
+3 momenta with $l\le3$ and 3 modes, or truncated at $l\le4$ once non-relativistic, after $k\tau=41$ or at low $k$ (light masses); then a fluid with 4 variables, at all $k$ that meet the conditions of Sec.~\ref{sec:fluidswitch} before today\\
+Tight coupling & until $k\tau_c=0.065$ (0.02 for $k\tau_0\le500$) or $\tau_c/\tau=0.005$; slip to first order, $\pi_\gamma$ to second & until $k\tau_c=0.08$ or
+$\tau_c/\tau=0.005$; slip to second order, $\pi_\gamma$ to third. For diffusion-damped modes use 0.2 in place of 0.08, or stop when dropped\\
+Baryon-photon slip & from the difference of velocities after tight coupling & expansion in tight coupling and afterwards while $k\tau_c/(1+R)<0.05$ and $\tau_c/\tau<0.005$\\
+Dropping photons & dropped after $k\tau=15$ and $\tau>\tau_{\rm end}$, if $k>0.03\,\Mpc^{-1}$ or there is no CMB & same, but not before $1.5\tau_{5\rm eq}$, or earlier once damped by diffusion
 \end{tabular}
 \end{ruledtabular}
 \end{table}
@@ -443,7 +447,7 @@ inaccurate if it does not resolve an oscillation. The rates in the equations are
 there are more than $10^5$ radians of phase between equality and today, which has no effect on the matter;
 \item $\opacity$, the damping of the photon multipoles by scattering;
 \item $(1+R)\opacity$, the relaxation of the baryon-photon velocity difference. $R$
-is large at early times: when tight coupling ends, $1+R$ is 25 for $k=10\,\Mpc^{-1}$ and 9 for $k=1\,\Mpc^{-1}$;
+is large at early times: when tight coupling ends, $1+R$ is about 17 for $k=10\,\Mpc^{-1}$ and 9 for $k=1\,\Mpc^{-1}$;
 \item $\H$, the rate at which the solution that matters evolves on small scales.
 \end{itemize}
 Each of the following sections is about replacing one of the first three with something of order $\H$ when it does not change the
@@ -468,7 +472,7 @@ time between the two gauges.) The CDM is at rest in its own frame, so its Newton
 \sigma'+\H\sigma=k\Psi,
 \label{sigmadot}
 \ee
-where $\Psi$ is the Newtonian potential, neglecting anisotropic stress. Well inside the horizon $\clz\approx\sigma$, because the
+where $\Psi$ is the Newtonian potential (the one that accelerates slow particles, if they differ because of anisotropic stress). Well inside the horizon $\clz\approx\sigma$, because the
 constraint equation gives $\sigma-\clz=3\kappa a^2\sum_i\rho_iq_i/2k^2$ in a flat model.
 
 Now consider collisionless particles of any mass that have been in a slowly-changing potential for much longer than they take to cross a wavelength.
@@ -504,7 +508,7 @@ those of a free-streaming solution, $J_l\propto j_l(k\tau)$ in a flat model, giv
 J_{l_{\rm max}}'=kJ_{l_{\rm max}-1}-(l_{\rm max}+1)\cot_K J_{l_{\rm max}},
 \label{truncation}
 \ee
-where $\cot_K=1/\tau$ in a flat model. This is only correct if all the perturbation started streaming at $\tau=0$. The hierarchy
+where $\cot_K=1/\tau$ in a flat model. This is only correct for a monopole that started streaming at $\tau=0$. The hierarchy
 is driven at all times by $\sigma$ and $\clz$ (and by scattering, for the photons). For perturbations that started streaming at some other
 time, Eq.~\eqref{truncation} has the wrong coefficient, and they are partly reflected at $l_{\rm max}$. They return to low $l$ after a
 time $\Delta\tau\approx 2 l_{\rm max}/k$, as shown in the upper panel of Fig.~\ref{fig:response}. Increasing
@@ -649,7 +653,7 @@ follow the slow decay at late times.
 \end{groupplot}
 \end{tikzpicture}
 \caption{The memory kernel for the effect of all multipoles with $l>3$ in the intensity and neutrino hierarchies. Left: the exact transform has a branch cut (gray), a continuous range of
-undamped frequencies. Setting $J_{15}=0$ replaces it with 11 undamped oscillations, and the damped modes used here with 3 or 5 damped ones (and their complex conjugates).
+undamped frequencies. Setting $J_{15}=0$ replaces it with 11 undamped ones, and the damped modes used here with 3 or 5 damped ones (and their complex conjugates).
 Right: the undamped oscillations give a kernel that is right until $x\approx2(l_{\rm max}-3)$, and then returns. With 3 modes the kernel cannot be distinguished from the exact one in this plot for $x>3$.}
 \label{fig:kernel}
 \end{figure}
@@ -808,15 +812,16 @@ when light massive neutrinos also change to a hierarchy truncated at $l\le4$ (st
 they become a fluid at $k\tau\approx200$. This is beyond the range of the fit, and the largest error of the response is then 0.01. By then the initial perturbation has mostly
 streamed away: using more modes changes $\Delta_\nu$ by less than $4\times10^{-4}$ ($k<1\,h\,\Mpc^{-1}$, $z\le10$) and the total matter by about $10^{-4}$ for 0.3 and $0.6\,\eV$.
 
-When there is a CMB calculation, photons are dropped after recombination for $k\ge0.03\,\Mpc^{-1}$ (0.06 with \code{high\_precision}), and kept until today at lower $k$. Then $k\Delta\tau<500$ in
-standard models. It can be larger with \code{high\_precision} or for larger $\tau_0$, but only long after reionization, when the photons no longer affect the results.
+When there is a CMB calculation, photons are dropped after recombination for $k\ge0.03\,\Mpc^{-1}$ (0.06 with high-precision transfers), and kept until today at lower $k$. Then $k\Delta\tau<500$ in
+standard models. It can be larger with \code{high\_precision} or for larger $\tau_0$, but only long after reionization, when the photons no longer affect the results. The photons are also kept until $1.5\tau_{5\rm eq}$, which
+only matters in models with little matter, where they affect its growth for longer.
 \end{itemize}
 The number of modes can also be increased, up to 7 where the error of the response is about $10^{-5}$. Table~\ref{tab:closurecosmo} compares the default with \code{lAccuracyBoost}$=4$, for models
 far from those allowed by data. The errors are about the same in all of them. As a check with a completely different closure, CAMB 2.0.5 (the last release with truncated hierarchies) with accuracy settings
 of 2 to 3 agrees with the current code with similar settings to $10^{-4}$ rms in $C_l^{TT}$ and $C_l^{EE}$ at $l\ge30$ for $\Omega_bh^2=0.05$, $\Omega_ch^2=0.03$ or $N_{\rm eff}=8$, as for the standard model.
 
 \begin{table}
-\caption{Largest fractional change from the default number of modes to \code{lAccuracyBoost}$=4$ (which also delays the neutrino fluid approximation), with \code{IntTolBoost}$=3$, for unlensed
+\caption{Largest fractional change from the default number of modes to \code{lAccuracyBoost}$=4$ (which also delays the fluid approximation for massless neutrinos), with \code{IntTolBoost}$=3$, for unlensed
 $C_l$ at $2\le l\le2500$, the lensing potential at $L\le2000$ and the linear matter power at $k<3\,h\,\Mpc^{-1}$, $z=0$. The
 model is $H_0=67.5$, $\Omega_bh^2=0.0223$, $\Omega_ch^2=0.12$, $\sum m_\nu=0.06\,\eV$, optical depth $0.06$ apart from the parameters given.\label{tab:closurecosmo}}
 \begin{ruledtabular}
@@ -852,7 +857,10 @@ not sensitive to them there.
 \subsection{Two relaxation rates}
 
 Scattering makes two things small at early times: the difference between the photon and baryon velocities, and the photon anisotropy
-seen by the baryons. Previously both were expanded in $\tau_c$ until tight coupling ended, and both were evolved after that. But they relax at different rates.
+seen by the baryons. The expansion of both to second order in $\tau_c$ was given by Ref.~\cite{CyrRacine:2010bk} (see also Refs.~\cite{Pitrou:2010ai,Blas:2011rf}), and CAMB has used a simplified form of it since 2011,
+with the slip only to first order. Now the slip is to second order and the anisotropic stress to third, in each case leaving out some small terms of the highest order.
+
+Previously both were expanded until tight coupling ended, and both were evolved after that. But they relax at different rates.
 
 Define the slip $\delta=q_\gamma-\frac43v_b$, and let $c_s$ be the baryon sound speed. The exact equations for the photon heat flux and the baryon velocity are
 \begin{align}
@@ -899,14 +907,14 @@ $c_s^2\propto1/a$ then gives
 \ee
 where ${\cal S}_0$ is ${\cal S}$ without $\pi_\gamma$. This is equivalent to the result in the CAMB notes.
 
-\emph{Second order.} The code adds the main terms of the next order,
+\emph{Second order.} The code now adds the main terms of the next order,
 \be
 \delta'_{\rm exp}=\delta'_{(1)}-\tau_s\left\{\frac{2k}{3}\kf_2\left[\pi_\gamma'+(2\H+\Lambda)\pi_\gamma\right]+\left(\frac{2\tau_s'}{\tau_s}+2\H+\Lambda\right)\delta'_{(1)}
 -\frac{k^2\tau_s}{3}q_\gamma'\right\}.
 \label{slip2}
 \ee
 The first bracket is from $\pi_\gamma$ in ${\cal S}$. The others are from the second term of Eq.~\eqref{slipexp}, where the last one is the largest part of $\Delta_\gamma''$ on small scales. The
-smaller terms that are dropped are in \code{docs/TightCoupling.ipynb}.
+smaller terms that are dropped are in \code{docs/TightCoupling.ipynb}. The effect of $\delta'$ on the $v_b'$ in ${\cal S}'$ is also dropped, as it is of relative order $\H\tau_s$.
 
 This has two uses:
 \begin{itemize}
@@ -948,10 +956,29 @@ E_2=\frac{\pi_\gamma}{4}-\frac58\tau_c\pi_\gamma' ,
 \ee
 where the second equation is to second order. The derivatives also act on $\tau_c$.
 
-The leading term is the standard result, and previously only some of the next-order terms were included. The equations have been rederived, correcting some second-order terms, and
-the code now includes the terms in Eq.~\eqref{pigamma}, apart from a few in the second derivative that make no difference. Tight coupling can then end at
-$k\tau_c=0.08$ for all $k$. With the previous expansion the limit was 0.065 at high $k$, and the
-largest errors were twice as large. At low $k$ it ends when $\tau_c/\tau=0.005$.
+The leading term of $\pi_\gamma$ is first order in $\tau_c$ and is the standard result. The $\frac{11}{6}$ term is second order: it was included before, but with some errors in $q_\gamma'$ that are now corrected.
+The last two terms are third order, and are new. The code includes all of Eq.~\eqref{pigamma}, except for some small terms: in the second derivative it only keeps the photon pressure term of $\sigma''+\frac34q_\gamma''$, and neglects the derivative of $\tau_c'/\tau_c$. It also neglects the anisotropic stress of massive neutrinos in $\sigma'$.
+
+The higher-order terms are needed because tight coupling ends at $k\tau_c=0.08$, when the coefficients $\frac{11}{6}$ and $\frac{83}{18}$ are not small enough to neglect them. Table~\ref{tab:tight} shows
+that the third-order terms reduce the error by more than a factor of 10. The errors grow rapidly if tight coupling ends later, to $2\times10^{-4}$ for $k\tau_c=0.1$. In 2.0.0 they were about $4\times10^{-4}$, although tight coupling ended earlier, at
+$k\tau_c=0.065$ for high $k$. At low $k$ it ends when $\tau_c/\tau=0.005$. Modes where the photons are damped before the end of recombination
+(Sec.~\ref{sec:damped}) contribute negligibly to the primary CMB spectra considered here. They can still affect the matter and hence lensing.
+We use $k\tau_c=0.2$ instead of 0.08 for these modes, subject to the same time limit or the earlier removal of the photons.
+
+\begin{table}
+\caption{Largest fractional error of the unlensed $C_l$ from the tight coupling and slip expansions, for $2\le l\le4000$ in a flat $\Lambda$CDM model with tight coupling ending at the default $k\tau_c=0.08$. This is compared to
+ending both expansions at $\tau_c/\tau=0.0005$ and tight coupling at $k\tau_c=0.0065$, all with \code{IntTolBoost}$=4$ so that integration errors are smaller.\label{tab:tight}}
+\begin{ruledtabular}
+\begin{tabular}{llcc}
+Anisotropic stress & Slip & $C_l^{TT}$ & $C_l^{EE}$\\
+\colrule
+third order & second order (default) & 0.9e-4 & 1.0e-4\\
+second order & second order & 1.2e-3 & 1.3e-3\\
+first order & second order & 3.9e-3 & 6.2e-3\\
+third order & first order & 6e-4 & 7e-4
+\end{tabular}
+\end{ruledtabular}
+\end{table}
 
 \section{Radiation that no longer matters}
 
@@ -973,12 +1000,12 @@ correction. Solving Eq.~\eqref{qg} for $\Delta_\gamma$ with $\pi_\gamma=0$ and $
 \Delta_\gamma=\Delta_\nu-\frac{4\opacity}{k}\left(v_b+\clz\right),\qquad q_\gamma=q_\nu,
 \label{rsa}
 \ee
-and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'$ are calculated from the matter perturbations only. This is by far the most important approximation at high $k$ (Table~\ref{tab:ablation}).
+and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'=-\H\clz-\kappa a^2\delta\rho/2k$ are calculated from the density perturbation of the matter only, neglecting pressure. The other equations use $\clz$ from all the components. This is by far the most important approximation at high $k$ (Table~\ref{tab:ablation}).
 
 The changes make it more accurate. The fluid is now used from $k\tau=41$ rather than 20, as this was the
 main error left in the lensing potential. It takes over before the accuracy of the
-three damped modes falls (or before reflections would return, where the hierarchy is truncated). The neutrinos are dropped, using Eq.~\eqref{rsa}, after $k\tau=45$ (multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost}) rather than 15. As before this is also not before
-$\min(\tau_{\rm end},\tau_{5\rm eq})$ (the end of recombination, or when the matter density is five times that of the radiation). The extra time takes few evaluations, and is the main reason why the matter power is more accurate at
+three damped modes falls (or before reflections would return, where the hierarchy is truncated). The neutrinos are dropped, using Eq.~\eqref{rsa}, after $k\tau=45$ (multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost}) rather than 15. Except for the diffusion switch below this is also no earlier than
+$\min(\tau_{\rm end},\tau_{5\rm eq})$, with the scale factor defining $\tau_{5\rm eq}$ multiplied by the same boosts. The extra time takes few evaluations, and is the main reason why the matter power is more accurate at
 $k=0.01$--$0.1\,h\,\Mpc^{-1}$.
 
 \subsection{Diffusion damping}\label{sec:damped}
@@ -1001,11 +1028,12 @@ The amplitude decays at half the rate multiplying $\Delta_\gamma'$, so as $e^{-(
 \ee
 The first term is from the slip (heat conduction), and the second from the anisotropic stress (viscosity). At early times when $R\gg1$ the viscosity dominates. This assumes $k\tau_c\ll1$, so it is only an estimate when $k\tau_c$ approaches 1.
 
-Once $(k/k_D)^2>10$, the oscillations have been reduced by a factor of more than $e^{10}$. What remains is the quasi-static response of the photons to the metric and baryons, which is
+We use $(k/k_D)^2>10$ to estimate when the oscillations are negligible. (Integrating the damping rate of the acoustic mode without assuming $k\tau_c\ll1$, the amplitude
+is then smaller by $e^{8.4}$ at $k=1.3\,\Mpc^{-1}$ and $e^{9.5}$ at $10\,\Mpc^{-1}$.) What remains is the quasi-static response of the photons to the metric and baryons, which is
 Eq.~\eqref{rsa} with its opacity term. The massless neutrinos do not diffuse, but their initial perturbations have streamed away if $k\tau\gg1$. The photon and
 massless neutrino equations are therefore no longer evolved after the first time when $(k/k_D)^2>10$ and $k\tau>100$, if this is before the end of recombination and while the photons are still
 diffusing ($k\tau_c<1$). (Both thresholds are multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} if that is larger than 1.) For the parameters used here this applies for $k>1.3\,\Mpc^{-1}$. At $k=10\,\Mpc^{-1}$ the
-radiation is dropped at $\tau=53\,\Mpc$. Previously this was at $\tau=356\,\Mpc$ for the neutrinos and 599\,\Mpc\ for the photons.
+radiation is dropped at $\tau=53\,\Mpc$. For an individual mode with $k\gtrsim43\,\Mpc^{-1}$ the photons are dropped directly from tight coupling. In a batch the drop waits for the last mode, so some modes can leave tight coupling first. In 2.0.0 at default CMB settings the corresponding times at $k=10\,\Mpc^{-1}$ were $356\,\Mpc$ for massless neutrinos and $599\,\Mpc$ for photons.
 
 This is used even though the radiation is not yet a negligible part
 of the background. It is the perturbations $\rho_\gamma\Delta_\gamma$ and $\rho_\nu\Delta_\nu$ that have to be negligible compared to $\rho_c\Delta_c$. From
@@ -1047,7 +1075,7 @@ works on all scales. The steps are:
 \item Write down the exact moment equations, to see what is unknown (Sec.~\ref{sec:moments}).
 \item Solve the non-relativistic problem exactly. The density is a memory integral over the past potential, and its
 response depends on one parameter $\alpha$, the ratio of the free-streaming and growth times (Sec.~\ref{sec:response}).
-\item Choose a closure for the unknown moments with two constants, so that the fluid has this response for all $\alpha$ (Sec.~\ref{sec:nuclosure}).
+\item Choose a closure for the unknown moments with two constants, fitted so that the fluid has this response to 0.3\% for all $\alpha$ (Sec.~\ref{sec:nuclosure}).
 \item Extend it to neutrinos that are not non-relativistic, using the static solution, which is known for any mass (Sec.~\ref{sec:nueqs}).
 \end{enumerate}
 
@@ -1160,7 +1188,7 @@ For a growing source, the derivatives in Eqs.~\eqref{nrmoments} and \eqref{chieq
 G_{\rm fluid}(\alpha)=\frac{c_1(\alpha+a_2)}{\alpha^3+a_2\alpha^2+c\av{q^2}\alpha+a_2c_1},\qquad c_1\equiv\frac{1}{\av{q^{-2}}}=2.6013.
 \label{Gfluid}
 \ee
-For any $c$ and $a_2$ this is exact at $\alpha\to0$, because the relaxation is to the exact static state, and is also correct at leading order for $\alpha\to\infty$, because mass and momentum are conserved. The two
+For any $a_2>0$ and $c\av{q^2}>c_1$ (needed for the fluid to be stable) this is exact at $\alpha\to0$, because the relaxation is to the exact static state, and is also correct at leading order for $\alpha\to\infty$, because mass and momentum are conserved. The two
 constants only have to describe the transition between these. Fitting $G(\alpha)$ for all $\alpha$ gives
 \be
 a_2=4.88474,\qquad c=1.25200,
@@ -1225,7 +1253,7 @@ fluid response, Eq.~\eqref{Gfluid}.}
 \subsection{General equations}\label{sec:nueqs}
 
 The code evolves four variables for each mass eigenstate, $\Delta_\nu$, $\Delta_P$, $q_\nu$ and $\pi_\nu$. The density and flux obey the exact Eqs.~\eqref{first} and \eqref{fluxeq}. For the stresses, the
-closure of the last section is applied to Eqs.~\eqref{Pexact} and \eqref{piexact}: the flux of the pressure is $c$ times that of a bulk flow, and relaxation terms replace the octupole,
+closure of the last section is applied to Eqs.~\eqref{Pexact} and \eqref{piexact}: the flux of the pressure is $c$ times that of a bulk flow, and relaxation terms replace the octupole and the rest of $g$,
 \begin{align}
 \Delta_P'&=-D\Delta_P-\frac k3\left[g+\Pdot(\clz-\sigma)\right]-\Gamma\left(\Delta_P^N-\csnu\Delta_\nu^N\right),\label{Pfluid}\\
 \pi_\nu'&=-D\pi_\nu+\frac{2k}{5}g-\Gamma\pi_\nu ,\label{last}
@@ -1240,7 +1268,7 @@ $\pi_\nu=0$ in the Newtonian gauge, so the relaxation term uses the Newtonian ga
 \Delta_\nu^N=\Delta_\nu-3(1+w)\frac{\H\sigma}{k},\qquad \Delta_P^N=\Delta_P-\Pdot\frac{\H\sigma}{k}.
 \ee
 The pressure and anisotropic stress are separate variables because gravity depends on the anisotropic stress, and only the combination $\Delta_P-\frac23\pi_\nu$ was determined by the response of the density. They are
-taken to relax at the same rate. In the non-relativistic limit $\Pdot\to5w=5\av{q^2}/(3a^2m^2)$ and $D\to2\H$, and $\Delta_P-\frac23\pi_\nu$ then obeys Eq.~\eqref{chieq}. No potential appears explicitly, so the neutrinos respond to everything that sources
+taken to relax at the same rate. In the non-relativistic limit $\Pdot\to5w=5\av{q^2}/(3a^2m^2)$ and $D\to2\H$, and $\chi=(am)^2(\Delta_P-\frac23\pi_\nu)$ then obeys Eq.~\eqref{chieq}. No potential appears explicitly, so the neutrinos respond to everything that sources
 the metric, including radiation and clustering dark energy.
 
 The coefficients are functions only of $am$ for a thermal distribution:
@@ -1263,9 +1291,10 @@ increases with time as the neutrinos slow down. The density lags behind its stat
 $\delta f=\epsilon^2f'\Psi/q+h$, the correction obeys $h'+ikv\mu h=-2\H a^2m^2f'\Psi/q$. The solution at first order in $\H/k$, averaged over directions, is $h=-\pi\H a^2m^2\epsilon f'\Psi/(kq^2)$, and therefore
 \be
 \frac{\Delta_\nu^N}{-B\Psi}=1-\frac{\H}{k}\,\frac{\pi (am)^2\left[\half (am)^2+\frac{\pi^2}{6}\right]}{B\int\ud q\,q^2\epsilon f}
-+O(\H^2/k^2).
++O\!\left(\frac{\H^2}{k^2}\ln\frac k\H\right).
 \label{lag}
 \ee
+(The logarithm is from the slowest neutrinos, which take the longest to cross a wavelength.)
 The corresponding lag of the fluid can be found in the same way from Eqs.~\eqref{first}, \eqref{fluxeq}, \eqref{Pfluid} and \eqref{last}. The rate that would reproduce Eq.~\eqref{lag} has the two limits given above. The value 70 was chosen by comparison with exact solutions at $z=5$--50, and is
 close to a fit to the lag: the lag of the fluid is then within 6\% of Eq.~\eqref{lag} for $am\ge4$. For smaller $am$ the lag is too large, by up to a factor of about 2, but there it is a small effect. For $am\gg1$ the lag is fixed by the constants already chosen: it is $2(c\av{q^2}\av{q^{-2}}-1)/a_2=2.14$ in units of $am\H/k$, compared to the exact
 $\pi/(2\ln2)=2.27$. (This is the first-order term in $\alpha$ of $1-G$.)
@@ -1286,7 +1315,7 @@ For eigenstates of $0.06$ to $0.5\,\eV$ with $\Omega_ch^2$ from 0.03 to 0.3, $H_
 a hierarchy with many momenta and multipoles to 0.5\% for $0.06\,\eV$ and 0.1\% for heavier eigenstates, for $k<0.3\,h\,\Mpc^{-1}$. The
 total matter agrees to $2\times10^{-4}$ for $k<5\,h\,\Mpc^{-1}$. These errors change little with the cosmology.
 
-\subsection{Fast relaxation at high \texorpdfstring{$k$}{k}}
+\subsection{Fast relaxation at high \texorpdfstring{$k$}{k}}\label{sec:fast}
 
 For $k\gg am\H$ the relaxation is much faster than the expansion, and would itself limit the step size. By then $\Delta_\nu$ is tiny, and close to
 the quasi-static solution. In the CDM frame Eqs.~\eqref{newtonian} and \eqref{static} are
@@ -1295,14 +1324,31 @@ the quasi-static solution. In the CDM frame Eqs.~\eqref{newtonian} and \eqref{st
 \Delta_P=\Pdot\frac{\H\sigma}{k}-(1+w)\Psi,\qquad q_\nu=-(1+w)\sigma,\qquad \pi_\nu=0,
 \label{staticcdm}
 \ee
-where $\Psi$ is found from the total density and heat flux, neglecting anisotropic stress. As for the baryon drag, the state that is reached matters but not how fast it is reached, so the rate can be limited. When $\Gamma>\Gamma_{\rm max}=300\H$ the derivative of each variable $y$ is changed to
+where $\Psi$ is found from the total density and heat flux, neglecting anisotropic stress. As for the baryon drag, the state that is reached matters but not how fast it is reached, so the
+rate can be limited. When $\Gamma>\Gamma_{\rm max}=50\H$ (more for larger \code{AccuracyBoost}) and the photons are no longer evolved, the derivative of each variable $y$ is changed to
 \be
-y'=(1-\lambda)\,y'_{\rm fluid}+\lambda\left[\Gamma_{\rm max}\left(y_{\rm static}-y\right)+y'_0\right],\qquad
+y'=(1-\lambda)\,y'_{\rm fluid}+\lambda\left[\Gamma_{\rm max}\left(y_{\rm target}-y\right)+y'_0\right],\qquad
 \lambda=1-\left(\Gamma_{\rm max}/\Gamma\right)^2 .
+\label{limited}
 \ee
-The rate is then never much larger than $\Gamma_{\rm max}$. The term $y_0'$ is only used for the flux, where
-$y_0'=\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$ (the exact $q_\nu'$ at the static $\Delta_P$ and $\pi_\nu=0$, which equals $q_{\rm static}'$ when $q_\nu=q_{\rm static}$). Without it the flux would lag, and as the total flux drives $\eta$ this would slowly
-violate momentum conservation. The change is continuous in $k$ and time, since a sharp change of equations costs rejected steps.
+The rate is then at most $\frac54\Gamma_{\rm max}$, but Eqs.~\eqref{first} and \eqref{fluxeq} are no longer exact.
+
+The target is not quite the static solution, as the static density $\Delta_{\rm s}=-(1+w)\Psi/\csnu$ grows, and the density lags behind it. The factor $(1+w)/\csnu$ is
+approximately proportional to $a^{2-6\csnu}$, and $\Psi\propto D_+/a$ where the growth of the matter is $\ud\ln D_+/\ud\ln a\approx\Omega_m(a)^{0.55}$, so the growth rate is about $g\H$ with
+\be
+g=1-6\csnu+\Omega_m(a)^{0.55}.
+\ee
+For non-relativistic neutrinos, Eq.~\eqref{Gfluid} at first order in $\alpha=g\H am/k$ gives a density that is smaller by a fraction $\ell\,g\H/\Gamma$, with $\ell=c\av{q^2}\av{q^{-2}}-1=5.23$. We use
+\be
+\Delta_\nu^N=\Delta_{\rm s}\left[1+\frac{\ell}{1+10\csnu}\frac{g\H}{\Gamma}\right]^{-1},\qquad q_\nu^N=-\frac{g\H}{k}\Delta_\nu^N .
+\ee
+The factor $1/(1+10\csnu)$ is a simple interpolation for neutrinos that are still becoming non-relativistic, where the lag is smaller: at $am=5.4$ in a constant potential Eq.~\eqref{lag} gives $4.56\H/\Gamma$, compared to
+$7.98\H/\Gamma$ without this factor and $4.46\H/\Gamma$ with it. The flux follows from the continuity equation at leading order: for constant potentials, using
+$\Delta_P^N=-(1+w)\Psi$ and $\ud\ln[(1+w)/\csnu]/\ud\ln a=2+3w-9\csnu$, it gives exactly $2-6\csnu$ in place of $g$. These replace the zeroth-order terms in the density and flux of
+Eq.~\eqref{staticcdm}. The term $y_0'$ is $g\H\Delta_\nu^N$ for the density, and for the flux is $\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$ (the exact $q_\nu'$ at the static $\Delta_P$ and $\pi_\nu=0$).
+Without the latter the flux would lag, and as the total flux drives $\eta$ this would slowly violate momentum conservation. The change is continuous where $\Gamma$ reaches $\Gamma_{\rm max}$, since a sharp
+change of equations costs rejected steps. Using the static response without the lag needs a much larger $\Gamma_{\rm max}$: with $300\H$ the error of the density was still 1.4\%.
+The density is far below the error tolerance at high $k$, so the step is also limited explicitly to keep the relaxation stable.
 
 \subsection{When the fluid is used}\label{sec:fluidswitch}
 
@@ -1339,8 +1385,8 @@ The reference is a direct solution: the Boltzmann equation for each $q$ is integ
 $\eta'$ and $\sigma$ from CAMB, with several hundred or more momenta, converged to better than $10^{-3}$.
 Table~\ref{tab:nufluid} has the largest errors in the current code. The errors of a few percent are at times before the change to the fluid, or soon after
 it, and come from the few momenta of the hierarchy. They have a negligible effect on the total matter.
-On smaller scales, errors reach about 1\% just above the $k$ where the limit on the relaxation rate starts to apply ($5\,\Mpc^{-1}$ for $0.06\,\eV$ today, or
-$0.8\,\Mpc^{-1}$ for $0.01\,\eV$), but the neutrinos are then so smooth that the total matter changes by less than $10^{-5}$.
+The limit on the relaxation rate starts to apply at $k\approx0.8\,\Mpc^{-1}$ for $0.06\,\eV$ today, or $0.14\,\Mpc^{-1}$ for $0.01\,\eV$. It changes the density by less than 0.5\% at $z\le10$ for eigenstates
+of 0.01 to $1\,\eV$, and the total matter by less than $10^{-4}$.
 
 \begin{table}
 \caption{Largest error (\%) of $\Delta_\nu/\Delta_c$ with the fluid, for $k$ from 0.001 to $0.5\,\Mpc^{-1}$ ($0.3\,\Mpc^{-1}$ for the normal hierarchy).\label{tab:nufluid}}
@@ -1387,15 +1433,16 @@ history of the potential, and needs no function of scale.
 These do not change the physical approximations, but are part of the reduction in time. Each has a note in \code{docs/changelog}.
 \begin{itemize}
 \item \textbf{Modes evolved together.} Four neighbouring wavenumbers are integrated with the same steps, so the equations vectorize, and
-the background is only calculated once for the four. This needs slightly more evaluations but halves the time.
+the background is only calculated once for the four. This needs slightly more evaluations but halves the time. The ratio of the largest to smallest $k$ is at most
+1.3, or 2.1 for batches selected for the diffusion switch, as the number of steps then depends little on $k$.
 \item \textbf{Integrator.} A Runge-Kutta method of order 7(5) with small phase errors for oscillations replaces the Dormand-Prince 5(4) method. The step is no longer cut
-at every time where the sources are needed: they are interpolated within the step. The largest steps allowed are also longer, as the error estimate is now reliable
+at every time where the sources are needed: they are interpolated within the step (except in tight coupling). The largest steps allowed are also longer, as the error estimate is now reliable
 for modes outside the horizon (20 rather than 2\,\Mpc\ before the end of recombination for $k<0.02\,\Mpc^{-1}$, and up to 300 rather than 20\,\Mpc\ after it). Low
 $k$ gain most from this (Fig.~\ref{fig:cost}).
-\item \textbf{Dark energy.} The sound speed of dark energy fluids is limited so that $c_sk\le200\H$, as sound waves far inside the sound horizon have
-no effect.
+\item \textbf{Dark energy.} The sound speed of dark energy fluids is limited so that $c_sk\le100\H$ (more for larger \code{AccuracyBoost}), as sound waves far inside the sound horizon have
+little effect on the other components for the models considered here. There is no limit with custom sources or time evolution output, which can use the dark energy perturbations.
 \item \textbf{Line-of-sight integration.} The integral is done for blocks of multipoles and wavenumbers together, so that it vectorizes and reads
-the Bessel functions from cache. There are fewer time steps (497 rather than 1107 for $l_{\rm max}=4000$), which are longer where the sources are smooth, and
+the Bessel functions from cache. There are fewer time steps (462 rather than 1107 for $l_{\rm max}=4000$), which are longer where the sources are smooth, and
 fewer wavenumbers in the final integral (3078 rather than 4982) from a more accurate quadrature.
 \item \textbf{Non-linear corrections.} The HMcode integrals share more work between wavenumbers and redshifts.
 \item \textbf{Lensing.} The correlation function integral is vectorized.
@@ -1445,11 +1492,11 @@ photons (Sec.~\ref{sec:damped}): a quasi-steady state is used once $(k/k_D)^2>13
 \item \emph{Massive neutrinos.} They solve for each momentum, so there is no closure error and any distribution can be used. The fluid of Sec.~\ref{sec:fluid} is much faster, but has a fixed accuracy and is fitted to a thermal distribution.
 \item \emph{Late times.} Their small-scale approximation keeps the oscillations from free streaming, which are dropped in Sec.~\ref{sec:late}. This makes no difference to the spectra, but gives much more accurate radiation multipoles.
 \end{itemize}
-Their aim is high precision at a cost that increases slowly with $k$, rather than speed at default accuracy. With one thread on the same machine, linear matter power to $k_{\rm max}=100\,\Mpc^{-1}$ takes 10\,s with CLASSIER, 13\,s with CLASS 3.4.5, and 0.08\,s here (0.8\,s with
-\code{AccuracyBoost} and \code{lAccuracyBoost} of 3). A lensed CMB calculation to $l_{\rm max}=4000$ takes 19, 4.3 and 0.15\,s.
+Their aim is high precision at a cost that increases slowly with $k$, rather than speed at default accuracy. With one thread on the same machine, linear matter power to $k_{\rm max}=100\,\Mpc^{-1}$ takes 10\,s with CLASSIER, 13\,s with CLASS 3.4.5, and 0.05\,s here (0.7\,s with
+\code{AccuracyBoost} and \code{lAccuracyBoost} of 3). A lensed CMB calculation to $l_{\rm max}=4000$ takes 19, 4.3 and 0.12\,s. (As in Table~\ref{tab:stages}, the times here include later changes, scaled from a different machine.)
 
-CLASSIER is also a good independent test of the approximations here. For $\sum m_\nu=0.06\,\eV$, with the accuracy settings of CLASSIER increased, $\Delta_\nu/\Delta_c$ agrees to about 0.2\% for $0.001\le k\le1\,\Mpc^{-1}$ at $z=0$, 1 and 5, and 1.4\% for $k$ up to
-$30\,\Mpc^{-1}$. The shape of the total matter transfer function at $z=0$ agrees to about $10^{-4}$ for $k\le5\,\Mpc^{-1}$, and to the same accuracy for $k$ up to $90\,\Mpc^{-1}$ if there is no reionization. With reionization there is a difference of 0.8\% at $k=90\,\Mpc^{-1}$, which
+CLASSIER is also a good independent test of the approximations here. For $\sum m_\nu=0.06\,\eV$, with the accuracy settings of CLASSIER increased, $\Delta_\nu/\Delta_c$ agrees to about 0.2\% for $0.001\le k\le1\,\Mpc^{-1}$ at $z=0$, 1 and 5. For $k$ up to
+$30\,\Mpc^{-1}$ the difference was 1.4\% before the lag was included in the limited response of Sec.~\ref{sec:fast}. The shape of the total matter transfer function at $z=0$ agrees to about $10^{-4}$ for $k\le5\,\Mpc^{-1}$, and to the same accuracy for $k$ up to $90\,\Mpc^{-1}$ if there is no reionization. With reionization there is a difference of 0.8\% at $k=90\,\Mpc^{-1}$, which
 was the same in 2.0.0. It is from the baryon pressure: CLASS includes the Compton heating of the reionized gas by the CMB, but by default CAMB calculates the sound speed as if there were no reionization (neither includes photo-heating by default, which has a much larger effect).
 
 \section{Where this is in the code}
@@ -1461,13 +1508,17 @@ neutrino fluid. \code{equations\_scalar\_nu.f90}: the damped modes (\code{Hierar
 \code{slip\_ep}, \code{damped\_exponent}, \code{baryon\_drag\_max\_rate}, \code{nu\_fluid\_*}), and the times when they change
 (\code{GetScalarSwitchTimes}, \code{GetDampedTime}).
 \item \code{equations\_batch.f90}: modes evolved together, which are chosen to use the same approximations.
-\item Tests: \code{testMassiveNuFluid} compares with the exact neutrino solution, and \code{docs/TightCoupling.ipynb} checks the tight coupling
+\item Tests: \code{testMassiveNuFluid} compares with the direct neutrino solution, and \code{docs/TightCoupling.ipynb} checks the tight coupling
 expansion against the code.
 \end{itemize}
 
 \begin{thebibliography}{9}
 \bibitem{Blas:2011rf} D.~Blas, J.~Lesgourgues and T.~Tram, ``The Cosmic Linear Anisotropy Solving System (CLASS) II: Approximation schemes'',
 JCAP {\bf 07}, 034 (2011), \arxiv{1104.2933}.
+\bibitem{CyrRacine:2010bk} F.-Y.~Cyr-Racine and K.~Sigurdson, ``Photons and baryons before atoms: Improving the tight-coupling approximation'',
+Phys. Rev. D {\bf 83}, 103521 (2011), \arxiv{1012.0569}.
+\bibitem{Pitrou:2010ai} C.~Pitrou, ``The tight-coupling approximation for baryon acoustic oscillations'',
+Phys. Lett. B {\bf 698}, 1 (2011), \arxiv{1012.0546}.
 \bibitem{Lewis:2002nc} A.~Lewis and A.~Challinor, ``Evolution of cosmological dark matter perturbations'', Phys. Rev. D {\bf 66}, 023531 (2002),
 \href{https://arxiv.org/abs/astro-ph/0203507}{arXiv:astro-ph/0203507}.
 \bibitem{Lee:2026classier} N.~Lee and M.~Kamionkowski, ``Cosmological perturbations with integral equations: an efficient method for photons, massless neutrinos and massive neutrinos'',

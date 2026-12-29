@@ -1176,8 +1176,8 @@
         ! Max_eta_k is much larger than needed for the CMB temperature and polarization in order to get CMB lensing
         ! (or redshift window spectra) accurately. The lensing sources are smooth in time, and number count and
         ! lensing windows have their own time steps, so the time sampling of recombination only depends on the range
-        ! needed for the CMB (with windows, changing CMB C_l by up to 1e-4).
-        rec_qeta = min(maximum_qeta, max(20000._dl, 5._dl*maximum_l))
+        ! needed for the CMB (with windows, changing CMB C_l by up to 1e-4). The step is at most 4 Mpc (if flat).
+        rec_qeta = min(maximum_qeta, max(16000._dl, State%tau0, 3.5_dl*maximum_l))
     else if (CP%CustomSources%num_custom_sources > 0 .and. State%num_redshiftwindows > 0) then
         ! Custom sources may vary faster, but do not need the very large range for lensing by nearby windows
         rec_qeta = min(maximum_qeta, max(100000._dl, 40._dl*maximum_l))
@@ -1356,8 +1356,9 @@
         R%points = nu_array(1:nmax)/State%curvature_radius
         deallocate(nu_array)
     else
-        lastnu = 3
+        lastnu = max(3, nint(R%points(1)*State%curvature_radius))
         nmax = 1
+        R%points(1) = lastnu/State%curvature_radius
 
         do i = 2, R%npoints
             nu = nint(R%points(i)*State%curvature_radius)
@@ -1367,7 +1368,6 @@
                 R%points(nmax) = nu/State%curvature_radius
             end if
         end do
-        R%points(1) = 3/State%curvature_radius
     end if
 
     R%Lowest = R%points(1)
@@ -1434,11 +1434,14 @@
     ! Output transfer functions for k larger than used for C_l computation
     integer, allocatable :: batch_first(:), batch_n(:)
     integer nbatch, ib
+    real(dl) total_cost
 
     if (DebugMsgs .and. FeedbackLevel > 0) &
         call WriteFormat('Transfer k values: %d', State%MT%num_q_trans - n_source_points)
 
-    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
+    total_cost = 0
+    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., total_cost, &
+        batch_first, batch_n, nbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
     do ib = 1, nbatch
         if (global_error_flag == 0) call GetTransfer(n_source_points + batch_first(ib), batch_n(ib))
@@ -1463,11 +1466,13 @@
 
     end subroutine SetModeEV
 
-    subroutine GetBatches(q, TransferOnly, batch_first, batch_n, nbatch)
+    subroutine GetBatches(q, TransferOnly, total_cost, batch_first, batch_n, nbatch)
     ! Divide the modes with wavenumbers q into batches for batched evolution, batch_first and batch_n giving the
-    ! first index and number of modes of each batch
+    ! first index and number of modes of each batch. The estimated work is added to total_cost, that of the
+    ! modes to be evolved in the same parallel loop
     real(dl), intent(in) :: q(:)
     logical, intent(in) :: TransferOnly
+    real(dl), intent(inout) :: total_cost
     integer, allocatable, intent(out) :: batch_first(:), batch_n(:)
     integer, intent(out) :: nbatch
     integer keys(batch_key_size, size(q)), i
@@ -1480,8 +1485,9 @@
         call ScalarBatchKey(EV, GetTauStart(q(i)), keys(:, i), costs(i))
     end do
     !$OMP END PARALLEL DO
+    total_cost = total_cost + sum(costs)
     allocate(batch_first(size(q)), batch_n(size(q)))
-    call MakeScalarBatches(keys, costs, q, batch_first, batch_n, nbatch)
+    call MakeScalarBatches(keys, costs, total_cost, q, batch_first, batch_n, nbatch)
 
     end subroutine GetBatches
 
@@ -1512,12 +1518,14 @@
     ! they overlap with the sources rather than running on their own afterwards.
     integer, allocatable :: batch_first(:), batch_n(:), tbatch_first(:), tbatch_n(:)
     integer nbatch, ntbatch, ib
+    real(dl) total_cost
 
-    call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., &
+    total_cost = 0
+    call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., total_cost, &
         batch_first, batch_n, nbatch)
     ntbatch = 0
     if (CP%WantTransfer) call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., &
-        tbatch_first, tbatch_n, ntbatch)
+        total_cost, tbatch_first, tbatch_n, ntbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
     do ib = 1, ntbatch + nbatch
         if (global_error_flag /= 0) cycle
@@ -1945,7 +1953,8 @@
         call SetClosedkValuesFromArr(ThisCT%q, .true.)
         ! half end at top for consistency with flat if tail not converged
         call ThisCT%q%Getdpoints(half_ends=.true.)
-        ThisCT%q%dpoints(1) = 1/State%curvature_radius
+        if (nint(ThisCT%q%points(1)*State%curvature_radius) == 3) &
+            ThisCT%q%dpoints(1) = 1/State%curvature_radius
         deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
         allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
             min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
@@ -2195,12 +2204,9 @@
             llmax = min(llmax, nint(nu) - 1) ! nu >= l+1
         end if
     else
-        llmax = nint(IV%q*State%DMt0)
-        if (llmax < 15) then
-            llmax = 17 ! AL Sept2010 changed from 15 to get l=16 smooth
-        else
-            llmax = nint(nu*State%rofChi(State%tau0/State%curvature_radius + sixpibynu))
-        end if
+        ! Bessel functions are negligible for l further than this above the turning point at tau0
+        llmax = nint(IV%q*State%DMt0 + &
+            max(6*const_pi, 4.5_dl*(IV%q*State%DMt0)**(1._dl/3))*cosh(State%tau0/State%curvature_radius))
     end if
 
     do j = 1, ThisCT%ls%nl
@@ -2408,8 +2414,7 @@
     real(dl), intent(in) :: weight(nsteps), src(3, nsteps)
     real(dl), intent(out), dimension(bessel_block) :: sum1, sum2
     real(dl), dimension(bessel_block) :: t1, t2
-    real(dl) :: J_l
-    real(bessel_kind) :: a2
+    real(bessel_kind) :: a2, J_l(bessel_block)
     integer :: n, m, ix
 
     t1 = 0
@@ -2417,11 +2422,15 @@
     do n = 1, nsteps
         ix = bes_index(n)
         a2 = real(weight(n), bessel_kind)
-        !$OMP SIMD PRIVATE(J_l)
+        ! (separate loops, as gfortran uses slow gather instructions for a single loop)
+        !$OMP SIMD
         do m = 1, bessel_block
-            J_l = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
-            t1(m) = t1(m) + src(1, n)*J_l
-            t2(m) = t2(m) + src(2, n)*J_l
+            J_l(m) = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
+        end do
+        !$OMP SIMD
+        do m = 1, bessel_block
+            t1(m) = t1(m) + src(1, n)*J_l(m)
+            t2(m) = t2(m) + src(2, n)*J_l(m)
         end do
     end do
     sum1 = t1
@@ -2480,7 +2489,7 @@
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: q_first, nq
     type(IntegrationVars) :: IV
-    integer :: i, j, jb, j1, j2, m, n, n1, s_ix, llmax, nl_max, nsource, first_custom, nwin, j_win_need
+    integer :: i, j, jb, j1, j2, m, n, n1, s_ix, nl_max, nsource, first_custom, nwin, j_win_need
     integer :: ls(max_bessels_l_index)
     integer :: nl(nq) ! multipoles up to index nl contribute
     integer, dimension((max_bessels_l_index - 1)/bessel_block + 1, nq) :: n_start, n_start_win, n_end
@@ -2685,9 +2694,7 @@
     real(dl) :: tmin
     logical :: do_int(max_bessels_l_index)
 
-    llmax = nint(IV%q*State%tau0 + 6*const_pi)
-    if (nint(IV%q*State%tau0) < 15) llmax = 17 ! get l=16 smooth
-    nl(i) = count(ls <= llmax .and. x_start <= IV%q*(State%tau0 - State%TimeSteps%points(2)))
+    nl(i) = count(x_start <= IV%q*(State%tau0 - State%TimeSteps%points(2)))
 
     ! Use all multipoles up to the last that a window needs here, then only those used for the CMB spectra (and
     ! their crosses with windows), skipping samples that are only there for windows (ResolveWindowBAO)
@@ -4031,7 +4038,9 @@
     out = 0._dl
     if (last_ix > 0) then
         phi_vals(1) = 0.5_dl*phi_vals(1)
-        if (last_ix > 1) phi_vals(last_ix) = 0.5_dl*phi_vals(last_ix)
+        ! phi = 0 at tau0 (chi=0), so the last step before it has full weight to include the final interval
+        if (last_ix > 1 .and. .not. (isgn < 0 .and. start_n + last_ix - 1 == State%TimeSteps%npoints - 1)) &
+            phi_vals(last_ix) = 0.5_dl*phi_vals(last_ix)
 
         src_ix = start_n
 
@@ -4129,7 +4138,7 @@
     ! y1_is_olver: the incoming y1 is already u_olver(l, K, nu, chi) at the incoming chi.
 
     type(IntegrationVars) :: IV
-    integer l, nIntSteps, nstart, nend, isgn, i, step_ix, nSubSteps, src_ix, last_ix, K
+    integer l, nIntSteps, nstart, nend, isgn, i, step_ix, nSubSteps, K
     real(dl) nu, dtau, num1, num2, delchi, scalel
     real(dl) nu2, chi, chiDisp, chiDispTop
 
@@ -4292,22 +4301,7 @@
     chi = chi_now
     y1 = y_now
 
-    last_ix = i
-    if (last_ix > 0) then
-        phi_vals(1) = 0.5_dl*phi_vals(1)
-        if (last_ix > 1) phi_vals(last_ix) = 0.5_dl*phi_vals(last_ix)
-        src_ix = nstart
-        do step_ix = 1, last_ix
-            phi = phi_vals(step_ix)
-            out(1) = out(1) + phi*IV%Source_q(src_ix, 1)
-            out(2) = out(2) + phi*IV%Source_q(src_ix, 2)
-            out(3) = out(3) + phi*IV%Source_q(src_ix, 3)
-            if (ThisSources%SourceNum > 3) out(4:) = out(4:) + phi*IV%Source_q(src_ix, 4:)
-            src_ix = src_ix - isgn
-        end do
-    end if
-
-    out = out*dchisource*State%curvature_radius
+    call AddRangeSources(IV, phi_vals, i, nstart, isgn, dchisource, out)
 
     end subroutine DoRangeIntTensor
 

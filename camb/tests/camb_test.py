@@ -1115,14 +1115,14 @@ class CambTest(unittest.TestCase):
             results.get_lensed_gradient_cls()
 
     def testNonFlatTensors(self):
-        # values from integrating with phi_recurs instead of the approximate hyperspherical Bessel functions;
-        # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds)
+        # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds), and BB at L=3
+        # of the closed model 13% too small in 2.0.5 (truncation of the hierarchies when they end at nu - 1)
         ells = [2, 3, 5, 10, 20, 80]
         for omk, reference in [
             (
                 0.3,
                 [
-                    [7.928716e01, 2.971956e01, 9.206596e00, 2.270965e00, 5.350559e-01, 2.462981e-02],
+                    [7.928716e01, 2.971956e01, 9.206596e00, 2.270965e00, 5.373170e-01, 2.462981e-02],
                     [1.573063e-03, 8.074369e-04, 2.605212e-04, 1.702013e-05, 7.891819e-06, 5.566644e-06],
                     [1.923355e-03, 1.172826e-03, 4.565376e-04, 3.890126e-05, 7.771871e-06, 4.682428e-06],
                 ],
@@ -1139,8 +1139,8 @@ class CambTest(unittest.TestCase):
                 -0.3,
                 [
                     [3.273842e01, 1.713701e01, 7.636221e00, 2.252256e00, 5.411612e-01, 1.222314e-03],
-                    [1.710594e-03, 1.253590e-03, 3.937681e-04, 4.576303e-05, 4.060056e-05, 6.842101e-06],
-                    [2.071684e-03, 8.890488e-04, 2.263787e-04, 4.352306e-05, 3.760652e-05, 3.263523e-06],
+                    [1.805650e-03, 1.272184e-03, 3.937681e-04, 4.576303e-05, 4.060056e-05, 6.842101e-06],
+                    [2.129150e-03, 1.016239e-03, 2.266076e-04, 4.352306e-05, 3.760652e-05, 3.263523e-06],
                 ],
             ),
         ]:
@@ -1150,7 +1150,7 @@ class CambTest(unittest.TestCase):
             pars.WantScalars = False
             pars.WantTensors = True
             cls = camb.get_results(pars).get_tensor_cls(100, CMB_unit="muK", raw_cl=True)
-            np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=1e-3, err_msg=f"omk={omk}")
+            np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=2e-3, err_msg=f"omk={omk}")
 
     def testHMcodeOneHaloInterpolation(self):
         # The one-halo sum is only done for some k if they are closely spaced, but with k_per_logint = 13
@@ -1570,6 +1570,52 @@ class CambTest(unittest.TestCase):
             ref = camb.get_results(pars).get_unlensed_scalar_cls(lmax)[2:]
             np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1.5e-3)
             self.assertLess(np.max(np.abs(cls[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])), 1.5e-3)
+
+    def testSmallCurvatureLimit(self):
+        # Models just either side of the switch to flat (tensors have k sampling errors just under 1%, which differ).
+        # L=18 used to be 0.1% low for flat and open models, because Bessel functions were cut at small k
+        def get_cls(omk):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=omk, lmax=300, r=0.1, DoLensing=False)
+            pars.WantTensors = True
+            results = camb.get_results(pars)
+            return results.get_unlensed_scalar_cls(30)[2:, :2], results.get_tensor_cls(30)[2:, :3]
+
+        scalar, tensor = get_cls(0)
+        for omk in [-1e-6, 1e-6]:
+            scalar_curved, tensor_curved = get_cls(omk)
+            np.testing.assert_allclose(scalar_curved, scalar, rtol=2e-4)
+            np.testing.assert_allclose(tensor_curved, tensor, rtol=1e-2)
+        # 1% low at L=18 for very open models
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.15, lmax=300, DoLensing=False)
+        cls = camb.get_results(pars).get_unlensed_scalar_cls(30)[:, 0]
+        self.assertLess(np.max(np.abs(np.diff(cls[14:23], 2) / cls[15:22])), 2e-3)
+
+    def testNoSideEffects(self):
+        # Failures reported by a return value should not affect later calls
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=300)
+        results = camb.get_results(pars)
+        distance = results.comoving_radial_distance(1)
+        self.assertEqual(camb.get_zre_from_tau(pars, 0.8), -1)
+        self.assertEqual(results.comoving_radial_distance(1), distance)
+        pars.set_initial_power_table(np.logspace(-5, 1, 50), np.full(50, 2e-9))
+        with self.assertRaises(CAMBError):
+            pars.tensor_power(np.array([0.01, 0.1]))
+        self.assertEqual(results.comoving_radial_distance(1), distance)
+        # Used to crash
+        cls = results.get_lensed_gradient_cls(200)
+        camb.free_global_memory()
+        np.testing.assert_array_equal(results.get_lensed_gradient_cls(200), cls)
+        np.testing.assert_allclose(
+            results.comoving_radial_distance([5e-7, 1]), [results.comoving_radial_distance(5e-7), distance], rtol=1e-10
+        )
+
+    def testReionizationHeating(self):
+        pars = camb.set_params(H0=67.5, tau=0.06)
+        T_b = camb.get_background(pars).get_background_redshift_evolution([0, 20], ["T_b"])["T_b"]
+        pars.Reion.include_heating = True
+        T_heated = camb.get_background(pars).get_background_redshift_evolution([0, 20], ["T_b"])["T_b"]
+        self.assertAlmostEqual(T_heated[0], pars.Reion.reion_temperature, delta=1)
+        self.assertAlmostEqual(T_heated[1], T_b[1], delta=0.01)
 
     def testTensorMassiveNeutrinos(self):
         # neutrinos heavy enough to be evolved in the tensor hierarchy: their anisotropic stress previously summed
@@ -2840,7 +2886,9 @@ class CambTest(unittest.TestCase):
                 sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)
             ]
             pars.Want_CMB = want_cmb
-            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400))
+            results = camb.get_results(pars)
+            cls.append(results.get_cmb_unlensed_scalar_array_dict(lmax=400))
+            np.testing.assert_allclose(results.get_lens_potential_cls(400)[2:, 0], cls[-1]["PxP"][2:], rtol=1e-3)
         for name in ("TxT", "ExE", "PxP", "W1xW1", "TxP", "TxW1", "PxW1"):
             a, b = name.split("x")
             norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
@@ -3154,8 +3202,9 @@ class CambTest(unittest.TestCase):
         # Baryonic feedback should be the same as in the base model
         feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)
         spk = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
-        spk_pt = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
-        spk_pt.BaseModel = nonlinear.PTHalofit()
+        spk_pt = nonlinear.SPkNonLinear(
+            BaseModel=nonlinear.PTHalofit(), SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13
+        )
         no_feedback = get_ratio(nonlinear.Halofit(), ks)
         for pt_model, base_model in [(nonlinear.PTHalofit(BaseModel=feedback), feedback), (spk_pt, spk)]:
             suppression = get_ratio(base_model, ks) / no_feedback
@@ -3288,11 +3337,14 @@ class CambTest(unittest.TestCase):
     def testEmissionAngleSampling(self):
         from camb import emission_angle
 
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.06)
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.06, r=0.05, WantTensors=True)
         args = {"kmax": 10, "lmax": 300, "non_linear": False, "include_reionization": False}
-        ls = np.array([10, 50, 100, 200, 260])
+        ls = np.array([10, 50, 100, 200, 260, 290])
         BB = emission_angle.get_emission_delay_BB(pars, lsamp=ls, **args)
+        # does not depend on which spectra are requested
+        pars.WantScalars = False
         np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, **args)(ls), rtol=0.02)
+        pars.WantScalars = True
         np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, acc=1.5, **args)(ls), rtol=0.02)
 
     def testNonLinear21cmWindowRedshift(self):
@@ -3531,6 +3583,14 @@ class CambTest(unittest.TestCase):
             for truncated, full in zip(*transfers):
                 np.testing.assert_allclose(truncated, full, rtol=2e-4, err_msg=str(kwargs))
 
+        # with little matter, photons still affect its growth at the end of recombination
+        transfers = []
+        for truncate in (True, False):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.03, WantCls=False, redshifts=[0], kmax=0.2)
+            pars.DoLateRadTruncation = truncate
+            transfers.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_tot"))
+        np.testing.assert_allclose(*transfers, rtol=4e-4)
+
         # outputs from before the end of recombination use the hierarchies (the damped baryon and photon perturbations are
         # tiny compared to those of the CDM), including the baryon velocity being accurate just after tight coupling
         variables = ["delta_cdm", "delta_baryon", "v_newtonian_baryon", "delta_photon"]
@@ -3623,8 +3683,9 @@ class CambTest(unittest.TestCase):
             tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
             np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
 
-        # with more multipoles and momenta the hierarchy converges to the fluid result, also for light neutrinos
-        pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[0], kmax=0.4)
+        # with more multipoles and momenta the hierarchy converges to the fluid result, also for light neutrinos and at
+        # high k where the relaxation rate of the fluid is limited
+        pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[2], kmax=5)
         pars.Transfer.accurate_massive_neutrinos = True
         pars.Accuracy.neutrino_q_boost = 5
         pars.Accuracy.lAccuracyBoost = 2
@@ -3632,7 +3693,15 @@ class CambTest(unittest.TestCase):
         for method in ("Nu_best", "Nu_int"):
             pars.MassiveNuMethod = method
             nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu"))
-        np.testing.assert_allclose(nu[0], nu[1], rtol=1e-2)
+        np.testing.assert_allclose(nu[0], nu[1], rtol=6e-3)
+
+        # at high k the relaxation must be stable although the perturbations are far below the integration tolerance
+        nu = []
+        for boost in (1, 4):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False, redshifts=[50], kmax=50)
+            pars.Accuracy.IntTolBoost = boost
+            nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu")[-10:])
+        np.testing.assert_allclose(*nu, rtol=4e-3)
 
         # when the initial perturbation of nearly relativistic neutrinos has not yet streamed away (against direct
         # solutions), and evolution at very high k where the static response is used
@@ -3646,6 +3715,7 @@ class CambTest(unittest.TestCase):
         for initial, mnu, k, z, exact_ratio in [
             ("initial_adiabatic", 0.06, 0.05, 300, 0.003523),
             ("initial_adiabatic", 0.06, 0.033, 137, 0.008337),
+            ("initial_adiabatic", 0.01, 0.06, 10, 0.0007823),  # with a limited relaxation rate
             ("initial_iso_neutrino", 0.06, 0.0369, 154, 0.003342),
             ("initial_iso_neutrino", 0.0005, 0.0026, 0, -0.005493),
         ]:

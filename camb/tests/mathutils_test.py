@@ -1,8 +1,10 @@
 import contextlib
 import io
+import math
 import os
 import sys
 import unittest
+from fractions import Fraction
 
 import numpy as np
 from scipy.optimize import brentq
@@ -399,3 +401,59 @@ class MathutilsTest(unittest.TestCase):
             np.testing.assert_allclose(M, np.eye(lmax + 1))
             M = pcl_coupling_matrix(P, lmax)
             np.testing.assert_allclose(M, np.eye(lmax + 1))
+
+    def test_threej_zero_m(self):
+        for l2, l3 in [(0, 0), (3, 0), (0, 4), (1, 1), (1, 2), (7, 7), (12, 5), (60, 83)]:
+            result = threej(l2, l3, 0, 0)
+            for l1, value in enumerate(result, start=abs(l2 - l3)):
+                J = l1 + l2 + l3
+                if J % 2:
+                    self.assertEqual(value, 0)
+                    continue
+                g = J // 2
+                square = Fraction(
+                    math.factorial(J - 2 * l1) * math.factorial(J - 2 * l2) * math.factorial(J - 2 * l3),
+                    math.factorial(J + 1),
+                )
+                square *= (
+                    Fraction(
+                        math.factorial(g), math.factorial(g - l1) * math.factorial(g - l2) * math.factorial(g - l3)
+                    )
+                    ** 2
+                )
+                np.testing.assert_allclose(value, (-1) ** g * math.sqrt(square), rtol=1e-13)
+
+    def test_coupling_matrices(self):
+        # compare the recursion between matrix elements with sums over 3j symbols
+        def direct_sum(weights, l1, l2):
+            # TT, TE, EE, EB, and the same without cancellation (for EE + EB) giving the scale of rounding errors
+            ls = slice(abs(l1 - l2), l1 + l2 + 1)
+            TT, TE, PP = (np.pad(weight, (0, 2 * lmax + 1))[ls] for weight in weights)
+            zero = threej(l1, l2, 0, 0)
+            two = threej(l1, l2, -2, 2) if min(l1, l2) >= 2 else np.zeros(zero.size)
+            TT, TE, PP = TT * zero**2, TE * zero * two, PP * two**2
+            values = [TT.sum(), TE.sum(), PP[::2].sum(), PP[1::2].sum()]
+            return values, [np.abs(terms).sum() for terms in (TT, TE, PP, PP)]
+
+        rng = np.random.default_rng(1)
+        for lmax in (0, 1, 2, 3, 5, 24, 40, 400):
+            ls = np.arange(2 * lmax + 1)
+            steep = (2 * ls + 1) * rng.chisquare(3, (3, ls.size)) / (1.0 + ls) ** 3
+            weight_sets = [steep, rng.normal(size=(3, ls.size)), steep[:, : lmax // 4 + 1], (ls > 1.5 * lmax) * steep]
+            if lmax <= 40:
+                pairs = [(l1, l2) for l1 in range(lmax + 1) for l2 in range(lmax + 1)]
+            else:
+                pairs = [(int(l1), int(l2)) for l1, l2 in rng.integers(0, lmax + 1, (300, 2))]
+                pairs += [(lmax, l2) for l2 in (0, 1, 2, 3, 5, 6, 7, 49, 50, 51, 399, 400)]
+            index = tuple(np.array(pairs).T)
+            for weights in weight_sets:
+                weights = list(weights)
+                expected, scale = np.array([direct_sum(weights, *pair) for pair in pairs]).transpose(1, 2, 0)
+                result = threej_coupling(weights, lmax, pol=True)
+                for matrix, expect, error_scale in zip(result, expected, scale):
+                    np.testing.assert_array_equal(matrix, matrix.T)
+                    self.assertTrue(np.all(np.abs(matrix[index] - expect) <= 5e-12 * error_scale))
+                masks = threej_coupling(weights, lmax)
+                np.testing.assert_allclose(masks[0], result[0], rtol=1e-14)
+                for matrix, weight in zip(masks, weights):
+                    np.testing.assert_allclose(threej_coupling(weight, lmax), matrix, rtol=1e-14)
