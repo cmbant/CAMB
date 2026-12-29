@@ -18,7 +18,7 @@ narrow windows to 1.5 times faster with lensing windows).
   is about 1% off at the old switch). Smooth windows now switch at 7, see
   [2026-12-22-next-order-limber.md](2026-12-22-next-order-limber.md).
 - **Lensing windows and magnification** are integrated without Limber to twice the `k`
-  (`WindowKmaxNonLimber`); number count windows are integrated to the `k` needed at each `L`
+  (`WindowKmaxForL`; the time steps only resolve half of it, `WindowKmaxForSteps`); number count windows are integrated to the `k` needed at each `L`
   (`window_qmax_l`). This includes `L` above their own Limber switch if another window has a higher
   one, as their cross-spectrum uses both transfer functions there: otherwise `z = 0.2` counts lost
   most of their correlation with the magnification of `z = 4` counts at `L = 200-400` (8e-2 of
@@ -27,8 +27,11 @@ narrow windows to 1.5 times faster with lensing windows).
   the same distance would need at the counts Limber switch (`36 L/chi0`), not to the counts
   `k` range (which left it up to 2% of `sqrt(C_ii C_jj)` off for a broad `z = 2` window at
   `lmax = 400` without other lensing windows). `max_eta_k` (the `k` range of the sources) also
-  covers `WindowKmaxNonLimber` at the Limber switch, so lensing windows at low `lmax` get their
-  full range too.
+  uses `WindowKmaxForL` at `lmax`: with half of it the non-linear power of a `z = 2` lensing window
+  was up to 0.9% low above the Limber switch, now 0.13%.
+- **Lensing kernels near the observer.** The kernels and single-point Limber sources have a `1/chi`
+  factor, so `chi` times them is interpolated: the `L = 2` power of a `z = 0.1` lensing window was
+  0.5-1% low.
 
 - **Broad windows next to narrow ones.** Number count and 21cm windows were all integrated
   without Limber to the largest `k` any of them needed, but the time steps over each window only
@@ -38,8 +41,9 @@ narrow windows to 1.5 times faster with lensing windows).
   neighbour the error falls from 1.6e-2 (3.9e-2 before all changes) to 3.4e-3; for 21cm at
   `z = 1.51` with a narrow counts window from 1.5e-2 (8e-3) to 3.5e-3.
   The limit is at least `8/sigma_tau`, so that very narrow windows (e.g. 21cm with 0.01 MHz
-  width) keep their radial modes, and the `k` range covers `min(0.5, 1/sigma_tau)`: counts at
-  `z = 1` with `sigma_z = 0.001` were 5-15% low at `lmax = 300`, now 1-2%.
+  width) keep their radial modes, and the `k` range covers `2.5/sigma_tau`: counts at
+  `z = 1` with `sigma_z = 0.001` were 5-15% low at `lmax = 300`. With `1/sigma_tau` counts at `z = 3`
+  with `sigma_z = 0.005` were still 5% low at `lmax = 400`, now 5e-4.
   The Bessel table only covers the `k` sampled (`Max_eta_k`), which can be much less than
   `8/sigma_tau`: a 0.01 MHz window at `z = 50` needs 0.5 GB rather than 1.4 GB.
 - **Magnification as CMB lensing.** The magnification source of number counts has a broad lensing
@@ -109,6 +113,11 @@ narrow windows to 1.5 times faster with lensing windows).
   there is four times larger again (changes below 1e-6; 40 times larger changes 1e-4). (A fixed
   twice `dk` aliased for 21cm windows at `z` 35-50, where `2 chi0 dk` is close to `2 pi`: 4-8%
   errors at `z` 37.6 and 40 with a `z = 0.5` lensing window at `lmax = 1000`, against 3e-4 now.)
+  The distance is now that of the most distant part of any window, as the most distant of several
+  peaks need not be the highest, and the steps for lensing kernels alone are logarithmic (0.01).
+- **Windows sampled locally.** The start, end and lensing kernel of each window are found with a
+  finer sampling of the window alone (`SampleWindow`), not of the whole thermal history, which also
+  changed the CMB slightly.
 
 The integration loops were later replaced by blocks of multipoles, see
 [2026-12-23-batched-flat-integration.md](2026-12-23-batched-flat-integration.md). The timings below are from before that.

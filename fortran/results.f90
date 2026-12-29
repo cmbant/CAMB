@@ -641,13 +641,6 @@
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
             !$OMP CRITICAL
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxForL(Win, this%CP, this%CP%Max_l))
-            ! Magnification has a lensing kernel, so needs the k range of a lensing window
-            if (AccuracyTarget > 0 .and. Win%kind == window_counts .and. this%CP%SourceTerms%counts_lensing) &
-                this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*this%CP%Accuracy%AccuracyBoost* &
-                this%CP%Accuracy%KmaxBoost*18*this%CP%Max_l/Win%chi0)
-            ! k used without Limber below the switch (more than the above for lensing at low Max_l)
-            this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
-                min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
             if (Win%Window%source_type == window_21cm) this%CP%Do21cm = .true.
             !$OMP END CRITICAL
         end do
@@ -1729,7 +1722,8 @@
     end function binary_search
 
     ! Sources
-    function WindowKmaxForL(W, CP, ell) result(res)
+    function WindowKmaxForSteps(W, CP, ell) result(res)
+    ! Largest k that the time steps for direct integration of the window need to resolve.
     class(CAMBParams), intent(in) :: CP
     type(TRedWin), intent(in) :: W
     real(dl) res
@@ -1741,25 +1735,26 @@
         ! On large scales power can be aliased from smaller, so make sure k goes up until at least the turnover
         ! in the matter power spectrum
         res = max(0.05_dl, 2.5*ell/W%chimin)
-        ! Very narrow windows at low lmax also get power from radial modes up to k ~ 1/sigma_tau
-        if (AccuracyTarget > 0) res = max(res, min(0.5_dl, 1/W%sigma_tau))
+        ! Even at low l, narrow bins get power from radial modes. A Gaussian window suppresses the power
+        ! by exp(-(k_parallel*sigma_tau)**2), so cutting at 1/sigma_tau still loses several percent.
+        if (AccuracyTarget > 0) res = max(res, 2.5_dl/W%sigma_tau)
         res = CP%Accuracy%AccuracyBoost*res
     end if
 
     res = res*CP%Accuracy%KmaxBoost
 
-    end function WindowKmaxForL
+    end function WindowKmaxForSteps
 
-    function WindowKmaxNonLimber(W, CP, ell) result(res)
-    ! k to which a window is integrated without Limber below its switch L = ell. Lensing kernels reach small
-    ! chi, where k ~ l/chi: 18 l/chi0 left lensing C_l about 1% low just below the switch. The magnification
-    ! source of number counts has the lensing kernel of the window (and only it goes beyond WindowKmaxForL).
+    function WindowKmaxForL(W, CP, ell) result(res)
+    ! Full range for the sources at lmax, and for the Bessel integrals at the Limber switch.
+    ! Lensing and magnification reach small chi where k ~ l/chi. Stopping at 18 l/chi0 also misses
+    ! up to 1% of the non-linear power above the switch, where Limber needs no extra time steps.
     class(CAMBParams), intent(in) :: CP
     type(TRedWin), intent(in) :: W
     integer, intent(in) :: ell
     real(dl) res
 
-    res = WindowKmaxForL(W, CP, ell)
+    res = WindowKmaxForSteps(W, CP, ell)
     if (AccuracyTarget > 0) then
         if (W%kind == window_lensing) then
             res = 2*res
@@ -1768,7 +1763,7 @@
         end if
     end if
 
-    end function WindowKmaxNonLimber
+    end function WindowKmaxForL
 
     function lSamples_CMBSamples(this) result(lCMB)
     ! The samples used for the CMB spectra: all, or those listed in cmb_ix when samples were added for windows
@@ -2318,7 +2313,7 @@
     real(dl), intent(in) :: taumin
     integer nthermo
     real(dl) bg_ratio
-    real(dl) tau01, a0, barssc, dtau
+    real(dl) a0, barssc
     real(dl) tau, a, a2
     real(dl) adot, fe, thomc0
     real(dl) dtbdla, vfi, cf1, maxvis, vis, z_scale
@@ -2331,11 +2326,10 @@
     real(dl) a_eq, rs_eq, tau_eq, rstar
     integer noutput
     type(CalWins), dimension(:), allocatable, target :: RW
-    real(dl) awin_lens1(State%num_redshiftwindows), awin_lens2(State%num_redshiftwindows)
-    real(dl) Tspin, Trad, rho_fac, window, tau_eps
+    real(dl) Tspin, Trad, rho_fac, tau_eps
     integer transfer_ix(State%CP%Transfer%PK_num_redshifts)
     integer RW_i, j2
-    real(dl) Tb21cm, winamp, z, background_boost
+    real(dl) Tb21cm, z, background_boost
     character(len=:), allocatable :: outstr
     real(dl), allocatable :: taus(:), dcs2(:)
     real(dl), allocatable :: xe_a(:), sdotmu(:), opts(:)
@@ -2366,17 +2360,6 @@
     this%tauminn = 0.95d0*taumin
     this%dlntau = log(State%tau0/this%tauminn)/(nthermo - 1)
 
-    do RW_i = 1, State%num_redshiftwindows
-        ! Make sure steps small enough for any features in source window functions
-        associate(win => State%Redshift_W(RW_i))
-            if ((win%kind /= window_21cm .or. .not. CP%transfer_21cm_cl) .and. &
-                win%sigma_tau/5/background_boost < win%tau*(exp(this%dlntau) - 1)) then
-                this%dlntau = log(win%sigma_tau/5/background_boost/win%tau + 1)
-                nthermo = nint(log(State%tau0/this%tauminn)/this%dlntau) + 1
-                this%dlntau = log(State%tau0/this%tauminn)/(nthermo - 1)
-            end if
-        end associate
-    end do
     this%nthermo = nthermo
     this%dlntau_inv = 1/this%dlntau
     allocate(spline_data(nthermo), sdotmu(nthermo), dcs2(nthermo))
@@ -2415,7 +2398,6 @@
                 .and. CP%SourceTerms%counts_lensing) then
                 allocate(RW(RW_i)%awin_lens(nthermo))
                 allocate(RW(RW_i)%dawin_lens(nthermo))
-                RW(RW_i)%awin_lens(1) = 0
             end if
         end associate
     end do
@@ -2443,8 +2425,6 @@
 
     !$OMP SECTION
     ! Do other stuff while recombination calculating
-    awin_lens1 = 0
-    awin_lens2 = 0
     transfer_ix = 0
 
     call init_unit_grid_pade_derivative(spline_data, nthermo)
@@ -2511,12 +2491,10 @@
         this%arhos_fac(1) = 0
     end if
 
-    tau01 = this%tauminn
     do i = 2, nthermo
         ! Get recombination-independent parts of background now as function of conformal time tau
         ! Now at the log spaced time steps
         tau = taus(i)
-        dtau = tau - tau01
         a = this%ScaleFactor(i)
         adot = 1/dtauda(State, a)
         this%adot(i) = adot
@@ -2527,41 +2505,6 @@
         if (State%num_redshiftwindows > 0) then
             this%redshift_time(i) = z
             if (a <= 1d-4) this%arhos_fac(i) = 0
-            do RW_i = 1, State%num_redshiftwindows
-                associate(win => RW(RW_i), RedWin => State%Redshift_W(RW_i))
-                    if (a > 1d-4) then
-                        window = RedWin%Window%Window_f_a(a, winamp)
-
-                        if (RedWin%kind == window_lensing .or. RedWin%kind == window_counts &
-                            .and. CP%SourceTerms%counts_lensing) then
-                            if (State%tau0 - tau > 2) then
-                                dwing_lens = adot*window*dtau
-                                awin_lens1(RW_i) = awin_lens1(RW_i) + dwing_lens
-                                awin_lens2(RW_i) = awin_lens2(RW_i) + dwing_lens/(State%tau0 - tau)
-                                win%awin_lens(i) = awin_lens1(RW_i)/(State%tau0 - tau) - awin_lens2(RW_i)
-                            else
-                                win%awin_lens(i) = 0
-                            end if
-                        end if
-
-                        if (RedWin%tau_start == 0 .and. winamp > 1e-8) then
-                            RedWin%tau_start = tau01
-                        else if (RedWin%tau_start /= 0 .and. RedWin%tau_end == State%tau0 .and. winamp < 1e-8) then
-                            RedWin%tau_end = min(State%tau0, tau + dtau)
-                            if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', &
-                                RW_i, RedWin%tau_start, RedWin%tau_end)
-                        else if (RedWin%tau_end /= State%tau0 .and. winamp > 1e-8) then
-                            ! window with separate peaks: not the end yet
-                            RedWin%tau_end = State%tau0
-                        end if
-                    else
-                        if (RedWin%kind == window_lensing .or. RedWin%kind == window_counts &
-                            .and. CP%SourceTerms%counts_lensing) then
-                            win%awin_lens(i) = 0
-                        end if
-                    end if
-                end associate
-            end do
         end if
         if (CP%WantTransfer .and. CP%Do21cm .and. CP%transfer_21cm_cl) then
             do RW_i = 1, CP%Transfer%PK_num_redshifts
@@ -2570,24 +2513,9 @@
                 end if
             end do
         end if
-        tau01 = tau
     end do
     do RW_i = 1, State%num_redshiftwindows
-        associate(win => RW(RW_i))
-            if (State%Redshift_W(RW_i)%kind == window_lensing .or. &
-                State%Redshift_W(RW_i)%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
-                if (awin_lens1(RW_i) /= 0._dl) then
-                    this%has_lensing_windows = .true.
-                    State%Redshift_W(RW_i)%has_lensing_window = .true.
-                    if (FeedbackLevel > 0) write(*, '(I1," Int W              = ",f9.6)') RW_i, awin_lens1(RW_i)
-                    win%awin_lens = win%awin_lens/awin_lens1(RW_i)
-                else
-                    State%Redshift_W(RW_i)%has_lensing_window = .false.
-                end if
-            else
-                State%Redshift_W(RW_i)%has_lensing_window = .false.
-            end if
-        end associate
+        call SampleWindow(RW_i, State%Redshift_W(RW_i), RW(RW_i))
     end do
     !$OMP END PARALLEL SECTIONS
 
@@ -3015,6 +2943,92 @@
 
     contains
 
+    subroutine SampleWindow(ix, RedWin, win)
+    ! Locate the window and integrate its lensing kernel. Only the window needs to resolve sigma_tau:
+    ! refining the entire log-spaced thermal history for one narrow bin can cost hundreds of thousands of steps.
+    integer, intent(in) :: ix
+    type(TRedWin), intent(inout) :: RedWin
+    type(CalWins), intent(inout) :: win
+    real(dl) t, step, a, amin, amax, weight, prev_weight, chi, amp, window, norm, inv_chi
+    integer i, j, nsub
+    logical lens
+
+    lens = allocated(win%awin_lens)
+    RedWin%has_lensing_window = .false.
+    ! Bound the search for narrow windows without assuming there is only one peak.
+    amin = 1.e-4_dl
+    amax = 1
+    select type (W => RedWin%Window)
+    type is (TGaussianSourceWindow)
+        if (RedWin%kind == window_21cm) then
+            amin = max(amin, 1/(1 + W%redshift) - 9*W%sigma)
+            amax = 1/(1 + W%redshift) + 9*W%sigma
+        else
+            amin = max(amin, 1/(1 + W%redshift + 9*W%sigma))
+            amax = 1/(1 + max(0._dl, W%redshift - 9*W%sigma))
+        end if
+    type is (TSplinedSourceWindow)
+        amin = max(amin, 1/(1 + W%Window%X(W%Window%n)))
+        amax = 1/(1 + max(0._dl, W%Window%X(1)))
+    end select
+    ! At least five samples across sigma_tau at the peak. Use the same subdivision throughout
+    ! so the step varies smoothly across the window.
+    nsub = max(1, ceiling(5*background_boost*RedWin%tau*(exp(this%dlntau) - 1)/RedWin%sigma_tau))
+    norm = 0
+    inv_chi = 0
+    prev_weight = 0
+    if (lens) win%awin_lens = 0
+    do i = 2, nthermo
+        if (this%ScaleFactor(i) < amin) cycle
+        if (this%ScaleFactor(i - 1) > amax) then
+            ! In front of the entire source distribution chi times the kernel is linear in chi.
+            if (lens) win%awin_lens(i:) = norm - (State%tau0 - taus(i:))*inv_chi
+            exit
+        end if
+        step = (taus(i) - taus(i - 1))/nsub
+        do j = 1, nsub
+            t = taus(i) - (nsub - j)*step
+            if (j == nsub) then
+                a = this%ScaleFactor(i)
+            else
+                a = this%ScaleFactorAtTime%Value(t)
+            end if
+            window = RedWin%Window%Window_f_a(a, amp)
+            if (amp > 1.e-8_dl) then
+                if (RedWin%tau_start == 0) RedWin%tau_start = t - step
+                ! Use the last peak of windows with separate peaks
+                RedWin%tau_end = min(State%tau0, t + 2*step)
+            end if
+            if (lens) then
+                ! Spline chi times the kernel: integral of W(z') [1 - chi/chi'] dz', smooth even
+                ! near the observer. The zero-distance endpoint contributes only to the normalization.
+                chi = State%tau0 - t
+                if (j == nsub) then
+                    weight = this%adot(i)*window
+                else
+                    weight = window/dtauda(State, a)
+                end if
+                norm = norm + step/2*(prev_weight + weight)
+                if (chi > 0) inv_chi = inv_chi + step/2*(prev_weight/(chi + step) + weight/chi)
+                prev_weight = weight
+            end if
+        end do
+        if (lens) then
+            win%awin_lens(i) = norm - chi*inv_chi
+            ! Leading endpoint error of the trapezoid rule: the integrand vanishes here with slope -weight/chi.
+            if (chi > 0) win%awin_lens(i) = win%awin_lens(i) + step**2*weight/(12*chi)
+        end if
+    end do
+    if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', ix, RedWin%tau_start, RedWin%tau_end)
+    if (lens .and. norm /= 0) then
+        this%has_lensing_windows = .true.
+        RedWin%has_lensing_window = .true.
+        if (FeedbackLevel > 0) write(*, '(I1," Int W              = ",f9.6)') ix, norm
+        win%awin_lens = win%awin_lens/norm
+    end if
+
+    end subroutine SampleWindow
+
     subroutine free_window_temps
     ! Free the temporary window arrays allocated above, when returning early
 
@@ -3199,12 +3213,15 @@
                     State%CP%SourceTerms%line_phot_quadrupole)) nwindow = nwindow*3
 
                 L_limb = Win_Limber_ell(win, State%CP, State%CP%Max_l)
-                ! (lensing windows are integrated to higher k, WindowKmaxNonLimber, but sampling for that k
+                ! (lensing windows are integrated to higher k, WindowKmaxForL, but sampling for that k
                 ! does not change their C_l)
-                keff = WindowKmaxForL(win, State%CP, L_limb)
+                keff = WindowKmaxForSteps(win, State%CP, L_limb)
 
-                ! Keep sampling in x better than Nyquist
-                nwindow = max(nwindow, nint(TimeSampleBoost*(win_end - win%tau_start)*keff/3))
+                ! For a smooth lensing kernel, the sum aliases the oscillations of j_l(k chi) to a constant
+                ! at k*delta_chi = 2*pi. Leave a margin as for LensingResolvedq. Counts and 21cm have sharp
+                ! features and need finer steps.
+                delta = merge(5.25_dl, 3._dl, win%kind == window_lensing .and. AccuracyTarget > 0)
+                nwindow = max(nwindow, nint(TimeSampleBoost*(win_end - win%tau_start)*keff/delta))
                 if (win%kind /= window_lensing .and. win%sigma_tau < (win_end - win%tau_start)/nwindow*8) then
                     nwindow = nint(TimeSampleBoost*(win_end - win%tau_start)/win%sigma_tau*8)
                 end if
@@ -3539,13 +3556,14 @@
             *this%dlntau)
 
         do RW_i = 1, State%num_redshiftwindows
-            if (State%Redshift_W(RW_i)%has_lensing_window) then
+            if (State%Redshift_W(RW_i)%has_lensing_window .and. tau < State%tau0) then
                 associate(w => State%Redshift_W(RW_i), C => RW(RW_i))
 
-                    w%win_lens(j2) = C%awin_lens(i) + &
+                    w%win_lens(j2) = (C%awin_lens(i) + &
                         d*(C%dawin_lens(i) + d* &
                         (3._dl*(C%awin_lens(i + 1) - C%awin_lens(i)) - 2._dl*C%dawin_lens(i) - C%dawin_lens(i + 1) + &
-                        d*(C%dawin_lens(i) + C%dawin_lens(i + 1) + 2._dl*(C%awin_lens(i) - C%awin_lens(i + 1)))))
+                        d*(C%dawin_lens(i) + C%dawin_lens(i + 1) + 2._dl*(C%awin_lens(i) - C%awin_lens(i + 1)))))) &
+                        /(State%tau0 - tau)
                 end associate
             else
                 State%Redshift_W(RW_i)%win_lens(j2) = 0

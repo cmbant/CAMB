@@ -2440,6 +2440,64 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_source_cls_dict(lmax=1000)["W1xW1"][30:220])
         np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
 
+    def testTwoPeakWindowKSampling(self):
+        # A k step set by the taller peak here is almost exactly the period of j_l(k chi)^2 at the other peak.
+        z = np.arange(3.6955, 6.34, 0.0004)
+        weights = np.exp(-0.5 * ((z - 3.7355) / 0.005) ** 2) + 0.99 * np.exp(-0.5 * ((z - 6.2988) / 0.005) ** 2)
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=100, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        pars.SourceWindows = [sources.SplinedSourceWindow(z=z, W=weights, source_type="counts", bias=1.5)]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=100)
+        pars.Accuracy.IntkAccuracyBoost = 2
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=100)
+        np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=2e-3)
+
+    def testNarrowWindowRadialModes(self):
+        # At low lmax the radial modes of narrow bins can need much higher k than the transverse modes.
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=400, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        for windows in (
+            [GaussianSourceWindow(redshift=z, source_type="counts", bias=1.5, sigma=0.005) for z in (3, 3.01)],
+            [GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.1 / 1420)],
+        ):
+            with self.subTest(source=windows[0].source_type):
+                pars.SourceWindows = windows
+                cls = camb.get_results(pars).get_source_cls_dict(lmax=400)
+                extended = pars.copy()
+                extended.max_eta_k = 16000
+                extended.Accuracy.IntkAccuracyBoost = 2
+                ref = camb.get_results(extended).get_source_cls_dict(lmax=400)
+                for i in range(1, len(windows) + 1):
+                    key = f"W1xW{i}"
+                    norm = np.sqrt(ref["W1xW1"][2:] * ref[f"W{i}xW{i}"][2:])
+                    self.assertLess(np.max(np.abs(cls[key][2:] - ref[key][2:]) / norm), 5e-4)
+
+    def testNearbyLensingWindow(self):
+        # The 1/chi in the lensing source needs care in the last few steps near the observer.
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=200, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_lens"
+        )
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=0.1, source_type="lensing", sigma=0.05)]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=200)
+        pars.Accuracy.BackgroundTimeStepBoost = 5
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=200)
+        np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=5e-4)
+
+    def testLensingWindowKRange(self):
+        # Above the Limber switch the low-chi tail still needs high k, especially with non-linear power.
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=400, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_lens"
+        )
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=2, source_type="lensing", sigma=0.16)]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=400)
+        pars.max_eta_k = 80000
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=400)
+        np.testing.assert_allclose(cls["W1xW1"][100:], ref["W1xW1"][100:], rtol=3e-3)
+
     def testWindowMagnificationKRange(self):
         # magnification has the lensing kernel of the window, and needs its higher k range without Limber
         from camb.sources import GaussianSourceWindow
