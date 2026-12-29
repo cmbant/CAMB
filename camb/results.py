@@ -662,6 +662,9 @@ class CAMBdata(F2003Class):
         horizon (their anisotropic stress is then zero); set ``DoLateRadTruncation=False`` in the parameters if these are
         needed accurately.
 
+        With ``Do21cm=True``, ``delta_photon``, ``delta_neutrino`` and ``delta_nu`` are instead the 21cm monopole,
+        velocity and matter temperature sources (see :ref:`transfer-variables`).
+
         :param q: wavenumber values to calculate (or array of k values)
         :param eta: array of requested conformal times to output
         :param vars: list of variable names or sympy symbolic expressions to output (using camb.symbolic)
@@ -754,6 +757,7 @@ class CAMBdata(F2003Class):
     def get_redshift_evolution(self, q, z, vars=model.evolve_names, lAccuracyBoost=4):
         """
         Get the mode evolution as a function of redshift for some k values.
+        See :meth:`get_time_evolution` for the variables.
 
         :param q: wavenumber values to calculate (or array of k values)
         :param z: array of redshifts to output
@@ -812,13 +816,15 @@ class CAMBdata(F2003Class):
 
     def get_background_densities(self, a, vars=model.density_names, format="dict") -> dict | np.ndarray:
         r"""
-        Get the individual densities as a function of scale factor. Returns :math:`8\pi G a^4 \rho_i` in Mpc units.
+        Get the individual densities as a function of scale factor. Returns :math:`8\pi G a^4 \rho_i` in
+        :math:`{\rm Mpc}^{-2}` units.
         :math:`\Omega_i` can be simply obtained by taking the ratio of the components to tot.
 
         :param a: scale factor or array of scale factors
         :param vars: list of variables to output (default all)
         :param format: 'dict' or 'array', for either dict of 1D arrays indexed by name, or 2D array
-        :return: n_a x len(vars) 2D numpy array or dict of 1D arrays of :math:`8\pi G a^4 \rho_i` in Mpc units.
+        :return: n_a x len(vars) 2D numpy array or dict of 1D arrays of :math:`8\pi G a^4 \rho_i` in
+                 :math:`{\rm Mpc}^{-2}` units.
         """
         if isinstance(vars, str):
             vars = [vars]
@@ -941,7 +947,8 @@ class CAMBdata(F2003Class):
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
-        :param hubble_units: if true, output power spectrum in (Mpc/h) units, otherwise Mpc
+        :param hubble_units: if true, output power spectrum in :math:`({\rm Mpc}/h)^{3}` units,
+                             otherwise :math:`{\rm Mpc}^{3}`
         :param k_hunit: if true, matter power is a function of k/h, if false, just k (both :math:`{\rm Mpc}^{-1}` units)
         :param have_power_spectra: set to False if not already computed power spectra
         :param params: if have_power_spectra=False, optional :class:`~.model.CAMBparams` instance
@@ -1003,7 +1010,7 @@ class CAMBdata(F2003Class):
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
-        :param hubble_units: if true, output power spectrum in :Math:`({\rm Mpc}/h)^{3}` units,
+        :param hubble_units: if true, output power spectrum in :math:`({\rm Mpc}/h)^{3}` units,
                              otherwise :math:`{\rm Mpc}^{3}`
         :param k_hunit: if true, matter power is a function of k/h, if false, just k (both :math:`{\rm Mpc}^{-1}` units)
         :param have_power_spectra: set to False if not already computed power spectra
@@ -1154,10 +1161,11 @@ class CAMBdata(F2003Class):
         :param npoints: number of points equally spaced in log k (at least 3)
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
-        :param have_power_spectra: set to True if already computed power spectra
+        :param have_power_spectra: set to True if already computed power spectra, and Params have not been changed since.
+                                   This is much faster, as by default all the power spectra are recalculated.
         :param params: if have_power_spectra=False and want to specify new parameters,
                        a :class:`~.model.CAMBparams` instance
-        :return: kh, z, PK, where kz and z are arrays of k/h and z respectively, and PK[i,j] is value at z[i], k/h[j]
+        :return: kh, z, PK, where kh and z are arrays of k/h and z respectively, and PK[i,j] is value at z[i], k/h[j]
         """
 
         if not have_power_spectra:
@@ -1172,7 +1180,7 @@ class CAMBdata(F2003Class):
         self._check_transfers()
         if self.Params.Transfer.kmax < maxkh * self.Params.h:
             logger.warning("get_matter_power_spectrum using larger k_max than input parameter Transfer.kmax")
-        if self.Params.NonLinear != model.NonLinear_none and self.Params.Transfer.kmax < 1:
+        if self.Params.NonLinear in (model.NonLinear_pk, model.NonLinear_both) and self.Params.Transfer.kmax < 1:
             logger.warning("get_matter_power_spectrum Transfer.kmax small to get non-linear spectrum")
 
         nz = self.Params.Transfer.PK_num_redshifts
@@ -1240,7 +1248,8 @@ class CAMBdata(F2003Class):
                             (useful for tails of integrals)
         :param silent: Set True to silence warnings
         :return: An object PK based on :class:`~scipy:scipy.interpolate.RectBivariateSpline`,
-                 that can be called with PK.P(z,kh) or PK(z,log(kh)) to get log matter power values.
+                 that can be called with PK.P(z,kh) to get matter power values (or PK(z,log(kh)) for log power if
+                 log_interp=True).
                  If return_z_k=True, instead return interpolator, z, k where z, k are the grid used.
         """
 
@@ -1361,6 +1370,10 @@ class CAMBdata(F2003Class):
         r"""
         Get tensor CMB power spectra. Must have already calculated power spectra.
 
+        By default interpolation between the calculated :math:`\ell` gives errors of up to 10% (TT), 7% (EE) and 2% (BB)
+        for :math:`\ell > 200`. If you need these more accurately, increase ``Accuracy.lSampleBoost`` in the parameters
+        (errors are below 1% for ``lSampleBoost=3``).
+
         :param lmax: lmax to output to (default ``max_l_tensor``; results are zero above that)
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
@@ -1476,7 +1489,8 @@ class CAMBdata(F2003Class):
           CMB :math:`C_\ell` and :math:`\mu K` units for lensing cross.
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
         :return: dictionary of power spectrum arrays, indexed by TxT, TxE, PxW1, W1xW2, custom_name_1xT... etc.
-                 Note that P is the lensing deflection, lensing windows Wx give convergence.
+                 P is the lensing deflection, or the lensing potential if ``raw_cl=True``. Lensing windows Wx give
+                 convergence.
         """
 
         old_val = None
@@ -1523,14 +1537,14 @@ class CAMBdata(F2003Class):
     def get_source_cls_dict(self, params=None, lmax=None, raw_cl=False):
         r"""
         Get all source window function and CMB lensing and cross power spectra. Does not include CMB spectra.
-        Note that P is the deflection angle, but lensing windows return the kappa power.
+        P is the lensing deflection, or the lensing potential if ``raw_cl=True``. Lensing windows give convergence.
 
         :param params: optional :class:`~.model.CAMBparams` instance with parameters to use. If None, must have
           previously set parameters and called :meth:`calc_power_spectra`
           (e.g. if you got this instance using :func:`.camb.get_results`),
         :param lmax: maximum :math:`\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :return: dictionary of power spectrum arrays, indexed by PXP, PxW1, W1xW2, ... etc.
+        :return: dictionary of power spectrum arrays, indexed by PxP, PxW1, W1xW2, ... etc.
         """
 
         cls = self.get_cmb_unlensed_scalar_array_dict(params, lmax=lmax, raw_cl=raw_cl)
@@ -1676,13 +1690,14 @@ class CAMBdata(F2003Class):
     def get_lensed_cls_with_spectrum(self, clpp, lmax=None, CMB_unit=None, raw_cl=False, lensing_method=None):
         r"""
         Get lensed CMB power spectra using a correlation-function lensing method, using
-        cpp as the lensing spectrum. Useful for e.g. getting partially-delensed spectra.
+        clpp as the lensing spectrum. Useful for e.g. getting partially-delensed spectra.
 
         :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :param lensing_method: optional temporary override for ``camb.config.lensing_method``
+        :param lensing_method: optional temporary override for ``camb.config.lensing_method`` (the flat_corr and harmonic
+                               methods are not available here, curv_corr is used instead)
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
         self._check_lensed_scalars()

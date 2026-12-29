@@ -80,7 +80,7 @@
     ! The specific parameterization of the potential implemented is the axion model of arXiv:1908.06995
     type, extends(TQuintessence) :: TEarlyQuintessence
         real(dl) :: n = 3._dl
-        real(dl) :: f = 0.05 ! sqrt(8*pi*G)*f
+        real(dl) :: f = 0.05_dl ! sqrt(8*pi*G)*f
         real(dl) :: m = 5d-54 ! m in reduced Planck mass units
         real(dl) :: theta_i = 3.1_dl ! initial value of phi/f
         real(dl) :: frac_lambda0 = 1._dl ! fraction of dark energy density that is cosmological constant today

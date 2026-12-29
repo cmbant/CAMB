@@ -144,7 +144,7 @@ class SplinedInitialPower(InitialPower):
 
         :param kmin: minimum k value (not minimum log(k))
         :param kmax: maximum k value (inclusive)
-        :param PK: array of scalar power spectrum values, with PK[0]=P_t(kmin) and PK[-1]=P_t(kmax)
+        :param PK: array of tensor power spectrum values, with PK[0]=P_t(kmin) and PK[-1]=P_t(kmax)
         """
 
         PK = _log_regular_table(kmin, kmax, PK)
@@ -210,7 +210,8 @@ class InitialPowerLaw(InitialPower):
         :param parameterization: See CAMB notes. One of
             - tensor_param_indeptilt = 1
             - tensor_param_rpivot = 2
-            - tensor_param_AT = 3
+            (``tensor_param_AT = 3`` is not supported by ``set_params``; set ``tensor_parameterization`` and ``At``
+            directly if needed)
         :return: self
         """
 

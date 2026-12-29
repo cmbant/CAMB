@@ -653,10 +653,12 @@
     integer, intent(in) :: lmax
     real(dl), intent(out) :: cls(3, 0:lmax) ! phi-phi, phi-T, phi-E
     integer l
+    logical has_phi
 
     cls = 0
-    if (.not. ClsAvailable(Data, Data%CP%WantScalars .and. Data%CP%DoLensing, .false., .false., .false.)) return
-    if (Data%CP%WantScalars .and. Data%CP%DoLensing) then
+    has_phi = Data%CP%WantScalars .and. Data%CP%WantLateTimeSources()
+    if (.not. ClsAvailable(Data, has_phi, .false., .false., .false.)) return
+    if (has_phi) then
         do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
             cls(1, l) = Data%CLdata%Cl_scalar(l, C_Phi)*(real(l + 1, dl)/l)**2/const_twopi
             cls(2:3, l) = Data%CLdata%Cl_scalar(l, C_PhiTemp:C_PhiE) &

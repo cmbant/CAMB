@@ -33,6 +33,7 @@ settings. By default the reference uses::
     lAccuracyBoost = 2
     IntTolBoost = 2
     DoLateRadTruncation = True
+    min_l_logl_sampling = 100000
 
 It compares:
 
@@ -86,9 +87,8 @@ important, keeping ``AccuracyBoost=1``::
     camb check_accuracy inifiles/planck_2018.ini --find-minimal-boosts --refine-accuracy-components
 
 This component refinement varies ``IntTolBoost`` and the lower-level component
-accuracy settings affected by ``AccuracyBoost``. It does not vary
-``lSampleBoost`` or ``lAccuracyBoost``; those remain top-level boost parameters
-handled by ``--find-minimal-boosts``.
+accuracy settings affected by ``AccuracyBoost`` (and also tests ``lSampleBoost``
+and ``lAccuracyBoost`` alongside them when searching for minimal component boosts).
 
 Assess the physical effect of changing lensing reference settings without
 changing the comparison run::

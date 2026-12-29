@@ -932,7 +932,7 @@ def compile_source_function_code(code_body, file_path="", compiler=None, fflags=
     global _source_file_count, _first_compile
 
     template = """
-    REAL*8 function source_func(sources, tau, a, adotoa, grho, gpres,w_lam, cs2_lam,  &
+    subroutine source_func(sources, tau, a, adotoa, grho, gpres,w_lam, cs2_lam,  &
         grhob_t,grhor_t,grhoc_t,grhog_t,grhov_t,grhonu_t, &
         k,etak, etakdot, phi, phidot, sigma, sigmadot, &
         dgrho, clxg,clxb,clxc,clxr,clxnu, clxde, delta_p_b, &
@@ -955,7 +955,7 @@ def compile_source_function_code(code_body, file_path="", compiler=None, fflags=
     real*8, external :: f_K
 
     %s
-    end function
+    end subroutine
     """
 
     import subprocess

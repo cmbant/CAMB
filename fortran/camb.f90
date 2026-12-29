@@ -259,6 +259,7 @@
     call OutData%SetParams(P, error, .false., .false., .true.)
 
     if (error /= 0) then
+        global_error_flag = 0 ! error is returned as -1, so must not affect later calls
         CAMB_GetAge = -1
     else
         CAMB_GetAge = OutData%DeltaPhysicalTimeGyr(0.0_dl, 1.0_dl)

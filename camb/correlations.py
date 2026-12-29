@@ -479,8 +479,9 @@ def lensing_correlations(clpp, xvals, lmax=None):
     sigmasq = np.zeros(xvals.shape)
     Cg2 = np.zeros(xvals.shape)
     llp1 = ls * (ls + 1)
+    poly_func = legendre_polynomials if legendre_polynomials is not None else lambda x, lmax: legendrep(lmax, x)
     for i, x in enumerate(xvals):
-        P, dP = legendrep(lmax, x)
+        P, dP = poly_func(x, lmax)
         fac1 = 1 - x
         fac2 = 1 + x
         d_11 = fac1 * dP[1:] / llp1 + P[1:]
