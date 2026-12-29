@@ -1450,14 +1450,20 @@ class CAMBdata(F2003Class):
         Results are dimensionless, and not scaled by custom_scaled_ell_fac.
 
         :param lmax: lmax to output to
-        :return: numpy array CL[0:, 0:,0:lmax+1], where 0.. index T, E, lensing potential, source window functions
+        :return: numpy array CL[0:, 0:,0:lmax+1], where 0.. index T, E, lensing potential, source window functions, custom
+                 sources, and changes in T, E from Rayleigh scattering at each frequency in ``Params.Rayleigh.frequencies``
         """
 
         lmax = self._lmax_setting(lmax, unlensed=True)
         if not self.Params.Want_cl_2D_array:
             raise CAMBError("unlensed_scalar_array not calculated (set Want_cl_2D_array)")
 
-        n = 3 + len(self.Params.SourceWindows) + self.Params.CustomSources.num_custom_sources
+        n = (
+            3
+            + len(self.Params.SourceWindows)
+            + self.Params.CustomSources.num_custom_sources
+            + 2 * len(self.Params.Rayleigh.frequencies)
+        )
         res = np.empty((n, n, lmax + 1), order="F")
         CAMB_SetUnlensedScalarArray(byref(self), byref(c_int(lmax)), res, byref(c_int(n)))
         config.check_global_error("get_unlensed_scalar_array_cls")
@@ -1476,7 +1482,9 @@ class CAMBdata(F2003Class):
           CMB :math:`C_\ell` and :math:`\mu K` units for lensing cross.
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
         :return: dictionary of power spectrum arrays, indexed by TxT, TxE, PxW1, W1xW2, custom_name_1xT... etc.
-                 Note that P is the lensing deflection, lensing windows Wx give convergence.
+                 Note that P is the lensing deflection, lensing windows Wx give convergence. If using Rayleigh scattering
+                 (:meth:`.model.CAMBparams.set_rayleigh`), R1T, R1E, R2T, ... are the changes in T and E at each
+                 frequency.
         """
 
         old_val = None
@@ -1494,6 +1502,10 @@ class CAMBdata(F2003Class):
             names = ["T", "E", "P"] + ["W%s" % (i + 1) for i in range(nwindows)] + custom_source_names
             CMB_unit = self._CMB_unit(CMB_unit) or 1
             CMB_units = [CMB_unit, CMB_unit, 1] + [1] * nwindows + [CMB_unit] * len(custom_source_names)
+            # changes in T and E from Rayleigh scattering
+            for i in range(len(self.Params.Rayleigh.frequencies)):
+                names += [f"R{i + 1}T", f"R{i + 1}E"]
+                CMB_units += [CMB_unit] * 2
 
             result = {}
             for i, name in enumerate(names):
@@ -1703,6 +1715,102 @@ class CAMBdata(F2003Class):
         config.check_global_error("get_lensed_cls_with_spectrum")
         res = res[: min(lmax_lensed.value, lmax or lmax_lensed.value) + 1, :]
         self._scale_cls(res, CMB_unit, raw_cl)
+        return res
+
+    def get_rayleigh_cls(self, spectrum="total", lmax=None, CMB_unit=None, raw_cl=False, difference=False):
+        r"""
+        Get the CMB auto and cross power spectra at each of the frequencies set using
+        :meth:`.model.CAMBparams.set_rayleigh`, including Rayleigh scattering. Must have already calculated power spectra.
+        Perturbations are in units of the thermodynamic temperature.
+
+        The lensed spectra neglect the correlation of the lensing potential with the CMB, as do the other lensed spectra.
+
+        :param spectrum: type of power spectrum: "lensed_scalar", "unlensed_scalar", "tensor", "unlensed_total" or "total"
+        :param lmax: lmax to output to
+        :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
+        :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
+        :param difference: return the change in each spectrum from its low-frequency limit, CL[i, j] - CL[0, 0]
+        :return: numpy array CL[0:nfreq+1, 0:nfreq+1, 0:lmax+1, 0:4]. The first two indices are the pair of frequencies,
+          where 0 is the low-frequency limit, and i > 0 is for ``Params.Rayleigh.frequencies[i-1]``. The last index is
+          TT, EE, BB, TE, where TE is the spectrum of T at the first frequency and E at the second.
+        """
+        params = self.Params
+        nfreq = len(params.Rayleigh.frequencies)
+        if not nfreq:
+            raise CAMBError("no frequencies set for Rayleigh scattering (use set_rayleigh)")
+        types = {
+            "lensed_scalar": ("lensed",),
+            "unlensed_scalar": ("unlensed",),
+            "tensor": ("tensor",),
+            "unlensed_total": ("unlensed", "tensor"),
+            "total": ("lensed" if params.DoLensing else "unlensed", "tensor"),
+        }
+        if spectrum not in types:
+            raise CAMBValueError(f"Unknown spectrum {spectrum}, must be one of {list(types)}")
+        components = types[spectrum]
+        if "total" in spectrum:
+            components = [tp for tp in components if (params.WantTensors if tp == "tensor" else params.WantScalars)]
+        elif not (params.WantTensors if spectrum == "tensor" else params.WantScalars):
+            raise CAMBError(f"{spectrum} power spectra not calculated")
+        if lmax is None and spectrum == "tensor":
+            lmax = params.max_l_tensor
+        else:
+            lmax = self._lmax_setting(lmax, unlensed="lensed" not in components)
+
+        res = np.zeros((nfreq + 1, nfreq + 1, lmax + 1, 4))
+        for component in components:
+            if component == "tensor":
+                res += self._rayleigh_unlensed_cls(lmax, tensor=True)
+            elif component == "unlensed":
+                res += self._rayleigh_unlensed_cls(lmax)
+            else:
+                res += self._rayleigh_lensed_cls(lmax)
+        if difference:
+            res -= res[0, 0].copy()
+        for cls in res.reshape((-1, lmax + 1, 4)):
+            self._scale_cls(cls, CMB_unit, raw_cl)
+        return res
+
+    def _rayleigh_unlensed_cls(self, lmax, tensor=False):
+        # Dimensionless spectra as for get_rayleigh_cls, from the spectra of the changes at each frequency
+        nfreq = len(self.Params.Rayleigh.frequencies)
+        if tensor:
+            n = 3 * (nfreq + 1)
+            arr = np.empty((n, n, lmax + 1), order="F")
+            CAMB_SetTensorArray(byref(self), byref(c_int(lmax)), arr, byref(c_int(n)))
+            config.check_global_error("get_rayleigh_cls")
+            fields = [range(i, n, 3) for i in range(3)]
+        else:
+            arr = self.get_unlensed_scalar_array_cls(lmax)
+            start = arr.shape[0] - 2 * nfreq
+            fields = [[i, *range(start + i, arr.shape[0], 2)] for i in range(2)]
+        res = np.zeros((nfreq + 1, nfreq + 1, lmax + 1, 4))
+        pairs = [(0, 0, 0), (1, 1, 1), (3, 0, 1)] + ([(2, 2, 2)] if tensor else [])
+        for index, field1, field2 in pairs:
+            cls = arr[np.ix_(fields[field1], fields[field2])]
+            # add the low-frequency limit to the changes
+            cls[1:, :] += cls[:1, :]
+            cls[:, 1:] += cls[:, :1]
+            res[..., index] = cls
+        return res
+
+    def _rayleigh_lensed_cls(self, lmax):
+        self._check_lensed_scalars()
+        lensUnlensedCls = lib_import("lensing", "", "lensunlensedcls")
+        lensUnlensedCls.argtypes = [POINTER(CAMBdata), numpy_1d, numpy_2d, numpy_2d, int_arg]
+        max_l = self.Params.max_l
+        clpp = self.get_lens_potential_cls(max_l)[:, 0].copy()
+        unlensed = self._rayleigh_unlensed_cls(max_l)
+        nfreq = unlensed.shape[0]
+        res = np.zeros((nfreq, nfreq, lmax + 1, 4))
+        lensed = np.zeros((max_l + 1, 4))
+        lmax_lensed = c_int(0)
+        for i in range(nfreq):
+            for j in range(nfreq):
+                lensUnlensedCls(byref(self), clpp, unlensed[i, j].copy(), lensed, byref(lmax_lensed))
+                config.check_global_error("get_rayleigh_cls")
+                n = min(lmax_lensed.value, lmax) + 1
+                res[i, j, :n, :] = lensed[:n, :]
         return res
 
     def get_partially_lensed_cls(
@@ -2148,6 +2256,14 @@ CAMB_SetLensPotentialCls.argtypes = _set_cl_args
 CAMB_SetUnlensedScalCls.argtypes = _set_cl_args
 CAMB_SetTensorCls.argtypes = _set_cl_args
 CAMB_SetLensedScalCls.argtypes = _set_cl_args
+
+CAMB_SetTensorArray = camblib.__handles_MOD_camb_settensorarray
+CAMB_SetTensorArray.argtypes = [
+    POINTER(CAMBdata),
+    int_arg,
+    ndpointer(c_double, flags="F_CONTIGUOUS", ndim=3),
+    int_arg,
+]
 
 CAMB_SetUnlensedScalarArray = camblib.__handles_MOD_camb_setunlensedscalararray
 CAMB_SetUnlensedScalarArray.argtypes = [

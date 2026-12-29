@@ -171,6 +171,9 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
     params.InitPower.write_ini(state)
     params.Recomb.write_ini(state)
     _update_source_terms_ini(params, state)
+    state.set("rayleigh_baryon_effect", params.Rayleigh.baryon_effect)
+    if len(params.Rayleigh.frequencies):
+        state.set_sequence("rayleigh_frequencies", params.Rayleigh.frequencies)
 
     if params.WantTransfer or (params.DoLensing and params.NonLinear in (model.NonLinear_lens, model.NonLinear_both)):
         state.set("transfer_high_precision", params.Transfer.high_precision)

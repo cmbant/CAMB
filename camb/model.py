@@ -297,6 +297,22 @@ class CustomSources(CAMB_Structure):
     )
 
 
+class RayleighParams(CAMB_Structure):
+    """
+    Structure with the options for Rayleigh scattering of the CMB.
+    Normally set by calling :meth:`.model.CAMBparams.set_rayleigh`.
+    """
+
+    _fields_ = (
+        (
+            "baryon_effect",
+            c_bool,
+            "include the additional photon-baryon momentum exchange in the evolution of all perturbations",
+        ),
+        ("frequencies", AllocatableArrayDouble, "observed frequencies in GHz at which to calculate CMB power spectra"),
+    )
+
+
 @fortran_class
 class CAMBparams(F2003Class):
     """
@@ -452,6 +468,7 @@ class CAMBparams(F2003Class):
         ("min_l_logl_sampling", c_int, "Minimum L to use log sampling for L"),
         ("SourceWindows", AllocatableObjectArray(SourceWindow)),
         ("CustomSources", CustomSources),
+        ("Rayleigh", RayleighParams),
     )
 
     H0: float
@@ -1283,6 +1300,31 @@ class CAMBparams(F2003Class):
 
     def clear_custom_scalar_sources(self):
         self.f_SetCustomSourcesFunc(byref(c_int(0)), byref(ctypes.c_void_p(0)), np.zeros(0, dtype=np.int32))
+
+    def set_rayleigh(self, frequencies=(), baryon_effect=True):
+        r"""
+        Set options for Rayleigh scattering of the CMB from neutral hydrogen and helium
+        (`arXiv:1307.8148 <https://arxiv.org/abs/1307.8148>`_). The scattering rate increases with
+        frequency as about :math:`\nu^4`, so this gives frequency-dependent CMB power spectra, which are calculated for
+        each of the given frequencies. Use :meth:`.results.CAMBdata.get_rayleigh_cls` to get the results. The other
+        CMB power spectra are for the low-frequency limit, without Rayleigh scattering for the observed photons.
+
+        Rayleigh scattering also exchanges momentum between the photons and baryons. This slightly
+        changes the evolution of all the perturbations, and hence the CMB power spectra at all frequencies and the
+        matter power spectrum, if ``baryon_effect`` is True. It is calculated from the average scattering rate over
+        the blackbody spectrum (weighted by momentum), neglecting terms that are second order in this.
+
+        :param frequencies: list of observed frequencies in GHz (at most 1500). These should be the effective band
+          frequencies for the :math:`\nu^4` scaling. Can be empty, to include only the effect on the baryons.
+        :param baryon_effect: whether to include the momentum exchanged with the baryons
+        :return: self
+        """
+        frequencies = np.atleast_1d(np.asarray(frequencies, dtype=np.float64))
+        if frequencies.ndim != 1 or not np.all((frequencies > 0) & (frequencies <= 1500)):
+            raise CAMBValueError("Rayleigh scattering frequencies must be positive and at most 1500 GHz")
+        self.Rayleigh.frequencies = frequencies
+        self.Rayleigh.baryon_effect = baryon_effect
+        return self
 
     def diff(self, params):
         """

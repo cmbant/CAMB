@@ -93,7 +93,7 @@
 
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
-        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
+        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, lensUnlensedCls, &
         GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetFullSkyCGrads, GetFullSkyCGradsWithSpectrum, &
         GetFlatSkyCGradGrads, GetFlatSkyCGradGradsWithSpectrum, GetFullSkyCGradGrads, GetFullSkyCGradGradsWithSpectrum
 
@@ -172,6 +172,36 @@
     end do
 
     end subroutine lensClsWithSpectrum
+
+    subroutine lensUnlensedCls(State, CPP, unlensedCls, lensedCls, lmax_lensed)
+    ! As lensClsWithSpectrum, for given unlensed TT, EE, BB and TE spectra (BB is not used) rather than those of State.
+    ! They can be cross spectra of two maps of the CMB, similar enough for the same high-L template to be used.
+    type(CAMBdata) :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
+    real(dl), intent(in) :: unlensedCls(4, 0:State%CP%Max_l)
+    real(dl) :: lensedCls(4, 0:State%CP%Max_l)
+    integer :: lmax_lensed
+    type(TCLdata) :: CLin, CLout
+    integer :: l
+
+    lmax_lensed = 0
+    allocate(CLin%Cl_scalar(State%CP%Min_l:State%CP%Max_l, C_Temp:C_Cross))
+    do l = State%CP%Min_l, State%CP%Max_l
+        CLin%Cl_scalar(l, [C_Temp, C_E, C_Cross]) = unlensedCls([CT_Temp, CT_E, CT_Cross], l)
+    end do
+    if (effective_lensing_method(State%CP) == lensing_method_curv_corr_full) then
+        call CorrFuncFullSky(State, CLin, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
+    else
+        call CorrFuncFullSkyApodized(State, CLin, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
+    end if
+    if (global_error_flag /= 0) return
+    lmax_lensed = CLout%lmax_lensed
+
+    do l = State%CP%Min_l, lmax_lensed
+        lensedCls(:, l) = CLout%Cl_lensed(l, :)
+    end do
+
+    end subroutine lensUnlensedCls
 
     integer function LensingExtrapLmax(State) result(lmax)
     class(CAMBdata), intent(in) :: State

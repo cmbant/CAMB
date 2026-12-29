@@ -60,6 +60,10 @@ _kernel_models = _models | {
     "ppf omk=-0.05": {"dark_energy_model": "ppf", "w": -0.8, "wa": -0.6, "omk": -0.05},
     "fluid omk=-0.05": {"dark_energy_model": "fluid", "w": -0.9, "wa": 0.05, "cs2": 0.1, "omk": -0.05},
     "EDE omk=0.05": _ede | {"omk": 0.05},
+    "Rayleigh": {"rayleigh": True},
+    "Rayleigh without baryon effect": {"rayleigh": False},
+    "Rayleigh omk=0.05": {"rayleigh": True, "omk": 0.05},
+    "Rayleigh omk=-0.05": {"rayleigh": True, "omk": -0.05},
 }
 
 
@@ -134,7 +138,11 @@ class BatchedEvolutionTest(unittest.TestCase):
         width = _batch_width()
         taus = np.concatenate([np.geomspace(1, 300, 12), np.linspace(310, 13000, 12)])
         for name, extra in _kernel_models.items():
+            baryon_effect = extra.get("rayleigh")
+            extra = {key: value for key, value in extra.items() if key != "rayleigh"}
             pars = camb.set_params(mnu=0.06, lmax=2500, **_pars, **extra)
+            if baryon_effect is not None:
+                pars.set_rayleigh([143, 545], baryon_effect=baryon_effect)
             data = camb.get_background(pars)
             tested = 0
             uniform = False
@@ -369,6 +377,21 @@ class BatchedEvolutionTest(unittest.TestCase):
         for key in ("TxT", "T2xT2", "cdmxcdm", "W1xW1"):
             np.testing.assert_allclose(cls[1][key][2:], cls[0][key][2:], rtol=2e-4, err_msg=key)
         np.testing.assert_allclose(cls[1]["T2xT2"][2:], cls[1]["TxT"][2:], rtol=5e-3)
+
+    def test_results_rayleigh(self):
+        for omk in (0, -0.02):
+            pars = camb.set_params(mnu=0.06, lmax=1500, omk=omk, **_pars)
+            pars.set_rayleigh([217, 545])
+            cls = [self._results(b, pars).get_cmb_unlensed_scalar_array_dict(lmax=1500) for b in (False, True)]
+            for key in ("TxT", "ExE", "R1TxR1T", "R1ExR1E", "R2TxR2T", "R2ExR2E"):
+                np.testing.assert_allclose(cls[1][key][2:], cls[0][key][2:], rtol=3e-4, err_msg=f"{omk} {key}")
+            for key, X, Y in (
+                ("TxR2T", "TxT", "R2TxR2T"),
+                ("ExR2E", "ExE", "R2ExR2E"),
+                ("R1TxR2E", "R1TxR1T", "R2ExR2E"),
+            ):
+                scale = np.sqrt(cls[0][X] * cls[0][Y])[2:]
+                self.assertLess(np.max(np.abs(cls[1][key] - cls[0][key])[2:] / scale), 3e-4, f"{omk} {key}")
 
 
 if __name__ == "__main__":

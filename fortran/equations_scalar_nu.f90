@@ -1,4 +1,5 @@
-    ! Massive neutrino integrals for the scalar perturbation equations of W modes (see equations_scalar.f90).
+    ! Hierarchy modes, photon sources and massive neutrino integrals for the scalar perturbation equations of W modes (see
+    ! equations_scalar.f90).
     ! This file is not compiled on its own: it is included (Fortran include) as internal procedures of routines
     ! that define the integer parameter W, the number of modes; y(m, i) is variable i of mode m.
 
@@ -28,6 +29,40 @@
     yprime(:, 0) = yprime(:, 0) - coupling*sum_u
 
     end subroutine HierarchyTail
+
+    subroutine PhotonSources(k, Kf2, phidot, potential, velocity, velocitydot, metric_polterddot, clxg, qgdot, &
+        pig, pigdot, octgdot, E, Edot, opacity, dopacity, visibility, dvisibility, ddvisibility, exptau, &
+        polter, polterdot, polterddot, source_T, source_E)
+    ! Line of sight sources for the CMB temperature and E polarization (without the factor of 1/(distance*k)**2), for photons
+    ! with the given perturbations and opacity. The arguments up to metric_polterddot are the same for all frequencies.
+    real(dl), intent(in), dimension(W) :: k, Kf2, phidot, potential, velocity, velocitydot, metric_polterddot
+    real(dl), intent(in), dimension(W) :: clxg, qgdot, pig, pigdot, octgdot
+    real(dl), intent(in) :: E(W, 2:3), Edot(W, 2:3)
+    real(dl), intent(in) :: opacity, dopacity, visibility, dvisibility, ddvisibility, exptau
+    real(dl), intent(out), dimension(W) :: polter, polterdot, polterddot, source_T, source_E
+    real(dl), dimension(W) :: ISW, monopole_source, doppler, quadrupole_source
+
+    ! quadrupole source derivatives; polter = pi_g/10 + 3/5 E_2
+    polter = pig/10 + 9._dl/15*E(:, 2)
+    polterdot = (1.0d0/10.0d0)*pigdot + (3.0d0/5.0d0)*Edot(:, 2)
+    polterddot = metric_polterddot - 3.0d0/ &
+        50.0d0*k*octgdot*Kf2 + (1.0d0/25.0d0)*k*qgdot - 1.0d0/5.0d0 &
+        *k*Kf2*Edot(:, 3) + (-1.0d0/10.0d0*pig + (7.0d0/10.0d0)* &
+        polter - 3.0d0/5.0d0*E(:, 2))*dopacity + (-1.0d0/10.0d0*pigdot &
+        + (7.0d0/10.0d0)*polterdot - 3.0d0/5.0d0*Edot(:, 2))*opacity
+    ! Temperature source terms, after integrating by parts in conformal time
+
+    ! 2phi' term (\phi' + \psi' in Newtonian gauge), phi is the Weyl potential
+    ISW = 2*phidot*exptau
+    monopole_source = (potential + clxg/4)*visibility
+    doppler = (velocity*dvisibility + velocitydot*visibility)/k
+    quadrupole_source = (5.0d0/8.0d0)*(3*polter*ddvisibility + 6*polterdot*dvisibility &
+        + (k**2*polter + 3*polterddot)*visibility)/k**2
+
+    source_T = ISW + doppler + monopole_source + quadrupole_source
+    source_E = visibility*polter*(15._dl/8._dl)
+
+    end subroutine PhotonSources
 
     subroutine MassiveNuVars(EV, y, a, grho, gpres, dgrho, dgq, wnu_arr)
     implicit none

@@ -17,3 +17,5 @@ Input parameter model
    :members:
 
 .. autoclass:: camb.model.CustomSources
+
+.. autoclass:: camb.model.RayleighParams

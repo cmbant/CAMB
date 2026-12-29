@@ -5,6 +5,7 @@
     use constants, only: COBE_CMBTemp, default_nnu
     use DarkEnergyInterface
     use MassiveNu
+    use RayleighScattering, only: TRayleighParams
     use config
     use iso_c_binding
     implicit none
@@ -196,6 +197,9 @@
         type(TSourceWindowHolder), allocatable :: SourceWindows(:)
 
         type(TCustomSourceParams) :: CustomSources
+
+        ! Rayleigh scattering, giving additional C_l depending on the frequency
+        type(TRayleighParams) :: Rayleigh
     contains
     procedure, nopass :: PythonClass => CAMBparams_PythonClass
     procedure, nopass :: SelfPointer => CAMBparams_SelfPointer
@@ -506,12 +510,13 @@
     end subroutine CAMBParams_SetCustomSourcesFunc
 
     function CAMBparams_WantLateTimeSources(this) result(res)
-    ! Whether late-time scalar sources (CMB lensing, source windows or custom sources) are calculated.
+    ! Whether more scalar sources than the CMB temperature and polarization are calculated: late-time sources (CMB
+    ! lensing, source windows or custom sources), or those for Rayleigh scattering which are stored after them.
     ! With NonLinear_lens or NonLinear_both these get the non-linear scaling, which needs the transfer functions.
     class(CAMBParams), intent(in) :: this
     logical res
 
-    res = this%DoLensing .or. this%CustomSources%num_custom_sources > 0
+    res = this%DoLensing .or. this%CustomSources%num_custom_sources > 0 .or. this%Rayleigh%NumFrequencies() > 0
     ! Source windows are only used for scalar C_l
     if (allocated(this%SourceWindows) .and. this%WantScalars .and. this%WantCls) &
         res = res .or. size(this%SourceWindows) > 0

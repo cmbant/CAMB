@@ -339,6 +339,7 @@ class CambTest(unittest.TestCase):
         pars.Alens = 0.95
         pars.Accuracy.TimeStepBoost = 1.5
         pars.Accuracy.LensingBoost = 1.2
+        pars.set_rayleigh([143, 217.5], baryon_effect=True)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             ini_file = os.path.join(temp_dir, "python_params.ini")
@@ -4067,6 +4068,117 @@ class CambTest(unittest.TestCase):
             "fnl_ortho": [5.1022e-6, -1.0181e-7, 3.4037e-8, 1.4180e-10, 3.4037e-8, 1.4180e-10],
         }.items():
             np.testing.assert_allclose(slices[name][0, 60].ravel()[:6], ref, rtol=5e-3)
+
+    def testRayleigh(self):
+        # Rayleigh scattering spectra and the effect on the baryons
+        from camb import symbolic
+
+        cosmo = {"H0": 67.5, "ombh2": 0.022, "omch2": 0.122, "mnu": 0.06, "tau": 0.06, "As": 2.1e-9, "ns": 0.965}
+        freqs = [100, 217, 545]
+        lmax = 2000
+
+        def get_pars(frequencies=freqs, baryon_effect=False, lmax=lmax, **kwargs):
+            return camb.set_params(lmax=lmax, **(cosmo | kwargs)).set_rayleigh(frequencies, baryon_effect)
+
+        no_rayleigh = camb.get_results(camb.set_params(lmax=lmax, **cosmo))
+        results = camb.get_results(get_pars())
+        # standard results are the low-frequency limit
+        ref = no_rayleigh.get_lensed_scalar_cls(lmax)
+        np.testing.assert_allclose(results.get_lensed_scalar_cls(lmax), ref, rtol=1e-7, atol=1e-7 * ref.max())
+        cls = results.get_rayleigh_cls("lensed_scalar", lmax)
+        self.assertEqual(cls.shape, (4, 4, lmax + 1, 4))
+        ref = results.get_lensed_scalar_cls(lmax)
+        np.testing.assert_allclose(cls[0, 0], ref, rtol=1e-10, atol=1e-10 * ref.max())
+        np.testing.assert_allclose(cls[1, 3, :, :3], cls[3, 1, :, :3], rtol=1e-10, atol=1e-10 * ref.max())
+        np.testing.assert_allclose(
+            results.get_rayleigh_cls(lmax=lmax, difference=True, CMB_unit="muK", raw_cl=True)[3, 3, 100, 0],
+            (cls[3, 3] - cls[0, 0])[100, 0] * 2 * np.pi / 100 / 101 * (results.Params.TCMB * 1e6) ** 2,
+        )
+
+        unlensed = results.get_rayleigh_cls("unlensed_scalar", lmax)
+        np.testing.assert_allclose(unlensed[0, 0], results.get_unlensed_scalar_cls(lmax), rtol=1e-10, atol=1e-20)
+        # change is nearly proportional to nu^4 at low frequencies
+        change = unlensed[0, 1:, :, 0] - unlensed[0, 0, :, 0]
+        ell = np.arange(500, lmax)
+        ratio = np.sum(change[1] * change[0], where=np.arange(lmax + 1) > 500) / np.sum(change[0, 501:] ** 2)
+        self.assertAlmostEqual(ratio / 2.17**4, 1.02, delta=0.02)
+        frac = (unlensed[3, 3, ell, 0] / unlensed[0, 0, ell, 0] - 1).mean()
+        self.assertTrue(-0.035 < frac < -0.015, frac)
+
+        # changes in the array of unlensed spectra are the same, also with other sources
+        pars = get_pars()
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", sigma=0.1)]
+        pars.set_custom_scalar_sources([symbolic.Delta_b], source_names=["db"])
+        arr = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=lmax)
+        self.assertEqual(len(arr), 11**2)
+        for key, expected in (
+            ("R3TxR3T", unlensed[3, 3] - unlensed[3, 0] - unlensed[0, 3] + unlensed[0, 0]),
+            ("TxR3T", unlensed[0, 3] - unlensed[0, 0]),
+        ):
+            scale = np.abs(expected[30:, 0]).max()
+            np.testing.assert_allclose(arr[key][30:], expected[30:, 0], atol=2e-3 * scale, err_msg=key)
+
+        # nearly flat models, using different integration methods
+        for omk in (1e-5, -1e-5):
+            cls = camb.get_results(get_pars(omk=omk)).get_rayleigh_cls("unlensed_scalar", lmax, difference=True)
+            expected = (unlensed - unlensed[0, 0])[3, 3, 30:, :2]
+            np.testing.assert_allclose(cls[3, 3, 30:, :2], expected, atol=1e-3 * np.abs(expected).max())
+
+        # effect on the baryons is included for all frequencies, and does not depend on which are output
+        with_effect = [camb.get_results(get_pars(f, True)) for f in ([], [545])]
+        cls = [r.get_unlensed_scalar_cls(lmax)[:, :2] for r in with_effect]
+        np.testing.assert_allclose(cls[0][2:], cls[1][2:], rtol=1e-6)
+        effect = cls[0][2:] / no_rayleigh.get_unlensed_scalar_cls(lmax)[2:, :2] - 1
+        self.assertLess(np.abs(effect[:28]).max(), 3e-5)
+        self.assertTrue(2e-4 < np.sqrt(np.mean(effect[1000:, 0] ** 2)) < 5e-4)
+        self.assertTrue(5e-5 < np.sqrt(np.mean(effect[1000:, 1] ** 2)) < 2e-4)
+        # standard background quantities and evolution of photons are those without Rayleigh scattering
+        times = np.linspace(200, 1000, 5)
+        opacity = [r.get_background_time_evolution(times, ["opacity"])["opacity"] for r in [no_rayleigh, *with_effect]]
+        np.testing.assert_allclose(opacity[1], opacity[0], rtol=1e-12)
+        self.assertGreater(with_effect[0].get_derived_params()["rdrag"], no_rayleigh.get_derived_params()["rdrag"])
+
+        # Effect on the baryons and dark matter, compared to independent integration of the equations
+        # with separate photon perturbations at 8 to 16 frequencies
+        for k, expected in ((0.05, (-1.072e-3, -5.12e-4)), (0.1, (-2.420e-3, -5.56e-4)), (0.2, (-9.19e-4, -1.59e-4))):
+            delta_b = []
+            for baryon_effect in (False, True):
+                data = camb.get_background(
+                    camb.set_params(lmax=2000, H0=67.4, ombh2=0.0224, omch2=0.12, mnu=0, tau=0.055).set_rayleigh(
+                        [], baryon_effect
+                    )
+                )
+                delta_b.append(data.get_time_evolution(k, [400, 1250], ["delta_baryon"])[:, 0])
+            np.testing.assert_allclose(delta_b[1] / delta_b[0] - 1, expected, rtol=0.03)
+
+        # tensors
+        pars = get_pars(lmax=600, r=0.1)
+        pars.WantTensors = True
+        results = camb.get_results(pars)
+        cls = results.get_rayleigh_cls("tensor", 400)
+        ref = results.get_tensor_cls(400)
+        np.testing.assert_allclose(cls[0, 0], ref, rtol=1e-10, atol=1e-10 * ref.max())
+        self.assertAlmostEqual(cls[3, 3, 80, 2] / cls[0, 0, 80, 2] - 1, 0.0274, delta=1e-3)
+        total = results.get_rayleigh_cls("total", 400)
+        np.testing.assert_allclose(
+            total, cls + results.get_rayleigh_cls("lensed_scalar", 400), rtol=1e-10, atol=1e-10 * ref.max()
+        )
+
+        # errors
+        for bad in ([0], [-100], [1600], [np.nan], [[100, 200]]):
+            with self.assertRaises(CAMBValueError):
+                get_pars(bad)
+        with self.assertRaises(CAMBError):
+            no_rayleigh.get_rayleigh_cls()
+        with self.assertRaises(CAMBValueError):
+            results.get_rayleigh_cls("unknown")
+        with self.assertRaises(CAMBError):
+            camb.get_results(get_pars()).get_rayleigh_cls("tensor")
+        pars = get_pars()
+        pars.WantVectors = True
+        pars.WantScalars = False
+        with self.assertRaises(CAMBError):
+            camb.get_results(pars)
 
     def test_quintessence(self):
         n = 3

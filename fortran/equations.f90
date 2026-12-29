@@ -155,6 +155,13 @@
 
         integer polind ! index into scalar array of polarization hierarchy
 
+        ! Rayleigh scattering channels, with the hierarchies of the photon distribution minus the base one at the end of
+        ! the variables. For scalars, variable l of channel c is at rayleigh_ix + (c - 1)*rayleigh_stride + l for the
+        ! temperature, followed by the polarization multipoles l >= 2. In tight coupling there is only the monopole. For
+        ! tensors, they are the photon variables in the same order.
+        integer :: num_rayleigh = 0 ! number of channels evolved
+        integer rayleigh_ix, rayleigh_stride
+
         ! array indices for massive neutrino equations
         integer nu_ix(max_nu), nu_pert_ix
         integer nq(max_nu), lmaxnu_pert
@@ -555,6 +562,7 @@
         ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
         if (EV%lmaxg > 2) y(EV%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
         if (EV%lmaxgpol > 2) y(EV%polind + 3) = 3._dl/7*k_tau_c*(y(EV%polind + 2) - taupigdot/4)
+        if (EV%num_rayleigh > 0) call SetRayleighAfterTightCoupling(EV, y, tau, opacity)
     else if (next_switch == sw%ktau) then
         ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
         EVout%high_ktau_neutrino_approx = .true.
@@ -637,6 +645,32 @@
 
     end subroutine ApplyScalarSwitch
 
+    subroutine SetRayleighAfterTightCoupling(EV, y, tau, opacity)
+    ! Set the differences of the photon perturbations for each Rayleigh scattering channel when tight coupling ends, to
+    ! leading order: higher multipoles are inversely proportional to the opacity, and the dipole is as in
+    ! equations_scalar.f90. All relax quickly to the solutions of the full equations.
+    type(EvolutionVars), intent(in) :: EV
+    real(dl), intent(inout) :: y(EV%nvar)
+    real(dl), intent(in) :: tau, opacity
+    real(dl) extra(EV%num_rayleigh), channel_opacity, drag, fac
+    integer i, ix, ixpol
+
+    call EV%ThermoData%RayleighOpacities(tau, extra)
+    drag = 4._dl/3*y(ix_vb) - y(EV%g_ix + 1)
+    do i = 1, EV%num_rayleigh
+        ix = EV%rayleigh_ix + (i - 1)*EV%rayleigh_stride
+        ixpol = ix + EV%lmaxg - 1
+        channel_opacity = opacity + extra(i)
+        y(ix + 1) = (extra(i)*drag + EV%denlk(1)*y(ix))/channel_opacity
+        fac = -extra(i)/channel_opacity
+        y(ix + 2) = fac*y(EV%g_ix + 2)
+        y(ixpol + 2) = fac*y(EV%polind + 2)
+        if (EV%lmaxg > 2) y(ix + 3) = 2*fac*y(EV%g_ix + 3)
+        if (EV%lmaxgpol > 2) y(ixpol + 3) = 2*fac*y(EV%polind + 3)
+    end do
+
+    end subroutine SetRayleighAfterTightCoupling
+
     recursive subroutine GaugeInterface_EvolveScal(EV, tau, y, tauend, tol1, ind, rk, w)
     type(EvolutionVars) EV
     type(TRungeKutta75), intent(inout) :: rk
@@ -698,8 +732,8 @@
     type(EvolutionVars) EV, EVOut
     type(TRungeKutta75), intent(inout) :: rk
     real(dl) w(EV%nvart, rk75_nwork), y(EV%nvart), yout(EV%nvart), tol1, tau, tauend
-    integer ind
-    real(dl) opacity, cs2, a
+    integer ind, i, ix
+    real(dl) opacity, cs2, a, rayleigh_opacity(EV%num_rayleigh)
 
     if (EV%TensTightCoupling .and. tauend > EV%TightSwitchoffTime) then
         if (EV%TightSwitchoffTime > tau) then
@@ -720,6 +754,15 @@
         call EV%ThermoData%Values(tau, a, cs2, opacity)
         y(EV%g_ix + 2) = 32._dl/45._dl*EV%k_buf/opacity*y(ixt_shear)
         y(EV%E_ix + 2) = y(EV%g_ix + 2)/4
+        if (EV%num_rayleigh > 0) then
+            ! Quadrupoles inversely proportional to the opacity
+            call EV%ThermoData%RayleighOpacities(tau, rayleigh_opacity)
+            do i = 1, EV%num_rayleigh
+                ix = EV%rayleigh_ix + (i - 1)*EV%rayleigh_stride
+                y(ix) = -rayleigh_opacity(i)/(opacity + rayleigh_opacity(i))*y(EV%g_ix + 2)
+                y(ix + EV%lmaxt - 1) = y(ix)/4
+            end do
+        end if
         call rk%Restart()
     end if
 
@@ -997,6 +1040,16 @@
         EV%has_nu_relativistic = .false.
     end if
 
+    ! Rayleigh scattering
+    if (EV%num_rayleigh > 0) then
+        if (.not. EV%no_phot_multpoles) then
+            EV%rayleigh_ix = neq + 1
+            EV%rayleigh_stride = merge(1, EV%lmaxg + EV%lmaxgpol, EV%TightCoupling)
+            neq = neq + EV%num_rayleigh*EV%rayleigh_stride
+        end if
+        maxeq = maxeq + EV%num_rayleigh*(EV%lmaxg + EV%lmaxgpol)
+    end if
+
     EV%ScalEqsToPropagate = neq
     if (present(max_num_eqns)) then
         max_num_eqns = maxeq
@@ -1099,6 +1152,16 @@
     if (CP%Evolve_delta_Ts) then
         yout(EVOut%Ts_ix) = y(EV%Ts_ix)
     end if
+    ! Rayleigh scattering
+    if (.not. EV%no_phot_multpoles .and. .not. EVOut%no_phot_multpoles) then
+        do i = 1, EVOut%num_rayleigh
+            ind = EV%rayleigh_ix + (i - 1)*EV%rayleigh_stride
+            ind2 = EVOut%rayleigh_ix + (i - 1)*EVOut%rayleigh_stride
+            ! (if only one is tightly coupled this is only the monopole, otherwise the lengths are equal)
+            lmax = min(EV%rayleigh_stride, EVOut%rayleigh_stride) - 1
+            yout(ind2:ind2 + lmax) = y(ind:ind + lmax)
+        end do
+    end if
 
     end subroutine CopyScalarVariableArray
 
@@ -1133,6 +1196,14 @@
         end if
     end if
 
+    ! Rayleigh scattering (nothing to evolve in tight coupling)
+    if (EV%num_rayleigh > 0) then
+        EV%rayleigh_stride = (EV%lmaxt - 1) + (EV%lmaxpolt - 1)*2
+        EV%rayleigh_ix = neq + 1
+        if (.not. EV%TensTightCoupling) neq = neq + EV%num_rayleigh*EV%rayleigh_stride
+        if (present(maxeq)) maxeq = maxeq + EV%num_rayleigh*EV%rayleigh_stride
+    end if
+
     EV%TensEqsToPropagate = neq
 
     end subroutine SetupTensorArrayIndices
@@ -1151,6 +1222,10 @@
         lmaxpolt = min(EV%lmaxpolt, EVOut%lmaxpolt)
         yout(EVOut%E_ix + 2:EVOut%E_ix + lmaxpolt) = y(EV%E_ix + 2:EV%E_ix + lmaxpolt)
         yout(EVOut%B_ix + 2:EVOut%B_ix + lmaxpolt) = y(EV%B_ix + 2:EV%B_ix + lmaxpolt)
+        ! (the hierarchy lengths do not change)
+        do i = 0, EV%num_rayleigh*EV%rayleigh_stride - 1
+            yout(EVOut%rayleigh_ix + i) = y(EV%rayleigh_ix + i)
+        end do
     end if
     if (DoTensorNeutrinos) then
         lmaxt = min(EV%lmaxnrt, EVOut%lmaxnrt)
@@ -1209,6 +1284,8 @@
 
     EV%high_ktau_neutrino_approx = .false.
     EV%nu_fluid = .false.
+    ! (matter transfer functions only depend on the average photon perturbations)
+    EV%num_rayleigh = merge(0, State%ThermoData%num_rayleigh_channels, EV%TransferOnly)
     if (CP%WantScalars) then
         EV%TightCoupling = .true.
         EV%no_phot_multpoles = .false.
@@ -1568,7 +1645,7 @@
                 if (w%limber_dens_index > 0) then
                     ! density source alone, for the next-order Limber correction (kept after all other sources)
                     lix = 3 + State%num_redshiftwindows + State%num_extra_redshiftwindows + &
-                        CP%CustomSources%num_custom_sources + w%limber_dens_index
+                        CP%CustomSources%num_custom_sources + 2*CP%Rayleigh%NumFrequencies() + w%limber_dens_index
                     if (size(sources) >= lix) sources(lix) = counts_density_source/w%Fq
                 end if
 
@@ -1696,73 +1773,106 @@
     EV%OutputSources => sources
     EV%OutputStep = j
     if (num_custom_sources > 0) &
-        EV%CustomSources => sources(State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
-        State%CLdata%CTransScal%NumSources)
+        EV%CustomSources => sources(State%CLdata%CTransScal%NonRayleighSourceNum - num_custom_sources + 1: &
+        State%CLdata%CTransScal%NonRayleighSourceNum)
     call derivs(EV, EV%ScalEqsToPropagate, tau, y, yprime)
     nullify(EV%OutputSources, EV%CustomSources)
 
     end subroutine output
 
-    subroutine outputt(EV, yt, n, tau, dt, dte, dtb)
-    ! calculate the tensor sources for open and closed case
+    subroutine outputt(EV, yt, n, tau, sources)
+    ! calculate the tensor sources for open and closed case: T, E and B, then for Rayleigh scattering the changes in
+    ! these at each frequency
     implicit none
     integer n
     type(EvolutionVars) :: EV
     real(dl), target :: yt(n), ytprime(n)
-    real(dl) tau, dt, dte, dtb, x, polterdot, polterddot, prefac
-    real(dl) pig, pigdot, octg, aux, polter, shear, a
+    real(dl) tau, x, prefac
+    real(dl), intent(out) :: sources(:)
+    real(dl) shear, a
     real(dl) sinhxr, cothxor
     real(dl) k, k2
-    real(dl), dimension(:), pointer :: E, Bprime, Eprime
     real(dl) opacity, dopacity, ddopacity, &
         visibility, dvisibility, ddvisibility, exptau, lenswindow
+    ! Photon l = 2 multipole and derivatives needed for the sources: T and E and their derivatives, and the derivatives of
+    ! T3, E3 and B2
+    integer, parameter :: iT = 1, iE = 2, iTdot = 3, iEdot = 4, iT3dot = 5, iE3dot = 6, iBdot = 7
+    real(dl) photons(iBdot), source_0(3), source(3)
+    integer channel, ix
 
     call derivst(EV, EV%nvart, tau, yt, ytprime)
 
     k2 = EV%k2_buf
     k = EV%k_buf
-    aux = EV%aux_buf
     shear = yt(ixt_shear)
+    sources = 0
 
     x = (State%tau0 - tau)/State%curvature_radius
     call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
         visibility, dvisibility, ddvisibility, exptau, lenswindow)
 
-    ! (tight coupling has always ended by the first output)
-    pig = yt(EV%g_ix + 2)
-    pigdot = ytprime(EV%g_ix + 2)
-    E => yt(EV%E_ix + 1:)
-    Eprime => ytprime(EV%E_ix + 1:)
-    Bprime => ytprime(EV%B_ix + 1:)
-    octg = ytprime(EV%g_ix + 3)
-
     sinhxr = State%rofChi(x)*State%curvature_radius
+    if (EV%q*sinhxr <= 1.e-8_dl) return
+    prefac = sqrt(EV%q2*State%curvature_radius*State%curvature_radius - State%Ksign)
+    cothxor = State%cosfunc(x)/sinhxr
 
-    if (EV%q*sinhxr > 1.e-8_dl) then
-        prefac = sqrt(EV%q2*State%curvature_radius*State%curvature_radius - State%Ksign)
-        cothxor = State%cosfunc(x)/sinhxr
+    ! (tight coupling has always ended by the first output)
+    photons = GetPhotons(EV%g_ix, EV%E_ix, EV%B_ix)
+    call TensorSources(photons, source_0)
+    sources(1:3) = source_0
 
-        polter = 0.1_dl*pig + 9._dl/15._dl*E(2)
-        polterdot = 9._dl/15._dl*Eprime(2) + 0.1_dl*pigdot
-        polterddot = 9._dl/15._dl*(-dopacity*(E(2) - polter) - opacity*( &
-            Eprime(2) - polterdot) + k*(2._dl/3._dl*Bprime(2)*aux - 5._dl/27._dl*Eprime(3)*EV%Kft(2))) &
-            + 0.1_dl*(k*(-octg*EV%Kft(2)/3._dl + 8._dl/15._dl*ytprime(ixt_shear)) - &
-            dopacity*(pig - polter) - opacity*(pigdot - polterdot))
+    ! (the channels are differences from the photons above)
+    do channel = 1, EV%num_rayleigh
+        ix = EV%rayleigh_ix + (channel - 1)*EV%rayleigh_stride - 2
+        call EV%ThermoData%RayleighIonizationFunctions(channel, tau, opacity, dopacity, ddopacity, &
+            visibility, dvisibility, ddvisibility, exptau)
+        call TensorSources(photons + GetPhotons(ix, ix + EV%lmaxt - 1, ix + EV%lmaxt + EV%lmaxpolt - 2), source)
+        if (.not. CP%Rayleigh%baryon_effect) then
+            sources(3*channel + 1:3*channel + 3) = source - source_0
+        else if (channel == 1) then
+            ! Only Thomson scattering
+            source_0 = source
+            sources(1:3) = source_0
+        else
+            sources(3*channel - 2:3*channel) = source - source_0
+        end if
+    end do
 
-        dt = (shear*exptau + (15._dl/8._dl)*polter*visibility/k)*State%curvature_radius/sinhxr**2/prefac
+    contains
 
-        dte = State%curvature_radius*15._dl/8._dl/k/prefac* &
-            ((ddvisibility*polter + 2._dl*dvisibility*polterdot + visibility*polterddot) &
-            + 4._dl*cothxor*(dvisibility*polter + visibility*polterdot) - &
-            visibility*polter*(k2 - 6*cothxor**2))
+    function GetPhotons(g_ix, E_ix, B_ix) result(res)
+    ! Indices are such that index + l is for multipole l
+    integer, intent(in) :: g_ix, E_ix, B_ix
+    real(dl) res(iBdot)
 
-        dtb = 15._dl/4._dl*EV%q*State%curvature_radius/k/prefac &
-            *(visibility*(2._dl*cothxor*polter + polterdot) + dvisibility*polter)
-    else
-        dt = 0._dl
-        dte = 0._dl
-        dtb = 0._dl
-    end if
+    res = [yt(g_ix + 2), yt(E_ix + 2), ytprime(g_ix + 2), ytprime(E_ix + 2), ytprime(g_ix + 3), &
+        ytprime(E_ix + 3), ytprime(B_ix + 2)]
+
+    end function GetPhotons
+
+    subroutine TensorSources(y, source)
+    real(dl), intent(in) :: y(iBdot)
+    real(dl), intent(out) :: source(3)
+    real(dl) polter, polterdot, polterddot
+
+    polter = 0.1_dl*y(iT) + 9._dl/15._dl*y(iE)
+    polterdot = 9._dl/15._dl*y(iEdot) + 0.1_dl*y(iTdot)
+    polterddot = 9._dl/15._dl*(-dopacity*(y(iE) - polter) - opacity*( &
+        y(iEdot) - polterdot) + k*(2._dl/3._dl*y(iBdot)*EV%aux_buf - 5._dl/27._dl*y(iE3dot)*EV%Kft(2))) &
+        + 0.1_dl*(k*(-y(iT3dot)*EV%Kft(2)/3._dl + 8._dl/15._dl*ytprime(ixt_shear)) - &
+        dopacity*(y(iT) - polter) - opacity*(y(iTdot) - polterdot))
+
+    source(CT_Temp) = (shear*exptau + (15._dl/8._dl)*polter*visibility/k)*State%curvature_radius/sinhxr**2/prefac
+
+    source(CT_E) = State%curvature_radius*15._dl/8._dl/k/prefac* &
+        ((ddvisibility*polter + 2._dl*dvisibility*polterdot + visibility*polterddot) &
+        + 4._dl*cothxor*(dvisibility*polter + visibility*polterdot) - &
+        visibility*polter*(k2 - 6*cothxor**2))
+
+    source(CT_B) = 15._dl/4._dl*EV%q*State%curvature_radius/k/prefac &
+        *(visibility*(2._dl*cothxor*polter + polterdot) + dvisibility*polter)
+
+    end subroutine TensorSources
 
     end subroutine outputt
 
@@ -2490,6 +2600,8 @@
             Bprime(2) = -EV%denlkt(4, 2)*E(2) - opacity*B(2)
         end if
 
+        if (EV%num_rayleigh > 0) call RayleighDerivs
+
     else ! Tight coupling
         pig = 32._dl/45._dl*k/opacity*shear
     end if
@@ -2569,6 +2681,60 @@
     end if
 
     aytprime(ixt_H) = -k*shear
+
+    contains
+
+    subroutine RayleighDerivs
+    ! Differences of the photon perturbations for each Rayleigh scattering channel from those above, as for scalars
+    integer channel, ix
+    real(dl) channel_opacity, extra, polter_D
+    real(dl) rayleigh_opacity(EV%num_rayleigh)
+    real(dl), dimension(:), pointer :: T, dT, dE, dB, dTprime, dEprime, dBprime
+
+    call EV%ThermoData%RayleighOpacities(tau, rayleigh_opacity)
+    T => ayt(EV%g_ix + 1:)
+    do channel = 1, EV%num_rayleigh
+        extra = rayleigh_opacity(channel)
+        channel_opacity = opacity + extra
+        ix = EV%rayleigh_ix + (channel - 1)*EV%rayleigh_stride - 1 ! index of l = 1
+        dT => ayt(ix:)
+        dTprime => aytprime(ix:)
+        ix = ix + EV%lmaxt - 1
+        dE => ayt(ix:)
+        dEprime => aytprime(ix:)
+        ix = ix + EV%lmaxpolt - 1
+        dB => ayt(ix:)
+        dBprime => aytprime(ix:)
+
+        polter_D = 0.1_dl*dT(2) + 9._dl/15._dl*dE(2)
+        dTprime(2) = -channel_opacity*(dT(2) - polter_D) - extra*(pig - polter)
+        dEprime(2) = -channel_opacity*(dE(2) - polter_D) - extra*(E(2) - polter) + EV%denlkt(4, 2)*dB(2)
+        dBprime(2) = -EV%denlkt(4, 2)*dE(2) - channel_opacity*dB(2) - extra*B(2)
+        if (EV%lmaxt > 2) dTprime(2) = dTprime(2) - EV%denlkt(2, 2)*dT(3)
+        if (EV%lmaxpolt > 2) then
+            dEprime(2) = dEprime(2) - EV%denlkt(3, 2)*dE(3)
+            dBprime(2) = dBprime(2) - EV%denlkt(3, 2)*dB(3)
+        end if
+
+        do l = 3, EV%lmaxt
+            if (l < EV%lmaxt) then
+                dTprime(l) = EV%denlkt(1, l)*dT(l - 1) - EV%denlkt(2, l)*dT(l + 1)
+            else
+                dTprime(l) = k*l/(l - 2._dl)*dT(l - 1) - (l + 3._dl)*cothxor*dT(l)
+            end if
+            dTprime(l) = dTprime(l) - channel_opacity*dT(l) - extra*T(l)
+        end do
+        do l = 3, EV%lmaxpolt
+            dEprime(l) = EV%denlkt(1, l)*dE(l - 1) + EV%denlkt(4, l)*dB(l) - channel_opacity*dE(l) - extra*E(l)
+            dBprime(l) = EV%denlkt(1, l)*dB(l - 1) - EV%denlkt(4, l)*dE(l) - channel_opacity*dB(l) - extra*B(l)
+            if (l < EV%lmaxpolt) then
+                dEprime(l) = dEprime(l) - EV%denlkt(3, l)*dE(l + 1)
+                dBprime(l) = dBprime(l) - EV%denlkt(3, l)*dB(l + 1)
+            end if
+        end do
+    end do
+
+    end subroutine RayleighDerivs
 
     end subroutine derivst
 

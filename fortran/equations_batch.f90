@@ -246,6 +246,8 @@
                     same = EV2%g_ix == EV%g_ix
                     if (.not. EV%TightCoupling) same = same .and. EV2%polind == EV%polind
                 end if
+                if (same .and. EV%num_rayleigh > 0 .and. .not. EV%no_phot_multpoles) &
+                    same = EV2%num_rayleigh == EV%num_rayleigh .and. EV2%rayleigh_ix == EV%rayleigh_ix
                 if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
                 same = same .and. EV2%w_ix == EV%w_ix
                 if (same .and. EV%evolve_baryon_cs) then
@@ -457,8 +459,8 @@
         B%lane(1)%OutputStep = j
         B%OutputSources => sources
         if (num_custom_sources > 0) &
-            B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
-            State%CLdata%CTransScal%NumSources)
+            B%CustomSources => sources(:, State%CLdata%CTransScal%NonRayleighSourceNum - num_custom_sources + 1: &
+            State%CLdata%CTransScal%NonRayleighSourceNum)
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
         nullify(B%OutputSources, B%CustomSources)
     else
@@ -550,6 +552,7 @@
     ! derivs_batch against derivs (and the batched sources against output) for the modes
     ! q(1:batch_width) (increasing, with equal ScalarBatchKey keys), on the states found by batched evolution to
     ! each of taus. err_derivs, err_sources: max over modes of max_i |batched - scalar| / max_i |scalar|.
+    ! Sources for Rayleigh scattering are also checked if there are no redshift windows or custom sources.
     ! regimes(:, i) records which approximations were in use at taus(i) (regimes(1,i)=0 if not uniform).
     ! batchable is false (and nothing is compared) if the modes do not have equal keys, so would not be evolved
     ! as one batch; invalid input and evolution failures are reported as errors (global_error_flag).
@@ -563,10 +566,10 @@
     type(TRungeKutta75) :: rk
     real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:), yprime_full(:), &
         yprime_view(:)
-    real(dl) tau, src_lane(3)
-    real(dl), target :: src(batch_width, 3)
+    real(dl) tau
+    real(dl), allocatable, target :: src(:, :), src_lane(:)
     type(EvolutionVars), pointer :: EV
-    integer m, it, ind, neq
+    integer m, it, ind, neq, i, nsource
 
     err_derivs = 0
     err_sources = 0
@@ -576,6 +579,10 @@
     if (global_error_flag /= 0 .or. .not. batchable) return
     allocate(ylane(B%lane(1)%nvar), yprime_lane(B%lane(1)%nvar), yprime(batch_width, B%lane(1)%nvar), &
         yprime_full(B%lane(1)%nvar), yprime_view(B%lane(1)%nvar))
+    nsource = 3
+    if (State%num_redshiftwindows == 0 .and. CP%CustomSources%num_custom_sources == 0) &
+        nsource = nsource + 2*CP%Rayleigh%NumFrequencies()
+    allocate(src(batch_width, nsource), src_lane(nsource))
     B%lane(:)%tau_dense_limit = 0
     ind = 1
     do it = 1, ntau
@@ -601,8 +608,13 @@
             err_derivs(it) = max(err_derivs(it), maxval(abs(yprime_view(1:neq) - yprime_lane(1:neq))) &
                 /max(maxval(abs(yprime_lane(1:neq))), tiny(1._dl)))
             call output(EV, ylane, 1, tau, src_lane, 0)
-            err_sources(it) = max(err_sources(it), maxval(abs(src(m, :) - src_lane)) &
-                /max(maxval(abs(src_lane)), tiny(1._dl)))
+            err_sources(it) = max(err_sources(it), maxval(abs(src(m, :3) - src_lane(:3))) &
+                /max(maxval(abs(src_lane(:3))), tiny(1._dl)))
+            ! (absolute errors for the differences for Rayleigh scattering are from those of the sources)
+            do i = 4, nsource, 2
+                err_sources(it) = max(err_sources(it), maxval(abs(src(m, i:i + 1) - src_lane(i:i + 1))) &
+                    /max(maxval(abs(src_lane(i:i + 1))), 1e-3_dl*maxval(abs(src_lane(:3))), tiny(1._dl)))
+            end do
         end do
         associate(EV1 => B%lane(1))
             regimes(:, it) = merge(1, 0, [B%uniform, any(B%tight), any(B%tight) .and. .not. EV1%TightCoupling, &

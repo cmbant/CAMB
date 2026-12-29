@@ -715,6 +715,22 @@
 
     end subroutine CAMB_SetTensorCls
 
+    subroutine CAMB_SetTensorArray(Data, lmax, TensorArray, n)
+    ! Tensor spectra for pairs of T, E, B and the changes in these from Rayleigh scattering at each frequency
+    type(CAMBdata) :: Data
+    integer, intent(in) :: lmax, n
+    real(dl), intent(out) :: TensorArray(n, n, 0:lmax)
+    integer l
+
+    TensorArray = 0
+    if (.not. ClsAvailable(Data, .false., .false., Data%CP%WantTensors, .false.)) return
+    if (.not. allocated(Data%CLdata%Cl_Tensor_Array)) return
+    do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l_tensor)
+        TensorArray(:, :, l) = Data%CLdata%Cl_Tensor_Array(l, 1:n, 1:n)
+    end do
+
+    end subroutine CAMB_SetTensorArray
+
     subroutine CAMB_SetUnlensedScalarArray(Data, lmax, ScalarArray, n)
     type(CAMBdata) :: Data
     integer, intent(in) :: lmax, n
@@ -955,6 +971,9 @@
             call T%Values(tau, a, cs2b, opacity)
             call T%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
                 visibility, dvisibility, ddvisibility, exptau, lenswindow)
+            ! Without the average Rayleigh scattering opacity
+            if (this%CP%Rayleigh%baryon_effect) call T%RayleighIonizationFunctions(1, tau, opacity, dopacity, &
+                ddopacity, visibility, dvisibility, ddvisibility, exptau)
 
             outputs(1, ix) = xe_spline%Value(tau_spline)
             Tbaryon = Tb_spline%Value(tau_spline)

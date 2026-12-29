@@ -32,6 +32,8 @@
     use MathUtils
     use config
     use model
+    use RayleighScattering, only: RayleighCrossSection, RayleighMeanCrossSection, RayleighScatterers, &
+        rayleigh_nu_eff, rayleigh_max_frequency
     use Interpolation
     !$ use omp_lib, only: omp_get_max_threads
     implicit none
@@ -88,6 +90,12 @@
         real(dl) :: cs2b(4), opacity(4), a(4), dopacity(4)
     end type TThermoHorner
 
+    type TOpacityChannel
+        ! Opacity for one Rayleigh scattering channel (including Thomson scattering), with derivatives with respect to the
+        ! table index, and exp(-optical depth)
+        real(dl), dimension(:), allocatable :: dotmu, ddotmu, dddotmu, ddddotmu, emmu, demmu
+    end type TOpacityChannel
+
     type TThermoData
         logical :: HasThermoData = .false. ! Has it been computed yet for current parameters?
         ! Background thermal history, interpolated from precomputed tables
@@ -116,6 +124,12 @@
         ! Mapping between redshift and time
         real(dl), private, dimension(:), allocatable :: redshift_time, dredshift_time
         real(dl), private, dimension(:), allocatable :: arhos_fac, darhos_fac, ddarhos_fac
+        ! Rayleigh scattering channels (see Rayleigh.f90). If including the effect on the baryons, dotmu and the tables
+        ! derived from it include the average Rayleigh opacity, otherwise only Thomson scattering
+        integer :: num_rayleigh_channels = 0
+        type(TOpacityChannel), allocatable :: rayleigh(:)
+        ! Interpolation coefficients for the opacity of each channel minus dotmu, (4, channel, table index)
+        real(dl), allocatable :: rayleigh_horner(:, :, :)
     contains
     procedure :: Init => Thermo_Init
     procedure :: OpacityToTime => Thermo_OpacityToTime
@@ -123,6 +137,8 @@
     procedure :: Values => Thermo_values
     procedure :: ExpansionValues => Thermo_expansion_values
     procedure :: IonizationFunctionsAtTime
+    procedure :: RayleighOpacities => Thermo_RayleighOpacities
+    procedure :: RayleighIonizationFunctions
     procedure, private :: DoWindowSpline
     procedure, private :: SetTimeSteps
     procedure, private :: SetTimeStepWindows
@@ -149,6 +165,7 @@
         integer :: NumSources
         ! Changes -scalars:  2 for just CMB, 3 for lensing
         ! - tensors: T and E and phi (for lensing), and T, E, B respectively
+        integer :: NonRayleighSourceNum ! without the sources for Rayleigh scattering, which are after the others
 
         type(TRanges) :: q
         real(dl), dimension(:, :, :), allocatable :: Delta_p_l_k
@@ -174,6 +191,8 @@
         ! where Cl_type is one of the above constants
 
         real(dl), dimension(:, :, :), allocatable :: Cl_Scalar_Array
+        ! For Rayleigh scattering of tensors, indices L, i, j with i, j = T, E, B, then changes in T, E, B for each frequency
+        real(dl), dimension(:, :, :), allocatable :: Cl_Tensor_Array
         ! Indices are Cl_xxx( l , field1,field2)
         ! where ordering of fields is T, E, \psi (CMB lensing potential), window_1, window_2...
 
@@ -197,6 +216,8 @@
         ! LinearSrc indices  ( k_index, source_index, time_step_index )
         integer SourceNum, NonCustomSourceNum
         ! SourceNum is total number sources (2 or 3 for scalars, 3 for tensors).
+        integer NonRayleighSourceNum
+        ! Sources after this are the additional temperature and polarization for each Rayleigh scattering frequency
     end type TTimeSources
 
     type, extends(TCAMBdata) :: CAMBdata
@@ -807,6 +828,15 @@
                     error_unsupported_params)
             end select
         end do
+    end if
+    if (P%Rayleigh%NumChannels() > 0) then
+        if (P%WantVectors) call GlobalError('Rayleigh scattering is not supported for vector modes', &
+            error_unsupported_params)
+        if (P%Rayleigh%NumFrequencies() > 0) then
+            if (.not. all(P%Rayleigh%frequencies > 0 .and. P%Rayleigh%frequencies <= rayleigh_max_frequency)) &
+                call GlobalError('Rayleigh scattering frequencies must be positive and at most ' // &
+                trim(IntToStr(nint(rayleigh_max_frequency))) // ' GHz', error_unsupported_params)
+        end if
     end if
     if (P%WantScalars .and. non_flat .and. has_sources) &
         call GlobalError('Source windows and custom sources are only supported in flat models', &
@@ -1621,6 +1651,9 @@
     select type (this => obj)
     class is (CAMBdata)
         ddragoptdepth_dz = noreion_doptdepth_dz(this, z)/this%ThermoData%r_drag0/a
+        if (this%CP%Rayleigh%baryon_effect) ddragoptdepth_dz = ddragoptdepth_dz + &
+            RayleighScatterers(this%CP%Recomb%x_e(a), this%fHe)*RayleighMeanCrossSection(a, this%CP%TCMB) &
+            *this%akthom*dtauda(this, a)/this%ThermoData%r_drag0/a
     class default
         error stop 'ddragoptdepth_dz: expected CAMBdata'
     end select
@@ -2831,6 +2864,9 @@
 
     if (CP%Reion%Reionization) State%taurend = min(State%taurend, State%reion_tau_start)
 
+    xe_a(1) = this%xe(1)
+    call SetRayleighTables
+
     if (DebugMsgs) then
         write(*, *) 'taurst, taurend = ', State%taurst, State%taurend
     end if
@@ -3022,6 +3058,74 @@
     end if
 
     end subroutine free_window_temps
+
+    subroutine SetRayleighTables
+    ! Tables for each Rayleigh scattering channel, and adding the average opacity to the total if including the effect on
+    ! the baryons. (xe and quantities already found from the Thomson opacity, e.g. tau_maxvis, are not changed)
+    real(dl), allocatable, dimension(:) :: scatterers, mean_opacity, diff, ddiff
+    integer channel, ix
+
+    this%num_rayleigh_channels = CP%Rayleigh%NumChannels()
+    if (allocated(this%rayleigh)) deallocate(this%rayleigh, this%rayleigh_horner)
+    if (this%num_rayleigh_channels == 0) return
+    allocate(this%rayleigh(this%num_rayleigh_channels))
+    allocate(this%rayleigh_horner(4, this%num_rayleigh_channels, nthermo - 1))
+    allocate(scatterers(nthermo), mean_opacity(nthermo), diff(nthermo), ddiff(nthermo))
+
+    do ix = 1, nthermo
+        ! Opacity for the Thomson cross section. (Neutral atoms remaining at low redshift scatter negligibly, so the change of
+        ! their number during reionization does not matter)
+        scatterers(ix) = State%akthom/this%ScaleFactor(ix)**2*RayleighScatterers(xe_a(ix), State%fHe)
+        mean_opacity(ix) = 0
+        if (CP%Rayleigh%baryon_effect) &
+            mean_opacity(ix) = scatterers(ix)*RayleighMeanCrossSection(this%ScaleFactor(ix), CP%TCMB)
+    end do
+
+    do channel = 1, this%num_rayleigh_channels
+        associate(table => this%rayleigh(channel), nu => CP%Rayleigh%ChannelFrequency(channel))
+            table%dotmu = this%dotmu + scatterers*RayleighCrossSection(nu/rayleigh_nu_eff/this%ScaleFactor)
+            allocate(table%ddotmu(nthermo), table%dddotmu(nthermo), table%ddddotmu(nthermo))
+            allocate(table%emmu(nthermo), table%demmu(nthermo))
+            call unit_grid_pade_derivative(table%dotmu, table%ddotmu, nthermo, spline_data)
+            call unit_grid_pade_derivative(table%ddotmu, table%dddotmu, nthermo, spline_data)
+            call unit_grid_pade_derivative(table%dddotmu, table%ddddotmu, nthermo, spline_data)
+            call SetExpOpticalDepth(table%dotmu, table%emmu)
+            call unit_grid_pade_derivative(table%emmu, table%demmu, nthermo, spline_data)
+
+            diff = scatterers*RayleighCrossSection(nu/rayleigh_nu_eff/this%ScaleFactor) - mean_opacity
+            call unit_grid_pade_derivative(diff, ddiff, nthermo, spline_data)
+            do ix = 1, nthermo - 1
+                this%rayleigh_horner(:, channel, ix) = [diff(ix), ddiff(ix), &
+                    3*(diff(ix + 1) - diff(ix)) - 2*ddiff(ix) - ddiff(ix + 1), &
+                    ddiff(ix) + ddiff(ix + 1) + 2*(diff(ix) - diff(ix + 1))]
+            end do
+        end associate
+    end do
+
+    if (CP%Rayleigh%baryon_effect) then
+        this%dotmu = this%dotmu + mean_opacity
+        call SetExpOpticalDepth(this%dotmu, this%emmu)
+    end if
+
+    end subroutine SetRayleighTables
+
+    subroutine SetExpOpticalDepth(dotmu, emmu)
+    ! exp(-optical depth) as above
+    real(dl), intent(in) :: dotmu(nthermo)
+    real(dl), intent(out) :: emmu(nthermo)
+    type(TCubicSpline) :: sp
+    real(dl), allocatable :: depth(:)
+    integer ix
+
+    allocate(depth(nthermo))
+    call sp%Init(taus(nthermo:1:-1), dotmu(nthermo:1:-1))
+    call sp%IntegralArray(depth)
+    do ix = 1, nthermo
+        emmu(ix) = 1.d-30
+        if (depth(nthermo + 1 - ix) >= -69) emmu(ix) = exp(depth(nthermo + 1 - ix))
+    end do
+
+    end subroutine SetExpOpticalDepth
 
     subroutine unit_grid_pade_derivative(y, dy, n, g)
     ! Fits a cubic spline to y and returns dy/di at the grid points.
@@ -3603,6 +3707,62 @@
 
     end subroutine IonizationFunctionsAtTime
 
+    subroutine Thermo_RayleighOpacities(this, tau, opacities)
+    ! Opacity of each Rayleigh scattering channel minus the opacity from Thermo_values
+    class(TThermoData), intent(in) :: this
+    real(dl), intent(in) :: tau
+    real(dl), intent(out) :: opacities(this%num_rayleigh_channels)
+    integer i, channel
+    real(dl) d
+
+    call Thermo_table_index(this, tau, i, d)
+    if (i >= this%nthermo) then
+        i = this%nthermo - 1
+        d = 1
+    end if
+    do channel = 1, this%num_rayleigh_channels
+        opacities(channel) = cubic_horner(this%rayleigh_horner(:, channel, i), d)
+    end do
+
+    end subroutine Thermo_RayleighOpacities
+
+    subroutine RayleighIonizationFunctions(this, channel, tau, opac, dopac, ddopac, vis, dvis, ddvis, expmmu)
+    ! As IonizationFunctionsAtTime, for one Rayleigh scattering channel
+    class(TThermoData), intent(in) :: this
+    integer, intent(in) :: channel
+    real(dl), intent(in) :: tau
+    real(dl), intent(out) :: opac, dopac, ddopac, vis, dvis, ddvis, expmmu
+    real(dl) d
+    integer i
+
+    call Thermo_table_index(this, tau, i, d)
+    if (i >= this%nthermo) then
+        i = this%nthermo - 1
+        d = 1
+    end if
+    associate(table => this%rayleigh(channel))
+        opac = Interpolate(table%dotmu, table%ddotmu)
+        dopac = Interpolate(table%ddotmu, table%dddotmu)/(tau*this%dlntau)
+        ddopac = (Interpolate(table%dddotmu, table%ddddotmu) - this%dlntau**2*tau*dopac)/(tau*this%dlntau)**2
+        expmmu = Interpolate(table%emmu, table%demmu)
+    end associate
+    vis = opac*expmmu
+    dvis = expmmu*(opac**2 + dopac)
+    ddvis = expmmu*(opac**3 + 3*opac*dopac + ddopac)
+
+    contains
+
+    pure function Interpolate(y, dy) result(res)
+    real(dl), intent(in) :: y(:), dy(:)
+    real(dl) res
+
+    res = y(i) + d*(dy(i) + d*(3*(y(i + 1) - y(i)) - 2*dy(i) - dy(i + 1) &
+        + d*(dy(i) + dy(i + 1) + 2*(y(i) - y(i + 1)))))
+
+    end function Interpolate
+
+    end subroutine RayleighIonizationFunctions
+
     subroutine Init_ClTransfer(CTrans)
     ! Need to set the Ranges array q before calling this
     type(ClTransferData) :: CTrans
@@ -3708,6 +3868,7 @@
     if (allocated(this%Cl_tensor)) deallocate(this%Cl_tensor)
     if (allocated(this%Cl_vector)) deallocate(this%Cl_vector)
     if (allocated(this%Cl_Scalar_Array)) deallocate(this%Cl_Scalar_Array)
+    if (allocated(this%Cl_Tensor_Array)) deallocate(this%Cl_Tensor_Array)
     if (allocated(this%Cl_lensed)) deallocate(this%Cl_lensed)
     this%lmax_lensed = 0
 
@@ -3716,6 +3877,7 @@
     subroutine TCLdata_InitCls(this, State)
     class(TCLdata) :: this
     class(CAMBdata) :: State
+    integer n
 
     associate(CP => State%CP)
         call CheckLoadedHighLTemplate
@@ -3724,10 +3886,9 @@
             allocate(this%Cl_scalar(CP%Min_l:CP%Max_l, C_Temp:State%Scalar_C_last), source=0._dl)
             if (CP%Want_cl_2D_Array) then
                 if (allocated(this%Cl_Scalar_Array)) deallocate(this%Cl_Scalar_Array)
-                allocate(this%Cl_Scalar_Array(CP%Min_l:CP%Max_l, &
-                    3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources, &
-                    3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources))
-                this%Cl_Scalar_Array = 0
+                n = 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources + &
+                    2*CP%Rayleigh%NumFrequencies()
+                allocate(this%Cl_Scalar_Array(CP%Min_l:CP%Max_l, n, n), source=0._dl)
             end if
         end if
 
@@ -3739,6 +3900,11 @@
         if (CP%WantTensors) then
             if (allocated(this%Cl_tensor)) deallocate(this%Cl_tensor)
             allocate(this%Cl_tensor(CP%Max_l_tensor, CT_Temp:CT_Cross), source=0._dl)
+            if (allocated(this%Cl_Tensor_Array)) deallocate(this%Cl_Tensor_Array)
+            if (CP%Rayleigh%NumFrequencies() > 0) then
+                n = 3*(1 + CP%Rayleigh%NumFrequencies())
+                allocate(this%Cl_Tensor_Array(CP%Max_l_tensor, n, n), source=0._dl)
+            end if
         end if
     end associate
 
@@ -3760,13 +3926,16 @@
 
     end function open_file_header
 
-    function scalar_fieldname(i)
-    integer, intent(in) :: i
+    function scalar_fieldname(i, nwindows)
+    integer, intent(in) :: i, nwindows
     character(len=5) :: scalar_fieldname
     character(len=3), parameter :: scalar_fieldnames = 'TEP'
 
     if (i <= 3) then
         scalar_fieldname = scalar_fieldnames(i:i)
+    else if (i > 3 + nwindows) then
+        ! Changes in T and E from Rayleigh scattering at each frequency
+        scalar_fieldname = 'R' // trim(IntToStr((i - nwindows - 2)/2)) // merge('T', 'E', modulo(i - nwindows, 2) == 0)
     else
         scalar_fieldname = 'W' // trim(IntToStr(i - 3))
     end if
@@ -3782,9 +3951,10 @@
     real(dl) :: fact
     integer :: last_C, il, i, j, unit
     real(dl), allocatable :: outarr(:, :)
-    character(len=name_tag_len) :: cov_names((3 + State%num_redshiftwindows)**2)
+    character(len=name_tag_len), allocatable :: cov_names(:)
+    integer, allocatable :: cov_ix(:)
     type(CAMBParams), pointer :: CP
-    integer lmin
+    integer lmin, ncov
 
     CP => State%CP
     lmin = CP%Min_l
@@ -3805,27 +3975,27 @@
     end if
 
     if (CP%WantScalars .and. CP%Want_cl_2D_Array .and. ScalCovfile /= '' .and. this%CTransScal%NumSources > 2) then
-        allocate(outarr(1:3 + State%num_redshiftwindows, 1:3 + State%num_redshiftwindows))
+        ! All fields except any custom sources
+        cov_ix = [(i, i=1, 3 + State%num_redshiftwindows), (3 + State%num_redshiftwindows &
+            + CP%CustomSources%num_custom_sources + i, i=1, 2*CP%Rayleigh%NumFrequencies())]
+        ncov = size(cov_ix)
+        allocate(outarr(ncov, ncov), cov_names(ncov**2))
 
-        do i = 1, 3 + State%num_redshiftwindows
-            do j = 1, 3 + State%num_redshiftwindows
-                cov_names(j + (i - 1)*(3 + State%num_redshiftwindows)) = trim(scalar_fieldname(i)) // 'x' // &
-                    trim(scalar_fieldname(j))
+        do i = 1, ncov
+            do j = 1, ncov
+                cov_names(j + (i - 1)*ncov) = trim(scalar_fieldname(i, State%num_redshiftwindows)) // 'x' // &
+                    trim(scalar_fieldname(j, State%num_redshiftwindows))
             end do
         end do
         unit = open_file_header(ScalCovfile, 'L', cov_names)
 
         do il = lmin, min(10000, CP%Max_l)
-            outarr = this%Cl_Scalar_Array(il, 1:3 + State%num_redshiftwindows, 1:3 + State%num_redshiftwindows)
-            outarr(1:2, :) = sqrt(fact)*outarr(1:2, :)
-            outarr(:, 1:2) = sqrt(fact)*outarr(:, 1:2)
-            write(unit, trim(numcat('(1I6,', (3 + State%num_redshiftwindows)**2)) // 'E15.6)') il, real(outarr)
+            call GetCovariance
+            write(unit, trim(numcat('(1I6,', ncov**2)) // 'E15.6)') il, real(outarr)
         end do
         do il = 10100, CP%Max_l, 100
-            outarr = this%Cl_Scalar_Array(il, 1:3 + State%num_redshiftwindows, 1:3 + State%num_redshiftwindows)
-            outarr(1:2, :) = sqrt(fact)*outarr(1:2, :)
-            outarr(:, 1:2) = sqrt(fact)*outarr(:, 1:2)
-            write(unit, trim(numcat('(1E15.5,', (3 + State%num_redshiftwindows)**2)) // 'E15.6)') real(il), real(outarr)
+            call GetCovariance
+            write(unit, trim(numcat('(1E15.5,', ncov**2)) // 'E15.6)') real(il), real(outarr)
         end do
         close(unit)
         deallocate(outarr)
@@ -3870,6 +4040,21 @@
         end do
         close(unit)
     end if
+
+    contains
+
+    subroutine GetCovariance
+    integer ix
+
+    outarr = this%Cl_Scalar_Array(il, cov_ix, cov_ix)
+    do ix = 1, ncov
+        if (ix < 3 .or. ix > 3 + State%num_redshiftwindows) then
+            outarr(ix, :) = sqrt(fact)*outarr(ix, :)
+            outarr(:, ix) = sqrt(fact)*outarr(:, ix)
+        end if
+    end do
+
+    end subroutine GetCovariance
 
     end subroutine TCLdata_output_cl_files
 

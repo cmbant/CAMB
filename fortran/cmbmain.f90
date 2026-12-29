@@ -86,7 +86,7 @@
     real(dl), dimension(:, :), allocatable :: iCl_scalar, iCl_vector, iCl_tensor
     ! Cls at the l values we actually compute,  iCl_xxx(l_index, Cl_type, initial_power_index)
 
-    real(dl), dimension(:, :, :), allocatable :: iCl_Array
+    real(dl), dimension(:, :, :), allocatable :: iCl_Array, iCl_tensor_array
     ! Full covariance at each L (alternative more general arrangement to above)
 
     real(dl), parameter :: qmin0 = 0.1_dl
@@ -213,6 +213,7 @@
         if (global_error_flag /= 0) return
 
         ThisCT%NumSources = ThisSources%SourceNum
+        ThisCT%NonRayleighSourceNum = ThisSources%NonRayleighSourceNum
         call ThisCT%ls%Init(State, CP%Min_l, maximum_l)
 
         if (CP%WantScalars) then
@@ -353,7 +354,7 @@
         if (State%flat .or. CP%WantScalars) then
             spline_bessels_etak = max_bessels_etak
             if (State%flat .and. CP%WantScalars) then
-                if (ThisSources%SourceNum == 3) then
+                if (ThisSources%NonRayleighSourceNum == 3) then
                     ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
                     spline_bessels_etak = min(spline_bessels_etak, &
                         CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
@@ -364,7 +365,7 @@
                 end if
             end if
             if (.not. State%flat) then
-                if (ThisSources%SourceNum == 3) spline_bessels_etak = min(spline_bessels_etak, &
+                if (ThisSources%NonRayleighSourceNum == 3) spline_bessels_etak = min(spline_bessels_etak, &
                     CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
                 spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), spline_bessels_etak)
             end if
@@ -446,7 +447,11 @@
     end if
 
     if (CP%WantTensors .and. global_error_flag == 0) then
-        allocate(iCl_tensor(State%CLdata%CTransTens%ls%nl, CT_Temp:CT_Cross), source=0._dl)
+        associate(CTrans => State%CLdata%CTransTens)
+            allocate(iCl_tensor(CTrans%ls%nl, CT_Temp:CT_Cross), source=0._dl)
+            if (CTrans%NumSources > 3) &
+                allocate(iCl_tensor_array(CTrans%ls%nl, CTrans%NumSources, CTrans%NumSources), source=0._dl)
+        end associate
         call CalcTensCls(State%CLdata%CTransTens, GetInitPowerArrayTens)
         if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'CalcTensCls'
     end if
@@ -462,6 +467,7 @@
     if (CP%WantScalars .and. allocated(iCl_Array)) deallocate(iCl_Array)
     if (CP%WantVectors .and. allocated(iCl_vector)) deallocate(iCl_vector)
     if (CP%WantTensors .and. allocated(iCl_tensor)) deallocate(iCl_tensor)
+    if (allocated(iCl_tensor_array)) deallocate(iCl_tensor_array)
 
     if (global_error_flag /= 0) return
 
@@ -1109,17 +1115,20 @@
             State%Scalar_C_last = C_PhiE
             ThisSources%NonCustomSourceNum = ThisSources%SourceNum + State%num_redshiftwindows + &
                 State%num_extra_redshiftwindows
-            ThisSources%SourceNum = ThisSources%NonCustomSourceNum + CP%CustomSources%num_custom_sources
+            ThisSources%NonRayleighSourceNum = ThisSources%NonCustomSourceNum + CP%CustomSources%num_custom_sources
+            ThisSources%SourceNum = ThisSources%NonRayleighSourceNum + 2*CP%Rayleigh%NumFrequencies()
             ! density-only sources for next-order Limber are stored after these (not integrated over l)
             nlimb = State%num_limber_dens_sources
         else
             ThisSources%SourceNum = 2
             ThisSources%NonCustomSourceNum = ThisSources%SourceNum
+            ThisSources%NonRayleighSourceNum = ThisSources%SourceNum
             State%Scalar_C_last = C_Cross
         end if
     else
-        ThisSources%SourceNum = 3
-        ThisSources%NonCustomSourceNum = ThisSources%SourceNum
+        ThisSources%NonCustomSourceNum = 3
+        ThisSources%NonRayleighSourceNum = 3
+        ThisSources%SourceNum = 3*(1 + CP%Rayleigh%NumFrequencies())
     end if
 
     if (allocated(ThisSources%LinearSrc)) &
@@ -1373,7 +1382,7 @@
     real(dl) tau, tol, tauend, taustart
     integer j, ind
     type(TRungeKutta75) :: rk
-    real(dl) wt(EV%nvart, rk75_nwork), yt(EV%nvart)
+    real(dl) wt(EV%nvart, rk75_nwork), yt(EV%nvart), sources(ThisSources%SourceNum)
 
     call initialt(EV, yt, taustart)
 
@@ -1388,8 +1397,8 @@
         call GaugeInterface_EvolveTens(EV, tau, yt, tauend, tol, ind, rk, wt)
         if (global_error_flag /= 0) return
 
-        call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
-            ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
+        call outputt(EV, yt, EV%nvart, tau, sources)
+        ThisSources%LinearSrc(EV%q_ix, :, j) = sources
     end do
 
     end subroutine CalcTensorSources
@@ -1664,7 +1673,7 @@
     real (dl) tau
     real(dl) scaling(State%num_transfer_redshifts), ddScaling(State%num_transfer_redshifts)
     real(dl) ho, a0, b0, ascale
-    integer tf_lo, tf_hi
+    integer tf_lo, tf_hi, s_end, s_dens
     logical valid
 
     if (.not. allocated(State%MT%TransferData)) then
@@ -1696,6 +1705,9 @@
         end if
     end do
 
+    ! Not scaling the sources for Rayleigh scattering, which are between the others and any density-only sources
+    s_end = ThisSources%NonRayleighSourceNum
+    s_dens = ThisSources%SourceNum + 1
     first_step = 1
     do while (State%TimeSteps%points(first_step) < State%transfer_times(1))
         first_step = first_step + 1
@@ -1716,7 +1728,8 @@
     !$OMP PRIVATE(i, scaling, ddScaling, tf_lo, tf_hi, tau, ho, a0, b0, ascale)
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
-            ScaledSrc(ik, 4:, :) = ScaledSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, iz_21cm)
+            ScaledSrc(ik, 4:s_end, :) = ScaledSrc(ik, 4:s_end, :)*State%CAMB_PK%nonlin_ratio(ik, iz_21cm)
+            ScaledSrc(ik, s_dens:, :) = ScaledSrc(ik, s_dens:, :)*State%CAMB_PK%nonlin_ratio(ik, iz_21cm)
         else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
             ! Interpolate non-linear scaling in conformal time
             ! Do not use an associate for scaling. It does not work.
@@ -1744,7 +1757,8 @@
                     ((a0**3 - a0)*ddScaling(tf_lo) &
                     + (b0**3 - b0)*ddScaling(tf_hi))*ho**2/6
 
-                ScaledSrc(ik, 3:, i) = ScaledSrc(ik, 3:, i)*ascale
+                ScaledSrc(ik, 3:s_end, i) = ScaledSrc(ik, 3:s_end, i)*ascale
+                ScaledSrc(ik, s_dens:, i) = ScaledSrc(ik, s_dens:, i)*ascale
             end do
         end if
     end do
@@ -2192,12 +2206,12 @@
     do j = 1, ThisCT%ls%nl
         ll = ThisCT%ls%l(j)
         if (ll > llmax) exit
-        if (enable_olver_source_integration .and. CP%WantScalars .and. ThisSources%SourceNum <= 3) then
+        if (enable_olver_source_integration .and. CP%WantScalars .and. ThisSources%NonRayleighSourceNum <= 3) then
             call DoCurvedOlverIntegration(IV, ThisCT, j, ll, nu)
             cycle
         end if
         use_shifted_nu_near_flat = .false.
-        use_near_flat_gate = CP%WantScalars .and. ThisSources%SourceNum <= 3 .and. &
+        use_near_flat_gate = CP%WantScalars .and. ThisSources%NonRayleighSourceNum <= 3 .and. &
             enable_do_near_flat_integration .and. &
             UseNearFlatSmallChiApprox(ll, nu, chi_full_max, near_flat_boost)
         if (use_near_flat_gate) then
@@ -2458,7 +2472,8 @@
     ! Flat line of sight integration for nq consecutive wavenumbers, for all types of source.
     ! Sources 1 and 2 are the scalar temperature and E polarization, or tensor/vector sources, and source 3 if present
     ! is the third tensor/vector source or the lensing potential. For scalars these can be followed by redshift window
-    ! sources (with any magnification sources after the other windows) and custom sources.
+    ! sources (with any magnification sources after the other windows), custom sources, and for Rayleigh scattering the
+    ! temperature and polarization at each frequency (treated in the same way as custom sources).
     ! Integrals are done for a block of multipoles at a time, with a common range of time steps. Most of the time is
     ! spent reading the Bessel table, so the loop over blocks is outside the loop over wavenumbers: neighbouring
     ! wavenumbers use nearby parts of the table for the same block.
@@ -2535,7 +2550,7 @@
                 80*ls(j)*BessIntBoostL*max(1._dl, min(8._dl, tail_lmax/ls(j))))
             ! Only do the integral if any useful contribution to the CMB, or large scale effects
             ! (the Bessel table is capped at this range in TimeSourcesToCl: change both together)
-            if (nsource == 3) then
+            if (ThisSources%NonRayleighSourceNum == 3) then
                 qmax_int(j) = CMBIntegralMaxq(ls(j))
             else
                 qmax_int(j) = max(CMBIntegralMaxq(ls(j)), max(850, ls(j))*3*BessIntBoostL/State%tau0*1.2)
@@ -2985,6 +3000,7 @@
                 sums(1) = sums(1) + IV%Source_q(n, 1)*weight
                 sums(2) = sums(2) + IV%Source_q(n, 2)*weight
                 sums(3) = sums(3) + IV%Source_q(n, 3)*weight
+                if (ThisSources%SourceNum > 3) sums(4:) = sums(4:) + IV%Source_q(n, 4:)*weight
             end do
         end if
         if (nu_eff_tau >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
@@ -3128,6 +3144,7 @@
                 sums(1) = sums(1) + IV%Source_q(n, 1)*weight
                 sums(2) = sums(2) + IV%Source_q(n, 2)*weight
                 sums(3) = sums(3) + IV%Source_q(n, 3)*weight
+                if (ThisSources%SourceNum > 3) sums(4:) = sums(4:) + IV%Source_q(n, 4:)*weight
             end do
         end if
         if (nu/State%curvature_radius >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
@@ -3184,7 +3201,7 @@
 
     sums = 0._dl
     qmax_int = CMBIntegralMaxq(l)
-    DoInt = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
+    DoInt = ThisSources%NonRayleighSourceNum /= 3 .or. IV%q < qmax_int
 
     if (DoInt) then
         n_first = State%TimeSteps%IndexOf(tmin)
@@ -3213,12 +3230,13 @@
                     sums(1) = sums(1) + IV%Source_q(n, 1)*phi_vals(n)
                     sums(2) = sums(2) + IV%Source_q(n, 2)*phi_vals(n)
                     sums(3) = sums(3) + IV%Source_q(n, 3)*phi_vals(n)
+                    if (ThisSources%SourceNum > 3) sums(4:) = sums(4:) + IV%Source_q(n, 4:)*phi_vals(n)
                 end do
             end if
         end if
     end if
 
-    if (ThisSources%SourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
+    if (ThisSources%NonRayleighSourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
         sums(3) = NonFlatLimberLensing(IV, l, nu)
     end if
 
@@ -3318,11 +3336,11 @@
     real(dl) :: sums(ThisSources%SourceNum), out_arr(ThisSources%SourceNum)
     type(OlverMode) :: mode
 
-    if (ThisSources%SourceNum > 3) call MpiStop('Non-flat not implemented for extra sources')
+    if (ThisSources%NonRayleighSourceNum > 3) call MpiStop('Non-flat not implemented for extra sources')
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     ! Scalar lensing at high q only uses the Limber approximation below
     qmax_int = CMBIntegralMaxq(l)
-    DoInt = ThisSources%SourceNum /= 3 .or. IV%q < qmax_int
+    DoInt = ThisSources%NonRayleighSourceNum /= 3 .or. IV%q < qmax_int
     sums = 0
 
     if (DoInt) then
@@ -3398,7 +3416,7 @@
         end if
     end if ! DoInt
 
-    if (ThisSources%SourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
+    if (ThisSources%NonRayleighSourceNum == 3 .and. (IV%q >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l))) then
         ! Limber approximation for small scale lensing (better than poor version of above integral)
         sums(3) = NonFlatLimberLensing(IV, l, nu)
     end if
@@ -4284,6 +4302,7 @@
             out(1) = out(1) + phi*IV%Source_q(src_ix, 1)
             out(2) = out(2) + phi*IV%Source_q(src_ix, 2)
             out(3) = out(3) + phi*IV%Source_q(src_ix, 3)
+            if (ThisSources%SourceNum > 3) out(4:) = out(4:) + phi*IV%Source_q(src_ix, 4:)
             src_ix = src_ix - isgn
         end do
     end if
@@ -4323,14 +4342,15 @@
     integer j, j1, j2, m, n, q_ix, w_ix, w_ix2, nout
     real(dl) weight, ell, ctnorm, dbletmp
     real(dl), allocatable :: ks(:), dlnks(:), pows(:)
-    real(dl) fac(3 + State%num_redshiftwindows + State%CP%CustomSources%num_custom_sources)
+    real(dl) fac(3 + State%num_redshiftwindows + State%CP%CustomSources%num_custom_sources + &
+        2*State%CP%Rayleigh%NumFrequencies())
     ! Each block of multipoles is accumulated in thread-private arrays and written once: accumulating in the shared
     ! arrays, whose first index is the multipole, made threads share cache lines
     real(dl) delta(l_block, size(fac)), sums(l_block, size(fac), size(fac))
     real(dl) cl(C_Temp:State%Scalar_C_last), cl_arr(CTrans%NumSources, CTrans%NumSources)
     real(dl) delta_lens_cmb(l_block)
     integer limber_min(size(fac))
-    logical is_cmb(size(fac)) ! T, E and custom sources
+    logical is_cmb(size(fac)) ! T, E, custom and Rayleigh scattering sources
     logical lens_cmb
     integer nscal, i
 
@@ -4418,6 +4438,8 @@
                         end do
                         fac(w_ix) = sqrt(fac(w_ix))
                     end do
+                    ! E polarization of the T, E pairs of sources for Rayleigh scattering
+                    fac(size(fac) - 2*CP%Rayleigh%NumFrequencies() + 2 :: 2) = sqrt(ctnorm)
                 end if
 
                 cl_arr = iCl_Array(j, :, :)
@@ -4530,8 +4552,39 @@
         cl(CT_E:CT_B) = cl(CT_E:CT_B)*dbletmp
         cl(CT_Cross) = cl(CT_Cross)*dbletmp*sqrt(ctnorm)
         iCl_tensor(j, :) = cl
+        if (allocated(iCl_tensor_array)) call GetTensorArray(j)
     end do
     !$OMP END PARALLEL DO
+
+    contains
+
+    subroutine GetTensorArray(j)
+    ! Power spectra of all pairs of T, E, B and the changes in these from Rayleigh scattering at each frequency
+    integer, intent(in) :: j
+    integer s1, s2, q_ix
+    real(dl) sums(CTrans%NumSources, CTrans%NumSources), fac(CTrans%NumSources), ell
+
+    ell = CTrans%ls%l(j)
+    sums = 0
+    do q_ix = 1, CTrans%q%npoints
+        if (State%closed .and. nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j)) cycle
+        do s2 = 1, CTrans%NumSources
+            sums(:s2, s2) = sums(:s2, s2) + pows(q_ix)*measures(q_ix)*CTrans%Delta_p_l_k(:s2, j, q_ix) &
+                *CTrans%Delta_p_l_k(s2, j, q_ix)
+        end do
+    end do
+    fac = merge(1, 0, CTrans%ls%l(j) > 1)
+    fac(CT_Temp :: 3) = sqrt((ell**2 - 1)*(ell + 2)*ell)
+    do s2 = 1, CTrans%NumSources
+        do s1 = 1, s2
+            ! (no correlation of B with T and E)
+            if ((modulo(s1, 3) == 0) .neqv. (modulo(s2, 3) == 0)) sums(s1, s2) = 0
+            iCl_tensor_array(j, s1, s2) = sums(s1, s2)*fac(s1)*fac(s2)*ell*(ell + 1)/OutputDenominator*const_pi/4
+            iCl_tensor_array(j, s2, s1) = iCl_tensor_array(j, s1, s2)
+        end do
+    end do
+
+    end subroutine GetTensorArray
 
     end subroutine CalcTensCls
 
@@ -4607,7 +4660,7 @@
                 ! (only T and E if there are no late-time sources)
                 n = 2
                 if (State%CLdata%CTransScal%NumSources > 2) &
-                    n = 3 + State%num_redshiftwindows + CP%CustomSources%num_custom_sources
+                    n = size(State%CLdata%Cl_Scalar_Array, 2)
                 do i = 1, n
                     do j = i, n
                         if (i < 3 .and. j < 3) then
@@ -4640,6 +4693,13 @@
             do i = CT_Temp, CT_Cross
                 call ls%InterpolateClArr(iCl_tensor(1, i), State%CLdata%Cl_tensor(ls%lmin, i))
             end do
+            if (allocated(State%CLdata%Cl_Tensor_Array)) then
+                do i = 1, size(State%CLdata%Cl_Tensor_Array, 3)
+                    do j = 1, size(State%CLdata%Cl_Tensor_Array, 2)
+                        call ls%InterpolateClArr(iCl_tensor_array(1, j, i), State%CLdata%Cl_Tensor_Array(ls%lmin, j, i))
+                    end do
+                end do
+            end if
         end associate
     end if
 
@@ -4666,6 +4726,7 @@
     if (allocated(iCl_scalar)) deallocate(iCl_scalar)
     if (allocated(iCl_vector)) deallocate(iCl_vector)
     if (allocated(iCl_tensor)) deallocate(iCl_tensor)
+    if (allocated(iCl_tensor_array)) deallocate(iCl_tensor_array)
     if (allocated(iCl_Array)) deallocate(iCl_Array)
     if (allocated(TempSources)) deallocate(TempSources)
     if (allocated(ScaledSrcT)) deallocate(ScaledSrcT, ddScaledSrcT)

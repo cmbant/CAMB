@@ -436,6 +436,10 @@
     else
         num_redshiftwindows = 0
     end if
+    P%Rayleigh%baryon_effect = Ini%Read_Logical('rayleigh_baryon_effect', .false.)
+    call ReadRayleighFrequencies(P%Rayleigh%frequencies)
+    if (ErrMsg /= '') return
+
     call Ini%Read('limber_windows', P%SourceTerms%limber_windows)
     if (P%SourceTerms%limber_windows) call Ini%Read('limber_phiphi', P%SourceTerms%limber_phi_lmin)
     if (num_redshiftwindows > 0) then
@@ -829,6 +833,21 @@
     CAMB_ReadParams = .true.
 
     contains
+
+    subroutine ReadRayleighFrequencies(frequencies)
+    ! Space-separated list of frequencies in GHz
+    real(dl), allocatable, intent(out) :: frequencies(:)
+    character(len=:), allocatable :: list
+    integer i, n, stat
+
+    list = ' ' // trim(Ini%Read_String('rayleigh_frequencies'))
+    n = count([(list(i:i) == ' ' .and. list(i + 1:i + 1) /= ' ', i=1, len(list) - 1)])
+    if (n == 0) return
+    allocate(frequencies(n))
+    read(list, *, iostat=stat) frequencies
+    if (stat /= 0) ErrMsg = 'rayleigh_frequencies must be a space-separated list of frequencies in GHz'
+
+    end subroutine ReadRayleighFrequencies
 
     subroutine ReadAccuracyReal(Value, Name, IniName)
     real(dl), intent(inout) :: Value
