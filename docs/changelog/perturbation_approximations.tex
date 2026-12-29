@@ -385,7 +385,7 @@ $k<0.03\,\Mpc^{-1}$ for the photons, which is needed for scattering at reionizat
 
 \begin{table}
 \caption{Changes in the scalar equations. The 2.0.0 hierarchy lengths are for CMB calculations with default accuracy. Here
-$\tau_{\rm end}$ is the end of recombination, and $\tau_{5\rm eq}$ the time when the matter density is five times that of the radiation.\label{tab:compare}}
+$\tau_{\rm end}$ is the end of recombination, and $\tau_{5\rm eq}$ the time when the matter density is five times that of the photons and massless neutrinos.\label{tab:compare}}
 \begin{ruledtabular}
 \begin{tabular}{p{0.19\textwidth}p{0.36\textwidth}p{0.38\textwidth}}
  & 2.0.0 & now\\
@@ -399,7 +399,7 @@ Massive neutrinos & 3 momenta truncated at $l=10$ (25 with \code{high\_precision
 expansion for $k\lesssim0.02\,\Mpc^{-1}$ (for $0.06\,\eV$), otherwise evolved until today &
 3 momenta with $l\le3$ and 3 modes, or truncated at $l\le4$ once non-relativistic, after $k\tau=41$ and at low $k$; then a fluid with 4 variables, at all $k$ that meet the conditions of Sec.~\ref{sec:fluidswitch} before today\\
 Tight coupling & until $k\tau_c=0.065$ (0.02 for $k<0.035\,\Mpc^{-1}$) or $\tau_c/\tau=0.005$ & until $k\tau_c=0.08$ or
-$\tau_c/\tau=0.005$, with higher-order terms\\
+$\tau_c/\tau=0.005$, with higher-order terms; $k\tau_c=0.2$ for modes damped by diffusion\\
 Baryon-photon slip & from the difference of velocities after tight coupling & from the expansion while $k\tau_c/(1+R)<0.05$ and $\tau_c/\tau<0.005$\\
 Photons after recombination & dropped after $k\tau=15$ and $\tau>\tau_{\rm end}$, if $k>0.03\,\Mpc^{-1}$ or there is no CMB & same, or earlier once damped by diffusion
 \end{tabular}
@@ -951,7 +951,8 @@ where the second equation is to second order. The derivatives also act on $\tau_
 The leading term is the standard result, and previously only some of the next-order terms were included. The equations have been rederived, correcting some second-order terms, and
 the code now includes the terms in Eq.~\eqref{pigamma}, apart from a few in the second derivative and the anisotropic stress of massive neutrinos in $\sigma'$, which make no difference. Tight coupling can then end at
 $k\tau_c=0.08$ for all $k$. With the previous expansion the limit was 0.065 at high $k$, and the
-largest errors were twice as large. At low $k$ it ends when $\tau_c/\tau=0.005$.
+largest errors were twice as large. At low $k$ it ends when $\tau_c/\tau=0.005$. Modes where the photons are damped before the end of recombination
+(Sec.~\ref{sec:damped}) do not contribute to the $C_l$, and the matter is not sensitive to the exact photon perturbations, so tight coupling is then used until $k\tau_c=0.2$.
 
 \section{Radiation that no longer matters}
 
@@ -978,7 +979,7 @@ and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'=-\H\clz-\kappa a^2\delta\rho/
 The changes make it more accurate. The fluid is now used from $k\tau=41$ rather than 20, as this was the
 main error left in the lensing potential. It takes over before the accuracy of the
 three damped modes falls (or before reflections would return, where the hierarchy is truncated). The neutrinos are dropped, using Eq.~\eqref{rsa}, after $k\tau=45$ (multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost}) rather than 15. As before this is also not before
-$\min(\tau_{\rm end},\tau_{5\rm eq})$ (the end of recombination, or when the matter density is five times that of the radiation). The extra time takes few evaluations, and is the main reason why the matter power is more accurate at
+$\min(\tau_{\rm end},\tau_{5\rm eq})$ (the end of recombination, or when the matter density is five times that of the photons and massless neutrinos). The extra time takes few evaluations, and is the main reason why the matter power is more accurate at
 $k=0.01$--$0.1\,h\,\Mpc^{-1}$.
 
 \subsection{Diffusion damping}\label{sec:damped}
@@ -1005,7 +1006,7 @@ Once $(k/k_D)^2>10$, the oscillations have been reduced by a factor of about $e^
 Eq.~\eqref{rsa} with its opacity term. The massless neutrinos do not diffuse, but their initial perturbations have streamed away if $k\tau\gg1$. The photon and
 massless neutrino equations are therefore no longer evolved after the first time when $(k/k_D)^2>10$ and $k\tau>100$, if this is before the end of recombination and while the photons are still
 diffusing ($k\tau_c<1$). (Both thresholds are multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} if that is larger than 1.) For the parameters used here this applies for $k>1.3\,\Mpc^{-1}$. At $k=10\,\Mpc^{-1}$ the
-radiation is dropped at $\tau=53\,\Mpc$. Previously this was at $\tau=356\,\Mpc$ for the neutrinos and 599\,\Mpc\ for the photons.
+radiation is dropped at $\tau=53\,\Mpc$. For $k\gtrsim40\,\Mpc^{-1}$ this is while the modes are still tightly coupled, so the photon hierarchy is never evolved. Previously this was at $\tau=356\,\Mpc$ for the neutrinos and 599\,\Mpc\ for the photons.
 
 This is used even though the radiation is not yet a negligible part
 of the background. It is the perturbations $\rho_\gamma\Delta_\gamma$ and $\rho_\nu\Delta_\nu$ that have to be negligible compared to $\rho_c\Delta_c$. From
@@ -1296,14 +1297,29 @@ the quasi-static solution. In the CDM frame Eqs.~\eqref{newtonian} and \eqref{st
 \Delta_P=\Pdot\frac{\H\sigma}{k}-(1+w)\Psi,\qquad q_\nu=-(1+w)\sigma,\qquad \pi_\nu=0,
 \label{staticcdm}
 \ee
-where $\Psi$ is found from the total density and heat flux, neglecting anisotropic stress. As for the baryon drag, the state that is reached matters but not how fast it is reached, so the rate can be limited. When $\Gamma>\Gamma_{\rm max}=300\H$ the derivative of each variable $y$ is changed to
+where $\Psi$ is found from the total density and heat flux, neglecting anisotropic stress. As for the baryon drag, the state that is reached matters but not how fast it is reached, so the
+rate can be limited. When $\Gamma>\Gamma_{\rm max}=50\H$ (more for larger \code{AccuracyBoost}) and the photons are no longer evolved, the derivative of each variable $y$ is changed to
 \be
-y'=(1-\lambda)\,y'_{\rm fluid}+\lambda\left[\Gamma_{\rm max}\left(y_{\rm static}-y\right)+y'_0\right],\qquad
+y'=(1-\lambda)\,y'_{\rm fluid}+\lambda\left[\Gamma_{\rm max}\left(y_{\rm target}-y\right)+y'_0\right],\qquad
 \lambda=1-\left(\Gamma_{\rm max}/\Gamma\right)^2 .
+\label{limited}
 \ee
-The rate is then never much larger than $\Gamma_{\rm max}$, but Eqs.~\eqref{first} and \eqref{fluxeq} are no longer exact. The term $y_0'$ is only used for the flux, where
-$y_0'=\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$ (the exact $q_\nu'$ at the static $\Delta_P$ and $\pi_\nu=0$, which equals $q_{\rm static}'$ when $q_\nu=q_{\rm static}$). Without it the flux would lag, and as the total flux drives $\eta$ this would slowly
-violate momentum conservation. The change is continuous in $k$ and time, since a sharp change of equations costs rejected steps.
+The rate is then never much larger than $\Gamma_{\rm max}$, but Eqs.~\eqref{first} and \eqref{fluxeq} are no longer exact.
+
+The target is not quite the static solution, as the static density $\Delta_{\rm s}=-(1+w)\Psi/\csnu$ grows, and the density lags behind it. Since
+$\csnu\propto a^{-2}$ when non-relativistic, and $\Psi\propto D_+/a$ where the growth of the matter is $\ud\ln D_+/\ud\ln a\approx\Omega_m(a)^{0.55}$, it grows at the rate $g\H$ with
+\be
+g=1-6\csnu+\Omega_m(a)^{0.55},
+\ee
+using $\ud\ln\csnu/\ud\ln a\approx-2(1-3\csnu)$. At first order in $g\H/\Gamma$ the fluid equations then give
+\be
+\Delta_\nu^N=\frac{\Delta_{\rm s}}{1+\ell\,g\H/\Gamma},\qquad \ell=c\av{q^2}\av{q^{-2}}-1=5.23,
+\ee
+and $q_\nu^N=-g\H\Delta_\nu^N/k$ from the continuity equation. (With $g=2$ this is the lag after Eq.~\eqref{lag}.) These replace the zeroth-order terms in the density and flux of
+Eq.~\eqref{staticcdm}. The term $y_0'$ is $g\H\Delta_\nu^N$ for the density, and for the flux is $\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$ (the exact $q_\nu'$ at the static $\Delta_P$ and $\pi_\nu=0$).
+Without the latter the flux would lag, and as the total flux drives $\eta$ this would slowly violate momentum conservation. The change is continuous in $k$ and time, since a sharp
+change of equations costs rejected steps. Using the static response without the lag needs a much larger $\Gamma_{\rm max}$: with $300\H$ the error of the density was still 1.4\%, and
+the short steps needed were not always taken at very high $k$, where the density is far below the error tolerance.
 
 \subsection{When the fluid is used}\label{sec:fluidswitch}
 
@@ -1340,8 +1356,8 @@ The reference is a direct solution: the Boltzmann equation for each $q$ is integ
 $\eta'$ and $\sigma$ from CAMB, with several hundred or more momenta, converged to better than $10^{-3}$.
 Table~\ref{tab:nufluid} has the largest errors in the current code. The errors of a few percent are at times before the change to the fluid, or soon after
 it, and come from the few momenta of the hierarchy. They have a negligible effect on the total matter.
-On smaller scales, errors reach about 1\% just above the $k$ where the limit on the relaxation rate starts to apply ($5\,\Mpc^{-1}$ for $0.06\,\eV$ today, or
-$0.8\,\Mpc^{-1}$ for $0.01\,\eV$), but the neutrinos are then so smooth that the total matter changes by less than $10^{-5}$.
+The limit on the relaxation rate starts to apply at $k\approx0.8\,\Mpc^{-1}$ for $0.06\,\eV$ today, or $0.13\,\Mpc^{-1}$ for $0.01\,\eV$. It changes the density by up to 0.5\% at $z\le10$ for $0.06\,\eV$
+or heavier eigenstates. For $0.01\,\eV$ it is 1\% at $z=2$ and 5\% at $z=10$, when these are not very non-relativistic. The neutrinos are then so smooth that the total matter changes by less than $10^{-4}$.
 
 \begin{table}
 \caption{Largest error (\%) of $\Delta_\nu/\Delta_c$ with the fluid, for $k$ from 0.001 to $0.5\,\Mpc^{-1}$ ($0.3\,\Mpc^{-1}$ for the normal hierarchy).\label{tab:nufluid}}
@@ -1388,12 +1404,13 @@ history of the potential, and needs no function of scale.
 These do not change the physical approximations, but are part of the reduction in time. Each has a note in \code{docs/changelog}.
 \begin{itemize}
 \item \textbf{Modes evolved together.} Four neighbouring wavenumbers are integrated with the same steps, so the equations vectorize, and
-the background is only calculated once for the four. This needs slightly more evaluations but halves the time.
+the background is only calculated once for the four. This needs slightly more evaluations but halves the time. The ratio of the largest to smallest $k$ is at most
+1.3, or 2.1 once damped radiation is dropped, as the number of steps then depends little on $k$.
 \item \textbf{Integrator.} A Runge-Kutta method of order 7(5) with small phase errors for oscillations replaces the Dormand-Prince 5(4) method. The step is no longer cut
 at every time where the sources are needed: they are interpolated within the step (except in tight coupling). The largest steps allowed are also longer, as the error estimate is now reliable
 for modes outside the horizon (20 rather than 2\,\Mpc\ before the end of recombination for $k<0.02\,\Mpc^{-1}$, and up to 300 rather than 20\,\Mpc\ after it). Low
 $k$ gain most from this (Fig.~\ref{fig:cost}).
-\item \textbf{Dark energy.} The sound speed of dark energy fluids is limited so that $c_sk\le200\H$ (more for larger \code{AccuracyBoost}), as sound waves far inside the sound horizon have
+\item \textbf{Dark energy.} The sound speed of dark energy fluids is limited so that $c_sk\le100\H$ (more for larger \code{AccuracyBoost}), as sound waves far inside the sound horizon have
 no effect on the other components. There is no limit with custom sources or time evolution output, which can use the dark energy perturbations.
 \item \textbf{Line-of-sight integration.} The integral is done for blocks of multipoles and wavenumbers together, so that it vectorizes and reads
 the Bessel functions from cache. There are fewer time steps (497 rather than 1107 for $l_{\rm max}=4000$), which are longer where the sources are smooth, and
