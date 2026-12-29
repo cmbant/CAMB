@@ -291,8 +291,9 @@ def threej_coupling(W, lmax, pol=False):
     If pol is False and W is an array of weights, produces array of temperature couplings, otherwise for pol is True
     produces set of TT, TE, EE, EB couplings (and weights must have one spectrum - for same masks - or three).
 
-    The matrices are calculated by recursion between their elements, with cost scaling as lmax^2. For weights that are
-    not all positive, errors are relative to the result for the absolute values of the weights.
+    The matrices are calculated by recursion between their elements, with cost scaling as lmax^2. Elements that are
+    very small compared to nearby ones have larger fractional errors, e.g. due to cancellation if the weights are not all
+    positive, or if they are only non-zero for a very narrow range of L.
 
     Use :func:`scalar_coupling_matrix` or :func:`pcl_coupling_matrix` to get the coupling matrix directly from the
     mask power spectrum.
