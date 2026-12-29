@@ -685,6 +685,119 @@
 
     end subroutine CAMB_SetUnlensedScalCls
 
+    function CAMB_GetRayleighTemplates(Data) result(n)
+    ! Number of Rayleigh templates in the calculated spectra, zero if there are none
+    type(CAMBdata) :: Data
+    integer n
+
+    n = 0
+    if (allocated(Data%CLdata%Cl_rayleigh)) n = ubound(Data%CLdata%Cl_rayleigh, 3)
+
+    end function CAMB_GetRayleighTemplates
+
+    subroutine CAMB_SetRayleighCls(Data, lmax, n, cls)
+    ! Spectra of the Rayleigh templates, cls(TT:TE, l, p, q), see TCLdata (n from CAMB_GetRayleighTemplates)
+    type(CAMBdata) :: Data
+    integer, intent(in) :: lmax, n
+    real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
+    integer l, p, q, lmx
+
+    cls = 0
+    lmx = min(Data%CP%Max_l, lmax)
+    do q = 0, n
+        do p = 0, n
+            do l = Data%CP%Min_l, lmx
+                cls(:, l, p, q) = Data%CLdata%Cl_rayleigh(l, :, p, q)
+            end do
+        end do
+    end do
+
+    end subroutine CAMB_SetRayleighCls
+
+    subroutine CAMB_GetRayleighTransfers(Data, n, delta)
+    ! Testing: transfer functions of the templates, on the q and l of the scalar CMB transfer functions
+    type(CAMBdata) :: Data
+    integer, intent(in) :: n
+    real(dl), intent(out) :: delta(2*n, size(Data%CLdata%CTransScal%Delta_rayleigh, 2), &
+        size(Data%CLdata%CTransScal%Delta_rayleigh, 3))
+
+    delta = Data%CLdata%CTransScal%Delta_rayleigh
+
+    end subroutine CAMB_GetRayleighTransfers
+
+    subroutine CAMB_GetRayleighThermo(Data, n, ntau, taus, kappa, depth, moments)
+    ! Testing: interpolated Rayleigh opacity and optical depth of each power of frequency at times taus
+    ! (n is the number of powers), and the photon moments
+    type(CAMBdata) :: Data
+    integer, intent(in) :: n, ntau
+    real(dl), intent(in) :: taus(ntau)
+    real(dl), intent(out) :: kappa(n, ntau), depth(n, ntau), moments(n)
+    real(dl) a, cs2, opacity, rates(max_rayleigh_orders), depths(max_rayleigh_orders)
+    integer it
+
+    do it = 1, ntau
+        call Data%ThermoData%Values(taus(it), a, cs2, opacity)
+        call Data%ThermoData%RayleighOpacities(taus(it), a, rates, depths)
+        kappa(:, it) = rates(1:n)
+        depth(:, it) = depths(1:n)
+    end do
+    moments = Data%ThermoData%Rayleigh%moments(1:n)
+
+    end subroutine CAMB_GetRayleighThermo
+
+    function CAMBdata_TestRayleighMomentum(Data, q, tau, residual) result(error)
+    ! Testing: momentum conservation of the photon-baryon collision terms of the scalar equations with Rayleigh
+    ! scattering, for arbitrary perturbations of one mode q at time tau (flat, after tight coupling)
+    use GaugeInterface
+    use CAMBmain, only: GetTauStart
+    type(CAMBdata), target :: Data
+    real(dl), intent(in) :: q, tau
+    real(dl), intent(out) :: residual
+    integer error
+    type(EvolutionVars) EV
+    real(dl), allocatable :: y(:), yprime(:)
+    real(dl) a, cs2, opacity, adotoa, baryon, photon, moment
+    integer i, ix
+    procedure(state_function) :: dtauda
+
+    global_error_flag = 0
+    residual = 0
+    call SetActiveState(Data)
+    call GaugeInterface_Init
+    EV%q = q
+    EV%q2 = q**2
+    EV%q_ix = 1
+    EV%TransferOnly = .false.
+    EV%ThermoData => Data%ThermoData
+    call GetNumEqns(EV)
+    allocate(y(EV%nvar))
+    call initial(EV, y, GetTauStart(q))
+    EV%TightCoupling = .false.
+    call SetupScalarArrayIndices(EV, EV%nvar)
+    deallocate(y)
+    allocate(y(EV%nvar), yprime(EV%nvar))
+    do i = 1, EV%nvar
+        y(i) = sin(1.7_dl*i + 0.3_dl)
+    end do
+    yprime = 0
+    EV%OutputStep = 0
+    call derivs(EV, EV%ScalEqsToPropagate, tau, y, yprime)
+
+    call Data%ThermoData%Values(tau, a, cs2, opacity)
+    adotoa = 1/(a*dtauda(Data, a))
+    ! Collision terms of the baryon and total photon momentum (streaming terms subtracted)
+    baryon = yprime(ix_vb) + adotoa*y(ix_vb) - q*cs2*y(ix_clxb)
+    photon = yprime(EV%g_ix + 1) - q/3*(y(EV%g_ix) - 2*y(EV%g_ix + 2))
+    do i = 1, EV%n_ray
+        ix = EV%ray_ix + (i - 1)*(EV%lmaxg + EV%lmaxgpol)
+        moment = Data%ThermoData%Rayleigh%moments(i)
+        photon = photon + moment*(yprime(ix + 1) - q/3*(y(ix) - 2*y(ix + 2)))
+    end do
+    residual = abs(Data%grhob*baryon + Data%grhog/a*photon)/abs(Data%grhob*baryon)
+    error = global_error_flag
+
+    end function CAMBdata_TestRayleighMomentum
+
     subroutine CAMB_SetlensedScalCls(Data, lmax, lensed_Cls)
     type(CAMBdata) Data
     integer, intent(in) :: lmax
@@ -867,8 +980,9 @@
     real(dl), intent(in) :: q(nq), times(ntimes)
     real(dl), intent(out) :: outputs(noutputs, ntimes, nq)
     type(C_FUNPTR), intent(in) :: c_source_func
-    integer err, q_ix
+    integer err, q_ix, n_rayleigh
     real(dl) taustart
+    logical have_tables
     type(EvolutionVars) :: EV
     type(TCustomSourceParams) :: Old
     logical :: want_tensors, want_vectors
@@ -882,6 +996,18 @@
     if (global_error_flag /= 0 .or. .not. RequireThermoData(this, 'CAMB_TimeEvolution')) then
         err = global_error_flag
         return
+    end if
+    n_rayleigh = this%CP%NumRayleighTemplates()
+    if (n_rayleigh > 0) then
+        ! The equations use the Rayleigh tables of the thermal history, so max_power cannot be changed afterwards
+        have_tables = allocated(this%ThermoData%Rayleigh)
+        if (have_tables) have_tables = this%ThermoData%Rayleigh%n == n_rayleigh
+        if (.not. have_tables) then
+            call GlobalError('CAMB_TimeEvolution: Rayleigh max_power changed after the thermal history was ' // &
+                'calculated', error_unsupported_params)
+            err = global_error_flag
+            return
+        end if
     end if
     call SetActiveState(this)
     if (ncustomsources > 0) then

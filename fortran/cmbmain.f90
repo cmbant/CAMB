@@ -89,6 +89,9 @@
     real(dl), dimension(:, :, :), allocatable :: iCl_Array
     ! Full covariance at each L (alternative more general arrangement to above)
 
+    real(dl), dimension(:, :, :, :), allocatable :: iCl_rayleigh
+    ! Spectra of the Rayleigh templates (l_index, CT_Temp:CT_Cross, template 1, template 2), see TCLdata
+
     real(dl), parameter :: qmin0 = 0.1_dl
 
     real(dl), parameter :: NEARFLAT_TOL = 1e-3_dl ! determines whether near-flat approximations used
@@ -131,6 +134,8 @@
     ! large, these are kept for the next calculation, so may be larger than needed (allocating new memory each time is
     ! slow, especially with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
+    ! The same for the sources of the Rayleigh templates (to which there are no non-linear corrections)
+    real(dl), dimension(:, :, :), allocatable :: RaySrcT, ddRaySrcT
 
     ! Near-flat non-flat integration: chi = (tau0 - tau_n)/curvature_radius at the time steps, and the time
     ! integration weights dtau_n*chi/S_K(chi); the same for all k, so made once in TimeSourcesToCl
@@ -330,7 +335,9 @@
     end if
 
     if (global_error_flag == 0) then
-        call InitSourceInterpolation
+        call InitSourceInterpolation(ScaledSrc, ThisSources%SourceNum, ScaledSrcT, ddScaledSrcT)
+        if (CP%WantScalars .and. allocated(ThisSources%RayleighSrc)) call InitSourceInterpolation( &
+            ThisSources%RayleighSrc, size(ThisSources%RayleighSrc, 2), RaySrcT, ddRaySrcT)
 
         max_bessels_l_index = ThisCT%ls%nl
         max_bessels_etak = maximum_qeta
@@ -413,6 +420,9 @@
     if (allocated(ScaledSrcT)) then
         if (size(ScaledSrcT, kind=int64) > 5000000) deallocate(ScaledSrcT, ddScaledSrcT)
     end if
+    if (allocated(RaySrcT)) then
+        if (size(RaySrcT, kind=int64) > 5000000) deallocate(RaySrcT, ddRaySrcT)
+    end if
 
     ! Final calculations for CMB output unless want the Cl transfer functions only.
     if (.not. State%OnlyTransfer .and. global_error_flag == 0) &
@@ -436,6 +446,7 @@
 
         call CalcLimberScalCls(State%CLdata%CTransScal)
         call CalcScalCls(State%CLdata%CTransScal)
+        if (allocated(State%CLdata%CTransScal%Delta_rayleigh)) call CalcRayleighCls(State%CLdata%CTransScal)
         if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'CalcScalCls'
     end if
 
@@ -460,6 +471,7 @@
 
     if (CP%WantScalars .and. allocated(iCl_scalar)) deallocate(iCl_scalar)
     if (CP%WantScalars .and. allocated(iCl_Array)) deallocate(iCl_Array)
+    if (allocated(iCl_rayleigh)) deallocate(iCl_rayleigh)
     if (CP%WantVectors .and. allocated(iCl_vector)) deallocate(iCl_vector)
     if (CP%WantTensors .and. allocated(iCl_tensor)) deallocate(iCl_tensor)
 
@@ -856,7 +868,7 @@
     IV%q = ThisCT%q%points(q_ix)
     IV%dq = ThisCT%q%dpoints(q_ix)
 
-    call InterpolateSources(IV)
+    call InterpolateSources(IV, ScaledSrcT, ddScaledSrcT)
     call DoSourceIntegration(IV, ThisCT)
 
     deallocate(IV%Source_q, IV%phi_vals)
@@ -1100,7 +1112,7 @@
     end subroutine DoSourcek
 
     subroutine GetSourceMem
-    integer :: err, nlimb, i
+    integer :: err, nlimb, i, n_rayleigh
 
     nlimb = 0
     if (CP%WantScalars) then
@@ -1136,6 +1148,14 @@
         ThisSources%LinearSrc(:, :, i) = 0
     end do
     !$OMP END PARALLEL DO
+
+    if (allocated(ThisSources%RayleighSrc)) deallocate(ThisSources%RayleighSrc)
+    n_rayleigh = CP%NumRayleighTemplates()
+    if (CP%WantScalars .and. n_rayleigh > 0) then
+        allocate(ThisSources%RayleighSrc(ThisSources%Evolve_q%npoints, 2*n_rayleigh, State%TimeSteps%npoints), &
+            source=0._dl, stat=err)
+        if (err /= 0) call GlobalError('Sources requires too much memory to allocate', error_unsupported_params)
+    end if
 
     end subroutine GetSourceMem
 
@@ -1540,6 +1560,7 @@
     type(TRungeKutta75) :: rk
     real(dl), allocatable :: w(:, :), y(:)
     real(dl) sources(batch_width, size(ThisSources%LinearSrc, 2))
+    real(dl) ray_sources(batch_width, 2*CP%NumRayleighTemplates())
     logical skip(batch_width)
 
     allocate(B)
@@ -1579,13 +1600,18 @@
             do m = 1, B%nmodes
                 ThisSources%LinearSrc(B%lane(m)%q_ix, :, j) = 0
             end do
+            if (allocated(ThisSources%RayleighSrc)) then
+                do m = 1, B%nmodes
+                    ThisSources%RayleighSrc(B%lane(m)%q_ix, :, j) = 0
+                end do
+            end if
         else
             ! Integrate over time, calculate end point derivs and calc output
             ! (modes with skip set are evolved with the others, but get zero sources as when evolved alone)
             call GaugeInterface_EvolveScalBatch(B, tau, y, tauend, tol1, ind, rk, w)
             if (global_error_flag /= 0) return
 
-            call OutputBatch(B, y, j, tau, sources, CP%CustomSources%num_custom_sources)
+            call OutputBatch(B, y, j, tau, sources, CP%CustomSources%num_custom_sources, ray_sources)
             do m = 1, B%nmodes
                 if (skip(m)) then
                     ThisSources%LinearSrc(B%lane(m)%q_ix, :, j) = 0
@@ -1593,6 +1619,11 @@
                     ThisSources%LinearSrc(B%lane(m)%q_ix, :, j) = sources(m, :)
                 end if
             end do
+            if (allocated(ThisSources%RayleighSrc)) then
+                do m = 1, B%nmodes
+                    ThisSources%RayleighSrc(B%lane(m)%q_ix, :, j) = merge(0._dl, ray_sources(m, :), skip(m))
+                end do
+            end if
 
             ! Calculation of transfer functions.
             if (CP%WantTransfer .and. itf <= State%num_transfer_redshifts) then
@@ -1760,26 +1791,29 @@
 
     end subroutine MakeNonlinearSources
 
-    subroutine InitSourceInterpolation
+    subroutine InitSourceInterpolation(Src, nsrc, SrcT, ddSrcT)
     ! Get the second derivatives of the sources needed to interpolate them to other k-values.
+    ! Src(k, source, time) is copied to SrcT(time, source, k), for the first nsrc sources.
     ! With points separated by h, interpolating splines are on average low by S''''*h^4/720. The C_l are integrals over
     ! many points, so most of their error is removed by adding this to S (with S'''' from differences of S'').
     ! Closed models only use integer q*curvature_radius, for which the average is smaller by 1 - 1/h**4 in these units.
     use MathUtils, only: cubic_spline_second_derivs_rows
+    real(dl), intent(in) :: Src(:, :, :)
+    integer, intent(in) :: nsrc
+    real(dl), allocatable, intent(inout) :: SrcT(:, :, :), ddSrcT(:, :, :)
     integer, parameter :: time_block = 64
-    integer i, i1, i2, j, k, nq, nsrc, ntime
+    integer i, i1, i2, j, k, nq, ntime
     real(dl) hm, hp, fac, wm, wp
 
     nq = ThisSources%Evolve_q%npoints
-    nsrc = ThisSources%SourceNum
     ntime = State%TimeSteps%npoints
 
-    if (allocated(ScaledSrcT)) then
-        if (any(shape(ScaledSrcT) < [ntime, nsrc, nq])) deallocate(ScaledSrcT, ddScaledSrcT)
+    if (allocated(SrcT)) then
+        if (any(shape(SrcT) < [ntime, nsrc, nq])) deallocate(SrcT, ddSrcT)
     end if
     ! (some margin, as the sampling changes slightly with parameters)
-    if (.not. allocated(ScaledSrcT)) allocate(ScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8), &
-        ddScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8))
+    if (.not. allocated(SrcT)) allocate(SrcT(ntime + ntime/8, nsrc, nq + nq/8), &
+        ddSrcT(ntime + ntime/8, nsrc, nq + nq/8))
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, hm, hp, fac, wm, wp)
     do j = 1, nsrc
@@ -1787,12 +1821,12 @@
             i2 = min(i1 + time_block - 1, ntime)
             do k = 1, nq
                 do i = i1, i2
-                    ScaledSrcT(i, j, k) = ScaledSrc(k, j, i)
+                    SrcT(i, j, k) = Src(k, j, i)
                 end do
             end do
             call cubic_spline_second_derivs_rows(ThisSources%Evolve_q%points, nq, &
-                size(ScaledSrcT, 1)*size(ScaledSrcT, 2), i2 - i1 + 1, &
-                ScaledSrcT(i1, j, 1), ddScaledSrcT(i1, j, 1))
+                size(SrcT, 1)*size(SrcT, 2), i2 - i1 + 1, &
+                SrcT(i1, j, 1), ddSrcT(i1, j, 1))
             do k = 2, nq - 1
                 hm = ThisSources%Evolve_q%points(k) - ThisSources%Evolve_q%points(k - 1)
                 hp = ThisSources%Evolve_q%points(k + 1) - ThisSources%Evolve_q%points(k)
@@ -1802,8 +1836,8 @@
                 wm = fac/hm
                 wp = fac/hp
                 do i = i1, i2
-                    ScaledSrcT(i, j, k) = ScaledSrcT(i, j, k) + &
-                        wm*ddScaledSrcT(i, j, k - 1) - (wm + wp)*ddScaledSrcT(i, j, k) + wp*ddScaledSrcT(i, j, k + 1)
+                    SrcT(i, j, k) = SrcT(i, j, k) + &
+                        wm*ddSrcT(i, j, k - 1) - (wm + wp)*ddSrcT(i, j, k) + wp*ddSrcT(i, j, k + 1)
                 end do
             end do
         end do
@@ -1934,6 +1968,9 @@
     end if
 
     call Init_ClTransfer(ThisCT)
+    if (CP%WantScalars .and. allocated(ThisSources%RayleighSrc)) &
+        allocate(ThisCT%Delta_rayleigh(size(ThisSources%RayleighSrc, 2), size(ThisCT%Delta_p_l_k, 2), &
+        ThisCT%q%npoints), source=0._dl)
 
     if (State%closed) then
         call SetClosedkValuesFromArr(ThisCT%q, .true.)
@@ -2014,10 +2051,12 @@
 
     end function LensingOnlyWindowsMinq
 
-    subroutine InterpolateSources(IV)
+    subroutine InterpolateSources(IV, SrcT, ddSrcT)
     implicit none
 
     type(IntegrationVars), intent(inout) :: IV
+    ! From InitSourceInterpolation
+    real(dl), intent(in), contiguous :: SrcT(:, :, :), ddSrcT(:, :, :)
 
     integer :: i, j
     integer :: klo, khi, lo, hi, mid
@@ -2132,8 +2171,8 @@
 
     do j = 1, nsrc
         do i = 2, last
-            IV%Source_q(i, j) = a0*ScaledSrcT(i, j, klo) + b0*ScaledSrcT(i, j, khi) + &
-                (a03*ddScaledSrcT(i, j, klo) + b03*ddScaledSrcT(i, j, khi))*ho2o6
+            IV%Source_q(i, j) = a0*SrcT(i, j, klo) + b0*SrcT(i, j, khi) + &
+                (a03*ddSrcT(i, j, klo) + b03*ddSrcT(i, j, khi))*ho2o6
         end do
     end do
 
@@ -2496,6 +2535,10 @@
     real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, BessIntBoostL, tail_lmax, tau, fac
     logical :: scalar_lens, lens_cmb, narrow_window, used, any_cmb
+    ! Rayleigh templates: number, their interpolated sources, and T, E sources for each times the time step
+    integer :: n_rayleigh
+    type(IntegrationVars) :: IVray
+    real(dl), allocatable :: src_rayleigh(:, :, :, :)
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     nsource = ThisSources%SourceNum
@@ -2559,6 +2602,13 @@
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
     allocate(src(State%TimeSteps%npoints, 4:nsource, nq), J_all(bessel_block, State%TimeSteps%npoints))
+    n_rayleigh = 0
+    if (allocated(ThisCT%Delta_rayleigh)) then
+        n_rayleigh = size(ThisCT%Delta_rayleigh, 1)/2
+        allocate(IVray%Source_q(State%TimeSteps%npoints, 2*n_rayleigh), source=0._dl)
+        ! (arranged for IntegrateBlock2, which takes three sources per time step and uses two)
+        allocate(src_rayleigh(3, State%TimeSteps%npoints, n_rayleigh, nq))
+    end if
 
     do i = 1, nq
         call SetSources(i)
@@ -2570,8 +2620,10 @@
         do s_ix = 4, nsource
             src(:, s_ix, i) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
         end do
+        if (n_rayleigh > 0) call SetRayleighSources(i)
     end do
     deallocate(IV%Source_q)
+    if (n_rayleigh > 0) deallocate(IVray%Source_q)
 
     ! Use the integral at lower l for correlations with the CMB, even if using Limber for windows
     if (lens_cmb) ThisCT%Delta_lens_cmb(:, q_first:q_first + nq - 1) = &
@@ -2598,6 +2650,7 @@
                 sums(:, :min(nsource, 3)) = 0
             end if
             if (nsource > 3) call IntegrateOtherSources(i)
+            if (n_rayleigh > 0 .and. any_cmb .and. n > 0) call IntegrateRayleighSources(i)
 
             associate(Delta => ThisCT%Delta_p_l_k(:, :, q_first + i - 1))
                 do j = j1, j2
@@ -2640,7 +2693,7 @@
     call IntegrationVars_Init(IV)
     IV%q_ix = q_first + i - 1
     IV%q = ThisCT%q%points(IV%q_ix)
-    call InterpolateSources(IV)
+    call InterpolateSources(IV, ScaledSrcT, ddScaledSrcT)
     if (nsource <= 3) return
 
     if (allocated(window_qmax)) then
@@ -2670,6 +2723,37 @@
     end if
 
     end subroutine SetSources
+
+    subroutine SetRayleighSources(i)
+    ! Get the Rayleigh template sources for wavenumber i of the batch (after SetSources)
+    integer, intent(in) :: i
+    integer :: p
+
+    IVray%q = IV%q
+    call InterpolateSources(IVray, RaySrcT, ddRaySrcT)
+    do p = 1, n_rayleigh
+        src_rayleigh(1, :, p, i) = IVray%Source_q(:, 2*p - 1)*State%TimeSteps%dpoints
+        src_rayleigh(2, :, p, i) = IVray%Source_q(:, 2*p)*State%TimeSteps%dpoints
+    end do
+
+    end subroutine SetRayleighSources
+
+    subroutine IntegrateRayleighSources(i)
+    ! T and E transfer functions of each Rayleigh template, for the multipoles and time steps of the primary ones
+    integer, intent(in) :: i
+    real(dl) :: total(bessel_block, 2)
+    integer :: p, j
+
+    do p = 1, n_rayleigh
+        call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+            src_rayleigh(1, n1, p, i), total(1, 1), total(1, 2))
+        do j = j1, j2
+            if (do_cmb(j, i) .and. l_sample_cmb(j)) &
+                ThisCT%Delta_rayleigh(2*p - 1:2*p, j, q_first + i - 1) = total(j - j1 + 1, 1:2)
+        end do
+    end do
+
+    end subroutine IntegrateRayleighSources
 
     subroutine SetRanges(i)
     ! Multipoles used for wavenumber i of the batch, the range of time steps for each block of them, and the
@@ -4473,6 +4557,55 @@
 
     end subroutine CalcScalCls
 
+    subroutine CalcRayleighCls(CTrans)
+    ! T and E spectra of the primary and Rayleigh templates and their cross spectra (flat models)
+    type(ClTransferData) :: CTrans
+    integer j, q_ix, p, p2, n
+    real(dl) ell, ctnorm, dbletmp
+    real(dl), allocatable :: weights(:), dT(:), dE(:), cl(:, :, :)
+
+    n = size(CTrans%Delta_rayleigh, 1)/2
+    allocate(weights(CTrans%q%npoints))
+    do q_ix = 1, CTrans%q%npoints
+        weights(q_ix) = CTrans%q%dpoints(q_ix)/CTrans%q%points(q_ix)*CP%InitPower%ScalarPower(CTrans%q%points(q_ix))
+        if (global_error_flag /= 0) return
+    end do
+    allocate(iCl_rayleigh(CTrans%ls%nl, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
+
+    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(j, q_ix, p, p2, ell, ctnorm, dbletmp, dT, dE, cl)
+    allocate(dT(0:n), dE(0:n), cl(CT_Temp:CT_Cross, 0:n, 0:n))
+    !$OMP DO SCHEDULE(STATIC, 4)
+    do j = 1, min(CTrans%ls%nl, CTrans%max_index_nonlimber)
+        cl = 0
+        do q_ix = 1, CTrans%q%npoints
+            dT(0) = CTrans%Delta_p_l_k(1, j, q_ix)
+            dE(0) = CTrans%Delta_p_l_k(2, j, q_ix)
+            do p = 1, n
+                dT(p) = CTrans%Delta_rayleigh(2*p - 1, j, q_ix)
+                dE(p) = CTrans%Delta_rayleigh(2*p, j, q_ix)
+            end do
+            do p2 = 0, n
+                do p = 0, n
+                    cl(CT_Temp, p, p2) = cl(CT_Temp, p, p2) + weights(q_ix)*dT(p)*dT(p2)
+                    cl(CT_E, p, p2) = cl(CT_E, p, p2) + weights(q_ix)*dE(p)*dE(p2)
+                    cl(CT_Cross, p, p2) = cl(CT_Cross, p, p2) + weights(q_ix)*dT(p)*dE(p2)
+                end do
+            end do
+        end do
+        ! Normalization as in CalcScalCls
+        ell = real(CTrans%ls%l(j), dl)
+        ctnorm = (ell*ell - 1)*(ell + 2)*ell
+        dbletmp = (ell*(ell + 1))/OutputDenominator*const_fourpi
+        iCl_rayleigh(j, CT_Temp, :, :) = cl(CT_Temp, :, :)*dbletmp
+        iCl_rayleigh(j, CT_E, :, :) = cl(CT_E, :, :)*dbletmp*ctnorm
+        iCl_rayleigh(j, CT_Cross, :, :) = cl(CT_Cross, :, :)*dbletmp*sqrt(ctnorm)
+    end do
+    !$OMP END DO
+    deallocate(dT, dE, cl)
+    !$OMP END PARALLEL
+
+    end subroutine CalcRayleighCls
+
     subroutine CalcTensCls(CTrans, GetInitPowers)
     implicit none
     type(ClTransferData) :: CTrans
@@ -4580,7 +4713,7 @@
 
     subroutine InterpolateCls
     implicit none
-    integer i, j, n
+    integer i, j, n, k
     integer, dimension(2, 2), parameter :: ind = reshape([1, 3, 3, 2], shape(ind))
     ! use verbose form above for gfortran consistency  [[1,3],[3,2]]
     type(lSamples) :: lCMB
@@ -4597,6 +4730,25 @@
                 call lCMB%InterpolateClArrTemplated(CMBSamples(iCl_scalar(:, i)), &
                     State%CLdata%Cl_scalar(lSet%lmin, i), lCMB%nl, i)
             end do
+
+            if (allocated(iCl_rayleigh)) then
+                n = ubound(iCl_rayleigh, 3)
+                allocate(State%CLdata%Cl_rayleigh(CP%Min_l:CP%Max_l, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
+                do j = 0, n
+                    do i = 0, n
+                        do k = CT_Temp, CT_Cross
+                            if (k == CT_B) cycle
+                            call lCMB%InterpolateClArr(CMBSamples(iCl_rayleigh(:, k, i, j)), &
+                                State%CLdata%Cl_rayleigh(lSet%lmin, k, i, j))
+                        end do
+                    end do
+                end do
+                ! Primary spectra exactly as Cl_scalar
+                associate(primary => State%CLdata%Cl_rayleigh(:, :, 0, 0))
+                    primary(:, CT_Temp:CT_E) = State%CLdata%Cl_scalar(:, C_Temp:C_E)
+                    primary(:, CT_Cross) = State%CLdata%Cl_scalar(:, C_Cross)
+                end associate
+            end if
 
             if (State%CP%Want_cl_2D_Array) then
                 ! (only T and E if there are no late-time sources)
@@ -4662,8 +4814,10 @@
     if (allocated(iCl_vector)) deallocate(iCl_vector)
     if (allocated(iCl_tensor)) deallocate(iCl_tensor)
     if (allocated(iCl_Array)) deallocate(iCl_Array)
+    if (allocated(iCl_rayleigh)) deallocate(iCl_rayleigh)
     if (allocated(TempSources)) deallocate(TempSources)
     if (allocated(ScaledSrcT)) deallocate(ScaledSrcT, ddScaledSrcT)
+    if (allocated(RaySrcT)) deallocate(RaySrcT, ddRaySrcT)
     if (allocated(window_qmax)) deallocate(window_qmax)
     if (allocated(window_qmax_l)) deallocate(window_qmax_l)
     if (allocated(window_q_resolved)) deallocate(window_q_resolved)

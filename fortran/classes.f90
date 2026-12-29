@@ -110,6 +110,7 @@
     procedure :: Version => TRecombinationModel_version
     procedure :: dDeltaxe_dtau => TRecombinationModel_dDeltaxe_dtau
     procedure :: get_Saha_z => TRecombinationModel_Get_Saha_z
+    procedure :: neutral_fractions => TRecombinationModel_neutral_fractions
     end type
 
     type, extends(TCambComponent) :: TReionizationModel
@@ -243,6 +244,18 @@
     deallocate(this%sigma2_vdelta_8, stat=st)
 
     end subroutine MatterTransferData_Free
+
+    subroutine TRecombinationModel_neutral_fractions(this, a, xe, fHe, x_HI, x_HeI)
+    ! Fractions of hydrogen and helium that are neutral (for Rayleigh scattering), estimated from the total x_e
+    ! assuming that helium recombines first. Models that follow hydrogen and helium separately can override this.
+    class(TRecombinationModel) :: this
+    real(dl), intent(in) :: a, xe, fHe
+    real(dl), intent(out) :: x_HI, x_HeI
+
+    x_HI = 1 - min(xe, 1._dl)
+    x_HeI = 1 - min(max((xe - 1)/fHe, 0._dl), 1._dl)
+
+    end subroutine TRecombinationModel_neutral_fractions
 
     function TRecombinationModel_tm(this, a)
     class(TRecombinationModel) :: this

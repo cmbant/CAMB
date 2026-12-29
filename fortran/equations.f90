@@ -136,6 +136,10 @@
         integer r_ix ! Index of the massless neutrino hierarchy
         integer g_ix ! Index of the photon neutrino hierarchy
 
+        ! Rayleigh scattering templates: number evolved now (0 in tight coupling and after photons are dropped) and
+        ! index of the first (see equations_scalar_rayleigh.f90)
+        integer :: n_ray = 0, ray_ix
+
         integer q_ix ! index into q_evolve array that gives the value q
         logical TransferOnly
         ! True if output is wanted before the end of recombination, so the radiation is evolved until then on all scales
@@ -201,6 +205,7 @@
         real, pointer :: OutputTransfer(:) => null()
         real(dl), pointer :: OutputSources(:) => null()
         real(dl), pointer :: CustomSources(:) => null()
+        real(dl), pointer :: RayleighSources(:) => null()
         integer :: OutputStep = 0
 
     end type TEvolutionLayout
@@ -891,7 +896,7 @@
     ! Set the numer of equations in each hierarchy, and get total number of equations for this k
     class(TEvolutionLayout) EV
     integer, intent(out), optional :: max_num_eqns
-    integer neq, maxeq, nu_i
+    integer neq, maxeq, nu_i, n_ray
     real(dl) nu_l_accuracy_boost
     integer accurate_nu_factor ! more neutrino multipoles for accurate_massive_neutrinos
 
@@ -1007,6 +1012,18 @@
         EV%has_nu_relativistic = .false.
     end if
 
+    ! Rayleigh templates, at the end so that other indices do not depend on them
+    EV%n_ray = 0
+    n_ray = CP%NumRayleighTemplates()
+    if (n_ray > 0) then
+        if (.not. (EV%no_phot_multpoles .or. EV%TightCoupling)) then
+            EV%n_ray = n_ray
+            EV%ray_ix = neq + 1
+            neq = neq + n_ray*(EV%lmaxg + EV%lmaxgpol)
+        end if
+        maxeq = maxeq + n_ray*(EV%lmaxg + EV%lmaxgpol)
+    end if
+
     EV%ScalEqsToPropagate = neq
     if (present(max_num_eqns)) then
         max_num_eqns = maxeq
@@ -1042,6 +1059,12 @@
             lmax = min(EV%lmaxgpol, EVOut%lmaxgpol)
             yout(EVOut%polind + 2:EVOut%polind + lmax) = y(EV%polind + 2:EV%polind + lmax)
         end if
+    end if
+
+    ! Rayleigh templates start as zero. Flat models only, so their hierarchy lengths do not change.
+    if (EV%n_ray > 0 .and. EVOut%n_ray > 0) then
+        lmax = EV%n_ray*(EV%lmaxg + EV%lmaxgpol) - 1
+        yout(EVOut%ray_ix:EVOut%ray_ix + lmax) = y(EV%ray_ix:EV%ray_ix + lmax)
     end if
 
     if (.not. EV%no_nu_multpoles .and. .not. EVOut%no_nu_multpoles) then
@@ -1694,13 +1717,14 @@
 
     end subroutine output_window_sources
 
-    subroutine output(EV, y, j, tau, sources, num_custom_sources)
+    subroutine output(EV, y, j, tau, sources, num_custom_sources, rayleigh_sources)
     type(EvolutionVars) EV
     real(dl) y(EV%nvar), yprime(EV%nvar)
     integer, intent(in) :: j
     real(dl) tau
     real(dl), target :: sources(:)
     integer, intent(in) :: num_custom_sources
+    real(dl), target, optional :: rayleigh_sources(:)
 
     yprime = 0
     EV%OutputSources => sources
@@ -1708,8 +1732,11 @@
     if (num_custom_sources > 0) &
         EV%CustomSources => sources(State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
         State%CLdata%CTransScal%NumSources)
+    if (present(rayleigh_sources)) then
+        if (size(rayleigh_sources) > 0) EV%RayleighSources => rayleigh_sources
+    end if
     call derivs(EV, EV%ScalEqsToPropagate, tau, y, yprime)
-    nullify(EV%OutputSources, EV%CustomSources)
+    nullify(EV%OutputSources, EV%CustomSources, EV%RayleighSources)
 
     end subroutine output
 
@@ -1848,6 +1875,7 @@
     nullify(EV%OutputTransfer) ! Should not be needed, but avoids issues in ifort 14
     nullify(EV%OutputSources)
     nullify(EV%CustomSources)
+    nullify(EV%RayleighSources)
 
     EV%is_cosmological_constant = State%CP%DarkEnergy%is_cosmological_constant
 
@@ -2218,15 +2246,16 @@
     real(dl) tau
     integer, parameter :: W = 1
     real(dl) pig(W), pigdot(W)
-    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
+    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :), RaySources(:, :)
     real, pointer :: OutputTransfer(:, :)
 
-    nullify(OutputSources, CustomSources, OutputTransfer)
+    nullify(OutputSources, CustomSources, OutputTransfer, RaySources)
+    if (associated(EV%RayleighSources)) RaySources(1:1, 1:size(EV%RayleighSources)) => EV%RayleighSources
     if (associated(EV%OutputSources)) OutputSources(1:1, 1:size(EV%OutputSources)) => EV%OutputSources
     if (associated(EV%CustomSources)) CustomSources(1:1, 1:size(EV%CustomSources)) => EV%CustomSources
     if (associated(EV%OutputTransfer)) OutputTransfer(1:1, 1:size(EV%OutputTransfer)) => EV%OutputTransfer
     call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
-        [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
+        [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer, RaySources)
     if (EV%TightCoupling) then
         EV%pig = pig(1)
         EV%pigdot = pigdot(1)
@@ -2235,7 +2264,7 @@
     contains
 
     subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
-        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
+        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer, RaySources)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
     ! The arguments supply the names used by the equations (see equations_scalar.f90).
@@ -2254,7 +2283,7 @@
     logical, intent(in) :: tight(W)
     ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
     real(dl), intent(out) :: pig_tc(W), pigdot_tc(W)
-    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)
+    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :), RaySources(:, :)
     real, pointer, intent(in) :: OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
 
@@ -2263,6 +2292,7 @@
     end subroutine derivs_modes
 
     include "equations_scalar_nu.f90"
+    include "equations_scalar_rayleigh.f90"
 
     end subroutine derivs
 
