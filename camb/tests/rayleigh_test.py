@@ -11,7 +11,6 @@ from math import factorial
 import numpy as np
 from scipy.integrate import cumulative_trapezoid, trapezoid
 from scipy.interpolate import CubicSpline
-from scipy.special import zeta
 
 import camb
 from camb import constants, correlations, sources, symbolic
@@ -20,7 +19,7 @@ from camb.tests import batched_evolution_test
 
 _pars = {"H0": 67.4, "ombh2": 0.0224, "omch2": 0.12, "mnu": 0.06, "tau": 0.055, "As": 2.1e-9, "ns": 0.965}
 _nu_eff = 3.1017e6  # GHz
-_nu_ref = 545.0
+_nodes = {2: [400, 800], 3: [300, 650, 800], 4: [300, 600, 800, 1000]}
 _helium_ratio = 0.1
 
 
@@ -64,9 +63,21 @@ def cross_section_coefficients(n_terms=5):
     return [sum(polarizability[i] * polarizability[n - i] for i in range(n + 1)) for n in range(n_terms)]
 
 
-def rayleigh_rates(data, taus, max_power):
+def hydrogen_cross_section(nu):
     """
-    Opacity of each power of frequency (in units of nu_ref), calculated from the ionization history
+    Cross-section relative to Thomson from the exact series, adding the higher terms (which are dominated by
+    the Lyman-alpha resonance) as a geometric series. Accurate for the frequencies tested here.
+    """
+    coefficients = [float(c) for c in cross_section_coefficients()]
+    y = (np.asarray(nu) / _nu_eff) ** 2
+    ratio = coefficients[-1] / coefficients[-2] * y
+    terms = [c * y ** (n + 2) for n, c in enumerate(coefficients)]
+    return sum(terms) + terms[-1] * ratio / (1 - ratio)
+
+
+def rayleigh_rates(data, taus, num_nodes):
+    """
+    Opacity at each node frequency, calculated from the ionization history
     """
     z = data.redshift_at_conformal_time(taus)
     a = 1 / (1 + z)
@@ -75,10 +86,7 @@ def rayleigh_rates(data, taus, max_power):
     neutral_helium = 1 - np.clip((xe - 1) / data.fHe, 0, 1)
     base = data.akthom / a**2 * (neutral_hydrogen + _helium_ratio * data.fHe * neutral_helium)
     base[z < 30] = 0  # neglected after reionization starts
-    coefficients = cross_section_coefficients()
-    return np.array(
-        [float(coefficients[p // 2 - 2]) * (_nu_ref / _nu_eff / a) ** p * base for p in range(4, max_power + 1, 2)]
-    ).T
+    return np.array([hydrogen_cross_section(nu / a) * base for nu in _nodes[num_nodes]]).T
 
 
 class RayleighTest(unittest.TestCase):
@@ -89,9 +97,9 @@ class RayleighTest(unittest.TestCase):
         camb.config.batched_k_evolution = self.batched
 
     @staticmethod
-    def _params(max_power=8, lmax=1000, coupling=True, test_frequency=0.0, lensing=True, **kwargs):
+    def _params(num_nodes=3, lmax=1000, coupling=True, test_frequency=0.0, lensing=True, **kwargs):
         pars = camb.set_params(lmax=lmax, DoLensing=lensing, **(_pars | kwargs))
-        pars.set_rayleigh(max_power, baryon_coupling=coupling)
+        pars.set_rayleigh(num_nodes, baryon_coupling=coupling)
         pars.Rayleigh.test_frequency = test_frequency
         return pars
 
@@ -100,20 +108,32 @@ class RayleighTest(unittest.TestCase):
         self.assertEqual(coefficients[:2], [1, Fraction(638, 243)])
         self.assertEqual(coefficients[2], Fraction(1299667, 236196))
 
-        data = camb.get_background(self._params(max_power=12))
-        taus = data.conformal_time(np.array([1500.0, 1300, 1100, 900, 600, 300, 100]))
-        kappa, depth, moments = data._rayleigh_thermo(taus)
-        np.testing.assert_allclose(kappa, rayleigh_rates(data, taus, 12), rtol=2e-3)
+        data = camb.get_background(self._params(num_nodes=4))
+        taus = data.conformal_time(np.array([1300.0, 1100, 900, 600, 300, 100]))
+        kappa, dkappa, depth, weights = data._rayleigh_thermo(taus)
+        np.testing.assert_allclose(kappa, rayleigh_rates(data, taus, 4), rtol=3e-3)
 
         grid = np.geomspace(taus[0], data.conformal_time(30), 4000)
-        rates = rayleigh_rates(data, grid, 12)
+        rates = rayleigh_rates(data, grid, 4)
         integrals = cumulative_trapezoid(rates[::-1], -grid[::-1], axis=0, initial=0)[::-1]
-        np.testing.assert_allclose(depth, CubicSpline(grid, integrals)(taus), rtol=2e-3)
+        np.testing.assert_allclose(depth, CubicSpline(grid, integrals)(taus), rtol=3e-3)
+        expected = CubicSpline(grid, rates)(taus, 1)
+        np.testing.assert_allclose(dkappa, expected, rtol=3e-3, atol=3e-3 * np.abs(expected[:, -1]).max())
 
-        x_ref = constants.k_B * data.Params.TCMB / (constants.h_p * _nu_ref * 1e9)
-        powers = np.arange(4, 14, 2)
-        expected = [x_ref**p * factorial(p + 4) * zeta(p + 4) / (24 * zeta(4)) for p in powers]
-        np.testing.assert_allclose(moments, expected, rtol=1e-6)
+        # averages over the CMB spectrum of the cross-section at different redshifts, and (to lower accuracy) of its
+        # square, which is what matters for photons that have scattered twice
+        x = np.arange(0.1, 35, 0.1)
+        spectrum = x**4 * np.exp(-x) / (1 - np.exp(-x)) ** 2
+        nu = x * constants.k_B * data.Params.TCMB / constants.h_p / 1e9
+        use = nu < 1500
+        for num_nodes, tolerance, square_tolerance in ((2, 1e-3, 0.05), (3, 3e-4, 0.1), (4, 1e-4, 0.02)):
+            weights = camb.get_background(self._params(num_nodes))._rayleigh_thermo(taus[:1])[-1]
+            for z in (900, 1050, 1200):
+                for power, accuracy in ((1, tolerance), (2, square_tolerance)):
+                    sigma = hydrogen_cross_section(nu[use] * (1 + z)) ** power
+                    average = np.sum(sigma * spectrum[use]) / np.sum(spectrum)
+                    nodes = np.dot(weights, hydrogen_cross_section(np.array(_nodes[num_nodes]) * (1 + z)) ** power)
+                    self.assertAlmostEqual(nodes / average, 1, delta=accuracy, msg=f"{num_nodes}, {z}, {power}")
 
     def test_drag_epoch(self):
         coupled, uncoupled = (camb.get_background(self._params(coupling=c)) for c in (True, False))
@@ -123,36 +143,35 @@ class RayleighTest(unittest.TestCase):
         # first order change, from the Rayleigh part of the drag optical depth averaged over the photons
         z = np.linspace(30, z_drag, 3000)
         taus = coupled.conformal_time(z)
-        _, _, moments = coupled._rayleigh_thermo(taus[-1:])
+        weights = coupled._rayleigh_thermo(taus[-1:])[-1]
         momentum_ratio = 3 * coupled.get_Omega("baryon") / (4 * coupled.get_Omega("photon")) / (1 + z)
         dtau_dz = constants.c / 1000 / coupled.hubble_parameter(z)
-        rayleigh = trapezoid(rayleigh_rates(coupled, taus, 8) @ moments / momentum_ratio * dtau_dz, z)
+        rayleigh = trapezoid(rayleigh_rates(coupled, taus, 3) @ weights / momentum_ratio * dtau_dz, z)
         thomson_rate = coupled.get_background_time_evolution(taus[-1:], vars=["opacity"])["opacity"][0]
         shift = -rayleigh / (thomson_rate / momentum_ratio[-1] * dtau_dz[-1])
         self.assertLess(shift, -0.1)
         self.assertAlmostEqual((coupled.get_derived_params()["zdrag"] - z_drag) / shift, 1, delta=0.03)
 
     def test_momentum_conservation(self):
-        data = camb.get_background(self._params(max_power=12))
+        data = camb.get_background(self._params(num_nodes=4))
         for q in (0.001, 0.02, 0.2):
             for tau in (250, 320, 600):
                 # relative to the baryon collision term, which has some cancellation
                 self.assertLess(data._rayleigh_momentum_residual(q, tau), 1e-10, f"q={q}, tau={tau}")
 
     def test_hierarchy(self):
-        # Template transfer functions against an independent python integration of the template hierarchies,
-        # driven by the primary perturbations (which only enter before reionization)
-        max_power = 8
-        data = camb.get_results(self._params(max_power=max_power, lensing=False))
+        # Transfer functions of the change at each node frequency, against an independent python integration of the
+        # change of the photon hierarchies, driven by the primary perturbations (which only enter before reionization)
+        n = 3
+        data = camb.get_results(self._params(num_nodes=n, lensing=False))
         transfer = data.get_cmb_transfer_data()
-        templates = data._rayleigh_transfers()
+        changes = data._rayleigh_transfers()
         tau0 = data.conformal_time(0)
         eta = np.geomspace(150, tau0, 5000)
         opacity = CubicSpline(
             eta, np.log(data.get_background_time_evolution(eta, vars=["opacity"])["opacity"])
         )  # Thomson
-        kappa = CubicSpline(eta, rayleigh_rates(data, eta, max_power))
-        n = max_power // 2 - 1
+        kappa = CubicSpline(eta, rayleigh_rates(data, eta, n))
         for k_target in (0.005, 0.02):
             iq = np.argmin(abs(transfer.q - k_target))
             k = transfer.q[iq]
@@ -168,15 +187,15 @@ class RayleighTest(unittest.TestCase):
             ls = transfer.L[use]
             for i in range(1, n + 1):
                 for expected, actual, tolerance in (
-                    (temperature[i, ls] / 4, templates[iq, use, 2 * i - 2], 0.01),
-                    (polarization[i, ls] / (4 * ls * (ls - 1.0)), templates[iq, use, 2 * i - 1], 0.04),
+                    (temperature[i, ls] / 4, changes[iq, use, 2 * i - 2], 0.01),
+                    (polarization[i, ls] / (4 * ls * (ls - 1.0)), changes[iq, use, 2 * i - 1], 0.04),
                 ):
                     error = np.linalg.norm(actual - expected) / np.linalg.norm(expected)
-                    self.assertLess(error, tolerance, f"k={k}, template {i}")
+                    self.assertLess(error, tolerance, f"k={k}, node {i}")
 
     @staticmethod
     def _hierarchy(k, tau0, n, opacity, kappa, primary, initial):
-        # Photon multipoles today of the primary (index 0) and templates, using a simple RK4 integration
+        # Photon multipoles today of the primary (index 0) and the change at each node, using a simple RK4 integration
         lmax = int(1.1 * k * tau0) + 60
         ell = np.arange(lmax + 1.0)
         absorb = k * np.clip((ell - lmax + 25) / 25, 0, 1)  # damp near the truncation
@@ -205,11 +224,8 @@ class RayleighTest(unittest.TestCase):
             de -= thomson * c_e
             df[0, 2] += 8 / 15 * k * sigma
             for i in range(1, n + 1):
-                for j in range(i):
-                    if j == 0 or j < i - 1:
-                        rate = rates[i - 1] if j == 0 else rates[i - j - 2]
-                        df[i] -= rate * c_f[j]
-                        de[i] -= rate * c_e[j]
+                df[i] -= rates[i - 1] * (c_f[0] + c_f[i])
+                de[i] -= rates[i - 1] * (c_e[0] + c_e[i])
             df -= absorb * f
             de -= absorb * e
             df[0, :2] = 0
@@ -230,22 +246,29 @@ class RayleighTest(unittest.TestCase):
         return y
 
     def test_single_frequency_reference(self):
-        # If all photons had the same frequency (which only changes the moments used for the baryons and metric), the
-        # templates must give the same result as adding the Rayleigh opacity at that frequency to the Thomson opacity
+        # If all photons had the same frequency (which only changes the average for the baryons and metric), the
+        # spectra must be the same as adding the Rayleigh opacity at that frequency to the Thomson opacity
         lmax = 2000
         thomson = camb.get_results(camb.set_params(lmax=lmax, DoLensing=False, **_pars))
         low = thomson.get_unlensed_scalar_cls(lmax)[2:]
-        for max_power, nu, tolerance in ((8, 353, 1e-4), (8, 545, 5e-4), (10, 857, 2e-3)):
+        # (including frequencies away from the nodes)
+        for num_nodes, nu, tolerance in (
+            (2, 217, 2e-4),
+            (3, 353, 1e-4),
+            (3, 545, 5e-4),
+            (3, 750, 5e-4),
+            (4, 900, 1e-3),
+        ):
             reference = camb.get_results(self._params(0, lmax, test_frequency=nu, lensing=False))
             expected = reference.get_unlensed_scalar_cls(lmax)[2:]
-            data = camb.get_results(self._params(max_power, lmax, test_frequency=nu, lensing=False))
+            data = camb.get_results(self._params(num_nodes, lmax, test_frequency=nu, lensing=False))
             actual = data.get_rayleigh_cls(nu, lensed=False, lmax=lmax)[0, 0, 2:]
             np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=tolerance)
             np.testing.assert_allclose(actual[:, 1], expected[:, 1], rtol=tolerance)
             scale = np.sqrt(expected[:, 0] * expected[:, 1])
             self.assertLess(np.max(np.abs(actual[:, 3] - expected[:, 3]) / scale), tolerance)
             # the effect being tested is much larger than the tolerance
-            self.assertGreater(np.max(np.abs(expected[:, 0] / low[:, 0] - 1)), 20 * tolerance)
+            self.assertGreater(np.max(np.abs(expected[:, 0] / low[:, 0] - 1)), 4 * tolerance)
 
     def test_spectra(self):
         data = camb.get_results(self._params(lmax=2000))
@@ -282,9 +305,6 @@ class RayleighTest(unittest.TestCase):
             self.assertEqual(covariance.shape, (2 * n, 2 * n))
             self.assertGreater(np.linalg.eigvalsh(covariance / np.outer(norm, norm)).min(), -1e-10)
 
-        templates = data.get_rayleigh_template_cls(CMB_unit="muK")
-        self.assertEqual(templates.shape, (4, 4) + primary.shape)
-        np.testing.assert_array_equal(templates[0, 0], primary)
         raw = data.get_rayleigh_cls(353, lensed=False, raw_cl=True, lmax=100)
         self.assertEqual(raw.shape, (1, 1, 101, 4))
         ell = np.arange(2, 101)
@@ -297,21 +317,24 @@ class RayleighTest(unittest.TestCase):
         np.testing.assert_allclose(
             data.get_rayleigh_cls([narrow], lensed=False), data.get_rayleigh_cls([353], lensed=False), rtol=1e-6
         )
-        nu = np.linspace(300, 400, 2001)
-        weights = data._rayleigh_weights([(nu, np.ones_like(nu))], 4)
-        np.testing.assert_allclose(weights[0, 1], (400**5 - 300**5) / 500 / _nu_ref**4, rtol=1e-6)
+        nu = np.linspace(300, 400, 201)
+        band = data._rayleigh_weights([(nu, np.ones_like(nu))], 3)[0]
+        average = trapezoid(data._rayleigh_weights(nu, 3), nu, axis=0) / 100
+        np.testing.assert_allclose(band, average, rtol=1e-10)
+        # weights are 1 for a node itself
+        np.testing.assert_allclose(data._rayleigh_weights([0] + _nodes[3], 3)[:, 1:], np.eye(4)[:, 1:], atol=1e-12)
 
     def test_existing_outputs(self):
         lmax = 1000
         window = sources.GaussianSourceWindow(redshift=1, source_type="counts", sigma=0.1)
 
-        def params(max_power, coupling=True):
-            pars = self._params(max_power, lmax, coupling=coupling)
+        def params(num_nodes, coupling=True):
+            pars = self._params(num_nodes, lmax, coupling=coupling)
             pars.SourceWindows = [window]
             pars.set_custom_scalar_sources([symbolic.Delta_c], source_names=["cdm"])
             return pars
 
-        results = [camb.get_results(params(*args)) for args in ((0,), (8, False), (8, True))]
+        results = [camb.get_results(params(*args)) for args in ((0,), (3, False), (3, True))]
         arrays = [
             data.get_cmb_power_spectra()
             | data.get_cmb_unlensed_scalar_array_dict()
@@ -328,7 +351,7 @@ class RayleighTest(unittest.TestCase):
         self.assertLess(np.abs(change).max(), 1e-3)
         self.assertGreater(np.abs(change).max(), 5e-5)
         # windows and custom sources do not affect the Rayleigh signal
-        plain = camb.get_results(self._params(8, lmax))
+        plain = camb.get_results(self._params(3, lmax))
         frequency = [353]
         np.testing.assert_allclose(
             results[2].get_rayleigh_cls(frequency, lensed=False)[0, 0, 2:, :2],
@@ -337,7 +360,7 @@ class RayleighTest(unittest.TestCase):
         )
 
         # change of initial power using the stored transfer functions
-        pars = self._params(8, lmax, As=2.5e-9, ns=0.95)
+        pars = self._params(3, lmax, As=2.5e-9, ns=0.95)
         data = plain.copy()
         data.power_spectra_from_transfer(pars.InitPower)
         np.testing.assert_allclose(
@@ -351,12 +374,12 @@ class RayleighTest(unittest.TestCase):
             data.get_rayleigh_cls(frequency, lensed=False)
 
         for other in (pars.copy(), copy.deepcopy(pars), pickle.loads(pickle.dumps(pars))):
-            self.assertEqual(other.Rayleigh.max_power, 8)
+            self.assertEqual(other.Rayleigh.num_nodes, 3)
             self.assertTrue(other.Rayleigh.baryon_coupling)
-        self.assertEqual(camb.set_params(**_pars, **{"Rayleigh.max_power": 6}).Rayleigh.max_power, 6)
+        self.assertEqual(camb.set_params(**_pars, **{"Rayleigh.num_nodes": 2}).Rayleigh.num_nodes, 2)
 
     def test_batched(self):
-        pars = self._params(max_power=10, lmax=2000)
+        pars = self._params(num_nodes=4, lmax=2000)
         data = camb.get_background(pars)
         width = batched_evolution_test._batch_width()
         taus = np.concatenate([np.geomspace(1, 300, 60), np.linspace(310, 13000, 20)])
@@ -389,14 +412,14 @@ class RayleighTest(unittest.TestCase):
         # lensed spectra of a run with all photons at one frequency
         for i, nu, tolerance in ((1, 353, 1e-4), (2, 545, 5e-4)):
             pars = self._params(lmax=lmax, test_frequency=nu)
-            templates = camb.get_results(pars).get_rayleigh_cls(nu, lmax=lmax)[0, 0, 2:]
+            actual = camb.get_results(pars).get_rayleigh_cls(nu, lmax=lmax)[0, 0, 2:]
             pars.set_rayleigh(0)
             expected = camb.get_results(pars).get_lensed_scalar_cls(lmax)[2:]
-            np.testing.assert_allclose(templates[:, :3], expected[:, :3], rtol=tolerance)
+            np.testing.assert_allclose(actual[:, :3], expected[:, :3], rtol=tolerance)
             scale = np.sqrt(expected[:, 0] * expected[:, 1])
-            self.assertLess(np.max(np.abs(templates[:, 3] - expected[:, 3]) / scale), tolerance)
+            self.assertLess(np.max(np.abs(actual[:, 3] - expected[:, 3]) / scale), tolerance)
             # BB is all from lensing, and changes by much more than the tolerance
-            self.assertGreater(np.max(np.abs(templates[:, 2] / primary[2:, 2] - 1)), 20 * tolerance)
+            self.assertGreater(np.max(np.abs(actual[:, 2] / primary[2:, 2] - 1)), 20 * tolerance)
 
         # the Rayleigh signal in the cross spectra between frequencies, against the python lensing code
         # (which does not extend the spectra above max_l, so compare at l where that does not matter for BB)
@@ -440,31 +463,33 @@ class RayleighTest(unittest.TestCase):
 
         # all photons at one frequency
         pars = self._params(test_frequency=545, **kwargs)
-        templates = camb.get_results(pars).get_rayleigh_tensor_cls(545)[0, 0, 2:]
+        actual = camb.get_results(pars).get_rayleigh_tensor_cls(545)[0, 0, 2:]
         pars.set_rayleigh(0)
         expected = camb.get_results(pars).get_tensor_cls()[2:]
-        np.testing.assert_allclose(templates[:, :3], expected[:, :3], rtol=1e-3)
+        np.testing.assert_allclose(actual[:, :3], expected[:, :3], rtol=1e-3)
         scale = np.sqrt(expected[:, 0] * expected[:, 1])
-        self.assertLess(np.max(np.abs(templates[:, 3] - expected[:, 3]) / scale), 1e-3)
+        self.assertLess(np.max(np.abs(actual[:, 3] - expected[:, 3]) / scale), 1e-3)
         self.assertGreater(np.max(np.abs(expected[:, 0] / primary[2:, 0] - 1)), 0.02)
 
-        # the usual tensor outputs do not change
-        without = camb.get_results(camb.set_params(**_pars, **kwargs))
-        np.testing.assert_array_equal(without.get_tensor_cls(), primary)
+        # the usual tensor outputs only change by the small effect on the metric
+        without = camb.get_results(camb.set_params(**_pars, **kwargs)).get_tensor_cls()
+        np.testing.assert_allclose(without[2:, :3], primary[2:, :3], rtol=2e-4)
+        uncoupled = camb.get_results(self._params(coupling=False, **kwargs)).get_tensor_cls()
+        np.testing.assert_allclose(uncoupled[2:, :3], without[2:, :3], rtol=2e-5)
         with self.assertRaisesRegex(CAMBError, "WantTensors"):
             camb.get_results(self._params(lmax=500)).get_rayleigh_tensor_cls([353])
 
     def test_ini(self):
         pars = self._params()
-        pars.set_rayleigh(10, baryon_coupling=False, helium_ratio=0.2)
+        pars.set_rayleigh(4, baryon_coupling=False, helium_ratio=0.2)
         with tempfile.TemporaryDirectory() as folder:
             ini = os.path.join(folder, "rayleigh.ini")
             camb.write_ini(pars, ini)
             read = camb.read_ini(ini).Rayleigh
-            self.assertEqual((read.max_power, read.baryon_coupling, read.helium_ratio), (10, False, 0.2))
+            self.assertEqual((read.num_nodes, read.baryon_coupling, read.helium_ratio), (4, False, 0.2))
             pars.set_rayleigh(0)
             camb.write_ini(pars, ini)
-            self.assertEqual(camb.read_ini(ini).Rayleigh.max_power, 0)
+            self.assertEqual(camb.read_ini(ini).Rayleigh.num_nodes, 0)
             pars.Rayleigh.test_frequency = 353
             with self.assertRaisesRegex(CAMBValueError, "test_frequency"):
                 camb.write_ini(pars, ini)
@@ -476,8 +501,8 @@ class RayleighTest(unittest.TestCase):
         with self.assertRaises(CAMBValueError):
             camb.CAMBparams().set_rayleigh(5)
         pars = self._params()
-        pars.Rayleigh.max_power = 14
-        with self.assertRaisesRegex(CAMBError, "max_power"):
+        pars.Rayleigh.num_nodes = 7
+        with self.assertRaisesRegex(CAMBError, "num_nodes"):
             camb.get_results(pars)
         pars = self._params()
         pars.Do21cm = True
@@ -487,16 +512,16 @@ class RayleighTest(unittest.TestCase):
             camb.get_results(pars)
 
         background = camb.get_background(camb.set_params(lmax=500, **_pars))
-        background.Params.Rayleigh.max_power = 8
-        with self.assertRaisesRegex(CAMBError, "max_power changed"):
+        background.Params.Rayleigh.num_nodes = 3
+        with self.assertRaisesRegex(CAMBError, "num_nodes changed"):
             background.get_time_evolution(0.02, [300.0], ["delta_photon"])
 
         data = camb.get_results(self._params(lmax=500))
-        for frequency in (-1, 1700):
+        for frequency in (-1, 1300):
             with self.assertRaises(CAMBValueError):
                 data.get_rayleigh_cls([frequency], lensed=False)
         with self.assertLogs("camb.results", "WARNING"):
-            data.get_rayleigh_cls([857], lensed=False)
+            data.get_rayleigh_cls([950], lensed=False)
         with self.assertRaisesRegex(CAMBError, "not been calculated"):
             camb.get_results(camb.set_params(lmax=500, **_pars)).get_rayleigh_cls([353], lensed=False)
 

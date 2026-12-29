@@ -685,18 +685,18 @@
 
     end subroutine CAMB_SetUnlensedScalCls
 
-    function CAMB_GetRayleighTemplates(Data) result(n)
-    ! Number of Rayleigh templates in the calculated spectra, zero if there are none
+    function CAMB_GetRayleighNodes(Data) result(n)
+    ! Number of Rayleigh node frequencies in the calculated spectra, zero if there are none
     type(CAMBdata) :: Data
     integer n
 
     n = 0
     if (allocated(Data%CLdata%Cl_rayleigh)) n = ubound(Data%CLdata%Cl_rayleigh, 3)
 
-    end function CAMB_GetRayleighTemplates
+    end function CAMB_GetRayleighNodes
 
     subroutine CAMB_SetRayleighCls(Data, lmax, n, cls)
-    ! Spectra of the Rayleigh templates, cls(TT:TE, l, p, q), see TCLdata (n from CAMB_GetRayleighTemplates)
+    ! Spectra of the Rayleigh scattering signal at each node, cls(TT:TE, l, p, q), see TCLdata (n from CAMB_GetRayleighNodes)
     type(CAMBdata) :: Data
     integer, intent(in) :: lmax, n
     real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
@@ -735,14 +735,14 @@
 
     end subroutine CAMB_SetRayleighLensedCls
 
-    function CAMB_GetRayleighTensorTemplates(Data) result(n)
+    function CAMB_GetRayleighTensorNodes(Data) result(n)
     type(CAMBdata) :: Data
     integer n
 
     n = 0
     if (allocated(Data%CLdata%Cl_rayleigh_tensor)) n = ubound(Data%CLdata%Cl_rayleigh_tensor, 3)
 
-    end function CAMB_GetRayleighTensorTemplates
+    end function CAMB_GetRayleighTensorNodes
 
     subroutine CAMB_SetRayleighTensorCls(Data, lmax, n, cls)
     ! As CAMB_SetRayleighCls for tensors
@@ -764,7 +764,7 @@
     end subroutine CAMB_SetRayleighTensorCls
 
     subroutine CAMB_GetRayleighTransfers(Data, n, delta)
-    ! Testing: transfer functions of the templates, on the q and l of the scalar CMB transfer functions
+    ! Testing: transfer functions of the signal at each node, on the q and l of the scalar CMB transfer functions
     type(CAMBdata) :: Data
     integer, intent(in) :: n
     real(dl), intent(out) :: delta(2*n, size(Data%CLdata%CTransScal%Delta_rayleigh, 2), &
@@ -774,23 +774,40 @@
 
     end subroutine CAMB_GetRayleighTransfers
 
-    subroutine CAMB_GetRayleighThermo(Data, n, ntau, taus, kappa, depth, moments)
-    ! Testing: interpolated Rayleigh opacity and optical depth of each power of frequency at times taus
-    ! (n is the number of powers), and the photon moments
+    subroutine CAMB_RayleighWeights(n, num, nu, nodes, weights)
+    ! Interpolation weights of the n node frequencies for the change due to Rayleigh scattering at each nu (GHz)
+    use RayleighScattering
+    integer, intent(in) :: n, num
+    real(dl), intent(in) :: nu(num)
+    real(dl), intent(out) :: nodes(n), weights(n, num)
+    integer i
+
+    nodes = RayleighNodes(n)
+    do i = 1, num
+        weights(:, i) = RayleighWeights(n, nu(i))
+    end do
+
+    end subroutine CAMB_RayleighWeights
+
+    subroutine CAMB_GetRayleighThermo(Data, n, ntau, taus, kappa, dkappa, depth, weights)
+    ! Testing: interpolated Rayleigh opacity, its derivative and optical depth to today for the n node frequencies at times
+    ! taus, and the weights of each for averages over the CMB spectrum
     type(CAMBdata) :: Data
     integer, intent(in) :: n, ntau
     real(dl), intent(in) :: taus(ntau)
-    real(dl), intent(out) :: kappa(n, ntau), depth(n, ntau), moments(n)
-    real(dl) a, cs2, opacity, rates(max_rayleigh_orders), depths(max_rayleigh_orders)
+    real(dl), intent(out), dimension(n, ntau) :: kappa, dkappa, depth
+    real(dl), intent(out) :: weights(n)
+    real(dl), dimension(max_rayleigh_nodes) :: rates, drates
+    real(dl), dimension(0:max_rayleigh_nodes) :: e, g, dg, ddg
     integer it
 
     do it = 1, ntau
-        call Data%ThermoData%Values(taus(it), a, cs2, opacity)
-        call Data%ThermoData%RayleighOpacities(taus(it), a, rates, depths)
+        call Data%ThermoData%RayleighVisibility(taus(it), 0._dl, 0._dl, 0._dl, 1._dl, rates, drates, e, g, dg, ddg)
         kappa(:, it) = rates(1:n)
-        depth(:, it) = depths(1:n)
+        dkappa(:, it) = drates(1:n)
+        depth(:, it) = -log(e(1:n))
     end do
-    moments = Data%ThermoData%Rayleigh%moments(1:n)
+    weights = Data%ThermoData%Rayleigh%weights(1:n)
 
     end subroutine CAMB_GetRayleighThermo
 
@@ -805,7 +822,7 @@
     integer error
     type(EvolutionVars) EV
     real(dl), allocatable :: y(:), yprime(:)
-    real(dl) a, cs2, opacity, adotoa, baryon, photon, moment
+    real(dl) a, cs2, opacity, adotoa, baryon, photon, weight
     integer i, ix
     procedure(state_function) :: dtauda
 
@@ -839,8 +856,8 @@
     photon = yprime(EV%g_ix + 1) - q/3*(y(EV%g_ix) - 2*y(EV%g_ix + 2))
     do i = 1, EV%n_ray
         ix = EV%ray_ix + (i - 1)*(EV%lmaxg + EV%lmaxgpol)
-        moment = Data%ThermoData%Rayleigh%moments(i)
-        photon = photon + moment*(yprime(ix + 1) - q/3*(y(ix) - 2*y(ix + 2)))
+        weight = Data%ThermoData%Rayleigh%weights(i)
+        photon = photon + weight*(yprime(ix + 1) - q/3*(y(ix) - 2*y(ix + 2)))
     end do
     residual = abs(Data%grhob*baryon + Data%grhog/a*photon)/abs(Data%grhob*baryon)
     error = global_error_flag
@@ -1046,13 +1063,13 @@
         err = global_error_flag
         return
     end if
-    n_rayleigh = this%CP%NumRayleighTemplates()
+    n_rayleigh = this%CP%Rayleigh%num_nodes
     if (n_rayleigh > 0) then
-        ! The equations use the Rayleigh tables of the thermal history, so max_power cannot be changed afterwards
+        ! The equations use the Rayleigh tables of the thermal history, so num_nodes cannot be changed afterwards
         have_tables = allocated(this%ThermoData%Rayleigh)
         if (have_tables) have_tables = this%ThermoData%Rayleigh%n == n_rayleigh
         if (.not. have_tables) then
-            call GlobalError('CAMB_TimeEvolution: Rayleigh max_power changed after the thermal history was ' // &
+            call GlobalError('CAMB_TimeEvolution: Rayleigh num_nodes changed after the thermal history was ' // &
                 'calculated', error_unsupported_params)
             err = global_error_flag
             return

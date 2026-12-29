@@ -32,6 +32,8 @@
     use MathUtils
     use config
     use model
+    use RayleighScattering, only: max_rayleigh_nodes, RayleighCrossSection, RayleighNodes, RayleighWeights, &
+        RayleighSpectrumWeights
     use Interpolation
     !$ use omp_lib, only: omp_get_max_threads
     implicit none
@@ -88,28 +90,20 @@
         real(dl) :: cs2b(4), opacity(4), a(4), dopacity(4)
     end type TThermoHorner
 
-    ! Rayleigh scattering (arXiv:1307.8148). The cross-section relative to Thomson is
-    ! sum_p c_p (nu (1+z)/rayleigh_nu_eff)^p for p = 4, 6, ..., with nu the frequency observed today.
-    ! Photon perturbations and opacities are expanded in powers p of nu/rayleigh_nu_ref. Series in frequency are
-    ! arrays with index 0 for the frequency-independent term and index i for power p = 2i + 2.
-    integer, parameter :: max_rayleigh_orders = 5
-    real(dl), parameter :: rayleigh_nu_ref = 545._dl ! GHz (also used by the python module)
-    real(dl), parameter :: rayleigh_nu_eff = 3.1017e6_dl ! GHz, sqrt(8/9) c R_A
-    real(dl), parameter :: rayleigh_coeffs(max_rayleigh_orders) = [1._dl, 638._dl/243, 1299667._dl/236196, &
-        1626820991._dl/153055008, 16276075281641._dl/826497043200._dl]
-    ! Above this redshift hydrogen and helium are taken to have no neutral fraction: 1 - x_e is only round-off there
+    ! Above this redshift hydrogen and helium are taken to have no neutral fraction for Rayleigh scattering: 1 - x_e is
+    ! only round-off there
     real(dl), parameter :: rayleigh_max_z = 3000._dl
 
     type TRayleighThermo
-        integer :: n = 0 ! number of powers of frequency, p = 4, 6, ..., 2n+2
+        ! Rayleigh scattering at the node frequencies (see Rayleigh.f90)
+        integer :: n = 0 ! number of nodes
         logical :: drag = .false. ! include in the drag on the baryons (and so in the drag epoch)
-        real(dl) :: coeff(max_rayleigh_orders) = 0 ! opacity of power p is coeff*a^(-p)*B
-        ! <(nu/rayleigh_nu_ref)^p> over the CMB photons, weighted as for temperature perturbations
-        real(dl) :: moments(max_rayleigh_orders) = 0
-        ! B = akthom/a^2*(neutral fraction) and derivatives with respect to the table index, and the optical depth
-        ! to today from each power of frequency, with its derivative
-        real(dl), dimension(:), allocatable :: B, dB, ddB, dddB
-        real(dl), dimension(:, :), allocatable :: depth, ddepth
+        real(dl) :: nu(max_rayleigh_nodes) = 0 ! observed frequency of each node in GHz
+        ! The average over the CMB photons of any perturbation is the sum over nodes with these weights
+        real(dl) :: weights(max_rayleigh_nodes) = 0
+        ! For each node, the opacity and its first three derivatives with respect to the table index (second index), and
+        ! the optical depth to today with its derivative. Last index is the table index
+        real(dl), dimension(:, :, :), allocatable :: kappa, depth
     end type TRayleighThermo
 
     type TThermoData
@@ -149,7 +143,7 @@
     procedure :: ExpansionValues => Thermo_expansion_values
     procedure :: IonizationFunctionsAtTime
     procedure :: RayleighOpacities => Thermo_RayleighOpacities
-    procedure :: RayleighSeries => Thermo_RayleighSeries
+    procedure :: RayleighVisibility => Thermo_RayleighVisibility
     procedure, private :: InitRayleigh => Thermo_InitRayleigh
     procedure, private :: DoWindowSpline
     procedure, private :: SetTimeSteps
@@ -192,7 +186,8 @@
         ! The maximum L needed for non-Limber
         integer max_index_nonlimber
 
-        ! Flat scalar transfer functions of the Rayleigh templates, (2*templates, l, q) with T, E for each power
+        ! Flat transfer functions of the changes at each Rayleigh scattering node frequency, (2*nodes, l, q) with T, E for
+        ! each node, or (3*nodes, l, q) with T, E, B for tensors
         real(dl), dimension(:, :, :), allocatable :: Delta_rayleigh
 
     end type ClTransferData
@@ -213,8 +208,8 @@
         real(dl), dimension(:, :), allocatable :: Cl_lensed
         ! Cl_lensed(l, Cl_type) are the interpolated Cls
 
-        ! Spectra of the Rayleigh templates, (l, CT_Temp:CT_Cross, p, q) for field 1 of template p and field 2 of
-        ! template q, where p, q = 0 is the primary and p = i is power 2i + 2 of the frequency
+        ! Spectra of the Rayleigh scattering signal, (l, CT_Temp:CT_Cross, p, q) for field 1 of p and field 2 of q, where 0 is
+        ! the primary (low-frequency limit) and p > 0 is the change from this at node frequency p
         real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh
         ! The same for the lensed spectra, only calculated when requested (see lensing LensRayleighCls)
         real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh_lensed
@@ -236,7 +231,7 @@
         ! LinearSrc indices  ( k_index, source_index, time_step_index )
         integer SourceNum, NonCustomSourceNum
         ! SourceNum is total number sources (2 or 3 for scalars, 3 for tensors).
-        ! Sources of the Rayleigh templates, (k_index, 2*templates, time_step_index) with T, E for each power
+        ! Sources of the changes at each Rayleigh node frequency, (k_index, 2 or 3*nodes, time_step_index)
         real(dl), dimension(:, :, :), allocatable :: RayleighSrc
     end type TTimeSources
 
@@ -819,11 +814,9 @@
             call GlobalError('line_reionization requires a single source window, of type 21cm', &
             error_unsupported_params)
     end if
-    if (P%Rayleigh%max_power /= 0) then
-        if (.not. any(P%Rayleigh%max_power == [4, 6, 8, 10, 12])) &
-            call GlobalError('Rayleigh max_power must be 0, 4, 6, 8, 10 or 12', error_unsupported_params)
-    end if
-    if (P%Rayleigh%max_power /= 0 .or. P%Rayleigh%test_frequency /= 0) then
+    if (.not. any(P%Rayleigh%num_nodes == [0, 2, 3, 4])) &
+        call GlobalError('Rayleigh num_nodes must be 0, 2, 3 or 4', error_unsupported_params)
+    if (P%Rayleigh%num_nodes /= 0 .or. P%Rayleigh%test_frequency /= 0) then
         if (abs(P%omk) > OmegaKFlat) &
             call GlobalError('Rayleigh scattering is only supported in flat models', error_unsupported_params)
         if (P%WantCls .and. P%WantVectors) &
@@ -1665,7 +1658,7 @@
     end function noreion_optdepth
 
     real(dl) function Rayleigh_B(State, a, xe) result(B)
-    ! akthom/a^2 times the neutral fraction: the Rayleigh opacity of power p is coeff_p*a^(-p)*B
+    ! akthom/a^2 times the neutral fraction: the Rayleigh opacity is this times RayleighCrossSection(nu/a)
     class(CAMBdata) :: State
     real(dl), intent(in) :: a, xe
     real(dl) x_HI, x_HeI
@@ -1677,204 +1670,106 @@
 
     end function Rayleigh_B
 
-    pure subroutine RayleighScaled(R, a, B, kappa)
-    ! coeff_p*a^(-p)*B for each power p of the frequency
-    type(TRayleighThermo), intent(in) :: R
-    real(dl), intent(in) :: a, B
-    real(dl), intent(out) :: kappa(max_rayleigh_orders)
-    real(dl) inv_a2, apow
-    integer i
-
-    inv_a2 = 1/a**2
-    apow = inv_a2
-    kappa = 0
-    do i = 1, R%n
-        apow = apow*inv_a2
-        kappa(i) = R%coeff(i)*apow*B
-    end do
-
-    end subroutine RayleighScaled
-
-    pure function RayleighSeriesMul(n, a, b) result(c)
-    ! Product of two series in frequency, dropping powers above 2n + 2
-    integer, intent(in) :: n
-    real(dl), intent(in) :: a(0:n), b(0:n)
-    real(dl) c(0:n)
-    integer i, j
-
-    c(0) = a(0)*b(0)
-    do i = 1, n
-        c(i) = a(0)*b(i) + a(i)*b(0)
-        do j = 1, i - 2
-            c(i) = c(i) + a(j)*b(i - 1 - j)
-        end do
-    end do
-
-    end function RayleighSeriesMul
-
-    pure function RayleighSeriesExp(n, a) result(e)
-    ! exp of a series with no frequency-independent term, using e' = a' e for the derivative with respect to log(nu)
-    integer, intent(in) :: n
-    real(dl), intent(in) :: a(0:n)
-    real(dl) e(0:n)
-    integer i, j
-
-    e(0) = 1
-    do i = 1, n
-        e(i) = (2*i + 2)*a(i)
-        do j = 1, i - 2
-            e(i) = e(i) + (2*j + 2)*a(j)*e(i - 1 - j)
-        end do
-        e(i) = e(i)/(2*i + 2)
-    end do
-
-    end function RayleighSeriesExp
-
-    pure real(dl) function hermite(y, dy, i, d)
-    ! Cubic interpolation from values and derivatives with respect to the table index
-    real(dl), intent(in) :: y(*), dy(*), d
-    integer, intent(in) :: i
-
-    hermite = y(i) + d*(dy(i) + d*(3*(y(i + 1) - y(i)) - 2*dy(i) - dy(i + 1) &
-        + d*(dy(i) + dy(i + 1) + 2*(y(i) - y(i + 1)))))
-
-    end function hermite
-
     subroutine Thermo_InitRayleigh(this, State)
-    ! Set up the Rayleigh scattering tables (the values are filled in by Thermo_Init)
-    use constants, only: k_B, h_P, const_pi
+    ! Set up for Rayleigh scattering (the tables are filled in by Thermo_Init)
     class(TThermoData) :: this
     class(CAMBdata) :: State
-    ! zeta(p+4) for p = 4, 6, ..., 12
-    real(dl), parameter :: zetas(max_rayleigh_orders) = [const_pi**8/9450, const_pi**10/93555, &
-        691*const_pi**12/638512875, 2*const_pi**14/18243225, 3617*const_pi**16/325641566250._dl]
-    real(dl) x_ref, fac
-    integer i, j, p
 
-    associate(CP => State%CP)
-        if (CP%Rayleigh%max_power == 0 .and. CP%Rayleigh%test_frequency == 0) return
+    if (allocated(this%Rayleigh)) deallocate(this%Rayleigh)
+    associate(Params => State%CP%Rayleigh, n => State%CP%Rayleigh%num_nodes)
+        if (n == 0 .and. Params%test_frequency == 0) return
         allocate(this%Rayleigh)
         associate(R => this%Rayleigh)
-            R%n = merge(CP%NumRayleighTemplates(), max_rayleigh_orders, CP%Rayleigh%max_power /= 0)
-            R%drag = CP%Rayleigh%baryon_coupling .or. CP%Rayleigh%max_power == 0
-            x_ref = k_B*CP%TCMB/(h_P*rayleigh_nu_ref*1e9_dl)
-            do i = 1, R%n
-                p = 2*i + 2
-                R%coeff(i) = rayleigh_coeffs(i)*(rayleigh_nu_ref/rayleigh_nu_eff)**p
-                if (CP%Rayleigh%test_frequency /= 0) then
-                    R%moments(i) = (CP%Rayleigh%test_frequency/rayleigh_nu_ref)**p
+            if (n == 0) then
+                ! test hook: a single frequency for everything
+                R%n = 1
+                R%drag = .true.
+                R%nu(1) = Params%test_frequency
+                R%weights(1) = 1
+            else
+                R%n = n
+                R%drag = Params%baryon_coupling
+                R%nu(1:n) = RayleighNodes(n)
+                if (Params%test_frequency /= 0) then
+                    R%weights(1:n) = RayleighWeights(n, Params%test_frequency)
                 else
-                    ! <x^p> = (p+4)! zeta(p+4)/(4! zeta(4)) for x = h nu/kT, weighted by x^4 e^x/(e^x-1)^2
-                    fac = 1
-                    do j = 5, p + 4
-                        fac = fac*j
-                    end do
-                    R%moments(i) = x_ref**p*fac*zetas(i)/(const_pi**4/90)
+                    R%weights(1:n) = RayleighSpectrumWeights(n, State%CP%TCMB)
                 end if
-            end do
-            allocate(R%B(this%nthermo), R%dB(this%nthermo), R%ddB(this%nthermo), R%dddB(this%nthermo))
-            allocate(R%depth(this%nthermo, R%n), R%ddepth(this%nthermo, R%n))
-            R%B(1) = 0
+            end if
+            allocate(R%kappa(R%n, 0:3, this%nthermo), R%depth(R%n, 0:1, this%nthermo))
         end associate
     end associate
 
     end subroutine Thermo_InitRayleigh
 
-    subroutine Thermo_RayleighOpacities(this, tau, a, kappa, depth)
-    ! Rayleigh opacity of each power of frequency at time tau (scale factor a), and optionally the optical depth
-    ! from each power to today
-    class(TThermoData), intent(in) :: this
-    real(dl), intent(in) :: tau, a
-    real(dl), intent(out) :: kappa(max_rayleigh_orders)
-    real(dl), intent(out), optional :: depth(max_rayleigh_orders)
-    real(dl) d, B
-    integer i, j
+    pure function RayleighInterpolate(n, y1, y2, d) result(y)
+    ! Cubic interpolation from the values and derivatives y1(:, 1:2) and y2(:, 1:2) at neighbouring table points
+    integer, intent(in) :: n
+    real(dl), intent(in) :: y1(n, 2), y2(n, 2), d
+    real(dl) y(n)
 
+    y = y1(:, 1) + d*(y1(:, 2) + d*(3*(y2(:, 1) - y1(:, 1)) - 2*y1(:, 2) - y2(:, 2) &
+        + d*(y1(:, 2) + y2(:, 2) + 2*(y1(:, 1) - y2(:, 1)))))
+
+    end function RayleighInterpolate
+
+    subroutine Thermo_RayleighOpacities(this, tau, kappa)
+    ! Rayleigh opacity at each node frequency
+    class(TThermoData), intent(in) :: this
+    real(dl), intent(in) :: tau
+    real(dl), intent(out) :: kappa(max_rayleigh_nodes)
+    real(dl) d
+    integer i
+
+    kappa = 0
     call Thermo_table_index(this, tau, i, d)
     associate(R => this%Rayleigh)
-        if (i < this%nthermo) then
-            B = hermite(R%B, R%dB, i, d)
-        else
-            B = R%B(this%nthermo)
-        end if
-        call RayleighScaled(R, a, B, kappa)
-        if (present(depth)) then
-            depth = 0
-            if (i < this%nthermo) then
-                do j = 1, R%n
-                    depth(j) = hermite(R%depth(:, j), R%ddepth(:, j), i, d)
-                end do
-            end if
-        end if
+        if (i < this%nthermo) kappa(1:R%n) = RayleighInterpolate(R%n, R%kappa(:, 0:1, i), R%kappa(:, 0:1, i + 1), d)
     end associate
 
     end subroutine Thermo_RayleighOpacities
 
-    subroutine Thermo_RayleighSeries(this, tau, a, adotoa, adotoadot, opacity, dopacity, ddopacity, exptau, &
-        kappa, dkappa, e, g, dg, ddg)
-    ! At output times, the Rayleigh opacities and derivatives of each power of frequency, and the series in frequency of
-    ! exp(-optical depth), the visibility and its two time derivatives, including the Thomson terms given
+    subroutine Thermo_RayleighVisibility(this, tau, opacity, dopacity, ddopacity, exptau, kappa, dkappa, e, g, dg, ddg)
+    ! At output times, the Rayleigh opacity and derivative for each node frequency, and exp(-optical depth), the
+    ! visibility and its two time derivatives at each frequency. Index 0 is for Thomson scattering only (given).
     class(TThermoData), intent(in) :: this
-    real(dl), intent(in) :: tau, a, adotoa, adotoadot, opacity, dopacity, ddopacity, exptau
-    real(dl), intent(out), dimension(max_rayleigh_orders) :: kappa, dkappa
-    real(dl), intent(out), dimension(0:max_rayleigh_orders) :: e, g, dg, ddg
-    real(dl), dimension(max_rayleigh_orders) :: ddkappa, B0, B1, B2
-    real(dl), dimension(0:max_rayleigh_orders) :: depth, K, dK, ddK, K2
-    real(dl) d, B, dB, ddB, scale
-    integer i, j, n, p
+    real(dl), intent(in) :: tau, opacity, dopacity, ddopacity, exptau
+    real(dl), intent(out), dimension(max_rayleigh_nodes) :: kappa, dkappa
+    real(dl), intent(out), dimension(0:max_rayleigh_nodes) :: e, g, dg, ddg
+    real(dl), dimension(max_rayleigh_nodes) :: ddkappa, depth
+    real(dl), dimension(0:max_rayleigh_nodes) :: K, dK, ddK
+    real(dl) d, scale
+    integer i
 
-    n = this%Rayleigh%n
-    depth = 0
-    call this%RayleighOpacities(tau, a, kappa, depth(1:max_rayleigh_orders))
-    call Thermo_table_index(this, tau, i, d)
-    associate(R => this%Rayleigh)
-        if (i < this%nthermo) then
-            B = hermite(R%B, R%dB, i, d)
-            scale = 1/(tau*this%dlntau)
-            dB = hermite(R%dB, R%ddB, i, d)*scale
-            ddB = (hermite(R%ddB, R%dddB, i, d) - this%dlntau**2*tau*dB)*scale**2
-        else
-            B = 0
-            dB = 0
-            ddB = 0
-        end if
-        ! a^(-p) times B and its derivatives
-        call RayleighScaled(R, a, B, B0)
-        call RayleighScaled(R, a, dB, B1)
-        call RayleighScaled(R, a, ddB, B2)
-    end associate
+    call this%RayleighOpacities(tau, kappa)
     dkappa = 0
     ddkappa = 0
-    do j = 1, n
-        p = 2*j + 2
-        kappa(j) = B0(j)
-        dkappa(j) = B1(j) - p*adotoa*B0(j)
-        ddkappa(j) = B2(j) - 2*p*adotoa*B1(j) + p*(p*adotoa**2 - adotoadot)*B0(j)
-    end do
-    e = 0
-    g = 0
-    dg = 0
-    ddg = 0
-    K(0) = opacity
-    dK(0) = dopacity
-    ddK(0) = ddopacity
-    K(1:n) = kappa(1:n)
-    dK(1:n) = dkappa(1:n)
-    ddK(1:n) = ddkappa(1:n)
-    e(0:n) = exptau*RayleighSeriesExp(n, -depth(0:n))
-    ! g = K e, g' = (K^2 + K') e, g'' = (K^3 + 3 K K' + K'') e
-    g(0:n) = RayleighSeriesMul(n, K(0:n), e(0:n))
-    K2(0:n) = RayleighSeriesMul(n, K(0:n), K(0:n))
-    dg(0:n) = RayleighSeriesMul(n, K2(0:n) + dK(0:n), e(0:n))
-    ddg(0:n) = RayleighSeriesMul(n, RayleighSeriesMul(n, K(0:n), K2(0:n) + 3*dK(0:n)) + ddK(0:n), e(0:n))
+    depth = 0
+    call Thermo_table_index(this, tau, i, d)
+    associate(R => this%Rayleigh, n => this%Rayleigh%n)
+        if (i < this%nthermo) then
+            scale = 1/(tau*this%dlntau)
+            dkappa(1:n) = RayleighInterpolate(n, R%kappa(:, 1:2, i), R%kappa(:, 1:2, i + 1), d)*scale
+            ddkappa(1:n) = (RayleighInterpolate(n, R%kappa(:, 2:3, i), R%kappa(:, 2:3, i + 1), d) &
+                - this%dlntau**2*tau*dkappa(1:n))*scale**2
+            depth(1:n) = RayleighInterpolate(n, R%depth(:, :, i), R%depth(:, :, i + 1), d)
+        end if
+    end associate
+    K = opacity + [0._dl, kappa]
+    dK = dopacity + [0._dl, dkappa]
+    ddK = ddopacity + [0._dl, ddkappa]
+    e = exptau*[1._dl, exp(-depth)]
+    g = K*e
+    dg = (K**2 + dK)*e
+    ddg = (K**3 + 3*K*dK + ddK)*e
 
-    end subroutine Thermo_RayleighSeries
+    end subroutine Thermo_RayleighVisibility
 
     function ddragoptdepth_dz(obj, z)
     class(*) :: obj
     real(dl) :: ddragoptdepth_dz
     real(dl), intent(in) :: z
-    real(dl) :: a, kappa(max_rayleigh_orders)
+    real(dl) :: a
 
     a = 1._dl/(1._dl + z)
 
@@ -1885,8 +1780,8 @@
             associate(R => this%ThermoData%Rayleigh)
                 if (R%drag) then
                     ! Rayleigh opacity averaged over the photon momentum distribution
-                    call RayleighScaled(R, a, Rayleigh_B(this, a, this%CP%Recomb%x_e(a)), kappa)
-                    ddragoptdepth_dz = ddragoptdepth_dz + sum(R%moments(1:R%n)*kappa(1:R%n)) &
+                    ddragoptdepth_dz = ddragoptdepth_dz + Rayleigh_B(this, a, this%CP%Recomb%x_e(a)) &
+                        *sum(R%weights(1:R%n)*RayleighCrossSection(R%nu(1:R%n)/a)) &
                         *dtauda(this, a)*a**2/this%ThermoData%r_drag0/a
                 end if
             end associate
@@ -2618,9 +2513,6 @@
     integer ninverse, nlin, j_maxvis
     real(dl) dlna, zstar_min, zstar_max
     real(dl) reion_z_start, reion_z_complete
-    real(dl) rayleigh_kappa(max_rayleigh_orders)
-    logical rayleigh_as_thomson
-    real(dl), allocatable :: rayleigh_opacity(:, :)
     type(CAMBParams), pointer :: CP
 
     CP => State%CP
@@ -2652,11 +2544,7 @@
     end do
     this%nthermo = nthermo
     this%dlntau_inv = 1/this%dlntau
-    if (allocated(this%Rayleigh)) deallocate(this%Rayleigh)
     call this%InitRayleigh(State)
-    ! (test hook: opacity at one frequency added to the Thomson opacity)
-    rayleigh_as_thomson = CP%Rayleigh%max_power == 0 .and. CP%Rayleigh%test_frequency /= 0
-    if (allocated(this%Rayleigh)) allocate(rayleigh_opacity(this%Rayleigh%n, nthermo), source=0._dl)
     allocate(spline_data(nthermo), sdotmu(nthermo), dcs2(nthermo))
 
     if (allocated(this%tb)) then
@@ -2973,12 +2861,13 @@
 
         if (allocated(this%Rayleigh)) then
             ! Rayleigh scattering is neglected after reionization starts
-            this%Rayleigh%B(i) = 0
-            if (tau < State%reion_tau_start) this%Rayleigh%B(i) = Rayleigh_B(State, a, xe_a(i))
-            call RayleighScaled(this%Rayleigh, a, this%Rayleigh%B(i), rayleigh_kappa)
-            rayleigh_opacity(:, i) = rayleigh_kappa(1:this%Rayleigh%n)
-            if (rayleigh_as_thomson) this%dotmu(i) = this%dotmu(i) &
-                + sum(this%Rayleigh%moments(1:this%Rayleigh%n)*rayleigh_opacity(:, i))
+            associate(R => this%Rayleigh)
+                R%kappa(:, 0, i) = 0
+                if (tau < State%reion_tau_start) R%kappa(:, 0, i) = &
+                    Rayleigh_B(State, a, xe_a(i))*RayleighCrossSection(R%nu(1:R%n)/a)
+                ! (test hook: opacity at one frequency added to the Thomson opacity)
+                if (CP%Rayleigh%num_nodes == 0) this%dotmu(i) = this%dotmu(i) + R%kappa(1, 0, i)
+            end associate
         end if
 
         ! Latest end of tight coupling: limit on 1/(tau*opacity), which matters at low k
@@ -3008,17 +2897,17 @@
     call dotmuSp%IntegralArray(opts)
     sdotmu = opts(nthermo:1:-1)
     if (allocated(this%Rayleigh)) then
-        ! Optical depth from each power of frequency, and B derivatives (before ScaleFactor is rescaled below)
         associate(R => this%Rayleigh)
             do j1 = 1, R%n
-                call dotmuSp%Init(taus(nthermo:1:-1), rayleigh_opacity(j1, nthermo:1:-1))
+                call dotmuSp%Init(taus(nthermo:1:-1), R%kappa(j1, 0, nthermo:1:-1))
                 call dotmuSp%IntegralArray(opts)
-                R%depth(:, j1) = -opts(nthermo:1:-1)
-                R%ddepth(:, j1) = -rayleigh_opacity(j1, :)*taus*this%dlntau
+                R%depth(j1, 0, :) = -opts(nthermo:1:-1)
+                R%depth(j1, 1, :) = -R%kappa(j1, 0, :)*taus*this%dlntau
+                do i = 1, 3
+                    call unit_grid_pade_derivative(R%kappa(j1, i - 1, :), opts, nthermo, spline_data)
+                    R%kappa(j1, i, :) = opts
+                end do
             end do
-            call unit_grid_pade_derivative(R%B, R%dB, nthermo, spline_data)
-            call unit_grid_pade_derivative(R%dB, R%ddB, nthermo, spline_data)
-            call unit_grid_pade_derivative(R%ddB, R%dddB, nthermo, spline_data)
         end associate
     end if
     do j1 = 1, nthermo

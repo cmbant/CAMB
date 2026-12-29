@@ -136,7 +136,7 @@
         integer r_ix ! Index of the massless neutrino hierarchy
         integer g_ix ! Index of the photon neutrino hierarchy
 
-        ! Rayleigh scattering templates: number evolved now (0 in tight coupling and after photons are dropped) and
+        ! Rayleigh scattering: number of node frequencies evolved now (0 in tight coupling and after photons are dropped) and
         ! index of the first (see equations_scalar_rayleigh.f90)
         integer :: n_ray = 0, ray_ix
         ! The same for tensors (see equations_tensor_rayleigh.f90)
@@ -1014,9 +1014,9 @@
         EV%has_nu_relativistic = .false.
     end if
 
-    ! Rayleigh templates, at the end so that other indices do not depend on them
+    ! Rayleigh scattering node frequencies, at the end so that other indices do not depend on them
     EV%n_ray = 0
-    n_ray = CP%NumRayleighTemplates()
+    n_ray = CP%Rayleigh%num_nodes
     if (n_ray > 0) then
         if (.not. (EV%no_phot_multpoles .or. EV%TightCoupling)) then
             EV%n_ray = n_ray
@@ -1063,7 +1063,7 @@
         end if
     end if
 
-    ! Rayleigh templates start as zero. Flat models only, so their hierarchy lengths do not change.
+    ! Changes from Rayleigh scattering start as zero. Flat models only, so their hierarchy lengths do not change.
     if (EV%n_ray > 0 .and. EVOut%n_ray > 0) then
         lmax = EV%n_ray*(EV%lmaxg + EV%lmaxgpol) - 1
         yout(EVOut%ray_ix:EVOut%ray_ix + lmax) = y(EV%ray_ix:EV%ray_ix + lmax)
@@ -1168,9 +1168,9 @@
         end if
     end if
 
-    ! Rayleigh templates, at the end so that other indices do not depend on them
+    ! Rayleigh scattering node frequencies, at the end so that other indices do not depend on them
     EV%n_ray_tens = 0
-    n_ray = CP%NumRayleighTemplates()
+    n_ray = CP%Rayleigh%num_nodes
     if (n_ray > 0) then
         ray_size = n_ray*(EV%lmaxt - 1 + 2*(EV%lmaxpolt - 1))
         if (.not. EV%TensTightCoupling) then
@@ -1761,7 +1761,7 @@
     integer n
     type(EvolutionVars) :: EV
     real(dl), target :: yt(n), ytprime(n)
-    real(dl), intent(out), optional :: rayleigh_sources(:) ! of the Rayleigh templates
+    real(dl), intent(out), optional :: rayleigh_sources(:) ! of the changes at each Rayleigh node
     real(dl) tau, dt, dte, dtb, x, polterdot, polterddot, prefac
     real(dl) pig, pigdot, octg, aux, polter, shear, a
     real(dl) sinhxr, cothxor
@@ -2648,7 +2648,12 @@
 
     aytprime(ixt_H) = -k*shear
 
-    if (EV%n_ray_tens > 0) call RayleighTensorDerivs(EV, ayt, aytprime, tau, a, opacity)
+    if (EV%n_ray_tens > 0) then
+        call RayleighTensorDerivs(EV, ayt, aytprime, tau, opacity)
+        ! Photon anisotropic stress averaged over the CMB spectrum
+        if (State%CP%Rayleigh%baryon_coupling) aytprime(ixt_shear) = aytprime(ixt_shear) &
+            - grhog_t*RayleighTensorAverageStress(EV, ayt)/k
+    end if
 
     end subroutine derivst
 

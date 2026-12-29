@@ -1080,9 +1080,9 @@
     end subroutine CorrFuncFullSky
 
     subroutine LensRayleighCls(State)
-    ! Lensed spectra of the Rayleigh scattering templates, CLdata%Cl_rayleigh_lensed, from their unlensed spectra
+    ! Lensed spectra of the Rayleigh scattering signal at each node frequency, CLdata%Cl_rayleigh_lensed, from their unlensed spectra
     ! (which must have been calculated, along with the lensed primary spectra). Lensing is linear in the unlensed
-    ! C_l, so all pairs of templates are lensed by the same potential in one call of the correlation function kernel.
+    ! C_l, so all pairs are lensed by the same potential in one call of the correlation function kernel.
     ! This is the full curved-sky method of CorrFuncFullSky for any lensing_method, so that the (0,0) element is the
     ! same as Cl_lensed for the default method.
     class(CAMBdata), target :: State
@@ -1106,7 +1106,7 @@
         if (global_error_flag /= 0) return
 
         ! Channels of the correlation functions: TT and the two polarization functions for each pair p <= q of
-        ! templates, then TE (T from p, E from q) for all p and q
+        ! nodes (0 the primary), then TE (T from p, E from q) for all p and q
         allocate(iTT(0:n, 0:n), iEE(0:n, 0:n), iTE(0:n, 0:n))
         nchannels = 0
         do q = 0, n
@@ -1188,7 +1188,7 @@
     contains
 
     subroutine RayleighHighLTails
-    ! Template spectra above Max_l. These have either sign, so cannot use the log fits of the primary tail. Instead
+    ! Spectra above Max_l. These have either sign, so cannot use the log fits of the primary tail. Instead
     ! fit each as a combination of the primary spectrum and its derivatives (which describe the small changes of
     ! acoustic phase and damping), with coefficients linear in l, over the last (up to) 600 multipoles below Max_l,
     ! and apply it to the primary tail. TE is fitted using the primary correlation coefficient and its derivative.

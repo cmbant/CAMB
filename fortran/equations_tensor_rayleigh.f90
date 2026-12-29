@@ -1,21 +1,20 @@
     ! Rayleigh scattering terms of the tensor perturbation equations. This file is not compiled on its own: it is
     ! included (Fortran include) in the GaugeInterface module of equations.f90. Flat models only.
     !
-    ! As for scalars (see equations_scalar_rayleigh.f90), the photon perturbations at observed frequency nu are
-    ! X + sum_i (nu/nu_ref)^p_i X_i with p_i = 2i + 2 (i = 1, ..., EV%n_ray_tens), and the templates have
-    !   X_i' = streaming(X_i) - opacity*C[X_i] - sum_{0 <= j < i} kappa_{p_i - p_j} C[X_j],     X_0 = X,
+    ! As for scalars (see equations_scalar_rayleigh.f90), the photon perturbations at node frequency i are X + D_i
+    ! (i = 1, ..., EV%n_ray_tens), with
+    !   D_i' = streaming(D_i) - (opacity + kappa_i)*C[D_i] - kappa_i*C[X],
     ! where now C[X]_2 = X_2 - polter for temperature and E, and C[X]_l = X_l otherwise (all l for B). The shear only
-    ! sources the primary, and the back-reaction of the templates on the metric is neglected: it changes the tensor
-    ! spectra by a negligible amount.
+    ! sources the primary.
     !
-    ! Each template has temperature l = 2..lmaxt, then E and B l = 2..lmaxpolt, from
+    ! Each D_i has temperature l = 2..lmaxt, then E and B l = 2..lmaxpolt, from
     ! EV%ray_tens_ix + (i - 1)*(EV%lmaxt - 1 + 2*(EV%lmaxpolt - 1)).
     !
     ! The procedures are not inlined so that the code generated for the other equations does not depend on them.
 
     pure subroutine RayleighTensorOffsets(EV, i, it, ie, ib)
     !GCC$ ATTRIBUTES NOINLINE :: RayleighTensorOffsets
-    ! Multipole l of temperature, E and B of template i is at index it + l, ie + l and ib + l
+    ! Multipole l of temperature, E and B of D_i is at index it + l, ie + l and ib + l
     type(EvolutionVars), intent(in) :: EV
     integer, intent(in) :: i
     integer, intent(out) :: it, ie, ib
@@ -26,61 +25,61 @@
 
     end subroutine RayleighTensorOffsets
 
-    subroutine RayleighTensorDerivs(EV, y, yprime, tau, a, opacity)
-    !GCC$ ATTRIBUTES NOINLINE :: RayleighTensorDerivs
-    ! Time derivatives of the templates
+    pure real(dl) function RayleighTensorAverageStress(EV, y) result(average)
+    !GCC$ ATTRIBUTES NOINLINE :: RayleighTensorAverageStress
+    ! Average change of the photon quadrupole over the CMB spectrum
     type(EvolutionVars), intent(in) :: EV
-    real(dl), intent(in) :: y(*), tau, a, opacity
-    real(dl), intent(inout) :: yprime(*)
-    real(dl) kappa(max_rayleigh_orders), cothxor, polter, rate
-    integer i, j, l, it, ie, ib, jt, je, jb, lt, lp
+    real(dl), intent(in) :: y(*)
+    integer i, it, ie, ib
 
-    call EV%ThermoData%RayleighOpacities(tau, a, kappa)
+    average = 0
+    do i = 1, EV%n_ray_tens
+        call RayleighTensorOffsets(EV, i, it, ie, ib)
+        average = average + EV%ThermoData%Rayleigh%weights(i)*y(it + 2)
+    end do
+
+    end function RayleighTensorAverageStress
+
+    subroutine RayleighTensorDerivs(EV, y, yprime, tau, opacity)
+    !GCC$ ATTRIBUTES NOINLINE :: RayleighTensorDerivs
+    ! Time derivatives of the change at each node frequency
+    type(EvolutionVars), intent(in) :: EV
+    real(dl), intent(in) :: y(*), tau, opacity
+    real(dl), intent(inout) :: yprime(*)
+    real(dl) kappa(max_rayleigh_nodes), cothxor, polter, polter_0, rate, total
+    integer i, l, it, ie, ib, lt, lp
+
+    call EV%ThermoData%RayleighOpacities(tau, kappa)
     cothxor = 1._dl/tau
     lt = EV%lmaxt
     lp = EV%lmaxpolt
+    polter_0 = 0.1_dl*y(EV%g_ix + 2) + 9._dl/15._dl*y(EV%E_ix + 2)
     do i = 1, EV%n_ray_tens
         call RayleighTensorOffsets(EV, i, it, ie, ib)
+        rate = kappa(i)
+        total = opacity + rate
 
-        ! Streaming and Thomson scattering, as for the primary
         polter = 0.1_dl*y(it + 2) + 9._dl/15._dl*y(ie + 2)
-        yprime(it + 2) = -EV%denlkt(2, 2)*y(it + 3) - opacity*(y(it + 2) - polter)
+        yprime(it + 2) = -EV%denlkt(2, 2)*y(it + 3) - total*(y(it + 2) - polter) - rate*(y(EV%g_ix + 2) - polter_0)
         do l = 3, lt - 1
-            yprime(it + l) = EV%denlkt(1, l)*y(it + l - 1) - EV%denlkt(2, l)*y(it + l + 1) - opacity*y(it + l)
+            yprime(it + l) = EV%denlkt(1, l)*y(it + l - 1) - EV%denlkt(2, l)*y(it + l + 1) - total*y(it + l)
         end do
-        yprime(it + lt) = EV%k_buf*lt/(lt - 2._dl)*y(it + lt - 1) - ((lt + 3._dl)*cothxor + opacity)*y(it + lt)
+        yprime(it + lt) = EV%k_buf*lt/(lt - 2._dl)*y(it + lt - 1) - ((lt + 3._dl)*cothxor + total)*y(it + lt)
+        yprime(it + 3:it + lt) = yprime(it + 3:it + lt) - rate*y(EV%g_ix + 3:EV%g_ix + lt)
 
-        yprime(ie + 2) = -opacity*(y(ie + 2) - polter) + EV%denlkt(4, 2)*y(ib + 2) - EV%denlkt(3, 2)*y(ie + 3)
-        yprime(ib + 2) = -EV%denlkt(3, 2)*y(ib + 3) - EV%denlkt(4, 2)*y(ie + 2) - opacity*y(ib + 2)
+        yprime(ie + 2) = -total*(y(ie + 2) - polter) + EV%denlkt(4, 2)*y(ib + 2) - EV%denlkt(3, 2)*y(ie + 3) &
+            - rate*(y(EV%E_ix + 2) - polter_0)
+        yprime(ib + 2) = -EV%denlkt(3, 2)*y(ib + 3) - EV%denlkt(4, 2)*y(ie + 2) - total*y(ib + 2)
         do l = 3, lp - 1
             yprime(ie + l) = EV%denlkt(1, l)*y(ie + l - 1) - EV%denlkt(3, l)*y(ie + l + 1) &
-                + EV%denlkt(4, l)*y(ib + l) - opacity*y(ie + l)
+                + EV%denlkt(4, l)*y(ib + l) - total*y(ie + l)
             yprime(ib + l) = EV%denlkt(1, l)*y(ib + l - 1) - EV%denlkt(3, l)*y(ib + l + 1) &
-                - EV%denlkt(4, l)*y(ie + l) - opacity*y(ib + l)
+                - EV%denlkt(4, l)*y(ie + l) - total*y(ib + l)
         end do
-        yprime(ie + lp) = EV%denlkt(1, lp)*y(ie + lp - 1) + EV%denlkt(4, lp)*y(ib + lp) - opacity*y(ie + lp)
-        yprime(ib + lp) = EV%denlkt(1, lp)*y(ib + lp - 1) - EV%denlkt(4, lp)*y(ie + lp) - opacity*y(ib + lp)
-
-        ! Rayleigh scattering of the primary (j = 0) and of lower-order templates
-        do j = 0, i - 1
-            if (j == 0) then
-                rate = kappa(i)
-                jt = EV%g_ix
-                je = EV%E_ix
-                jb = EV%B_ix
-            else if (j < i - 1) then
-                rate = kappa(i - j - 1) ! power p_i - p_j
-                call RayleighTensorOffsets(EV, j, jt, je, jb)
-            else
-                cycle ! no power p = 2
-            end if
-            polter = 0.1_dl*y(jt + 2) + 9._dl/15._dl*y(je + 2)
-            yprime(it + 2) = yprime(it + 2) - rate*(y(jt + 2) - polter)
-            yprime(it + 3:it + lt) = yprime(it + 3:it + lt) - rate*y(jt + 3:jt + lt)
-            yprime(ie + 2) = yprime(ie + 2) - rate*(y(je + 2) - polter)
-            yprime(ie + 3:ie + lp) = yprime(ie + 3:ie + lp) - rate*y(je + 3:je + lp)
-            yprime(ib + 2:ib + lp) = yprime(ib + 2:ib + lp) - rate*y(jb + 2:jb + lp)
-        end do
+        yprime(ie + lp) = EV%denlkt(1, lp)*y(ie + lp - 1) + EV%denlkt(4, lp)*y(ib + lp) - total*y(ie + lp)
+        yprime(ib + lp) = EV%denlkt(1, lp)*y(ib + lp - 1) - EV%denlkt(4, lp)*y(ie + lp) - total*y(ib + lp)
+        yprime(ie + 3:ie + lp) = yprime(ie + 3:ie + lp) - rate*y(EV%E_ix + 3:EV%E_ix + lp)
+        yprime(ib + 2:ib + lp) = yprime(ib + 2:ib + lp) - rate*y(EV%B_ix + 2:EV%B_ix + lp)
     end do
 
     end subroutine RayleighTensorDerivs
@@ -88,75 +87,45 @@
     subroutine GetRayleighTensorSources(EV, sources, y, yprime, tau, opacity, dopacity, ddopacity, exptau, shear, &
         sinhxr, cothxor, prefac, polter, polterdot, polterddot)
     !GCC$ ATTRIBUTES NOINLINE :: GetRayleighTensorSources
-    ! Line of sight sources of the templates, sources(3i-2:3i) for T, E and B. These are the order p_i terms of the
-    ! primary source expressions, with the visibility, its derivatives, exp(-optical depth) and polarization source
-    ! all series in frequency.
+    ! Line of sight sources of the change at each node frequency, sources(3i-2:3i) for T, E and B. These are the primary
+    ! source expressions with the visibility and polarization source at that frequency, minus the primary sources.
     type(EvolutionVars), intent(in) :: EV
     real(dl), intent(out) :: sources(:)
     real(dl), intent(in) :: y(*), yprime(*)
     real(dl), intent(in) :: tau, opacity, dopacity, ddopacity, exptau, shear, sinhxr, cothxor, prefac
     real(dl), intent(in) :: polter, polterdot, polterddot ! of the primary
-    real(dl) a, adot, unused, adotoa, adotoadot, a_next, adot_next, step, CR, k, k2
-    real(dl), dimension(max_rayleigh_orders) :: kappa, dkappa
-    real(dl), dimension(0:max_rayleigh_orders) :: e, g, dg, ddg
-    ! Series of the quadrupole, E_2 and polarization source (index 0 the primary)
-    real(dl), dimension(0:EV%n_ray_tens) :: pig, pigdot, E2, E2dot, pol, poldot, polddot, gpol, gpoldot, dgpol
-    real(dl), dimension(0:EV%n_ray_tens) :: E_series
-    real(dl) piddot, E2ddot
-    integer i, j, n, it, ie, ib, jt
+    real(dl) CR, k, total, dtotal
+    real(dl), dimension(max_rayleigh_nodes) :: kappa, dkappa
+    real(dl), dimension(0:max_rayleigh_nodes) :: e, g, dg, ddg
+    real(dl) pol, poldot, polddot, piddot, E2ddot, gpol, dgpol, ddgpol ! changes from the primary
+    integer i, it, ie, ib
 
-    n = EV%n_ray_tens
     k = EV%k_buf
-    k2 = EV%k2_buf
     CR = State%curvature_radius
+    call EV%ThermoData%RayleighVisibility(tau, opacity, dopacity, ddopacity, exptau, kappa, dkappa, e, g, dg, ddg)
 
-    ! Time derivative of the expansion rate, only needed for that of the Rayleigh opacity
-    step = 1e-4_dl*tau
-    call EV%ThermoData%ExpansionValues(tau - step, a, adot, unused)
-    call EV%ThermoData%ExpansionValues(min(tau + step, State%tau0), a_next, adot_next, unused)
-    adotoadot = (adot_next/a_next - adot/a)/(min(tau + step, State%tau0) - tau + step)
-    call EV%ThermoData%ExpansionValues(tau, a, adot, unused)
-    adotoa = adot/a
-    call EV%ThermoData%RayleighSeries(tau, a, adotoa, adotoadot, opacity, dopacity, ddopacity, exptau, &
-        kappa, dkappa, e, g, dg, ddg)
-
-    pol(0) = polter
-    poldot(0) = polterdot
-    polddot(0) = polterddot
-    pig(0) = y(EV%g_ix + 2)
-    pigdot(0) = yprime(EV%g_ix + 2)
-    E2(0) = y(EV%E_ix + 2)
-    E2dot(0) = yprime(EV%E_ix + 2)
-    do i = 1, n
+    do i = 1, EV%n_ray_tens
         call RayleighTensorOffsets(EV, i, it, ie, ib)
-        pig(i) = y(it + 2)
-        pigdot(i) = yprime(it + 2)
-        E2(i) = y(ie + 2)
-        E2dot(i) = yprime(ie + 2)
-        pol(i) = 0.1_dl*pig(i) + 9._dl/15._dl*E2(i)
-        poldot(i) = 0.1_dl*pigdot(i) + 9._dl/15._dl*E2dot(i)
-        ! Second derivatives from the time derivatives of the template equations
-        piddot = -EV%denlkt(2, 2)*yprime(it + 3) - dopacity*(pig(i) - pol(i)) - opacity*(pigdot(i) - poldot(i))
-        E2ddot = -dopacity*(E2(i) - pol(i)) - opacity*(E2dot(i) - poldot(i)) + EV%denlkt(4, 2)*yprime(ib + 2) &
-            - EV%denlkt(3, 2)*yprime(ie + 3)
-        do j = 0, i - 1
-            if (j == i - 1 .and. j > 0) cycle
-            jt = merge(i, i - j - 1, j == 0)
-            piddot = piddot - dkappa(jt)*(pig(j) - pol(j)) - kappa(jt)*(pigdot(j) - poldot(j))
-            E2ddot = E2ddot - dkappa(jt)*(E2(j) - pol(j)) - kappa(jt)*(E2dot(j) - poldot(j))
-        end do
-        polddot(i) = 0.1_dl*piddot + 9._dl/15._dl*E2ddot
-    end do
+        total = opacity + kappa(i)
+        dtotal = dopacity + dkappa(i)
+        pol = 0.1_dl*y(it + 2) + 9._dl/15._dl*y(ie + 2)
+        poldot = 0.1_dl*yprime(it + 2) + 9._dl/15._dl*yprime(ie + 2)
+        ! Second derivatives from the time derivatives of the equations for D_i
+        piddot = -EV%denlkt(2, 2)*yprime(it + 3) - dtotal*(y(it + 2) - pol) - total*(yprime(it + 2) - poldot) &
+            - dkappa(i)*(y(EV%g_ix + 2) - polter) - kappa(i)*(yprime(EV%g_ix + 2) - polterdot)
+        E2ddot = EV%denlkt(4, 2)*yprime(ib + 2) - EV%denlkt(3, 2)*yprime(ie + 3) &
+            - dtotal*(y(ie + 2) - pol) - total*(yprime(ie + 2) - poldot) &
+            - dkappa(i)*(y(EV%E_ix + 2) - polter) - kappa(i)*(yprime(EV%E_ix + 2) - polterdot)
+        polddot = 0.1_dl*piddot + 9._dl/15._dl*E2ddot
 
-    gpol = RayleighSeriesMul(n, g(0:n), pol)
-    gpoldot = RayleighSeriesMul(n, g(0:n), poldot)
-    dgpol = RayleighSeriesMul(n, dg(0:n), pol)
-    E_series = RayleighSeriesMul(n, ddg(0:n), pol) + 2*RayleighSeriesMul(n, dg(0:n), poldot) &
-        + RayleighSeriesMul(n, g(0:n), polddot) + 4*cothxor*(dgpol + gpoldot) - gpol*(k2 - 6*cothxor**2)
-    do i = 1, n
-        sources(3*i - 2) = (shear*e(i) + (15._dl/8._dl)*gpol(i)/k)*CR/sinhxr**2/prefac
-        sources(3*i - 1) = CR*15._dl/8._dl/k/prefac*E_series(i)
-        sources(3*i) = 15._dl/4._dl*EV%q*CR/k/prefac*(2._dl*cothxor*gpol(i) + gpoldot(i) + dgpol(i))
+        ! Visibility times polarization source, and its time derivatives
+        gpol = (g(i) - g(0))*polter + g(i)*pol
+        dgpol = (dg(i) - dg(0))*polter + dg(i)*pol + (g(i) - g(0))*polterdot + g(i)*poldot
+        ddgpol = (ddg(i) - ddg(0))*polter + ddg(i)*pol + 2*((dg(i) - dg(0))*polterdot + dg(i)*poldot) &
+            + (g(i) - g(0))*polterddot + g(i)*polddot
+        sources(3*i - 2) = (shear*(e(i) - e(0)) + (15._dl/8._dl)*gpol/k)*CR/sinhxr**2/prefac
+        sources(3*i - 1) = CR*15._dl/8._dl/k/prefac*(ddgpol + 4*cothxor*dgpol - gpol*(EV%k2_buf - 6*cothxor**2))
+        sources(3*i) = 15._dl/4._dl*EV%q*CR/k/prefac*(2._dl*cothxor*gpol + dgpol)
     end do
 
     end subroutine GetRayleighTensorSources

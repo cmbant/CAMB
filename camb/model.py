@@ -306,9 +306,9 @@ class RayleighParams(CAMB_Structure):
 
     _fields_ = (
         (
-            "max_power",
+            "num_nodes",
             c_int,
-            "highest power of frequency in the perturbative expansion: 0 (no Rayleigh scattering), 4, 6, 8, 10 or 12",
+            "number of frequencies at which photon perturbations are evolved: 0 (no Rayleigh scattering), 2, 3 or 4",
         ),
         ("baryon_coupling", c_bool, "include the effect of Rayleigh scattering on the baryons and metric"),
         ("helium_ratio", c_double, "Rayleigh cross section of neutral helium divided by that of neutral hydrogen"),
@@ -316,8 +316,8 @@ class RayleighParams(CAMB_Structure):
             "test_frequency",
             c_double,
             (
-                "for tests only (GHz): weight the Rayleigh templates as if all photons had this frequency, "
-                "or if max_power is 0, add the Rayleigh opacity at this frequency to the Thomson opacity"
+                "for tests only (GHz): include the effect on the baryons as if all photons had this frequency, "
+                "or if num_nodes is 0, add the Rayleigh opacity at this frequency to the Thomson opacity"
             ),
         ),
     )
@@ -546,25 +546,27 @@ class CAMBparams(F2003Class):
             self.min_l_logl_sampling = min_l_logl_sampling
         return self
 
-    def set_rayleigh(self, max_power=8, baryon_coupling=True, helium_ratio=0.1):
+    def set_rayleigh(self, num_nodes=3, baryon_coupling=True, helium_ratio=0.1):
         """
-        Set up calculation of Rayleigh scattering of the CMB by neutral hydrogen and helium (arXiv:1307.8148),
-        with the cross-section and perturbations expanded in powers of the observed frequency. The frequency-dependent
-        power spectra are then obtained using :meth:`.results.CAMBdata.get_rayleigh_cls` and
-        :meth:`.results.CAMBdata.get_rayleigh_tensor_cls`. Flat models only; see :ref:`rayleigh`.
+        Set up calculation of Rayleigh scattering of the CMB by neutral hydrogen and helium (arXiv:1307.8148).
+        The frequency-dependent power spectra are then obtained for any observed frequencies using
+        :meth:`.results.CAMBdata.get_rayleigh_cls` and :meth:`.results.CAMBdata.get_rayleigh_tensor_cls`.
+        Flat models only; see :ref:`rayleigh`.
 
         The usual outputs are the low-frequency limit (Thomson scattering), but including the small effect
         of Rayleigh scattering on the baryons if baryon_coupling is True.
 
-        :param max_power: highest power of frequency included (4, 6, 8, 10 or 12), or 0 to turn Rayleigh scattering
-                          off. The series only converges at low enough frequency: 8 is good to about 700 GHz.
+        :param num_nodes: number of node frequencies at which the photon perturbations are calculated, from which those
+                          at other frequencies are interpolated, or 0 to turn Rayleigh scattering off. The default 3
+                          is accurate to 1e-4 of the Rayleigh signal up to 800 GHz (and better than 1e-3 to 900 GHz),
+                          4 can be used up to 1000 GHz, and 2 is faster with 1% accuracy up to 800 GHz.
         :param baryon_coupling: include the effect of Rayleigh scattering on the baryons and metric
         :param helium_ratio: Rayleigh cross section of neutral helium divided by that of neutral hydrogen
         :return: self
         """
-        if max_power not in (0, 4, 6, 8, 10, 12):
-            raise CAMBValueError("Rayleigh max_power must be 0, 4, 6, 8, 10 or 12")
-        self.Rayleigh.max_power = max_power
+        if num_nodes not in (0, 2, 3, 4):
+            raise CAMBValueError("Rayleigh num_nodes must be 0, 2, 3 or 4")
+        self.Rayleigh.num_nodes = num_nodes
         self.Rayleigh.baryon_coupling = baryon_coupling
         self.Rayleigh.helium_ratio = helium_ratio
         return self

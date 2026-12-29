@@ -103,14 +103,15 @@
 
     ! Rayleigh scattering of the CMB by neutral hydrogen and helium (arXiv:1307.8148)
     type TRayleighParams
-        ! Highest power of frequency in the expansion of the photon perturbations (4, 6, 8, 10 or 12), 0 if off
-        integer :: max_power = 0
+        ! Number of frequencies at which the photon perturbations are calculated, from which those at any frequency are
+        ! interpolated (2, 3 or 4, see Rayleigh.f90), or 0 for no Rayleigh scattering
+        integer :: num_nodes = 0
         ! Include the effect on the baryons and metric, and on the drag epoch
         logical :: baryon_coupling = .true.
         ! Ratio of the neutral helium and neutral hydrogen Rayleigh cross-sections
         real(dl) :: helium_ratio = 0.1_dl
         ! FOR TESTS ONLY (frequency in GHz if non-zero). Treat all photons as having this frequency in the effect on
-        ! the baryons and metric. If also max_power = 0, instead add the Rayleigh opacity at this frequency to the
+        ! the baryons and metric. If also num_nodes = 0, instead add the Rayleigh opacity at this frequency to the
         ! Thomson one everywhere, so that the standard calculation gives the spectra at this frequency (not with
         ! Evolve_baryon_cs, which gets x_e from the opacity)
         real(dl) :: test_frequency = 0
@@ -224,7 +225,6 @@
     procedure :: SetCustomSourcesFunc => CAMBParams_SetCustomSourcesFunc
     procedure :: N_eff => CAMBparams_N_eff
     procedure :: WantLateTimeSources => CAMBparams_WantLateTimeSources
-    procedure :: NumRayleighTemplates => CAMBparams_NumRayleighTemplates
     end type CAMBParams
 
     contains
@@ -560,13 +560,5 @@
     err = global_error_flag
 
     end function CAMBparams_PrimordialPower
-
-    pure integer function CAMBparams_NumRayleighTemplates(this) result(n)
-    ! Number of photon template hierarchies evolved for Rayleigh scattering, for powers of frequency 4, 6 ... max_power
-    class(CAMBParams), intent(in) :: this
-
-    n = max(this%Rayleigh%max_power/2 - 1, 0)
-
-    end function CAMBparams_NumRayleighTemplates
 
     end module model

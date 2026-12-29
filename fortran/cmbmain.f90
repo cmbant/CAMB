@@ -90,7 +90,7 @@
     ! Full covariance at each L (alternative more general arrangement to above)
 
     real(dl), dimension(:, :, :, :), allocatable :: iCl_rayleigh, iCl_rayleigh_tens
-    ! Spectra of the Rayleigh templates (l_index, CT_Temp:CT_Cross, template 1, template 2), see TCLdata
+    ! Spectra of the Rayleigh scattering signal (l_index, CT_Temp:CT_Cross, node 1, node 2), see TCLdata
 
     real(dl), parameter :: qmin0 = 0.1_dl
 
@@ -134,7 +134,7 @@
     ! large, these are kept for the next calculation, so may be larger than needed (allocating new memory each time is
     ! slow, especially with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
-    ! The same for the sources of the Rayleigh templates (to which there are no non-linear corrections)
+    ! The same for the sources of the Rayleigh scattering signal (to which there are no non-linear corrections)
     real(dl), dimension(:, :, :), allocatable :: RaySrcT, ddRaySrcT
 
     ! Near-flat non-flat integration: chi = (tau0 - tau_n)/curvature_radius at the time steps, and the time
@@ -1154,9 +1154,9 @@
     !$OMP END PARALLEL DO
 
     if (allocated(ThisSources%RayleighSrc)) deallocate(ThisSources%RayleighSrc)
-    n_rayleigh = CP%NumRayleighTemplates()
+    n_rayleigh = CP%Rayleigh%num_nodes
     if (n_rayleigh > 0) then
-        ! T and E sources of each template for scalars, T, E and B for tensors
+        ! T and E sources at each node frequency for scalars, T, E and B for tensors
         n_components = merge(2, 3, CP%WantScalars)
         allocate(ThisSources%RayleighSrc(ThisSources%Evolve_q%npoints, n_components*n_rayleigh, &
             State%TimeSteps%npoints), source=0._dl, stat=err)
@@ -1572,7 +1572,7 @@
     type(TRungeKutta75) :: rk
     real(dl), allocatable :: w(:, :), y(:)
     real(dl) sources(batch_width, size(ThisSources%LinearSrc, 2))
-    real(dl) ray_sources(batch_width, 2*CP%NumRayleighTemplates())
+    real(dl) ray_sources(batch_width, 2*CP%Rayleigh%num_nodes)
     logical skip(batch_width)
 
     allocate(B)
@@ -2547,7 +2547,7 @@
     real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, BessIntBoostL, tail_lmax, tau, fac
     logical :: scalar_lens, lens_cmb, narrow_window, used, any_cmb
-    ! Rayleigh templates: number of template sources (T, E and for tensors B for each power of frequency), their
+    ! Rayleigh scattering: number of sources (T, E and for tensors B for each node frequency), their
     ! interpolated values, and those times the time step
     integer :: n_rayleigh_src
     type(IntegrationVars) :: IVray
@@ -2740,7 +2740,7 @@
     end subroutine SetSources
 
     subroutine SetRayleighSources(i)
-    ! Get the Rayleigh template sources for wavenumber i of the batch (after SetSources)
+    ! Get the Rayleigh scattering sources for wavenumber i of the batch (after SetSources)
     integer, intent(in) :: i
     integer :: s_ix
 
@@ -2753,7 +2753,7 @@
     end subroutine SetRayleighSources
 
     subroutine IntegrateRayleighSources(i)
-    ! Transfer functions of each Rayleigh template source, for the multipoles and time steps of the primary ones
+    ! Transfer functions of each Rayleigh scattering source, for the multipoles and time steps of the primary ones
     integer, intent(in) :: i
     real(dl) :: total(bessel_block)
     integer :: s_ix, j
@@ -4573,7 +4573,7 @@
     end subroutine CalcScalCls
 
     subroutine CalcRayleighCls(CTrans, tensors, iCl)
-    ! Spectra of the primary and Rayleigh templates and their cross spectra, for scalars (T, E) or tensors (T, E, B),
+    ! Spectra of the primary and Rayleigh scattering signal at each node, and all cross spectra, for scalars (T, E) or tensors (T, E, B),
     ! normalized as in CalcScalCls or CalcTensCls (flat models)
     type(ClTransferData) :: CTrans
     logical, intent(in) :: tensors
@@ -4750,6 +4750,7 @@
     integer, dimension(2, 2), parameter :: ind = reshape([1, 3, 3, 2], shape(ind))
     ! use verbose form above for gfortran consistency  [[1,3],[3,2]]
     type(lSamples) :: lCMB
+    real(dl), allocatable :: total(:)
 
     ! Note using log interpolation is worse
 
@@ -4767,15 +4768,31 @@
             if (allocated(iCl_rayleigh)) then
                 n = ubound(iCl_rayleigh, 3)
                 allocate(State%CLdata%Cl_rayleigh(CP%Min_l:CP%Max_l, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
-                do j = 0, n
-                    do i = 0, n
-                        do k = CT_Temp, CT_Cross
-                            if (k == CT_B) cycle
-                            call lCMB%InterpolateClArr(CMBSamples(iCl_rayleigh(:, k, i, j)), &
-                                State%CLdata%Cl_rayleigh(lSet%lmin, k, i, j))
+                ! Interpolate the total spectra at each node (which are similar to the primary), and then get the changes
+                associate(Cl => State%CLdata%Cl_rayleigh)
+                    do j = 0, n
+                        do i = 0, n
+                            do k = CT_Temp, CT_Cross
+                                if (k == CT_B) cycle
+                                total = iCl_rayleigh(:, k, 0, 0)
+                                if (i > 0) total = total + iCl_rayleigh(:, k, i, 0)
+                                if (j > 0) total = total + iCl_rayleigh(:, k, 0, j)
+                                if (i > 0 .and. j > 0) total = total + iCl_rayleigh(:, k, i, j)
+                                call lCMB%InterpolateClArrTemplated(CMBSamples(total), Cl(lSet%lmin, k, i, j), &
+                                    lCMB%nl, merge(C_Cross, k, k == CT_Cross))
+                            end do
                         end do
                     end do
-                end do
+                    do j = 1, n
+                        do i = 1, n
+                            Cl(:, :, i, j) = Cl(:, :, i, j) - Cl(:, :, i, 0) - Cl(:, :, 0, j) + Cl(:, :, 0, 0)
+                        end do
+                    end do
+                    do i = 1, n
+                        Cl(:, :, i, 0) = Cl(:, :, i, 0) - Cl(:, :, 0, 0)
+                        Cl(:, :, 0, i) = Cl(:, :, 0, i) - Cl(:, :, 0, 0)
+                    end do
+                end associate
                 ! Primary spectra exactly as Cl_scalar
                 associate(primary => State%CLdata%Cl_rayleigh(:, :, 0, 0))
                     primary(:, CT_Temp:CT_E) = State%CLdata%Cl_scalar(:, C_Temp:C_E)

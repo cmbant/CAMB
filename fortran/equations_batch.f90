@@ -573,8 +573,8 @@
         yprime_view(:)
     real(dl) tau, src_lane(3)
     real(dl), target :: src(batch_width, 3)
-    real(dl), dimension(2*CP%NumRayleighTemplates()) :: ray_lane
-    real(dl), target :: ray(batch_width, 2*CP%NumRayleighTemplates())
+    real(dl), dimension(2*CP%Rayleigh%num_nodes) :: ray_lane
+    real(dl), target :: ray(batch_width, 2*CP%Rayleigh%num_nodes)
     type(EvolutionVars), pointer :: EV
     integer m, it, ind, neq
 
