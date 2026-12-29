@@ -517,8 +517,13 @@
     OutputSources => B%OutputSources
     CustomSources => B%CustomSources
     nullify(OutputTransfer)
-    call derivs_modes(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
-        B%tight, B%pig, B%pigdot, OutputSources, CustomSources, OutputTransfer)
+    if (B%lane(1)%ThermoData%num_rayleigh_channels > 0) then
+        call derivs_batch_rayleigh(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
+            B%tight, B%pig, B%pigdot, OutputSources, CustomSources, OutputTransfer)
+    else
+        call derivs_modes(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
+            B%tight, B%pig, B%pigdot, OutputSources, CustomSources, OutputTransfer)
+    end if
 
     contains
 
@@ -526,19 +531,8 @@
         pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! The arguments supply the names used by the equations (see equations_scalar.f90), as for derivs in equations.f90.
     ! (They are arguments rather than associate names as gfortran 13.2 on Windows crashes compiling those.)
-    type(EvolutionVars), intent(in) :: EV
-    integer, intent(in) :: n
-    real(dl), intent(in) :: tau
-    real(dl), intent(in) :: ay(W, n/W)
-    real(dl), intent(inout) :: ayprime(W, n/W)
-    real(dl), intent(in) :: k(W), k2(W)
-    real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
-    logical, intent(in) :: tight(W)
-    real(dl), intent(inout) :: pig_tc(W), pigdot_tc(W)
-    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)
-    real, pointer, intent(in) :: OutputTransfer(:, :)
-    procedure(TSource_func), pointer :: custom_sources_func
-
+    logical, parameter :: rayleigh = .false.
+    include "equations_scalar_args.f90"
     include "equations_scalar.f90"
 
     end subroutine derivs_modes
@@ -546,6 +540,23 @@
     include "equations_scalar_nu.f90"
 
     end subroutine derivs_batch
+
+    subroutine derivs_batch_rayleigh(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
+        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
+    ! As derivs_modes in derivs_batch, but with Rayleigh scattering. This is a separate routine, with its own copies of the
+    ! included procedures, as having that code in derivs_modes made it several percent slower even when not used.
+    use constants, only: barssc0, Compton_CT, line21_const
+    use Recombination, only: CB1
+    integer, parameter :: W = batch_width
+    logical, parameter :: rayleigh = .true.
+    include "equations_scalar_args.f90"
+    include "equations_scalar.f90"
+
+    contains
+
+    include "equations_scalar_nu.f90"
+
+    end subroutine derivs_batch_rayleigh
 
     subroutine TestBatchedDerivs(q, taus, ntau, err_derivs, err_sources, regimes, batchable)
     ! Testing: consistency of the W = batch_width and W = 1 compilations of equations_scalar.f90. Checks

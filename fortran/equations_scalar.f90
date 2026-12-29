@@ -4,11 +4,11 @@
     ! which define the integer parameter W, the number of k modes evaluated together, and the names used here:
     !   derivs_modes, internal to derivs (equations.f90), W = 1: a single mode, used for all models
     !   derivs_batch (equations_batch.f90), W = batch_width: modes evolved in lockstep (see that file)
+    ! and in versions of these for Rayleigh scattering, with the logical parameter rayleigh true (otherwise false),
     ! so the equations are written once and both get any change. The massive neutrino routines it calls are in
     ! equations_scalar_nu.f90, included as internal procedures of the same routines.
     !
-    ! Names supplied by the including routine (as dummy arguments for W = 1, associated with the components of
-    ! the batch for W = batch_width):
+    ! Names supplied by the including routine (dummy arguments, declared in equations_scalar_args.f90):
     !   EV: the EvolutionVars of the (first) mode, giving the variable layout, approximations and flags
     !   n, tau, ay(W, n/W), ayprime(W, n/W): number of variables, time, variables and their derivatives
     !   k(W), k2(W), denlk, denlk2, polfack, Kf (W, max_l_evolve): data of each mode,
@@ -88,16 +88,13 @@
         real(dl) E_free(W, 2:3), Edot_free(W, 2:3)
         real(dl), dimension(W) :: octg_free, octgdot_free
         real(dl), dimension(W) :: phidot, polterdot, polterddot, octg, octgdot
+        real(dl), dimension(W) :: ISW, quadrupole_source, doppler, monopole_source
         real(dl), dimension(W) :: dgrho_de, dgq_de
-        real(dl), dimension(W) :: potential, velocity, velocitydot, metric_polterddot
-        ! Rayleigh scattering channels
-        integer channel, num_rayleigh, ix_pol, ix_source, num_freq, f
-        real(dl) rayleigh_opacity(EV%ThermoData%num_rayleigh_channels), extra, channel_opacity, ratio
-        real(dl), dimension(W) :: drag_g, dipole, polter_D, channel_clxg, channel_qg, channel_qgdot, channel_pig, &
-            channel_pigdot, channel_octg, channel_octgdot, channel_polter, channel_polterdot, channel_polterddot, &
-            source_T, source_E
-        real(dl) channel_E(W, 2:3), channel_Edot(W, 2:3)
-        real(dl) opacity_c, dopacity_c, ddopacity_c, visibility_c, dvisibility_c, ddvisibility_c, exptau_c
+        ! Rayleigh scattering channels, with _b for the photons above
+        integer channel, num_rayleigh, thomson_channel, ix_pol, ix_source
+        real(dl) extra, channel_opacity, ratio, opacity_b
+        real(dl), dimension(W) :: drag_g, dipole, polter_D, clxg_b, qg_b, qgdot_b, pig_b, pigdot_b, octg_b, octgdot_b
+        real(dl) E_b(W, 2:3), Edot_b(W, 2:3)
 
         ! Model features, all supported for any W (dark energy for classes with SupportsBatchedEvolution; k dependent
         ! curvature factors are in Kf(:, l), denlk etc.)
@@ -108,8 +105,9 @@
         do21cm = State%CP%Do21cm
         windows = State%num_redshiftwindows > 0
         custom_sources = associated(CustomSources)
-        num_rayleigh = EV%num_rayleigh
-        baryon_effect = EV%ThermoData%rayleigh_baryon_effect
+        num_rayleigh = 0
+        if (rayleigh) num_rayleigh = EV%num_rayleigh
+        baryon_effect = rayleigh .and. EV%ThermoData%rayleigh_baryon_effect
         nu_fluid = State%CP%Num_Nu_massive > 0 .and. any(EV%nu_fluid(1:State%CP%Nu_mass_eigenstates))
 
         ! All modes tightly coupled, with the variables for tight coupling
@@ -126,7 +124,6 @@
             call EV%ThermoData%Values(tau, a, cs2, opacity)
         end if
         a2 = a*a
-        if (EV%ThermoData%num_rayleigh_channels > 0) call EV%ThermoData%RayleighOpacities(tau, rayleigh_opacity)
 
         etak = ay(:, ix_etak)
 
@@ -289,7 +286,7 @@
             end if
             xe = opacity*a2/State%akthom
             ! (the first Rayleigh scattering channel then has only Thomson scattering)
-            if (baryon_effect) xe = (opacity + rayleigh_opacity(1))*a2/State%akthom
+            if (baryon_effect) xe = (opacity + EV%ThermoData%RayleighOpacity(tau, 1))*a2/State%akthom
             delta_p_b = barssc0*(1._dl - 0.75d0*State%CP%Yhe + (1._dl - State%CP%Yhe)*xe)*Tmat*(clxb + Delta_TM)
         else
             Delta_TM = clxg/4
@@ -462,7 +459,7 @@
             end if
         end if
 
-        if (num_rayleigh > 0 .and. .not. EV%no_phot_multpoles) then
+        if (rayleigh .and. .not. EV%no_phot_multpoles) then
             ! Difference of the photon perturbations at each frequency from those above, where the opacity is larger by
             ! extra (negative for the first channel if including the effect on the baryons, see Rayleigh.f90). The equations
             ! are the difference of the Boltzmann equations, so the gravitational sources cancel and scattering of the
@@ -470,7 +467,7 @@
             ! 4/3*vb - qg, from qgdot so that it is accurate when the slip is found by expansion
             drag_g = (qgdot - denlk(:, 1)*clxg + denlk2(:, 1)*pig)/opacity
             do channel = 1, num_rayleigh
-                extra = rayleigh_opacity(channel)
+                extra = EV%ThermoData%RayleighOpacity(tau, channel)
                 channel_opacity = opacity + extra
                 ix = EV%rayleigh_ix + (channel - 1)*EV%rayleigh_stride ! l = 0
                 ! In tight coupling, the dipole for scattering balancing its sources
@@ -925,120 +922,119 @@
                     diff_rhopi + k*sigma*(gpres + grho))/k2
                 ! time derivative of shear
                 sigmadot = -adotoa*sigma - 1.0d0/2.0d0*dgpi/k + k*phi
-                ! terms of the photon sources that are the same for all frequencies
-                potential = -etak/(k*Kf(:, 1)) + 2*phi
-                velocity = sigma + vb
-                velocitydot = sigmadot + vbdot
-                metric_polterddot = -2.0d0/25.0d0*adotoa*dgq/(k*Kf(:, 1)) - 4.0d0/75.0d0*adotoa* &
-                    k*sigma - 4.0d0/75.0d0*dgpi - 2.0d0/75.0d0*dgrho/Kf(:, 1)
-                call PhotonSources(k, Kf(1, 2), phidot, potential, velocity, velocitydot, metric_polterddot, &
-                    clxg, qgdot, pig, pigdot, octgdot, E, Edot, opacity, dopacity, visibility, dvisibility, &
-                    ddvisibility, exptau, polter, polterdot, polterddot, source_T, source_E)
-                OutputSources(:, 1) = source_T
                 if (flat) then
                     ang_dist = tau0 - tau ! f_K(x) = x
                 else
                     ang_dist = f_K(tau0 - tau)
                 end if
-                if (tau < tau0) then
-                    ! E polarization source
-                    OutputSources(:, 2) = source_E/(ang_dist**2*k2)
-                    ! factor of four because no 1/16 later
-                end if
 
-                if (num_rayleigh > 0) then
-                    ! Rayleigh scattering: sources at each frequency
-                    ! T and E sources for each frequency are after all the other integrated sources
+                if (rayleigh) then
+                    clxg_b = clxg
+                    qg_b = qg
+                    qgdot_b = qgdot
+                    pig_b = pig
+                    pigdot_b = pigdot
+                    octg_b = octg
+                    octgdot_b = octgdot
+                    E_b = E
+                    Edot_b = Edot
+                    opacity_b = opacity
                     ix_source = 3 + State%num_redshiftwindows + State%num_extra_redshiftwindows + &
                         State%CP%CustomSources%num_custom_sources
-                    num_freq = num_rayleigh
-                    if (baryon_effect) num_freq = num_freq - 1
-                    if (size(OutputSources, 2) < ix_source + 2*num_freq) num_freq = 0 ! (only CMB sources wanted)
-                    do channel = num_rayleigh, 1, -1
-                        extra = rayleigh_opacity(channel)
-                        channel_clxg = clxg
-                        channel_qg = qg
-                        channel_qgdot = qgdot
-                        channel_pig = pig
-                        channel_pigdot = pigdot
-                        channel_octg = octg
-                        channel_octgdot = octgdot
-                        channel_E = E
-                        channel_Edot = Edot
-                        if (EV%no_phot_multpoles) then
-                            channel_clxg = clxg - 4/k*extra*(vb + z)
+                end if
+                thomson_channel = merge(1, 0, baryon_effect .and. num_rayleigh > 0)
+                ! Channel 0 has the photons above, the only channel without Rayleigh scattering. The last channel done has only
+                ! Thomson scattering. This gives the standard sources, and the photon variables and opacity are also those
+                ! for any other sources below
+                do channel = num_rayleigh, thomson_channel, -1
+                    if (rayleigh) then
+                        clxg = clxg_b
+                        qg = qg_b
+                        qgdot = qgdot_b
+                        pig = pig_b
+                        pigdot = pigdot_b
+                        octg = octg_b
+                        octgdot = octgdot_b
+                        E = E_b
+                        Edot = Edot_b
+                        if (channel == 0) then
+                            call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
+                                visibility, dvisibility, ddvisibility, exptau, lenswindow)
                         else
-                            ix = EV%rayleigh_ix + (channel - 1)*EV%rayleigh_stride
-                            channel_clxg = clxg + ay(:, ix)
-                            if (any_tight) then
-                                channel_qg = qg + (extra*drag_g + denlk(:, 1)*ay(:, ix))/(opacity + extra)
-                                ! quadrupoles inversely proportional to the opacity
-                                ratio = opacity/(opacity + extra)
-                                channel_pig = ratio*pig
-                                channel_pigdot = ratio*pigdot
-                                channel_E = ratio*E
-                                channel_Edot = ratio*Edot
-                            end if
-                            if (.not. TightCoupling) then
-                                ix_pol = ix + EV%lmaxg - 1
-                                ! (zero for tightly coupled modes of a batch)
-                                channel_qg = merge(channel_qg, qg + ay(:, ix + 1), tight)
-                                channel_qgdot = qgdot + ayprime(:, ix + 1)
-                                channel_pig = merge(channel_pig, pig + ay(:, ix + 2), tight)
-                                channel_pigdot = merge(channel_pigdot, pigdot + ayprime(:, ix + 2), tight)
-                                if (EV%lmaxg > 2) then
-                                    channel_octg = octg + ay(:, ix + 3)
-                                    channel_octgdot = octgdot + ayprime(:, ix + 3)
+                            call EV%ThermoData%RayleighIonizationFunctions(channel, tau, opacity, dopacity, ddopacity, &
+                                visibility, dvisibility, ddvisibility, exptau)
+                            extra = EV%ThermoData%RayleighOpacity(tau, channel)
+                            if (EV%no_phot_multpoles) then
+                                clxg = clxg - 4/k*extra*(vb + z)
+                            else
+                                ix = EV%rayleigh_ix + (channel - 1)*EV%rayleigh_stride
+                                clxg = clxg + ay(:, ix)
+                                if (any_tight) then
+                                    qg = qg + (extra*drag_g + denlk(:, 1)*ay(:, ix))/(opacity_b + extra)
+                                    ! quadrupoles inversely proportional to the opacity
+                                    ratio = opacity_b/(opacity_b + extra)
+                                    pig = ratio*pig
+                                    pigdot = ratio*pigdot
+                                    E = ratio*E
+                                    Edot = ratio*Edot
                                 end if
-                                do l = 2, min(3, EV%lmaxgpol)
-                                    channel_E(:, l) = merge(channel_E(:, l), E(:, l) + ay(:, ix_pol + l), tight)
-                                    channel_Edot(:, l) = &
-                                        merge(channel_Edot(:, l), Edot(:, l) + ayprime(:, ix_pol + l), tight)
-                                end do
+                                if (.not. TightCoupling) then
+                                    ix_pol = ix + EV%lmaxg - 1
+                                    ! (variables are zero for tightly coupled modes of a batch)
+                                    qg = merge(qg, qg_b + ay(:, ix + 1), tight)
+                                    qgdot = qgdot + ayprime(:, ix + 1)
+                                    pig = merge(pig, pig_b + ay(:, ix + 2), tight)
+                                    pigdot = merge(pigdot, pigdot_b + ayprime(:, ix + 2), tight)
+                                    if (EV%lmaxg > 2) then
+                                        octg = octg + ay(:, ix + 3)
+                                        octgdot = octgdot + ayprime(:, ix + 3)
+                                    end if
+                                    do l = 2, min(3, EV%lmaxgpol)
+                                        E(:, l) = merge(E(:, l), E_b(:, l) + ay(:, ix_pol + l), tight)
+                                        Edot(:, l) = merge(Edot(:, l), Edot_b(:, l) + ayprime(:, ix_pol + l), tight)
+                                    end do
+                                end if
                             end if
                         end if
-                        call EV%ThermoData%RayleighIonizationFunctions(channel, tau, opacity_c, dopacity_c, &
-                            ddopacity_c, visibility_c, dvisibility_c, ddvisibility_c, exptau_c)
-                        call PhotonSources(k, Kf(1, 2), phidot, potential, velocity, velocitydot, metric_polterddot, &
-                            channel_clxg, channel_qgdot, channel_pig, channel_pigdot, channel_octgdot, channel_E, &
-                            channel_Edot, opacity_c, dopacity_c, visibility_c, dvisibility_c, ddvisibility_c, &
-                            exptau_c, channel_polter, channel_polterdot, channel_polterddot, source_T, source_E)
-                        f = channel
-                        if (baryon_effect) f = f - 1
-                        if (f < 1 .or. f > num_freq) cycle
-                        OutputSources(:, ix_source + 2*f - 1) = source_T
-                        if (tau < tau0) OutputSources(:, ix_source + 2*f) = source_E/(ang_dist**2*k2)
-                    end do
-                    if (baryon_effect) then
-                        ! The last channel done above has only Thomson scattering. This is used for the standard sources,
-                        ! and for any other sources below, rather than the photons coupled to the baryons
-                        OutputSources(:, 1) = source_T
-                        if (tau < tau0) OutputSources(:, 2) = source_E/(ang_dist**2*k2)
-                        clxg = channel_clxg
-                        qg = channel_qg
-                        qgdot = channel_qgdot
-                        pig = channel_pig
-                        pigdot = channel_pigdot
-                        octg = channel_octg
-                        octgdot = channel_octgdot
-                        E = channel_E
-                        Edot = channel_Edot
-                        polter = channel_polter
-                        polterdot = channel_polterdot
-                        polterddot = channel_polterddot
-                        opacity = opacity_c
-                        dopacity = dopacity_c
-                        ddopacity = ddopacity_c
-                        visibility = visibility_c
-                        dvisibility = dvisibility_c
-                        ddvisibility = ddvisibility_c
-                        exptau = exptau_c
                     end if
-                    ! Use the differences from the standard sources, with only Thomson scattering
-                    do f = 1, num_freq
-                        OutputSources(:, ix_source + 2*f - 1) = &
-                            OutputSources(:, ix_source + 2*f - 1) - OutputSources(:, 1)
-                        OutputSources(:, ix_source + 2*f) = OutputSources(:, ix_source + 2*f) - OutputSources(:, 2)
+
+                    ! quadrupole source derivatives; polter = pi_g/10 + 3/5 E_2
+                    polter = pig/10 + 9._dl/15*E(:, 2)
+                    polterdot = (1.0d0/10.0d0)*pigdot + (3.0d0/5.0d0)*Edot(:, 2)
+                    polterddot = -2.0d0/25.0d0*adotoa*dgq/(k*Kf(:, 1)) - 4.0d0/75.0d0*adotoa* &
+                        k*sigma - 4.0d0/75.0d0*dgpi - 2.0d0/75.0d0*dgrho/Kf(:, 1) - 3.0d0/ &
+                        50.0d0*k*octgdot*Kf(:, 2) + (1.0d0/25.0d0)*k*qgdot - 1.0d0/5.0d0 &
+                        *k*Kf(:, 2)*Edot(:, 3) + (-1.0d0/10.0d0*pig + (7.0d0/10.0d0)* &
+                        polter - 3.0d0/5.0d0*E(:, 2))*dopacity + (-1.0d0/10.0d0*pigdot &
+                        + (7.0d0/10.0d0)*polterdot - 3.0d0/5.0d0*Edot(:, 2))*opacity
+                    ! Temperature source terms, after integrating by parts in conformal time
+
+                    ! 2phi' term (\phi' + \psi' in Newtonian gauge), phi is the Weyl potential
+                    ISW = 2*phidot*exptau
+                    monopole_source = (-etak/(k*Kf(:, 1)) + 2*phi + clxg/4)*visibility
+                    doppler = ((sigma + vb)*dvisibility + (sigmadot + vbdot)*visibility)/k
+                    quadrupole_source = (5.0d0/8.0d0)*(3*polter*ddvisibility + 6*polterdot*dvisibility &
+                        + (k**2*polter + 3*polterddot)*visibility)/k**2
+
+                    OutputSources(:, 1) = ISW + doppler + monopole_source + quadrupole_source
+                    if (tau < tau0) then
+                        ! E polarization source
+                        OutputSources(:, 2) = visibility*polter*(15._dl/8._dl)/(ang_dist**2*k2)
+                        ! factor of four because no 1/16 later
+                    end if
+                    ! (exit on a constant, as gfortran does not vectorize the equations above if they are in a loop)
+                    if (.not. rayleigh) exit
+                    if (channel > thomson_channel) then
+                        ! T and E sources for each frequency are after all the other integrated sources
+                        ix = ix_source + 2*(channel - thomson_channel)
+                        if (ix <= size(OutputSources, 2)) OutputSources(:, ix - 1:ix) = OutputSources(:, 1:2)
+                    end if
+                end do
+                if (rayleigh) then
+                    ! Use differences from the standard sources
+                    do ix = ix_source + 2, ix_source + 2*(num_rayleigh - thomson_channel), 2
+                        if (ix <= size(OutputSources, 2)) &
+                            OutputSources(:, ix - 1:ix) = OutputSources(:, ix - 1:ix) - OutputSources(:, 1:2)
                     end do
                 end if
 

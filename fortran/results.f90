@@ -138,7 +138,7 @@
     procedure :: Values => Thermo_values
     procedure :: ExpansionValues => Thermo_expansion_values
     procedure :: IonizationFunctionsAtTime
-    procedure :: RayleighOpacities => Thermo_RayleighOpacities
+    procedure :: RayleighOpacity => Thermo_RayleighOpacity
     procedure :: RayleighIonizationFunctions
     procedure, private :: DoWindowSpline
     procedure, private :: SetTimeSteps
@@ -3709,12 +3709,12 @@
 
     end subroutine IonizationFunctionsAtTime
 
-    subroutine Thermo_RayleighOpacities(this, tau, opacities)
-    ! Opacity of each Rayleigh scattering channel minus the opacity from Thermo_values
+    real(dl) function Thermo_RayleighOpacity(this, tau, channel) result(opacity)
+    ! Opacity of one Rayleigh scattering channel minus the opacity from Thermo_values
     class(TThermoData), intent(in) :: this
     real(dl), intent(in) :: tau
-    real(dl), intent(out) :: opacities(this%num_rayleigh_channels)
-    integer i, channel
+    integer, intent(in) :: channel
+    integer i
     real(dl) d
 
     call Thermo_table_index(this, tau, i, d)
@@ -3722,11 +3722,9 @@
         i = this%nthermo - 1
         d = 1
     end if
-    do channel = 1, this%num_rayleigh_channels
-        opacities(channel) = cubic_horner(this%rayleigh_horner(:, channel, i), d)
-    end do
+    opacity = cubic_horner(this%rayleigh_horner(:, channel, i), d)
 
-    end subroutine Thermo_RayleighOpacities
+    end function Thermo_RayleighOpacity
 
     subroutine RayleighIonizationFunctions(this, channel, tau, opac, dopac, ddopac, vis, dvis, ddvis, expmmu)
     ! As IonizationFunctionsAtTime, for one Rayleigh scattering channel

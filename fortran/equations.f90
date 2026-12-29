@@ -652,17 +652,17 @@
     type(EvolutionVars), intent(in) :: EV
     real(dl), intent(inout) :: y(EV%nvar)
     real(dl), intent(in) :: tau, opacity
-    real(dl) extra(EV%num_rayleigh), channel_opacity, drag, fac
+    real(dl) extra, channel_opacity, drag, fac
     integer i, ix, ixpol
 
-    call EV%ThermoData%RayleighOpacities(tau, extra)
     drag = 4._dl/3*y(ix_vb) - y(EV%g_ix + 1)
     do i = 1, EV%num_rayleigh
         ix = EV%rayleigh_ix + (i - 1)*EV%rayleigh_stride
         ixpol = ix + EV%lmaxg - 1
-        channel_opacity = opacity + extra(i)
-        y(ix + 1) = (extra(i)*drag + EV%denlk(1)*y(ix))/channel_opacity
-        fac = -extra(i)/channel_opacity
+        extra = EV%ThermoData%RayleighOpacity(tau, i)
+        channel_opacity = opacity + extra
+        y(ix + 1) = (extra*drag + EV%denlk(1)*y(ix))/channel_opacity
+        fac = -extra/channel_opacity
         y(ix + 2) = fac*y(EV%g_ix + 2)
         y(ixpol + 2) = fac*y(EV%polind + 2)
         if (EV%lmaxg > 2) y(ix + 3) = 2*fac*y(EV%g_ix + 3)
@@ -733,7 +733,7 @@
     type(TRungeKutta75), intent(inout) :: rk
     real(dl) w(EV%nvart, rk75_nwork), y(EV%nvart), yout(EV%nvart), tol1, tau, tauend
     integer ind, i, ix
-    real(dl) opacity, cs2, a, rayleigh_opacity(EV%num_rayleigh)
+    real(dl) opacity, cs2, a, extra
 
     if (EV%TensTightCoupling .and. tauend > EV%TightSwitchoffTime) then
         if (EV%TightSwitchoffTime > tau) then
@@ -756,10 +756,10 @@
         y(EV%E_ix + 2) = y(EV%g_ix + 2)/4
         if (EV%num_rayleigh > 0) then
             ! Quadrupoles inversely proportional to the opacity
-            call EV%ThermoData%RayleighOpacities(tau, rayleigh_opacity)
             do i = 1, EV%num_rayleigh
                 ix = EV%rayleigh_ix + (i - 1)*EV%rayleigh_stride
-                y(ix) = -rayleigh_opacity(i)/(opacity + rayleigh_opacity(i))*y(EV%g_ix + 2)
+                extra = EV%ThermoData%RayleighOpacity(tau, i)
+                y(ix) = -extra/(opacity + extra)*y(EV%g_ix + 2)
                 y(ix + EV%lmaxt - 1) = y(ix)/4
             end do
         end if
@@ -2306,6 +2306,9 @@
     ! Evaluate the time derivatives of the scalar perturbations of one mode (and the sources or transfer outputs if
     ! EV%OutputSources or EV%OutputTransfer are associated). The equations are in equations_scalar.f90, included
     ! here in derivs_modes with W = 1 (and in derivs_batch with W = batch_width).
+    use constants, only: barssc0, Compton_CT, line21_const
+    use MassiveNu
+    use Recombination, only: CB1
     type(EvolutionVars) EV
     integer n
     real(dl) ay(n), ayprime(n)
@@ -2319,8 +2322,13 @@
     if (associated(EV%OutputSources)) OutputSources(1:1, 1:size(EV%OutputSources)) => EV%OutputSources
     if (associated(EV%CustomSources)) CustomSources(1:1, 1:size(EV%CustomSources)) => EV%CustomSources
     if (associated(EV%OutputTransfer)) OutputTransfer(1:1, 1:size(EV%OutputTransfer)) => EV%OutputTransfer
-    call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
-        [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
+    if (EV%ThermoData%num_rayleigh_channels > 0) then
+        call derivs_rayleigh(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, &
+            EV%Kf, [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
+    else
+        call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
+            [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
+    end if
     if (EV%TightCoupling) then
         EV%pig = pig(1)
         EV%pigdot = pigdot(1)
@@ -2333,25 +2341,8 @@
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
     ! The arguments supply the names used by the equations (see equations_scalar.f90).
-    use constants, only: barssc0, Compton_CT, line21_const
-    use MassiveNu
-    use Recombination, only: CB1
-    type(EvolutionVars), intent(in) :: EV
-    integer, intent(in) :: n
-    real(dl), intent(in) :: tau
-    real(dl), intent(in) :: ay(W, n/W)
-    real(dl), intent(inout) :: ayprime(W, n/W)
-    ! Data of each mode: wavenumber and hierarchy coefficients (EV%k_buf, EV%denlk etc.)
-    real(dl), intent(in) :: k(W), k2(W)
-    real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
-    ! Modes using the tight coupling equations
-    logical, intent(in) :: tight(W)
-    ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
-    real(dl), intent(out) :: pig_tc(W), pigdot_tc(W)
-    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)
-    real, pointer, intent(in) :: OutputTransfer(:, :)
-    procedure(TSource_func), pointer :: custom_sources_func
-
+    logical, parameter :: rayleigh = .false.
+    include "equations_scalar_args.f90"
     include "equations_scalar.f90"
 
     end subroutine derivs_modes
@@ -2359,6 +2350,24 @@
     include "equations_scalar_nu.f90"
 
     end subroutine derivs
+
+    subroutine derivs_rayleigh(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
+        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
+    ! As derivs_modes in derivs, but with Rayleigh scattering. This is a separate routine, with its own copies of the
+    ! included procedures, as having that code in derivs_modes made it several percent slower even when not used.
+    use constants, only: barssc0, Compton_CT, line21_const
+    use MassiveNu
+    use Recombination, only: CB1
+    integer, parameter :: W = 1
+    logical, parameter :: rayleigh = .true.
+    include "equations_scalar_args.f90"
+    include "equations_scalar.f90"
+
+    contains
+
+    include "equations_scalar_nu.f90"
+
+    end subroutine derivs_rayleigh
 
     subroutine derivsv(EV, n, tau, yv, yvprime)
     ! Evaluate the time derivatives of the vector perturbations, flat case
@@ -2688,13 +2697,11 @@
     ! Differences of the photon perturbations for each Rayleigh scattering channel from those above, as for scalars
     integer channel, ix
     real(dl) channel_opacity, extra, polter_D
-    real(dl) rayleigh_opacity(EV%num_rayleigh)
     real(dl), dimension(:), pointer :: T, dT, dE, dB, dTprime, dEprime, dBprime
 
-    call EV%ThermoData%RayleighOpacities(tau, rayleigh_opacity)
     T => ayt(EV%g_ix + 1:)
     do channel = 1, EV%num_rayleigh
-        extra = rayleigh_opacity(channel)
+        extra = EV%ThermoData%RayleighOpacity(tau, channel)
         channel_opacity = opacity + extra
         ix = EV%rayleigh_ix + (channel - 1)*EV%rayleigh_stride - 1 ! index of l = 1
         dT => ayt(ix:)
