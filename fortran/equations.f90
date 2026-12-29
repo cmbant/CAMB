@@ -347,14 +347,16 @@
     else if (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles)) then
         ! Long steps could also miss features in a tabulated w(a)
         rk%max_step_size = min(300._dl, max(min_dark_energy_step, State%dark_energy_time_step))/CP%Accuracy%IntTolBoost
-        ! Relaxing dark energy perturbations can be too small for the error estimate to keep the steps stable, which
-        ! needs step*rate*aH < 4.7 for any IntTolBoost, where aH is about 2/tau except at late times
-        if (EV%w_ix > 0) then
-            relaxation_rate = CP%DarkEnergy%MaxRelaxationRate()
-            if (relaxation_rate > 0) then
-                rk%max_relative_step = 4/(2*relaxation_rate)/max(1._dl, CP%Accuracy%IntTolBoost)
-                rk%max_step_size = min(rk%max_step_size, 4*dtauda(State, 1._dl)/relaxation_rate)
-            end if
+        ! Relaxing dark energy and high-k massive neutrino perturbations can be too small for the error estimate to keep
+        ! the steps stable, which needs step*rate*aH < 4.7 for any IntTolBoost, where aH is about 2/tau except at late
+        ! times. The neutrino rate is at most 5/4 of its limit
+        relaxation_rate = 0
+        if (EV%w_ix > 0) relaxation_rate = CP%DarkEnergy%MaxRelaxationRate()
+        if (CP%Num_Nu_massive > 0 .and. EV%no_phot_multpoles .and. EV%k_buf > 1) &
+            relaxation_rate = max(relaxation_rate, 1.25_dl*nu_fluid_max_rate_boosted)
+        if (relaxation_rate > 0) then
+            rk%max_relative_step = 4/(2*relaxation_rate)/max(1._dl, CP%Accuracy%IntTolBoost)
+            rk%max_step_size = min(rk%max_step_size, 4*dtauda(State, 1._dl)/relaxation_rate)
         end if
     else
         rk%max_step_size = 20._dl/CP%Accuracy%IntTolBoost

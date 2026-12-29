@@ -405,7 +405,7 @@ expansion for $k\lesssim0.02\,\Mpc^{-1}$ (for $0.06\,\eV$), otherwise evolved un
 Tight coupling & until $k\tau_c=0.065$ (0.02 for $k\tau_0\le500$) or $\tau_c/\tau=0.005$ & until $k\tau_c=0.08$ or
 $\tau_c/\tau=0.005$, with higher-order terms. For diffusion-damped modes use 0.2 in place of 0.08, or stop when dropped\\
 Baryon-photon slip & from the difference of velocities after tight coupling & expansion in tight coupling and afterwards while $k\tau_c/(1+R)<0.05$ and $\tau_c/\tau<0.005$\\
-Dropping photons & dropped after $k\tau=15$ and $\tau>\tau_{\rm end}$, if $k>0.03\,\Mpc^{-1}$ or there is no CMB & same with $k\ge0.03\,\Mpc^{-1}$ in place of $k>0.03\,\Mpc^{-1}$, or earlier once damped by diffusion
+Dropping photons & dropped after $k\tau=15$ and $\tau>\tau_{\rm end}$, if $k>0.03\,\Mpc^{-1}$ or there is no CMB & same, but not before $1.5\tau_{5\rm eq}$, or earlier once damped by diffusion
 \end{tabular}
 \end{ruledtabular}
 \end{table}
@@ -1327,8 +1327,8 @@ $7.98\H/\Gamma$ without this factor and $4.46\H/\Gamma$ with it. The flux follow
 $\Delta_P^N=-(1+w)\Psi$ and $\ud\ln[(1+w)/\csnu]/\ud\ln a=2+3w-9\csnu$, it gives exactly $2-6\csnu$ in place of $g$. These replace the zeroth-order terms in the density and flux of
 Eq.~\eqref{staticcdm}. The term $y_0'$ is $g\H\Delta_\nu^N$ for the density, and for the flux is $\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$ (the exact $q_\nu'$ at the static $\Delta_P$ and $\pi_\nu=0$).
 Without the latter the flux would lag, and as the total flux drives $\eta$ this would slowly violate momentum conservation. The change is continuous where $\Gamma$ reaches $\Gamma_{\rm max}$, since a sharp
-change of equations costs rejected steps. Using the static response without the lag needs a much larger $\Gamma_{\rm max}$: with $300\H$ the error of the density was still 1.4\%, and
-the short steps needed were not always taken at very high $k$, where the density is far below the error tolerance.
+change of equations costs rejected steps. Using the static response without the lag needs a much larger $\Gamma_{\rm max}$: with $300\H$ the error of the density was still 1.4\%.
+The density is far below the error tolerance at high $k$, so the step is also limited explicitly to keep the relaxation stable.
 
 \subsection{When the fluid is used}\label{sec:fluidswitch}
 

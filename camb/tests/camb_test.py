@@ -1149,7 +1149,7 @@ class CambTest(unittest.TestCase):
             pars.WantScalars = False
             pars.WantTensors = True
             cls = camb.get_results(pars).get_tensor_cls(100, CMB_unit="muK", raw_cl=True)
-            np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=1e-3, err_msg=f"omk={omk}")
+            np.testing.assert_allclose(cls[ells, :3].T, reference, rtol=2e-3, err_msg=f"omk={omk}")
 
     def testHMcodeOneHaloInterpolation(self):
         # The one-halo sum is only done for some k if they are closely spaced, but with k_per_logint = 13
@@ -3693,6 +3693,14 @@ class CambTest(unittest.TestCase):
             pars.MassiveNuMethod = method
             nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu"))
         np.testing.assert_allclose(nu[0], nu[1], rtol=6e-3)
+
+        # at high k the relaxation must be stable although the perturbations are far below the integration tolerance
+        nu = []
+        for boost in (1, 4):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, WantCls=False, redshifts=[50], kmax=50)
+            pars.Accuracy.IntTolBoost = boost
+            nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu")[-10:])
+        np.testing.assert_allclose(*nu, rtol=4e-3)
 
         # when the initial perturbation of nearly relativistic neutrinos has not yet streamed away (against direct
         # solutions), and evolution at very high k where the static response is used

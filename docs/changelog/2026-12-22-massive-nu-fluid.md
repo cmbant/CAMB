@@ -32,7 +32,7 @@ speed used by the fluid of [arXiv:2610.40275](https://arxiv.org/abs/2610.40275).
 - Eigenstates switch independently; the switch is just an integral over momentum.
 - Where relaxation is over 300 times faster than the expansion (high `k`, when the neutrino
   density perturbation is tiny) the evolution changes continuously to the static response, so the
-  equations are not stiff.
+  equations are not stiff. (Now where it is over 50 times faster, and including the lag behind the static response.)
 
 ## Results
 

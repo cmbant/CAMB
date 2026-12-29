@@ -1459,8 +1459,8 @@
 
     subroutine GetBatches(q, TransferOnly, total_cost, batch_first, batch_n, nbatch)
     ! Divide the modes with wavenumbers q into batches for batched evolution, batch_first and batch_n giving the
-    ! first index and number of modes of each batch. The estimated work is added to total_cost, that of all modes
-    ! to be evolved in the same parallel loop
+    ! first index and number of modes of each batch. The estimated work is added to total_cost, that of the
+    ! modes to be evolved in the same parallel loop
     real(dl), intent(in) :: q(:)
     logical, intent(in) :: TransferOnly
     real(dl), intent(inout) :: total_cost
