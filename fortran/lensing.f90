@@ -93,7 +93,7 @@
 
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
-        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
+        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, LensRayleighCls, &
         GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetFullSkyCGrads, GetFullSkyCGradsWithSpectrum, &
         GetFlatSkyCGradGrads, GetFlatSkyCGradGradsWithSpectrum, GetFullSkyCGradGrads, GetFullSkyCGradGradsWithSpectrum
 
@@ -1078,6 +1078,233 @@
     end do
 
     end subroutine CorrFuncFullSky
+
+    subroutine LensRayleighCls(State)
+    ! Lensed spectra of the Rayleigh scattering templates, CLdata%Cl_rayleigh_lensed, from their unlensed spectra
+    ! (which must have been calculated, along with the lensed primary spectra). Lensing is linear in the unlensed
+    ! C_l, so all pairs of templates are lensed by the same potential in one call of the correlation function kernel.
+    ! This is the full curved-sky method of CorrFuncFullSky for any lensing_method, so that the (0,0) element is the
+    ! same as Cl_lensed for the default method.
+    class(CAMBdata), target :: State
+    integer :: n, p, q, l, c, lmin, lmax, lmax_phi, lmax_out, lcut, nchannels
+    integer, allocatable :: iTT(:, :), iEE(:, :), iTE(:, :), channel_u(:), channel_v(:)
+    real(dl) :: fac
+    real(dl) :: CPP(0:State%CP%Max_l)
+    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:), source(:, :), transforms(:, :)
+
+    associate(CP => State%CP, CL => State%CLdata)
+        n = ubound(CL%Cl_rayleigh, 3)
+        lmin = CP%Min_l
+        lcut = CP%Max_l
+        lmax = LensingExtrapLmax(State)
+        lmax_phi = LensingPhiLmax(lmax)
+        lmax_out = CL%lmax_lensed
+        allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax))
+        call SetLensingPotentialSpectrum(State, CPP)
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, .not. CP%Accuracy%AccurateBB, .false., &
+            CPP, Cphil3, CTT, CEE, CTE)
+        if (global_error_flag /= 0) return
+
+        ! Channels of the correlation functions: TT and the two polarization functions for each pair p <= q of
+        ! templates, then TE (T from p, E from q) for all p and q
+        allocate(iTT(0:n, 0:n), iEE(0:n, 0:n), iTE(0:n, 0:n))
+        nchannels = 0
+        do q = 0, n
+            do p = 0, q
+                iTT(p, q) = nchannels + 1
+                iEE(p, q) = nchannels + 2 ! spins (2, 2), followed by (2, -2)
+                nchannels = nchannels + 3
+            end do
+        end do
+        do q = 0, n
+            do p = 0, n
+                nchannels = nchannels + 1
+                iTE(p, q) = nchannels
+            end do
+        end do
+        allocate(channel_u(nchannels), channel_v(nchannels), source(nchannels, 0:lmax))
+        source = 0
+        do q = 0, n
+            do p = 0, n
+                channel_u(iTE(p, q)) = 2
+                channel_v(iTE(p, q)) = 0
+                do l = max(2, lmin), lcut
+                    source(iTE(p, q), l) = CL%Cl_rayleigh(l, CT_Cross, p, q)*LensingClWeight(l, .false.)
+                end do
+                if (p > q) cycle
+                c = iTT(p, q)
+                channel_u(c:c + 2) = [0, 2, 2]
+                channel_v(c:c + 2) = [0, 2, -2]
+                do l = lmin, lcut
+                    source(c, l) = CL%Cl_rayleigh(l, CT_Temp, p, q)*LensingClWeight(l, .false.)
+                end do
+                do l = max(2, lmin), lcut
+                    fac = LensingClWeight(l, .false.)
+                    if (.not. CP%Accuracy%AccurateBB) fac = fac*LowLEELensingTaper(l)
+                    source(iEE(p, q), l) = CL%Cl_rayleigh(l, CT_E, p, q)*fac
+                end do
+            end do
+        end do
+        if (lmax > lcut) call RayleighHighLTails()
+        ! The primary exactly as for the usual lensed spectra
+        source(iTT(0, 0), lmin:) = CTT
+        do l = max(2, lmin), lmax
+            source(iEE(0, 0), l) = CEE(l)
+            source(iTE(0, 0), l) = CTE(l)
+        end do
+        do q = 0, n
+            do p = 0, q
+                source(iEE(p, q) + 1, :) = source(iEE(p, q), :)
+            end do
+        end do
+
+        allocate(transforms(0:lmax_out, nchannels))
+        call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, lmax, &
+            lmax_phi, lmax_out, transforms)
+
+        allocate(CL%Cl_rayleigh_lensed(lmin:lmax_out, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
+        do q = 0, n
+            do p = 0, n
+                c = iTT(min(p, q), max(p, q))
+                if (lmin <= 1 .and. lmax_out >= 1) then
+                    CL%Cl_rayleigh_lensed(1, :, p, q) = CL%Cl_rayleigh(1, :, p, q)
+                    CL%Cl_rayleigh_lensed(1, CT_Temp, p, q) = transforms(1, c)*2._dl*const_twopi/OutputDenominator &
+                        + CL%Cl_rayleigh(1, CT_Temp, p, q)
+                    CL%Cl_rayleigh_lensed(1, CT_B, p, q) = 0._dl
+                end if
+                do l = max(2, lmin), lmax_out
+                    fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
+                    CL%Cl_rayleigh_lensed(l, CT_Temp, p, q) = transforms(l, c)*fac + CL%Cl_rayleigh(l, CT_Temp, p, q)
+                    CL%Cl_rayleigh_lensed(l, CT_E, p, q) = (transforms(l, c + 1) + transforms(l, c + 2))/2*fac &
+                        + CL%Cl_rayleigh(l, CT_E, p, q)
+                    CL%Cl_rayleigh_lensed(l, CT_B, p, q) = (transforms(l, c + 1) - transforms(l, c + 2))/2*fac
+                    CL%Cl_rayleigh_lensed(l, CT_Cross, p, q) = transforms(l, iTE(p, q))*fac &
+                        + CL%Cl_rayleigh(l, CT_Cross, p, q)
+                end do
+            end do
+        end do
+    end associate
+
+    contains
+
+    subroutine RayleighHighLTails
+    ! Template spectra above Max_l. These have either sign, so cannot use the log fits of the primary tail. Instead
+    ! fit each as a combination of the primary spectrum and its derivatives (which describe the small changes of
+    ! acoustic phase and damping), with coefficients linear in l, over the last (up to) 600 multipoles below Max_l,
+    ! and apply it to the primary tail. TE is fitted using the primary correlation coefficient and its derivative.
+    integer, parameter :: fit_window = 600, min_fit_l = 200, n_basis = 5
+    real(dl), parameter :: max_extrap = 0.5_dl ! linear terms of the coefficients are frozen beyond this
+    integer :: l0, l, i, nb, spec
+    real(dl) :: x
+    real(dl), allocatable :: prim(:), dcl(:), ddcl(:), basis(:, :), norm(:), r(:), ratios(:, :)
+
+    l0 = max(min_fit_l, lcut - fit_window)
+    nb = n_basis
+    if (lcut - l0 < 100) then
+        ! too few multipoles to fit: freeze the ratio to the primary at Max_l
+        l0 = lcut
+        nb = 1
+    end if
+
+    do spec = CT_Temp, CT_E
+        allocate(prim(l0 - 1:lmax + 1), dcl(l0:lmax), ddcl(l0:lmax), basis(l0:lmax, n_basis), norm(l0:lmax))
+        do l = l0 - 1, lmax
+            if (spec == CT_Temp) then
+                prim(l) = CTT(l)/LensingClWeight(l, .false.)
+            else
+                prim(l) = CEE(l)/LensingClWeight(l, .false.)
+            end if
+        end do
+        prim(lmax + 1) = 2*prim(lmax) - prim(lmax - 1)
+        do l = l0, lmax
+            dcl(l) = (prim(l + 1) - prim(l - 1))/2
+            ddcl(l) = prim(l + 1) + prim(l - 1) - 2*prim(l)
+            norm(l) = prim(l)
+            x = min(real(l - lcut, dl)/fit_window, max_extrap)
+            basis(l, :) = [prim(l), x*prim(l), dcl(l), x*dcl(l), ddcl(l)]
+            if (l <= lcut) basis(l, :) = basis(l, :)/norm(l)
+        end do
+        do q = 0, n
+            do p = 0, q
+                if (q == 0) cycle
+                c = merge(iTT(p, q), iEE(p, q), spec == CT_Temp)
+                call ExtrapolateRatio(l0, lcut, lmax, basis(:, 1:nb), norm, &
+                    State%CLdata%Cl_rayleigh(l0:lcut, spec, p, q), source(c, lcut + 1:lmax))
+                do l = lcut + 1, lmax
+                    source(c, l) = source(c, l)*LensingClWeight(l, .false.)
+                end do
+            end do
+        end do
+        deallocate(prim, dcl, ddcl, basis, norm)
+    end do
+
+    allocate(r(l0 - 1:lmax + 1), norm(l0 - 1:lmax), basis(l0:lmax, 3), ratios(l0:lcut, 1))
+    do l = l0 - 1, lmax
+        norm(l) = sqrt(max(0._dl, CTT(l)*CEE(l)))
+        r(l) = 0
+        if (norm(l) > 0) r(l) = CTE(l)/norm(l)
+        norm(l) = norm(l)/LensingClWeight(l, .false.)
+    end do
+    r(lmax + 1) = r(lmax)
+    do l = l0, lmax
+        basis(l, :) = [r(l), (r(l + 1) - r(l - 1))/2, 1._dl]
+        if (l > lcut) basis(l, :) = basis(l, :)*norm(l)
+    end do
+    ! (with only one term, the ratio to sqrt(TT EE))
+    i = 3
+    if (nb == 1) then
+        basis(l0, 1) = 1
+        basis(lcut + 1:lmax, 1) = norm(lcut + 1:lmax)
+        i = 1
+    end if
+    do q = 0, n
+        do p = 0, n
+            if (p == 0 .and. q == 0) cycle
+            c = iTE(p, q)
+            call ExtrapolateRatio(l0, lcut, lmax, basis(:, 1:i), norm(l0:lmax), &
+                State%CLdata%Cl_rayleigh(l0:lcut, CT_Cross, p, q), source(c, lcut + 1:lmax))
+            do l = lcut + 1, lmax
+                source(c, l) = source(c, l)*LensingClWeight(l, .false.)
+            end do
+        end do
+    end do
+
+    end subroutine RayleighHighLTails
+
+    end subroutine LensRayleighCls
+
+    subroutine ExtrapolateRatio(l0, lcut, lmax, basis, norm, spectrum, tail)
+    ! Extrapolate spectrum(l0:lcut) above lcut as a combination of the functions basis(l0:lmax, :), by least squares
+    ! fit of spectrum/norm over l0:lcut. basis is divided by norm for l <= lcut (but not above). The residual at lcut
+    ! decays over blend_l multipoles so that the result is continuous.
+    integer, intent(in) :: l0, lcut, lmax
+    real(dl), intent(in) :: basis(l0:, :), norm(l0:lmax), spectrum(l0:lcut)
+    real(dl), intent(out) :: tail(lcut + 1:lmax)
+    real(dl), parameter :: blend_l = 150._dl
+    real(dl) :: Q(l0:lmax, size(basis, 2)), y(l0:lcut), coef(size(basis, 2)), length, jump
+    integer :: i, m, l
+
+    ! modified Gram-Schmidt on the fit range, applying the same combinations to the functions above it
+    Q = basis
+    do m = 1, size(basis, 2)
+        do i = 1, m - 1
+            Q(:, m) = Q(:, m) - dot_product(Q(l0:lcut, i), Q(l0:lcut, m))*Q(:, i)
+        end do
+        length = norm2(Q(l0:lcut, m))
+        if (length > 1e-7_dl*norm2(basis(l0:lcut, m))) then
+            Q(:, m) = Q(:, m)/length
+        else
+            Q(:, m) = 0 ! degenerate with the previous functions
+        end if
+    end do
+    y = spectrum/norm(l0:lcut)
+    coef = matmul(y, Q(l0:lcut, :))
+    jump = y(lcut) - dot_product(Q(lcut, :), coef)
+    do l = lcut + 1, lmax
+        tail(l) = dot_product(Q(l, :), coef) + jump*exp(-(l - lcut)/blend_l)*norm(l)
+    end do
+
+    end subroutine ExtrapolateRatio
 
     subroutine CorrFuncFlatSky(State)
     ! Do flat sky approx partially non-perturbative lensing, lensing_method=2

@@ -550,8 +550,8 @@ class CAMBparams(F2003Class):
         """
         Set up calculation of Rayleigh scattering of the CMB by neutral hydrogen and helium (arXiv:1307.8148),
         with the cross-section and perturbations expanded in powers of the observed frequency. The frequency-dependent
-        unlensed power spectra are then obtained using :meth:`.results.CAMBdata.get_rayleigh_cls`.
-        Flat models only, and lensed Rayleigh spectra are not yet available.
+        power spectra are then obtained using :meth:`.results.CAMBdata.get_rayleigh_cls` and
+        :meth:`.results.CAMBdata.get_rayleigh_tensor_cls`. Flat models only; see :ref:`rayleigh`.
 
         The usual outputs are the low-frequency limit (Thomson scattering), but including the small effect
         of Rayleigh scattering on the baryons if baryon_coupling is True.

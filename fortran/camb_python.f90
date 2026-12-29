@@ -714,6 +714,55 @@
 
     end subroutine CAMB_SetRayleighCls
 
+    subroutine CAMB_SetRayleighLensedCls(Data, lmax, n, cls)
+    ! As CAMB_SetRayleighCls for the lensed spectra, calculating them if that has not been done already
+    type(CAMBdata) :: Data
+    integer, intent(in) :: lmax, n
+    real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
+    integer l, p, q, lmx
+
+    cls = 0
+    if (.not. allocated(Data%CLdata%Cl_rayleigh_lensed)) call LensRayleighCls(Data)
+    if (.not. allocated(Data%CLdata%Cl_rayleigh_lensed)) return
+    lmx = min(Data%CLdata%lmax_lensed, lmax)
+    do q = 0, n
+        do p = 0, n
+            do l = Data%CP%Min_l, lmx
+                cls(:, l, p, q) = Data%CLdata%Cl_rayleigh_lensed(l, :, p, q)
+            end do
+        end do
+    end do
+
+    end subroutine CAMB_SetRayleighLensedCls
+
+    function CAMB_GetRayleighTensorTemplates(Data) result(n)
+    type(CAMBdata) :: Data
+    integer n
+
+    n = 0
+    if (allocated(Data%CLdata%Cl_rayleigh_tensor)) n = ubound(Data%CLdata%Cl_rayleigh_tensor, 3)
+
+    end function CAMB_GetRayleighTensorTemplates
+
+    subroutine CAMB_SetRayleighTensorCls(Data, lmax, n, cls)
+    ! As CAMB_SetRayleighCls for tensors
+    type(CAMBdata) :: Data
+    integer, intent(in) :: lmax, n
+    real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
+    integer l, p, q, lmx
+
+    cls = 0
+    lmx = min(Data%CP%Max_l_tensor, lmax)
+    do q = 0, n
+        do p = 0, n
+            do l = Data%CP%Min_l, lmx
+                cls(:, l, p, q) = Data%CLdata%Cl_rayleigh_tensor(l, :, p, q)
+            end do
+        end do
+    end do
+
+    end subroutine CAMB_SetRayleighTensorCls
+
     subroutine CAMB_GetRayleighTransfers(Data, n, delta)
     ! Testing: transfer functions of the templates, on the q and l of the scalar CMB transfer functions
     type(CAMBdata) :: Data

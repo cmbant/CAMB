@@ -1,7 +1,9 @@
 """Tests of Rayleigh scattering of the CMB (arXiv:1307.8148)."""
 
 import copy
+import os
 import pickle
+import tempfile
 import unittest
 from fractions import Fraction
 from math import factorial
@@ -12,7 +14,7 @@ from scipy.interpolate import CubicSpline
 from scipy.special import zeta
 
 import camb
-from camb import constants, sources, symbolic
+from camb import constants, correlations, sources, symbolic
 from camb.baseconfig import CAMBError, CAMBValueError
 from camb.tests import batched_evolution_test
 
@@ -374,6 +376,99 @@ class RayleighTest(unittest.TestCase):
             cls.append(results.get_rayleigh_cls([0, 545], lensed=False, difference=True)[0, :, 2:, :2])
         np.testing.assert_allclose(cls[1], cls[0], rtol=2e-4, atol=2e-4 * np.abs(cls[0]).max() * 1e-2)
 
+    def test_lensed(self):
+        lmax = 2000
+        frequencies = [0, 353, 545]
+        data = camb.get_results(self._params(lmax=lmax))
+        lensed = data.get_rayleigh_cls(frequencies, lmax=lmax)
+        unlensed = data.get_rayleigh_cls(frequencies, lensed=False, lmax=lmax)
+        primary = data.get_lensed_scalar_cls(lmax)
+        np.testing.assert_array_equal(lensed[0, 0], primary)
+        np.testing.assert_allclose(lensed[..., :3], lensed[..., :3].swapaxes(0, 1), rtol=1e-12)
+
+        # lensed spectra of a run with all photons at one frequency
+        for i, nu, tolerance in ((1, 353, 1e-4), (2, 545, 5e-4)):
+            pars = self._params(lmax=lmax, test_frequency=nu)
+            templates = camb.get_results(pars).get_rayleigh_cls(nu, lmax=lmax)[0, 0, 2:]
+            pars.set_rayleigh(0)
+            expected = camb.get_results(pars).get_lensed_scalar_cls(lmax)[2:]
+            np.testing.assert_allclose(templates[:, :3], expected[:, :3], rtol=tolerance)
+            scale = np.sqrt(expected[:, 0] * expected[:, 1])
+            self.assertLess(np.max(np.abs(templates[:, 3] - expected[:, 3]) / scale), tolerance)
+            # BB is all from lensing, and changes by much more than the tolerance
+            self.assertGreater(np.max(np.abs(templates[:, 2] / primary[2:, 2] - 1)), 20 * tolerance)
+
+        # the Rayleigh signal in the cross spectra between frequencies, against the python lensing code
+        # (which does not extend the spectra above max_l, so compare at l where that does not matter for BB)
+        clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
+        unlensed_full = data.get_rayleigh_cls(frequencies, lensed=False)
+
+        def python_lensed(cls):
+            return correlations.lensed_cls(cls, clpp, lmax_lensed=1000, low_l_ee_taper=True)[2:]
+
+        python_primary = python_lensed(unlensed_full[0, 0])
+        scale = np.sqrt(primary[2:1001, 0] * primary[2:1001, 1])
+        for i, j in ((1, 2), (2, 1)):
+            signal = lensed[i, j, 2:1001] - primary[2:1001]
+            error = signal - (python_lensed(unlensed_full[i, j]) - python_primary)
+            for k, norm in enumerate((primary[2:1001, 0], primary[2:1001, 1], primary[2:1001, 2], scale)):
+                self.assertLess(np.abs(error[:, k] / norm).max(), 0.05 * np.abs(signal[:, k] / norm).max())
+            np.testing.assert_array_equal(unlensed[i, j, :, 2], 0)
+
+        # recalculated with the other spectra
+        data.power_spectra_from_transfer(self._params(lmax=lmax, As=2.5e-9).InitPower)
+        ratio = data.get_rayleigh_cls(545, lmax=lmax)[0, 0, 100:, 1] / lensed[2, 2, 100:, 1]
+        self.assertAlmostEqual(np.median(ratio), 2.5 / 2.1, delta=0.02)
+        np.testing.assert_array_equal(data.get_rayleigh_cls(0, lmax=lmax)[0, 0], data.get_lensed_scalar_cls(lmax))
+
+        unlensed_only = camb.get_results(self._params(lmax=500, lensing=False))
+        with self.assertRaisesRegex(CAMBError, "lensing"):
+            unlensed_only.get_rayleigh_cls([353])
+
+    def test_tensors(self):
+        kwargs = {"WantTensors": True, "r": 0.1, "lmax": 600, "max_l_tensor": 600, "AccuracyBoost": 2}
+        frequencies = [0, 217, 353, 545]
+        data = camb.get_results(self._params(**kwargs))
+        cls = data.get_rayleigh_tensor_cls(frequencies)
+        primary = data.get_tensor_cls()
+        self.assertEqual(cls.shape, (4, 4) + primary.shape)
+        np.testing.assert_array_equal(cls[0, 0], primary)
+        np.testing.assert_allclose(cls[..., :3], cls[..., :3].swapaxes(0, 1), rtol=1e-12)
+        difference = data.get_rayleigh_tensor_cls(frequencies, difference=True)
+        ratio = np.linalg.norm(difference[0, 2, 2:, :3], axis=0) / np.linalg.norm(difference[0, 1, 2:, :3], axis=0)
+        np.testing.assert_allclose(ratio, (353 / 217) ** 4, rtol=0.03)
+
+        # all photons at one frequency
+        pars = self._params(test_frequency=545, **kwargs)
+        templates = camb.get_results(pars).get_rayleigh_tensor_cls(545)[0, 0, 2:]
+        pars.set_rayleigh(0)
+        expected = camb.get_results(pars).get_tensor_cls()[2:]
+        np.testing.assert_allclose(templates[:, :3], expected[:, :3], rtol=1e-3)
+        scale = np.sqrt(expected[:, 0] * expected[:, 1])
+        self.assertLess(np.max(np.abs(templates[:, 3] - expected[:, 3]) / scale), 1e-3)
+        self.assertGreater(np.max(np.abs(expected[:, 0] / primary[2:, 0] - 1)), 0.02)
+
+        # the usual tensor outputs do not change
+        without = camb.get_results(camb.set_params(**_pars, **kwargs))
+        np.testing.assert_array_equal(without.get_tensor_cls(), primary)
+        with self.assertRaisesRegex(CAMBError, "WantTensors"):
+            camb.get_results(self._params(lmax=500)).get_rayleigh_tensor_cls([353])
+
+    def test_ini(self):
+        pars = self._params()
+        pars.set_rayleigh(10, baryon_coupling=False, helium_ratio=0.2)
+        with tempfile.TemporaryDirectory() as folder:
+            ini = os.path.join(folder, "rayleigh.ini")
+            camb.write_ini(pars, ini)
+            read = camb.read_ini(ini).Rayleigh
+            self.assertEqual((read.max_power, read.baryon_coupling, read.helium_ratio), (10, False, 0.2))
+            pars.set_rayleigh(0)
+            camb.write_ini(pars, ini)
+            self.assertEqual(camb.read_ini(ini).Rayleigh.max_power, 0)
+            pars.Rayleigh.test_frequency = 353
+            with self.assertRaisesRegex(CAMBValueError, "test_frequency"):
+                camb.write_ini(pars, ini)
+
     def test_errors(self):
         for kwargs in ({"omk": 0.01}, {"WantVectors": True, "mnu": 0}):
             with self.assertRaisesRegex(CAMBError, "Rayleigh"):
@@ -397,8 +492,6 @@ class RayleighTest(unittest.TestCase):
             background.get_time_evolution(0.02, [300.0], ["delta_photon"])
 
         data = camb.get_results(self._params(lmax=500))
-        with self.assertRaisesRegex(CAMBError, "lensed"):
-            data.get_rayleigh_cls([353])
         for frequency in (-1, 1700):
             with self.assertRaises(CAMBValueError):
                 data.get_rayleigh_cls([frequency], lensed=False)

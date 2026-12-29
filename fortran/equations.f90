@@ -139,6 +139,8 @@
         ! Rayleigh scattering templates: number evolved now (0 in tight coupling and after photons are dropped) and
         ! index of the first (see equations_scalar_rayleigh.f90)
         integer :: n_ray = 0, ray_ix
+        ! The same for tensors (see equations_tensor_rayleigh.f90)
+        integer :: n_ray_tens = 0, ray_tens_ix
 
         integer q_ix ! index into q_evolve array that gives the value q
         logical TransferOnly
@@ -1137,7 +1139,7 @@
 
     subroutine SetupTensorArrayIndices(EV, maxeq)
     type(EvolutionVars) EV
-    integer nu_i, neq
+    integer nu_i, neq, n_ray, ray_size
     integer, intent(out), optional :: maxeq
     neq = 2
     EV%g_ix = neq - 1 ! EV%g_ix+2 is quadrupole
@@ -1164,6 +1166,19 @@
                 end if
             end do
         end if
+    end if
+
+    ! Rayleigh templates, at the end so that other indices do not depend on them
+    EV%n_ray_tens = 0
+    n_ray = CP%NumRayleighTemplates()
+    if (n_ray > 0) then
+        ray_size = n_ray*(EV%lmaxt - 1 + 2*(EV%lmaxpolt - 1))
+        if (.not. EV%TensTightCoupling) then
+            EV%n_ray_tens = n_ray
+            EV%ray_tens_ix = neq + 1
+            neq = neq + ray_size
+        end if
+        if (present(maxeq)) maxeq = maxeq + ray_size
     end if
 
     EV%TensEqsToPropagate = neq
@@ -1740,12 +1755,13 @@
 
     end subroutine output
 
-    subroutine outputt(EV, yt, n, tau, dt, dte, dtb)
+    subroutine outputt(EV, yt, n, tau, dt, dte, dtb, rayleigh_sources)
     ! calculate the tensor sources for open and closed case
     implicit none
     integer n
     type(EvolutionVars) :: EV
     real(dl), target :: yt(n), ytprime(n)
+    real(dl), intent(out), optional :: rayleigh_sources(:) ! of the Rayleigh templates
     real(dl) tau, dt, dte, dtb, x, polterdot, polterddot, prefac
     real(dl) pig, pigdot, octg, aux, polter, shear, a
     real(dl) sinhxr, cothxor
@@ -1800,10 +1816,14 @@
 
         dtb = 15._dl/4._dl*EV%q*State%curvature_radius/k/prefac &
             *(visibility*(2._dl*cothxor*polter + polterdot) + dvisibility*polter)
+
+        if (present(rayleigh_sources)) call GetRayleighTensorSources(EV, rayleigh_sources, yt, ytprime, tau, opacity, &
+            dopacity, ddopacity, exptau, shear, sinhxr, cothxor, prefac, polter, polterdot, polterddot)
     else
         dt = 0._dl
         dte = 0._dl
         dtb = 0._dl
+        if (present(rayleigh_sources)) rayleigh_sources = 0
     end if
 
     end subroutine outputt
@@ -2628,6 +2648,10 @@
 
     aytprime(ixt_H) = -k*shear
 
+    if (EV%n_ray_tens > 0) call RayleighTensorDerivs(EV, ayt, aytprime, tau, a, opacity)
+
     end subroutine derivst
+
+    include "equations_tensor_rayleigh.f90"
 
     end module GaugeInterface

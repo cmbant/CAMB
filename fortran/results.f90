@@ -216,6 +216,10 @@
         ! Spectra of the Rayleigh templates, (l, CT_Temp:CT_Cross, p, q) for field 1 of template p and field 2 of
         ! template q, where p, q = 0 is the primary and p = i is power 2i + 2 of the frequency
         real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh
+        ! The same for the lensed spectra, only calculated when requested (see lensing LensRayleighCls)
+        real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh_lensed
+        ! and for tensors, including BB
+        real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh_tensor
     contains
     procedure :: InitCls => TCLdata_InitCls
     procedure :: FreeCls => TCLdata_FreeCls
@@ -4012,6 +4016,8 @@
     if (allocated(this%Cl_Scalar_Array)) deallocate(this%Cl_Scalar_Array)
     if (allocated(this%Cl_lensed)) deallocate(this%Cl_lensed)
     if (allocated(this%Cl_rayleigh)) deallocate(this%Cl_rayleigh)
+    if (allocated(this%Cl_rayleigh_lensed)) deallocate(this%Cl_rayleigh_lensed)
+    if (allocated(this%Cl_rayleigh_tensor)) deallocate(this%Cl_rayleigh_tensor)
     this%lmax_lensed = 0
 
     end subroutine TCLdata_FreeCls
@@ -4024,6 +4030,7 @@
         call CheckLoadedHighLTemplate
         if (CP%WantScalars) then
             if (allocated(this%Cl_rayleigh)) deallocate(this%Cl_rayleigh)
+            if (allocated(this%Cl_rayleigh_lensed)) deallocate(this%Cl_rayleigh_lensed)
             if (allocated(this%Cl_scalar)) deallocate(this%Cl_scalar)
             allocate(this%Cl_scalar(CP%Min_l:CP%Max_l, C_Temp:State%Scalar_C_last), source=0._dl)
             if (CP%Want_cl_2D_Array) then
@@ -4041,6 +4048,7 @@
         end if
 
         if (CP%WantTensors) then
+            if (allocated(this%Cl_rayleigh_tensor)) deallocate(this%Cl_rayleigh_tensor)
             if (allocated(this%Cl_tensor)) deallocate(this%Cl_tensor)
             allocate(this%Cl_tensor(CP%Max_l_tensor, CT_Temp:CT_Cross), source=0._dl)
         end if
@@ -4261,6 +4269,7 @@
         ! Otherwise Norm already set correctly
         this%Cl_tensor(CP%Min_l:CP%Max_l_tensor, CT_Temp:CT_Cross) = &
             this%Cl_tensor(CP%Min_l:CP%Max_l_tensor, CT_Temp:CT_Cross)*Norm
+        if (allocated(this%Cl_rayleigh_tensor)) this%Cl_rayleigh_tensor = this%Cl_rayleigh_tensor*Norm
     end if
 
     end subroutine TCLdata_NormalizeClsAtL

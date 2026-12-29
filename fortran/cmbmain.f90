@@ -89,7 +89,7 @@
     real(dl), dimension(:, :, :), allocatable :: iCl_Array
     ! Full covariance at each L (alternative more general arrangement to above)
 
-    real(dl), dimension(:, :, :, :), allocatable :: iCl_rayleigh
+    real(dl), dimension(:, :, :, :), allocatable :: iCl_rayleigh, iCl_rayleigh_tens
     ! Spectra of the Rayleigh templates (l_index, CT_Temp:CT_Cross, template 1, template 2), see TCLdata
 
     real(dl), parameter :: qmin0 = 0.1_dl
@@ -336,7 +336,7 @@
 
     if (global_error_flag == 0) then
         call InitSourceInterpolation(ScaledSrc, ThisSources%SourceNum, ScaledSrcT, ddScaledSrcT)
-        if (CP%WantScalars .and. allocated(ThisSources%RayleighSrc)) call InitSourceInterpolation( &
+        if (allocated(ThisSources%RayleighSrc)) call InitSourceInterpolation( &
             ThisSources%RayleighSrc, size(ThisSources%RayleighSrc, 2), RaySrcT, ddRaySrcT)
 
         max_bessels_l_index = ThisCT%ls%nl
@@ -446,7 +446,8 @@
 
         call CalcLimberScalCls(State%CLdata%CTransScal)
         call CalcScalCls(State%CLdata%CTransScal)
-        if (allocated(State%CLdata%CTransScal%Delta_rayleigh)) call CalcRayleighCls(State%CLdata%CTransScal)
+        if (allocated(State%CLdata%CTransScal%Delta_rayleigh)) &
+            call CalcRayleighCls(State%CLdata%CTransScal, .false., iCl_rayleigh)
         if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'CalcScalCls'
     end if
 
@@ -459,6 +460,8 @@
     if (CP%WantTensors .and. global_error_flag == 0) then
         allocate(iCl_tensor(State%CLdata%CTransTens%ls%nl, CT_Temp:CT_Cross), source=0._dl)
         call CalcTensCls(State%CLdata%CTransTens, GetInitPowerArrayTens)
+        if (allocated(State%CLdata%CTransTens%Delta_rayleigh)) &
+            call CalcRayleighCls(State%CLdata%CTransTens, .true., iCl_rayleigh_tens)
         if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'CalcTensCls'
     end if
 
@@ -472,6 +475,7 @@
     if (CP%WantScalars .and. allocated(iCl_scalar)) deallocate(iCl_scalar)
     if (CP%WantScalars .and. allocated(iCl_Array)) deallocate(iCl_Array)
     if (allocated(iCl_rayleigh)) deallocate(iCl_rayleigh)
+    if (allocated(iCl_rayleigh_tens)) deallocate(iCl_rayleigh_tens)
     if (CP%WantVectors .and. allocated(iCl_vector)) deallocate(iCl_vector)
     if (CP%WantTensors .and. allocated(iCl_tensor)) deallocate(iCl_tensor)
 
@@ -1112,7 +1116,7 @@
     end subroutine DoSourcek
 
     subroutine GetSourceMem
-    integer :: err, nlimb, i, n_rayleigh
+    integer :: err, nlimb, i, n_rayleigh, n_components
 
     nlimb = 0
     if (CP%WantScalars) then
@@ -1151,9 +1155,11 @@
 
     if (allocated(ThisSources%RayleighSrc)) deallocate(ThisSources%RayleighSrc)
     n_rayleigh = CP%NumRayleighTemplates()
-    if (CP%WantScalars .and. n_rayleigh > 0) then
-        allocate(ThisSources%RayleighSrc(ThisSources%Evolve_q%npoints, 2*n_rayleigh, State%TimeSteps%npoints), &
-            source=0._dl, stat=err)
+    if (n_rayleigh > 0) then
+        ! T and E sources of each template for scalars, T, E and B for tensors
+        n_components = merge(2, 3, CP%WantScalars)
+        allocate(ThisSources%RayleighSrc(ThisSources%Evolve_q%npoints, n_components*n_rayleigh, &
+            State%TimeSteps%npoints), source=0._dl, stat=err)
         if (err /= 0) call GlobalError('Sources requires too much memory to allocate', error_unsupported_params)
     end if
 
@@ -1408,8 +1414,14 @@
         call GaugeInterface_EvolveTens(EV, tau, yt, tauend, tol, ind, rk, wt)
         if (global_error_flag /= 0) return
 
-        call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
-            ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
+        if (allocated(ThisSources%RayleighSrc)) then
+            call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
+                ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j), &
+                ThisSources%RayleighSrc(EV%q_ix, :, j))
+        else
+            call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
+                ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
+        end if
     end do
 
     end subroutine CalcTensorSources
@@ -1968,7 +1980,7 @@
     end if
 
     call Init_ClTransfer(ThisCT)
-    if (CP%WantScalars .and. allocated(ThisSources%RayleighSrc)) &
+    if (allocated(ThisSources%RayleighSrc)) &
         allocate(ThisCT%Delta_rayleigh(size(ThisSources%RayleighSrc, 2), size(ThisCT%Delta_p_l_k, 2), &
         ThisCT%q%npoints), source=0._dl)
 
@@ -2535,10 +2547,12 @@
     real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, BessIntBoostL, tail_lmax, tau, fac
     logical :: scalar_lens, lens_cmb, narrow_window, used, any_cmb
-    ! Rayleigh templates: number, their interpolated sources, and T, E sources for each times the time step
-    integer :: n_rayleigh
+    ! Rayleigh templates: number of template sources (T, E and for tensors B for each power of frequency), their
+    ! interpolated values, and those times the time step
+    integer :: n_rayleigh_src
     type(IntegrationVars) :: IVray
-    real(dl), allocatable :: src_rayleigh(:, :, :, :)
+    real(dl), allocatable :: src_rayleigh(:, :, :)
+    logical :: have_J ! whether J_all is set for the time steps of the CMB sources
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     nsource = ThisSources%SourceNum
@@ -2602,12 +2616,11 @@
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
     allocate(src(State%TimeSteps%npoints, 4:nsource, nq), J_all(bessel_block, State%TimeSteps%npoints))
-    n_rayleigh = 0
+    n_rayleigh_src = 0
     if (allocated(ThisCT%Delta_rayleigh)) then
-        n_rayleigh = size(ThisCT%Delta_rayleigh, 1)/2
-        allocate(IVray%Source_q(State%TimeSteps%npoints, 2*n_rayleigh), source=0._dl)
-        ! (arranged for IntegrateBlock2, which takes three sources per time step and uses two)
-        allocate(src_rayleigh(3, State%TimeSteps%npoints, n_rayleigh, nq))
+        n_rayleigh_src = size(ThisCT%Delta_rayleigh, 1)
+        allocate(IVray%Source_q(State%TimeSteps%npoints, n_rayleigh_src), source=0._dl)
+        allocate(src_rayleigh(State%TimeSteps%npoints, n_rayleigh_src, nq))
     end if
 
     do i = 1, nq
@@ -2620,10 +2633,10 @@
         do s_ix = 4, nsource
             src(:, s_ix, i) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
         end do
-        if (n_rayleigh > 0) call SetRayleighSources(i)
+        if (n_rayleigh_src > 0) call SetRayleighSources(i)
     end do
     deallocate(IV%Source_q)
-    if (n_rayleigh > 0) deallocate(IVray%Source_q)
+    if (n_rayleigh_src > 0) deallocate(IVray%Source_q)
 
     ! Use the integral at lower l for correlations with the CMB, even if using Limber for windows
     if (lens_cmb) ThisCT%Delta_lens_cmb(:, q_first:q_first + nq - 1) = &
@@ -2638,8 +2651,10 @@
             any_cmb = any(do_cmb(j1:j2, i))
             n1 = n_start(jb, i)
             n = n_end(jb, i) - n1 + 1
+            have_J = .false.
             if (any_cmb .and. n > 0) then
                 if (nsource > 3 .or. nsource == 3 .and. .not. all(limber_phi(j1:j2, i))) then
+                    have_J = .true.
                     call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src3(1, n1, i), sums(1, 1), sums(1, 2), sums(1, 3), J_all(1, n1))
                 else
@@ -2650,7 +2665,7 @@
                 sums(:, :min(nsource, 3)) = 0
             end if
             if (nsource > 3) call IntegrateOtherSources(i)
-            if (n_rayleigh > 0 .and. any_cmb .and. n > 0) call IntegrateRayleighSources(i)
+            if (n_rayleigh_src > 0 .and. any_cmb .and. n > 0) call IntegrateRayleighSources(i)
 
             associate(Delta => ThisCT%Delta_p_l_k(:, :, q_first + i - 1))
                 do j = j1, j2
@@ -2727,29 +2742,29 @@
     subroutine SetRayleighSources(i)
     ! Get the Rayleigh template sources for wavenumber i of the batch (after SetSources)
     integer, intent(in) :: i
-    integer :: p
+    integer :: s_ix
 
     IVray%q = IV%q
     call InterpolateSources(IVray, RaySrcT, ddRaySrcT)
-    do p = 1, n_rayleigh
-        src_rayleigh(1, :, p, i) = IVray%Source_q(:, 2*p - 1)*State%TimeSteps%dpoints
-        src_rayleigh(2, :, p, i) = IVray%Source_q(:, 2*p)*State%TimeSteps%dpoints
+    do s_ix = 1, n_rayleigh_src
+        src_rayleigh(:, s_ix, i) = IVray%Source_q(:, s_ix)*State%TimeSteps%dpoints
     end do
 
     end subroutine SetRayleighSources
 
     subroutine IntegrateRayleighSources(i)
-    ! T and E transfer functions of each Rayleigh template, for the multipoles and time steps of the primary ones
+    ! Transfer functions of each Rayleigh template source, for the multipoles and time steps of the primary ones
     integer, intent(in) :: i
-    real(dl) :: total(bessel_block, 2)
-    integer :: p, j
+    real(dl) :: total(bessel_block)
+    integer :: s_ix, j
 
-    do p = 1, n_rayleigh
-        call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
-            src_rayleigh(1, n1, p, i), total(1, 1), total(1, 2))
+    if (.not. have_J) call BesselBlock(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
+        J_all(1, n1))
+    do s_ix = 1, n_rayleigh_src
+        total = IntegrateBlock(n, J_all(1, n1), src_rayleigh(n1, s_ix, i))
         do j = j1, j2
             if (do_cmb(j, i) .and. l_sample_cmb(j)) &
-                ThisCT%Delta_rayleigh(2*p - 1:2*p, j, q_first + i - 1) = total(j - j1 + 1, 1:2)
+                ThisCT%Delta_rayleigh(s_ix, j, q_first + i - 1) = total(j - j1 + 1)
         end do
     end do
 
@@ -4557,51 +4572,69 @@
 
     end subroutine CalcScalCls
 
-    subroutine CalcRayleighCls(CTrans)
-    ! T and E spectra of the primary and Rayleigh templates and their cross spectra (flat models)
+    subroutine CalcRayleighCls(CTrans, tensors, iCl)
+    ! Spectra of the primary and Rayleigh templates and their cross spectra, for scalars (T, E) or tensors (T, E, B),
+    ! normalized as in CalcScalCls or CalcTensCls (flat models)
     type(ClTransferData) :: CTrans
-    integer j, q_ix, p, p2, n
-    real(dl) ell, ctnorm, dbletmp
-    real(dl), allocatable :: weights(:), dT(:), dE(:), cl(:, :, :)
+    logical, intent(in) :: tensors
+    real(dl), allocatable, intent(out) :: iCl(:, :, :, :) ! (l, CT_Temp:CT_Cross, p, q)
+    integer j, q_ix, p, p2, n, ncomp, c
+    real(dl) ell, ctnorm, dbletmp, power, fac(CT_Temp:CT_Cross)
+    real(dl), allocatable :: weights(:), X(:, :), cl(:, :, :)
 
-    n = size(CTrans%Delta_rayleigh, 1)/2
+    ncomp = merge(3, 2, tensors)
+    n = size(CTrans%Delta_rayleigh, 1)/ncomp
     allocate(weights(CTrans%q%npoints))
     do q_ix = 1, CTrans%q%npoints
-        weights(q_ix) = CTrans%q%dpoints(q_ix)/CTrans%q%points(q_ix)*CP%InitPower%ScalarPower(CTrans%q%points(q_ix))
+        if (tensors) then
+            power = CP%InitPower%TensorPower(CTrans%q%points(q_ix))
+        else
+            power = CP%InitPower%ScalarPower(CTrans%q%points(q_ix))
+        end if
         if (global_error_flag /= 0) return
+        weights(q_ix) = CTrans%q%dpoints(q_ix)/CTrans%q%points(q_ix)*power
     end do
-    allocate(iCl_rayleigh(CTrans%ls%nl, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
+    allocate(iCl(CTrans%ls%nl, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
 
-    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(j, q_ix, p, p2, ell, ctnorm, dbletmp, dT, dE, cl)
-    allocate(dT(0:n), dE(0:n), cl(CT_Temp:CT_Cross, 0:n, 0:n))
+    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(j, q_ix, p, p2, c, ell, ctnorm, dbletmp, fac, X, cl)
+    allocate(X(0:n, ncomp), cl(CT_Temp:CT_Cross, 0:n, 0:n))
     !$OMP DO SCHEDULE(STATIC, 4)
     do j = 1, min(CTrans%ls%nl, CTrans%max_index_nonlimber)
         cl = 0
         do q_ix = 1, CTrans%q%npoints
-            dT(0) = CTrans%Delta_p_l_k(1, j, q_ix)
-            dE(0) = CTrans%Delta_p_l_k(2, j, q_ix)
+            X(0, :) = CTrans%Delta_p_l_k(1:ncomp, j, q_ix)
             do p = 1, n
-                dT(p) = CTrans%Delta_rayleigh(2*p - 1, j, q_ix)
-                dE(p) = CTrans%Delta_rayleigh(2*p, j, q_ix)
+                X(p, :) = CTrans%Delta_rayleigh(ncomp*(p - 1) + 1:ncomp*p, j, q_ix)
             end do
             do p2 = 0, n
                 do p = 0, n
-                    cl(CT_Temp, p, p2) = cl(CT_Temp, p, p2) + weights(q_ix)*dT(p)*dT(p2)
-                    cl(CT_E, p, p2) = cl(CT_E, p, p2) + weights(q_ix)*dE(p)*dE(p2)
-                    cl(CT_Cross, p, p2) = cl(CT_Cross, p, p2) + weights(q_ix)*dT(p)*dE(p2)
+                    do c = 1, ncomp ! TT, EE and for tensors BB
+                        cl(c, p, p2) = cl(c, p, p2) + weights(q_ix)*X(p, c)*X(p2, c)
+                    end do
+                    cl(CT_Cross, p, p2) = cl(CT_Cross, p, p2) + weights(q_ix)*X(p, CT_Temp)*X(p2, CT_E)
                 end do
             end do
         end do
-        ! Normalization as in CalcScalCls
         ell = real(CTrans%ls%l(j), dl)
         ctnorm = (ell*ell - 1)*(ell + 2)*ell
-        dbletmp = (ell*(ell + 1))/OutputDenominator*const_fourpi
-        iCl_rayleigh(j, CT_Temp, :, :) = cl(CT_Temp, :, :)*dbletmp
-        iCl_rayleigh(j, CT_E, :, :) = cl(CT_E, :, :)*dbletmp*ctnorm
-        iCl_rayleigh(j, CT_Cross, :, :) = cl(CT_Cross, :, :)*dbletmp*sqrt(ctnorm)
+        if (tensors) then
+            dbletmp = (ell*(ell + 1))/OutputDenominator*const_pi/4
+            fac(CT_Temp) = dbletmp*ctnorm
+            if (CTrans%ls%l(j) == 1) dbletmp = 0
+            fac(CT_E:CT_B) = dbletmp
+        else
+            dbletmp = (ell*(ell + 1))/OutputDenominator*const_fourpi
+            fac(CT_Temp) = dbletmp
+            fac(CT_E) = dbletmp*ctnorm
+            fac(CT_B) = 0
+        end if
+        fac(CT_Cross) = dbletmp*sqrt(ctnorm)
+        do c = CT_Temp, CT_Cross
+            iCl(j, c, :, :) = cl(c, :, :)*fac(c)
+        end do
     end do
     !$OMP END DO
-    deallocate(dT, dE, cl)
+    deallocate(X, cl)
     !$OMP END PARALLEL
 
     end subroutine CalcRayleighCls
@@ -4787,6 +4820,20 @@
             do i = CT_Temp, CT_Cross
                 call ls%InterpolateClArr(iCl_tensor(1, i), State%CLdata%Cl_tensor(ls%lmin, i))
             end do
+            if (allocated(iCl_rayleigh_tens)) then
+                n = ubound(iCl_rayleigh_tens, 3)
+                allocate(State%CLdata%Cl_rayleigh_tensor(CP%Max_l_tensor, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
+                do j = 0, n
+                    do i = 0, n
+                        do k = CT_Temp, CT_Cross
+                            call ls%InterpolateClArr(iCl_rayleigh_tens(1, k, i, j), &
+                                State%CLdata%Cl_rayleigh_tensor(ls%lmin, k, i, j))
+                        end do
+                    end do
+                end do
+                ! Primary spectra exactly as Cl_tensor
+                State%CLdata%Cl_rayleigh_tensor(:, :, 0, 0) = State%CLdata%Cl_tensor
+            end if
         end associate
     end if
 
@@ -4815,6 +4862,7 @@
     if (allocated(iCl_tensor)) deallocate(iCl_tensor)
     if (allocated(iCl_Array)) deallocate(iCl_Array)
     if (allocated(iCl_rayleigh)) deallocate(iCl_rayleigh)
+    if (allocated(iCl_rayleigh_tens)) deallocate(iCl_rayleigh_tens)
     if (allocated(TempSources)) deallocate(TempSources)
     if (allocated(ScaledSrcT)) deallocate(ScaledSrcT, ddScaledSrcT)
     if (allocated(RaySrcT)) deallocate(RaySrcT, ddRaySrcT)
