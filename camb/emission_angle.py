@@ -128,6 +128,8 @@ def get_emission_delay_BB(
     pars = params.copy()
     # only the linear unlensed scalar spectra are used
     pars.WantCls = True
+    pars.WantScalars = True
+    pars.Want_CMB = True
     pars.WantTransfer = False
     pars.DoLensing = False
     pars.NonLinear = model.NonLinear_none

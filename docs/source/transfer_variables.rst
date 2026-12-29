@@ -46,6 +46,10 @@ So for example, requesting var1='delta_baryon', var2='Weyl' or alternatively var
 would get the power spectrum for the cross-correlation of the baryon density with the Weyl potential.
 All density variables :math:`\Delta_i` here are synchronous gauge.
 
+The massive neutrino perturbation is less accurate than the total matter at high redshift: with default settings and one
+0.06 eV neutrino, the ``delta_nu`` power spectrum has errors up to 0.5% for :math:`z\le 1`, but 10% at :math:`z=30` and
+20% at :math:`z=100`. If needed, increase ``Accuracy.neutrino_q_boost`` and ``Accuracy.lAccuracyBoost`` (e.g. to 4).
+
 When a nonlinear spectrum is requested, the linear spectrum is formed from the requested transfer variables,
 but the same default matter-spectrum nonlinear correction is applied to every ``var1``/``var2`` pair that does not include
 a velocity. Thus, for example, nonlinear ``delta_cdm`` :math:`\times` ``delta_cdm`` is not a separately calibrated
@@ -85,8 +89,8 @@ Transfer_Tmat               6     :math:`\Delta_{T_m}`, matter temperature pertu
 Transfer_tot                7     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu}{\rho_c+\rho_b+\rho_\nu}`,
                                   CDM+baryons+massive neutrino density
 Transfer_nonu               8     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b}{\rho_b+\rho_c}`, CDM+baryon  density
-Transfer_tot_de             9     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu +\rho_{ de}\Delta_{de}}{\rho_c+\rho_b+\rho_\nu}`,
-                                  CDM+baryons+massive neutrinos+ dark energy (numerator only)  density
+Transfer_tot_de             9     Same as ``delta_tot_de`` above, including radiation and dark energy
+                                  in the numerator
 Transfer_Weyl              10     :math:`k^2\Psi\equiv k^2(\phi+\psi)/2`,
                                   the Weyl potential scaled by :math:`k^2` to scale in :math:`k` like a density.
 Transfer_Newt_vel_cdm      11     :math:`-v_{N,c}\, k/{\cal H}` (where :math:`v_{N,c}` is the

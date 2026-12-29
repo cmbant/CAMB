@@ -3340,7 +3340,10 @@ class CambTest(unittest.TestCase):
         args = {"kmax": 10, "lmax": 300, "non_linear": False, "include_reionization": False}
         ls = np.array([10, 50, 100, 200, 260])
         BB = emission_angle.get_emission_delay_BB(pars, lsamp=ls, **args)
+        # does not depend on which spectra are requested
+        pars.WantScalars = False
         np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, **args)(ls), rtol=0.02)
+        pars.WantScalars = True
         np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, acc=1.5, **args)(ls), rtol=0.02)
 
     def testNonLinear21cmWindowRedshift(self):

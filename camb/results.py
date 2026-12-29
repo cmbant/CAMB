@@ -662,6 +662,9 @@ class CAMBdata(F2003Class):
         horizon (their anisotropic stress is then zero); set ``DoLateRadTruncation=False`` in the parameters if these are
         needed accurately.
 
+        With ``Do21cm=True``, ``delta_photon``, ``delta_neutrino`` and ``delta_nu`` are instead the 21cm monopole,
+        velocity and matter temperature sources (see :ref:`transfer-variables`).
+
         :param q: wavenumber values to calculate (or array of k values)
         :param eta: array of requested conformal times to output
         :param vars: list of variable names or sympy symbolic expressions to output (using camb.symbolic)
@@ -754,6 +757,7 @@ class CAMBdata(F2003Class):
     def get_redshift_evolution(self, q, z, vars=model.evolve_names, lAccuracyBoost=4):
         """
         Get the mode evolution as a function of redshift for some k values.
+        See :meth:`get_time_evolution` for the variables.
 
         :param q: wavenumber values to calculate (or array of k values)
         :param z: array of redshifts to output
@@ -1481,7 +1485,8 @@ class CAMBdata(F2003Class):
           CMB :math:`C_\ell` and :math:`\mu K` units for lensing cross.
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
         :return: dictionary of power spectrum arrays, indexed by TxT, TxE, PxW1, W1xW2, custom_name_1xT... etc.
-                 Note that P is the lensing deflection, lensing windows Wx give convergence.
+                 P is the lensing deflection, or the lensing potential if ``raw_cl=True``. Lensing windows Wx give
+                 convergence.
         """
 
         old_val = None
@@ -1528,14 +1533,14 @@ class CAMBdata(F2003Class):
     def get_source_cls_dict(self, params=None, lmax=None, raw_cl=False):
         r"""
         Get all source window function and CMB lensing and cross power spectra. Does not include CMB spectra.
-        Note that P is the deflection angle, but lensing windows return the kappa power.
+        P is the lensing deflection, or the lensing potential if ``raw_cl=True``. Lensing windows give convergence.
 
         :param params: optional :class:`~.model.CAMBparams` instance with parameters to use. If None, must have
           previously set parameters and called :meth:`calc_power_spectra`
           (e.g. if you got this instance using :func:`.camb.get_results`),
         :param lmax: maximum :math:`\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :return: dictionary of power spectrum arrays, indexed by PXP, PxW1, W1xW2, ... etc.
+        :return: dictionary of power spectrum arrays, indexed by PxP, PxW1, W1xW2, ... etc.
         """
 
         cls = self.get_cmb_unlensed_scalar_array_dict(params, lmax=lmax, raw_cl=raw_cl)
