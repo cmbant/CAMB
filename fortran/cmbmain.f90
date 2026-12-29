@@ -486,13 +486,14 @@
     end subroutine ClTransferToCl
 
     subroutine CalcLimberScalCls(CTrans)
-    type(ClTransferData) :: CTrans
+    type(ClTransferData), target :: CTrans
+    type(LimberRec), pointer :: LimbRec, LimbRec2
     integer ell, i, j, n, n1, n2, s_ix, s_ix2
     real(dl) Cl, reall, fac
     real(dl), allocatable :: power(:)
 
     if (CTrans%NumSources < 3) return
-    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Cl, ell, reall, fac, i, j, n, n1, n2, s_ix, s_ix2, power)
+    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Cl, ell, reall, fac, i, j, n, n1, n2, s_ix, s_ix2, power, LimbRec, LimbRec2)
     allocate(power(State%TimeSteps%npoints))
     !$OMP DO SCHEDULE(DYNAMIC)
     do ell = 1, CTrans%ls%nl
@@ -515,21 +516,22 @@
             do j = merge(1, i, i < 0), State%num_redshiftwindows
                 s_ix2 = 3 + j
                 if (.not. UsesLimber(s_ix2, ell)) cycle
-                associate(LimbRec => CTrans%Limber_windows(s_ix, ell), LimbRec2 => CTrans%Limber_windows(s_ix2, ell))
-                    Cl = 0
-                    do n = max(LimbRec%n1, LimbRec2%n1), min(LimbRec%n2, LimbRec2%n2)
-                        ! Actually integral over chi; source has sqrt( chi dchi)
-                        Cl = Cl + LimbRec%Source(n)*LimbRec2%Source(n)*power(n)
+                ! Don't use associate to avoid ifort omp bug
+                LimbRec => CTrans%Limber_windows(s_ix, ell)
+                LimbRec2 => CTrans%Limber_windows(s_ix2, ell)
+                Cl = 0
+                do n = max(LimbRec%n1, LimbRec2%n1), min(LimbRec%n2, LimbRec2%n2)
+                    ! Actually integral over chi; source has sqrt( chi dchi)
+                    Cl = Cl + LimbRec%Source(n)*LimbRec2%Source(n)*power(n)
+                end do
+                if (allocated(LimbRec%DensCorr) .and. allocated(LimbRec2%DensCorr)) then
+                    ! Next-order Limber for the density terms, see GetLimberDensityCorrection
+                    do n = max(LimbRec%n1, LimbRec2%n1, lbound(LimbRec%Dens, 1), lbound(LimbRec2%Dens, 1)), &
+                        min(LimbRec%n2, LimbRec2%n2, ubound(LimbRec%Dens, 1), ubound(LimbRec2%Dens, 1))
+                        Cl = Cl - (LimbRec%Dens(n)*LimbRec2%DensCorr(n) + &
+                            LimbRec%DensCorr(n)*LimbRec2%Dens(n))*power(n)
                     end do
-                    if (allocated(LimbRec%DensCorr) .and. allocated(LimbRec2%DensCorr)) then
-                        ! Next-order Limber for the density terms, see GetLimberDensityCorrection
-                        do n = max(LimbRec%n1, LimbRec2%n1, lbound(LimbRec%Dens, 1), lbound(LimbRec2%Dens, 1)), &
-                            min(LimbRec%n2, LimbRec2%n2, ubound(LimbRec%Dens, 1), ubound(LimbRec2%Dens, 1))
-                            Cl = Cl - (LimbRec%Dens(n)*LimbRec2%DensCorr(n) + &
-                                LimbRec%DensCorr(n)*LimbRec2%Dens(n))*power(n)
-                        end do
-                    end if
-                end associate
+                end if
 
                 fac = (2*const_pi**2)/const_fourpi/(reall + 0.5_dl)**3 ! fourpi because multiplied by fourpi later
                 if (j >= 1) then
@@ -618,7 +620,7 @@
             W => State%Redshift_W(i)
             s_dens = ThisSources%SourceNum + W%limber_dens_index
             has_dens = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2)
-            next_order = has_dens
+            next_order = has_dens .and. Win_NextOrderLimber(W, CP)
             if (next_order) next_order = DensitySmoothForLimber(W, s_ix, s_dens, nd1, nd2, low_switch)
             ell_limb = Win_Limber_ell(W, CP, ThisCT%ls%l(ThisCT%ls%nl), low_switch)
         end if
@@ -1995,6 +1997,8 @@
                     chi_max = max(chi_max, State%tau0 - State%Redshift_W(w_ix)%tau_start)
             end do
             dk2 = min(dk_lens, dk*State%tau0/max(chi_max, 1._dl))
+            ! The correlation of the CMB with a window has period 2*pi/(tau0 + chi)
+            if (CP%Want_CMB) dk2 = min(dk2, dk*2*State%tau0/(State%tau0 + chi_max))
             if (allocated(window_qmax) .and. CP%CustomSources%num_custom_sources == 0) then
                 q_win = 0
                 do w_ix = 1, State%num_redshiftwindows

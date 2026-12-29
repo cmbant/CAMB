@@ -1576,7 +1576,7 @@
                 sources(3 + w_ix) = sources(3 + w_ix)/w%Fq
 
                 if (w%limber_dens_index > 0) then
-                    ! density source alone, for the next-order Limber correction (kept after all other sources)
+                    ! density source alone, for next-order Limber and sharp window edges (kept after all other sources)
                     lix = 3 + State%num_redshiftwindows + State%num_extra_redshiftwindows + &
                         CP%CustomSources%num_custom_sources + w%limber_dens_index
                     if (size(sources) >= lix) sources(lix) = counts_density_source/w%Fq

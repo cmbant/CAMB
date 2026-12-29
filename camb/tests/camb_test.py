@@ -2511,6 +2511,21 @@ class CambTest(unittest.TestCase):
                 norm = np.sqrt(ref["W1xW1"][60:] * ref[f"W{i}xW{i}"][60:])
                 self.assertLess(np.max(np.abs(cls[f"W1xW{i}"][60:] - ref[f"W1xW{i}"][60:]) / norm), tol)
 
+        # No spurious redshift distortion power without the density term or with the lower accuracy target either
+        pars.SourceWindows = [tophat(0.8, 1.2)]
+        pars.SourceTerms.limber_windows = True
+        total = camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:]
+        pars.SourceTerms.counts_density = False
+        self.assertLess(np.max(camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:] / total), 0.02)
+        pars.SourceTerms.counts_density = True
+        accuracy_target = camb.config.AccuracyTarget
+        try:
+            camb.config.AccuracyTarget = 0
+            low = camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:]
+        finally:
+            camb.config.AccuracyTarget = accuracy_target
+        np.testing.assert_allclose(low, total, rtol=0.1)
+
     def testWindowPeakAtZeroRedshift(self):
         # The largest W(z) being at z=0 must not give an infinite k range
         z = np.linspace(0, 0.5, 60)

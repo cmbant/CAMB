@@ -651,7 +651,8 @@
                 this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
                 this%Redshift_W(nu_i)%mag_index = this%num_extra_redshiftwindows
             end if
-            if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
+            ! (also needed for windows with sharp edges when not using next-order Limber)
+            if (this%Redshift_W(nu_i)%kind == window_counts .and. this%CP%SourceTerms%limber_windows) then
                 this%num_limber_dens_sources = this%num_limber_dens_sources + 1
                 this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
             end if
