@@ -28,7 +28,8 @@ derivations, tests, and a comparison with the integral equation methods of CLASS
 - **Integration** uses a new Runge-Kutta method with longer steps, for four wavenumbers at a time.
 - **Line of sight integrals** are vectorized for flat models, with fewer times and wavenumbers, and non-flat Bessel functions
   are faster.
-- HMcode, lensing and bispectra are also faster.
+- HMcode, lensing, bispectra and pseudo-`C_l` coupling matrices are also faster (the matrices by over 100 times at
+  `lmax = 2000`).
 
 Time in seconds with one thread, after the first call, for builds from source:
 
@@ -68,7 +69,8 @@ Some models and options change by more:
   Correlations of the lensing potential with T and E were wrong by up to about 40% in runs with windows, and 21cm window
   spectra were 1% too high at `z = 50` and 3% at `z = 100`.
 - **Open models:** TT at `L = 18` was too low, by 0.3% for `omk = 0.05` and 1% for `omk = 0.15`.
-- **Very closed models:** for `omk = -0.3`, tensor BB was 13% too low at `L = 3`, and EE 5% at `L = 2`. In runs without lensing, TT and EE were too low at high `l` (by 4% at `l = 2000` for `omk = -0.3`).
+- **Very closed models:** for `omk = -0.3`, tensor BB was 13% too low at `L = 3`, and EE 5% at `L = 2`. In
+  runs without lensing, TT and EE were too low at high `l` (by 4% at `l = 2000`).
 - **Heavy or sterile neutrinos:** species that behave as cold matter are treated as such in non-linear models, changing the
   power by 5e-3 for a total mass of 0.6 eV, and up to 2% with 5% of the dark matter in heavy sterile neutrinos
   ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).
