@@ -235,20 +235,19 @@ class CambSlowTest(unittest.TestCase):
             self.assertAlmostEqual(derived[name], expected_value, delta=5e-5 * abs(expected_value))
 
     def test_memory(self):
-        # Memory in use must not grow over repeated calls (mainly to detect compiler bugs). This uses a new process, as otherwise leaks can go into
-        # memory freed by earlier tests, with glibc set to return freed memory immediately (peak memory is no use, as
-        # it can include use before the loop).
-        if platform.system() != "Windows":
+        # Memory in use must not grow over repeated calls (mainly to detect compiler bugs). This uses a new process, as
+        # otherwise leaks can go into memory freed by earlier tests, with glibc set to return freed memory immediately
+        # (peak memory is no use, as it can include use before the loop). Only on Linux, as resident memory can also
+        # change without a leak where freed memory is not returned immediately (e.g. on macOS).
+        if platform.system() == "Linux":
             code = textwrap.dedent("""
-                import gc, os, resource, subprocess
+                import gc, resource
                 import camb
 
                 def memory():
                     # Current resident memory in MB
-                    if os.path.exists("/proc/self/statm"):
-                        with open("/proc/self/statm") as f:
-                            return int(f.read().split()[1]) * resource.getpagesize() / 1024**2
-                    return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())])) / 1024
+                    with open("/proc/self/statm") as f:
+                        return int(f.read().split()[1]) * resource.getpagesize() / 1024**2
 
                 for i in range(25):
                     if i == 5:
