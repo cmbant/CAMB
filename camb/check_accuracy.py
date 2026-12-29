@@ -93,7 +93,7 @@ LENSING_TOLERANCES = [(0, 9e-3), (5, 5e-3), (2500, 1e-2), (4000, 2e-2)]
 TENSOR_ONLY_RELATIVE_LMAX = 2000
 TENSOR_ONLY_ABSOLUTE_LMIN = 600
 TENSOR_ONLY_TAIL_RATIO_TOLERANCE = 1e-2
-# Interpolation in L is less accurate in the last sampled interval before max_l_tensor
+# Interpolation in L is less accurate in the last sampled interval before max_l_tensor (steps are small below L=200)
 TENSOR_ONLY_BB_EDGE_WIDTH = 50
 TENSOR_ONLY_BB_EDGE_TOLERANCE = 5e-2
 MPK_TOLERANCE = 1e-3
@@ -833,7 +833,7 @@ def compare_cls(standard: RunOutput, reference: RunOutput) -> list[StatRow]:
     reference_cls = reference.lensed_cls[: lmax + 1]
     ell = np.arange(lmax + 1)
     if bool(standard.params.WantTensors) and not bool(standard.params.WantScalars):
-        return compare_tensor_only_cls(standard_cls, reference_cls, ell)
+        return compare_tensor_only_cls(standard_cls, reference_cls, ell, int(standard.params.max_l_tensor))
 
     rows = []
     tt_ee_tolerances = tt_ee_tolerance_ranges_for_cls(standard.params, lmax)
@@ -903,7 +903,9 @@ def use_low_lmax_lensed_edge_tolerance(params, lmax: int) -> bool:
     )
 
 
-def compare_tensor_only_cls(standard_cls: np.ndarray, reference_cls: np.ndarray, ell: np.ndarray) -> list[StatRow]:
+def compare_tensor_only_cls(
+    standard_cls: np.ndarray, reference_cls: np.ndarray, ell: np.ndarray, max_l_tensor: int
+) -> list[StatRow]:
     rows = []
     relative_lmax = min(int(ell[-1]), TENSOR_ONLY_RELATIVE_LMAX)
     low_mask = (ell >= 2) & (ell <= relative_lmax)
@@ -937,7 +939,7 @@ def compare_tensor_only_cls(standard_cls: np.ndarray, reference_cls: np.ndarray,
         ell,
         low_mask,
     )
-    edge_start = min(int(ell[-1]) - TENSOR_ONLY_BB_EDGE_WIDTH, relative_lmax) + 1
+    edge_start = min(max(200, max_l_tensor - TENSOR_ONLY_BB_EDGE_WIDTH), relative_lmax) + 1
     bb_ranges = [
         RangeTolerance(0, edge_start, 2e-2),
         RangeTolerance(edge_start, relative_lmax + 1, TENSOR_ONLY_BB_EDGE_TOLERANCE, "lmax edge"),

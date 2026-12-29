@@ -3419,9 +3419,9 @@
     chi = ChiStart
 
     ! Integrate chi down in dissipative region
-    ! DoRangeIntTensor cuts off when phi gets small
+    ! DoRangeInt cuts off when phi gets small
     miny1 = 1.d-6/l/BessIntBoost
-    if ((nstart < State%TimeSteps%npoints - 1) .and. (y1dis/State%rofChi(ChiStart) > miny1)) then
+    if ((nstart < State%TimeSteps%npoints - 1) .and. (y1dis > miny1)) then
         y1 = y1dis
         nnow = nstart
         do nrange = 1, State%TimeSteps%count
@@ -4109,7 +4109,7 @@
     ! y1_is_olver: the incoming y1 is already u_olver(l, K, nu, chi) at the incoming chi.
 
     type(IntegrationVars) :: IV
-    integer l, nIntSteps, nstart, nend, isgn, i, step_ix, nSubSteps, last_ix, K
+    integer l, nIntSteps, nstart, nend, isgn, i, step_ix, nSubSteps, K
     real(dl) nu, dtau, num1, num2, delchi, scalel
     real(dl) nu2, chi, chiDisp, chiDispTop
 
