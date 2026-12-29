@@ -51,6 +51,29 @@
         logical :: open_below_alpha_cut = .false. ! K = -1 and alpha_gate < open_alpha_cut(l)
     end type OlverMode
 
+    ! Orders of the expansions in OlverMapTable
+    integer, parameter, public :: olver_x_order = 7, olver_w_order = 5
+    integer, parameter :: olver_c_order = 12
+
+    ! Expansion of the leading Olver map of the hyperspherical Bessel functions to the flat ones, for all modes and
+    ! chi <= chi_max with a given sign of the curvature K:
+    !     phi_l^nu(chi) = (chi/S_K(chi))*W*j_l(nu*chi*F),
+    ! where F = z/chi and W = F/sqrt(dz/dchi) are functions only of chi**2 and the turning point turn_chi. These are
+    ! smooth, also through the turning point, so polynomials in chi**2 and in log(cos_K(turn_chi)) converge quickly, where
+    ! cos_K(turn_chi)**2 = 1 - K*l(l+1)/nu**2 (the log moves the singularity at turn_chi = pi/2 for K=1 to infinity). The coefficients in chi**2 for each mode are then fast to calculate, and evaluating phi needs no
+    ! special functions other than j_l, unlike compute_olver_z_amp.
+    type, public :: OlverMapTable
+        integer :: K = 0
+        real(dl) :: chi_max = 0._dl, turn_max = 0._dl ! largest chi and turn_chi (chi_max = 0 if not used)
+        real(dl) :: log_c = 0._dl ! log(cos_K(turn_max))
+        ! Coefficients of powers of chi**2 (first index) and y = 2*log(cos_K(turn_chi))/log_c - 1
+        real(dl) :: F(olver_x_order, olver_c_order) = 0._dl, W(olver_w_order, olver_c_order) = 0._dl
+    contains
+    procedure :: Init => OlverMapTable_Init
+    procedure :: ValidFor => OlverMapTable_ValidFor
+    procedure :: Coefficients => OlverMapTable_Coefficients
+    end type OlverMapTable
+
     public :: phi_olver, u_olver, use_closed_endpoint_mode
     public :: olver_mode, u_olver_mode, phi_olver_mode
 
@@ -628,5 +651,172 @@
     invert_flat_action = z_turn*u
 
     end function invert_flat_action
+
+    subroutine OlverMapTable_Init(this, K, chi_max)
+    ! Set up the expansion for chi <= chi_max, by interpolation from Chebyshev nodes
+    class(OlverMapTable), intent(inout) :: this
+    integer, intent(in) :: K
+    real(dl), intent(in) :: chi_max
+    ! The maximum chi for which the expansions converge well. For K=1, F is singular where chi + turn_chi = pi.
+    real(dl), parameter :: chi_limit(-1:1) = [2.6_dl, 0._dl, 1.5_dl]
+    type(OlverMode) :: mode
+    real(dl), dimension(olver_x_order) :: s_x, chi_x
+    real(dl) :: s_w(olver_w_order), y(olver_c_order), F(olver_x_order, olver_c_order), W(olver_w_order, olver_c_order)
+    real(dl) :: F_s, D_s
+    integer :: i, j, m
+
+    this%K = K
+    this%chi_max = 0._dl
+    if (K == 0 .or. chi_max > chi_limit(K)) return ! (not used)
+    this%chi_max = chi_max
+
+    ! Include modes with turning points a bit beyond chi_max (any wider range that converges is useful at low l)
+    if (K == 1) then
+        this%turn_max = min(1.4_dl, max(0.9_dl, 1.15_dl*chi_max))
+        this%log_c = log(cos(this%turn_max))
+    else
+        this%turn_max = max(1.2_dl, 1.15_dl*chi_max)
+        this%log_c = log(cosh(this%turn_max))
+    end if
+
+    s_x = 0.5_dl*(1 + chebyshev_nodes(olver_x_order))
+    s_w = 0.5_dl*(1 + chebyshev_nodes(olver_w_order))
+    y = chebyshev_nodes(olver_c_order)
+    chi_x = chi_max*sqrt(s_x)
+    mode%K = K
+    do j = 1, olver_c_order
+        mode%alpha = 1._dl/sqrt(K*(1 - exp(this%log_c*(1 + y(j)))))
+        mode%turn_z = 1._dl/mode%alpha
+        mode%turn_chi = turning_point(1._dl, mode%alpha, K)
+        do i = 1, olver_x_order
+            F(i, j) = accurate_olver_z(mode, chi_x(i))/chi_x(i)
+        end do
+        call nodes_to_powers(olver_x_order, s_x, F(:, j))
+        ! W, from dz/dchi = F + 2*chi**2*dF/dchi**2
+        do i = 1, olver_w_order
+            F_s = 0._dl
+            D_s = 0._dl
+            do m = olver_x_order, 1, -1
+                F_s = F_s*s_w(i) + F(m, j)
+                D_s = D_s*s_w(i) + (2*m - 1)*F(m, j)
+            end do
+            W(i, j) = F_s/sqrt(D_s)
+        end do
+        call nodes_to_powers(olver_w_order, s_w, W(:, j))
+    end do
+    do i = 1, olver_x_order
+        call nodes_to_powers(olver_c_order, y, F(i, :))
+        this%F(i, :) = F(i, :)/chi_max**(2*(i - 1))
+    end do
+    do i = 1, olver_w_order
+        call nodes_to_powers(olver_c_order, y, W(i, :))
+        this%W(i, :) = W(i, :)/chi_max**(2*(i - 1))
+    end do
+
+    contains
+
+    function chebyshev_nodes(n) result(x)
+    integer, intent(in) :: n
+    real(dl) :: x(n)
+    integer :: i
+
+    x = [(cos(const_pi*(i - 0.5_dl)/n), i=1, n)]
+
+    end function chebyshev_nodes
+
+    end subroutine OlverMapTable_Init
+
+    pure subroutine nodes_to_powers(n, x, f)
+    ! Replace the values f at n points x by the coefficients of powers of x of the interpolating polynomial
+    integer, intent(in) :: n
+    real(dl), intent(in) :: x(n)
+    real(dl), intent(inout) :: f(n)
+    integer :: i, m
+
+    ! Newton divided differences, then expand
+    do m = 1, n - 1
+        do i = n, m + 1, -1
+            f(i) = (f(i) - f(i - 1))/(x(i) - x(i - m))
+        end do
+    end do
+    do m = n - 1, 1, -1
+        do i = m, n - 1
+            f(i) = f(i) - x(m)*f(i + 1)
+        end do
+    end do
+
+    end subroutine nodes_to_powers
+
+    real(dl) function accurate_olver_z(mode, chi) result(z)
+    ! As compute_olver_z_amp for z, with errors at rounding level rather than those of the fits in invert_flat_action
+    type(OlverMode), intent(in) :: mode
+    real(dl), intent(in) :: chi
+    real(dl) :: action, t, u, sin_k
+    integer :: i
+
+    sin_k = curved_radius(mode%K, chi)
+    call compute_olver_z_amp(mode, chi, sin_k, z)
+    if (abs(chi - mode%turn_chi) <= 1.0e-4_dl*max(mode%turn_chi, mode%turn_z)) return
+    action = qintegral_exact(sin_k, mode%alpha, mode%K)
+    u = z/mode%turn_z
+    if (chi < mode%turn_chi) then
+        t = acosh(max(1._dl, 1._dl/u))
+        do i = 1, 3
+            t = t - (t - tanh(t) - action)/tanh(t)**2
+        end do
+        z = mode%turn_z/cosh(t)
+    else
+        t = acos(min(1._dl, 1._dl/u))
+        do i = 1, 3
+            t = t - (tan(t) - t - action)/tan(t)**2
+        end do
+        z = mode%turn_z/cos(t)
+    end if
+
+    end function accurate_olver_z
+
+    logical function OlverMapTable_ValidFor(this, l, nu)
+    ! Whether the expansion can be used for this mode with errors below about 1e-4 of the peak
+    class(OlverMapTable), intent(in) :: this
+    integer, intent(in) :: l
+    real(dl), intent(in) :: nu
+    real(dl) :: alpha
+
+    OlverMapTable_ValidFor = .false.
+    if (this%chi_max == 0._dl .or. l < 2) return
+    if (real(l, dl)*(l + 1) > (curved_radius(this%K, this%turn_max)*nu)**2) return
+    alpha = nu/l
+    if (this%K == 1) then
+        OlverMapTable_ValidFor = .not. use_closed_endpoint_mode(l, this%K, nu)
+    else
+        OlverMapTable_ValidFor = alpha > open_alpha_cut(l)
+    end if
+    ! At small chi the error of the leading map is much smaller
+    if (.not. OlverMapTable_ValidFor) OlverMapTable_ValidFor = &
+        (alpha > SMALLCHI_GATE_ALPHA .or. l >= SMALLCHI_GATE_LOW_ALPHA_L_MIN .and. alpha > 1._dl) .and. &
+        real(l, dl)**2*this%chi_max**7/nu < 0.1_dl
+
+    end function OlverMapTable_ValidFor
+
+    pure subroutine OlverMapTable_Coefficients(this, l, nu, x_coeff, w_coeff)
+    ! Coefficients of powers of chi**2 for one mode, for phi = (chi/S_K(chi))*W*j_l(x):
+    ! x = chi*sum_i x_coeff(i)*chi**(2*i-2), W = sum_i w_coeff(i)*chi**(2*i-2)
+    class(OlverMapTable), intent(in) :: this
+    integer, intent(in) :: l
+    real(dl), intent(in) :: nu
+    real(dl), intent(out) :: x_coeff(olver_x_order), w_coeff(olver_w_order)
+    real(dl) :: y
+    integer :: j
+
+    y = log(1 - this%K*real(l, dl)*(l + 1)/nu**2)/this%log_c - 1
+    x_coeff = this%F(:, olver_c_order)
+    w_coeff = this%W(:, olver_c_order)
+    do j = olver_c_order - 1, 1, -1
+        x_coeff = x_coeff*y + this%F(:, j)
+        w_coeff = w_coeff*y + this%W(:, j)
+    end do
+    x_coeff = nu*x_coeff
+
+    end subroutine OlverMapTable_Coefficients
 
     end module HypersphericalBesselOlver
