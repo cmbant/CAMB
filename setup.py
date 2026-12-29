@@ -97,6 +97,10 @@ def clean_dir(path, rmdir=False):
 
 
 def remove_stale_dependency_files(build_dir, expected_forutils_path):
+    """Remove dependency files for another forutils path, and all object files that then have none.
+
+    Objects without a dependency file must be rebuilt, as make does not know if the modules they use have changed.
+    """
     if not os.path.isdir(build_dir):
         return
 
@@ -109,12 +113,19 @@ def remove_stale_dependency_files(build_dir, expected_forutils_path):
         dep_path = os.path.join(build_dir, name)
         try:
             with open(dep_path, encoding="utf-8") as dep_file:
-                dep_contents = dep_file.read().replace("\\", "/")
+                dep_contents = dep_file.read()
         except OSError:
             continue
 
+        # (spaces are escaped, and paths can be relative to the fortran directory)
+        dep_contents = dep_contents.replace("\\ ", " ").replace("\\", "/").replace("/fortran/../", "/")
         if "/forutils/" in dep_contents and normalized_forutils_path not in dep_contents:
             os.remove(dep_path)
+
+    for name in os.listdir(build_dir):
+        base, ext = os.path.splitext(name)
+        if ext == ".o" and not os.path.exists(os.path.join(build_dir, base + ".d")):
+            os.remove(os.path.join(build_dir, name))
 
 
 def make_library(cluster=False):
