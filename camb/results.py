@@ -1370,6 +1370,10 @@ class CAMBdata(F2003Class):
         r"""
         Get tensor CMB power spectra. Must have already calculated power spectra.
 
+        By default interpolation between the calculated :math:`\ell` gives errors of up to 10% (TT), 7% (EE) and 2% (BB)
+        for :math:`\ell > 200`. If you need these more accurately, increase ``Accuracy.lSampleBoost`` in the parameters
+        (errors are below 1% for ``lSampleBoost=3``).
+
         :param lmax: lmax to output to (default ``max_l_tensor``; results are zero above that)
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`

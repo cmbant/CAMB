@@ -48,8 +48,8 @@ All density variables :math:`\Delta_i` here are synchronous gauge.
 
 The massive neutrino perturbation is less accurate than the total matter at high redshift: with default settings and one
 0.06 eV neutrino, the ``delta_nu`` power spectrum has errors up to 0.5% for :math:`z\le 1`, but 10% at :math:`z=30` and
-20% at :math:`z=100`. If needed, increase ``Accuracy.neutrino_q_boost`` and ``Accuracy.lAccuracyBoost`` (e.g. to 4), which
-helps mainly for :math:`k < 1\,{\rm Mpc}^{-1}`.
+20% at :math:`z=100`, from using few multipoles and momenta until the neutrinos are non-relativistic. If needed, use both
+``accurate_massive_neutrino_transfers=True`` and ``Accuracy.neutrino_q_boost=4``, which reduces the errors to 2-4%.
 
 When a nonlinear spectrum is requested, the linear spectrum is formed from the requested transfer variables,
 but the same default matter-spectrum nonlinear correction is applied to every ``var1``/``var2`` pair that does not include
