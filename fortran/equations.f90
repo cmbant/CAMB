@@ -498,15 +498,15 @@
         ! The 21cm line multipole equations use the photon multipoles
         if (.not. EV%no_phot_multpoles .and. .not. (CP%Do21cm .and. CP%SourceTerms%line_reionization)) then
             latePhotSwitchBoost = GetLatePhotSwitchBoost()
-            ! Not before the end of recombination (taurend) even if the boost is less than one, and only once
-            ! tight coupling has ended (the tight coupling switch needs the photon variables; batched modes can
-            ! have the variables without tight coupling before their own switch, see PromoteTight)
+            ! Not before the end of recombination (taurend) even if the boost is less than one, and unless damped only
+            ! once tight coupling has ended (batched modes can have the variables without tight coupling before their
+            ! own switch, see PromoteTight)
             if (.not. CP%WantCls .or. EV%k_buf >= late_phot_min_k*latePhotSwitchBoost) &
                 sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
-                State%taurend*max(1._dl, latePhotSwitchBoost))
-            sw%no_phot_multpoles = min(sw%no_phot_multpoles, EV%DampedTime)
+                State%taurend*max(1._dl, switchBoost))
             if (EV%TightSwitchoffTime < sw%noSwitch) &
                 sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
+            sw%no_phot_multpoles = min(sw%no_phot_multpoles, EV%DampedTime)
             ! The photon density sets the initial gas temperature perturbation
             if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) sw%no_phot_multpoles = sw%noSwitch
         end if
@@ -608,6 +608,8 @@
         ! Turn off photon hierarchies at late time where slow and not needed.
         ind = 1
         EVout%no_phot_multpoles = .true.
+        EVout%TightCoupling = .false.
+        EVout%TightSwitchoffTime = sw%noSwitch
         call SetupScalarArrayIndices(EVout)
         call CopyScalarVariableArray(y, yout, EV, EVout)
         y = yout
@@ -1866,10 +1868,11 @@
 
     ! Get time to switch off tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau, which
     ! matters at low k). Errors in the C_l are about 1e-4 for ep = 0.08 with standard parameters, and grow
-    ! rapidly above (2e-4 for ep = 0.1)
-    ep = 0.08_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)
-    EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
+    ! rapidly above (2e-4 for ep = 0.1). Photons that are damped before the end of recombination only affect the
+    ! matter, very slightly, so then ep can be larger
     EV%DampedTime = GetDampedTime(EV)
+    ep = merge(0.2_dl, 0.08_dl, EV%DampedTime < State%tau0)/max(CP%Accuracy%AccuracyBoost, 1._dl)
+    EV%TightSwitchoffTime = min(EV%ThermoData%tight_tau, EV%ThermoData%OpacityToTime(EV%k_buf/ep))
 
     y = 0
 

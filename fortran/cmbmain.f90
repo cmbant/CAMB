@@ -1425,11 +1425,14 @@
     ! Output transfer functions for k larger than used for C_l computation
     integer, allocatable :: batch_first(:), batch_n(:)
     integer nbatch, ib
+    real(dl) total_cost
 
     if (DebugMsgs .and. FeedbackLevel > 0) &
         call WriteFormat('Transfer k values: %d', State%MT%num_q_trans - n_source_points)
 
-    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., batch_first, batch_n, nbatch)
+    total_cost = 0
+    call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., total_cost, &
+        batch_first, batch_n, nbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
     do ib = 1, nbatch
         if (global_error_flag == 0) call GetTransfer(n_source_points + batch_first(ib), batch_n(ib))
@@ -1454,11 +1457,13 @@
 
     end subroutine SetModeEV
 
-    subroutine GetBatches(q, TransferOnly, batch_first, batch_n, nbatch)
+    subroutine GetBatches(q, TransferOnly, total_cost, batch_first, batch_n, nbatch)
     ! Divide the modes with wavenumbers q into batches for batched evolution, batch_first and batch_n giving the
-    ! first index and number of modes of each batch
+    ! first index and number of modes of each batch. The estimated work is added to total_cost, that of all modes
+    ! to be evolved in the same parallel loop
     real(dl), intent(in) :: q(:)
     logical, intent(in) :: TransferOnly
+    real(dl), intent(inout) :: total_cost
     integer, allocatable, intent(out) :: batch_first(:), batch_n(:)
     integer, intent(out) :: nbatch
     integer keys(batch_key_size, size(q)), i
@@ -1471,8 +1476,9 @@
         call ScalarBatchKey(EV, GetTauStart(q(i)), keys(:, i), costs(i))
     end do
     !$OMP END PARALLEL DO
+    total_cost = total_cost + sum(costs)
     allocate(batch_first(size(q)), batch_n(size(q)))
-    call MakeScalarBatches(keys, costs, q, batch_first, batch_n, nbatch)
+    call MakeScalarBatches(keys, costs, total_cost, q, batch_first, batch_n, nbatch)
 
     end subroutine GetBatches
 
@@ -1503,12 +1509,14 @@
     ! they overlap with the sources rather than running on their own afterwards.
     integer, allocatable :: batch_first(:), batch_n(:), tbatch_first(:), tbatch_n(:)
     integer nbatch, ntbatch, ib
+    real(dl) total_cost
 
-    call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., &
+    total_cost = 0
+    call GetBatches(ThisSources%Evolve_q%points(1:ThisSources%Evolve_q%npoints), .false., total_cost, &
         batch_first, batch_n, nbatch)
     ntbatch = 0
     if (CP%WantTransfer) call GetBatches(State%MT%q_trans(n_source_points + 1:State%MT%num_q_trans), .true., &
-        tbatch_first, tbatch_n, ntbatch)
+        total_cost, tbatch_first, tbatch_n, ntbatch)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(ib)
     do ib = 1, ntbatch + nbatch
         if (global_error_flag /= 0) cycle
@@ -2392,8 +2400,7 @@
     real(dl), intent(in) :: weight(nsteps), src(3, nsteps)
     real(dl), intent(out), dimension(bessel_block) :: sum1, sum2
     real(dl), dimension(bessel_block) :: t1, t2
-    real(dl) :: J_l
-    real(bessel_kind) :: a2
+    real(bessel_kind) :: a2, J_l(bessel_block)
     integer :: n, m, ix
 
     t1 = 0
@@ -2401,11 +2408,15 @@
     do n = 1, nsteps
         ix = bes_index(n)
         a2 = real(weight(n), bessel_kind)
-        !$OMP SIMD PRIVATE(J_l)
+        ! (separate loops, as gfortran uses slow gather instructions for a single loop)
+        !$OMP SIMD
         do m = 1, bessel_block
-            J_l = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
-            t1(m) = t1(m) + src(1, n)*J_l
-            t2(m) = t2(m) + src(2, n)*J_l
+            J_l(m) = horner(m, 1, ix) + a2*(horner(m, 2, ix) + a2*(horner(m, 3, ix) + a2*horner(m, 4, ix)))
+        end do
+        !$OMP SIMD
+        do m = 1, bessel_block
+            t1(m) = t1(m) + src(1, n)*J_l(m)
+            t2(m) = t2(m) + src(2, n)*J_l(m)
         end do
     end do
     sum1 = t1
