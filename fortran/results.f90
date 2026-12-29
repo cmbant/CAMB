@@ -1808,7 +1808,7 @@
     class(lSamples) :: this
     class(CAMBdata), target :: State
     integer, intent(in) :: lmin, max_l
-    integer lind, lvar, step, top, bot, lmin_log, tensor_step
+    integer lind, lvar, step, top, bot, lmin_log
     integer, allocatable :: ls(:)
     real(dl) AScale, growth
     logical shift_penultimate
@@ -1914,12 +1914,7 @@
                 else
                     step = max(nint(50*AScale), 7)
                 end if
-                if (State%CP%WantTensors) then
-                    ! Tensor spectra oscillate faster in l than the scalar ones, and are interpolated without a template
-                    tensor_step = max(nint(30*AScale), 4)
-                    call AddRange(top + tensor_step, min(lmin_log, State%CP%Max_l_tensor), tensor_step)
-                end if
-                bot = ls(lind) + step
+                bot = top + step
                 call AddRange(bot, lmin_log, step)
 
                 if (max_l > lmin_log) then
@@ -1957,8 +1952,8 @@
             ! Always end exactly at max_l
             if (ls(lind) /= max_l) call AddRange(max_l, max_l, 1)
             if (shift_penultimate) ls(lind - 1) = int(max_l + ls(lind - 2))/2
-            if (top <= max_l .and. (State%CP%WantScalars .and. .not. State%CP%DoLensing .or. State%CP%WantTensors)) then
-                ! Unlensed and tensor spectra are output right up to max_l, where the natural spline end condition is only
+            if (top <= max_l .and. State%CP%WantScalars .and. .not. State%CP%DoLensing) then
+                ! Unlensed spectra are output right up to max_l, where the natural spline end condition is only
                 ! accurate for the oscillating C_l if the last intervals are short
                 step = max(nint(15*AScale), 2)
                 lind = lind - 1
