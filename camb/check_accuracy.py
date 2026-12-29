@@ -93,6 +93,9 @@ LENSING_TOLERANCES = [(0, 9e-3), (5, 5e-3), (2500, 1e-2), (4000, 2e-2)]
 TENSOR_ONLY_RELATIVE_LMAX = 2000
 TENSOR_ONLY_ABSOLUTE_LMIN = 600
 TENSOR_ONLY_TAIL_RATIO_TOLERANCE = 1e-2
+# Interpolation in L is less accurate in the last sampled interval before max_l_tensor
+TENSOR_ONLY_BB_EDGE_WIDTH = 50
+TENSOR_ONLY_BB_EDGE_TOLERANCE = 5e-2
 MPK_TOLERANCE = 1e-3
 MPK_TOLERANCE_RANGES = [
     (None, 5e-3, 3e-3),
@@ -934,15 +937,12 @@ def compare_tensor_only_cls(standard_cls: np.ndarray, reference_cls: np.ndarray,
         ell,
         low_mask,
     )
-    rows.extend(
-        compare_l_ranges(
-            "BB",
-            bb_errors,
-            ell,
-            [RangeTolerance(0, relative_lmax + 1, 2e-2)],
-            min_ell=2,
-        )
-    )
+    edge_start = min(int(ell[-1]) - TENSOR_ONLY_BB_EDGE_WIDTH, relative_lmax) + 1
+    bb_ranges = [
+        RangeTolerance(0, edge_start, 2e-2),
+        RangeTolerance(edge_start, relative_lmax + 1, TENSOR_ONLY_BB_EDGE_TOLERANCE, "lmax edge"),
+    ]
+    rows.extend(compare_l_ranges("BB", bb_errors, ell, bb_ranges, min_ell=2))
 
     rows.extend(compare_tensor_only_tail(standard_cls, reference_cls, ell, relative_lmax))
     return rows
