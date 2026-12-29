@@ -1167,8 +1167,8 @@
         ! Max_eta_k is much larger than needed for the CMB temperature and polarization in order to get CMB lensing
         ! (or redshift window spectra) accurately. The lensing sources are smooth in time, and number count and
         ! lensing windows have their own time steps, so the time sampling of recombination only depends on the range
-        ! needed for the CMB (with windows, changing CMB C_l by up to 1e-4).
-        rec_qeta = min(maximum_qeta, max(20000._dl, 5._dl*maximum_l))
+        ! needed for the CMB (with windows, changing CMB C_l by up to 1e-4). The step is at most 4 Mpc (if flat).
+        rec_qeta = min(maximum_qeta, max(16000._dl, State%tau0, 3.5_dl*maximum_l))
     else if (CP%CustomSources%num_custom_sources > 0 .and. State%num_redshiftwindows > 0) then
         ! Custom sources may vary faster, but do not need the very large range for lensing by nearby windows
         rec_qeta = min(maximum_qeta, max(100000._dl, 40._dl*maximum_l))

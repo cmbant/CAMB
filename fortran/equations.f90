@@ -289,7 +289,8 @@
     ! a bulk flow
     real(dl), parameter :: nu_fluid_relax = 4.88474_dl, nu_fluid_relax_am2 = 70._dl, nu_fluid_compress = 1.25200_dl
     ! Lag of the fluid behind the static response, relative to the ratio of growth and relaxation rates
-    ! (nu_fluid_compress*<q^2>*<q^-2> - 1, for fast relaxation)
+    ! (nu_fluid_compress*<q^2>*<q^-2> - 1, for fast relaxation). Divided by 1 + 10*c_s^2, which approximates the
+    ! smaller lag of neutrinos that are still becoming non-relativistic
     real(dl), parameter :: nu_fluid_lag = 5.23_dl
     ! Relaxation rate, in units of the conformal Hubble rate, above which the response is imposed at this rate
     real(dl), parameter :: nu_fluid_max_rate = 50._dl
@@ -503,10 +504,10 @@
             latePhotSwitchBoost = GetLatePhotSwitchBoost()
             ! Not before the end of recombination (taurend) even if the boost is less than one, and unless damped only
             ! once tight coupling has ended (batched modes can have the variables without tight coupling before their
-            ! own switch, see PromoteTight)
+            ! own switch, see PromoteTight). If there is little matter the photons still matter for longer
             if (.not. CP%WantCls .or. EV%k_buf >= late_phot_min_k*latePhotSwitchBoost) &
                 sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
-                State%taurend*max(1._dl, switchBoost))
+                State%taurend*max(1._dl, switchBoost), 1.5_dl*EV%ThermoData%matter_verydom_tau)
             if (EV%TightSwitchoffTime < sw%noSwitch) &
                 sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
             sw%no_phot_multpoles = min(sw%no_phot_multpoles, EV%DampedTime)

@@ -3582,6 +3582,14 @@ class CambTest(unittest.TestCase):
             for truncated, full in zip(*transfers):
                 np.testing.assert_allclose(truncated, full, rtol=2e-4, err_msg=str(kwargs))
 
+        # with little matter, photons still affect its growth at the end of recombination
+        transfers = []
+        for truncate in (True, False):
+            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.03, WantCls=False, redshifts=[0], kmax=0.2)
+            pars.DoLateRadTruncation = truncate
+            transfers.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_tot"))
+        np.testing.assert_allclose(*transfers, rtol=4e-4)
+
         # outputs from before the end of recombination use the hierarchies (the damped baryon and photon perturbations are
         # tiny compared to those of the CDM), including the baryon velocity being accurate just after tight coupling
         variables = ["delta_cdm", "delta_baryon", "v_newtonian_baryon", "delta_photon"]
@@ -3698,6 +3706,7 @@ class CambTest(unittest.TestCase):
         for initial, mnu, k, z, exact_ratio in [
             ("initial_adiabatic", 0.06, 0.05, 300, 0.003523),
             ("initial_adiabatic", 0.06, 0.033, 137, 0.008337),
+            ("initial_adiabatic", 0.01, 0.06, 10, 0.0007823),  # with a limited relaxation rate
             ("initial_iso_neutrino", 0.06, 0.0369, 154, 0.003342),
             ("initial_iso_neutrino", 0.0005, 0.0026, 0, -0.005493),
         ]:

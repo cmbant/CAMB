@@ -623,10 +623,11 @@
                     if (EV%no_phot_multpoles .and. any(nu_static > 0)) then
                         ! Relaxation too fast to be worth following (when the density perturbation is tiny): change
                         ! continuously to following the response to a slowly-growing potential psi_N at a limited rate.
-                        ! nu_growth is dln(static density)/dln(a), which gives the lag behind the static response
+                        ! nu_growth is about dln(static density)/dln(a), which gives the lag behind the static response
                         psi_N = -(dgrho + 3*adotoa*dgq/k)/(2*k2*Kf(:, 1))
                         nu_growth = 1 - 6*nu_cs2 + (grho_matter/(3*adotoa**2))**0.55_dl
-                        nu_target = -(1 + wnu)*psi_N/nu_cs2/(1 + nu_fluid_lag*nu_growth*adotoa/nu_relax)
+                        nu_target = -(1 + wnu)*psi_N/nu_cs2/ &
+                            (1 + nu_fluid_lag/(1 + 10*nu_cs2)*nu_growth*adotoa/nu_relax)
                         ayprime(:, off_ix) = (1 - nu_static)*ayprime(:, off_ix) + nu_static*adotoa* &
                             (nu_fluid_max_rate_boosted*((1 + wnu)*3*Hsigma_k + nu_target - clxnu) + nu_growth*nu_target)
                         ayprime(:, off_ix + 1) = (1 - nu_static)*ayprime(:, off_ix + 1) + nu_static* &
