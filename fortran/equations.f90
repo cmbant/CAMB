@@ -270,8 +270,8 @@
     ! Baryons then follow their terminal velocity through the photons where the drag rate is above this limit, in units
     ! of the conformal Hubble rate
     real(dl), parameter :: baryon_drag_max_rate = 300._dl
-    ! slip_ep and baryon_drag_max_rate scaled by the accuracy settings (set in GaugeInterface_Init)
-    real(dl) :: slip_ep_boosted, baryon_drag_max_rate_boosted
+    ! Values scaled by the accuracy settings (set in GaugeInterface_Init)
+    real(dl) :: slip_ep_boosted, baryon_drag_max_rate_boosted, nu_fluid_max_rate_boosted
 
     ! Massive neutrino fluid (equations_scalar.f90; derivation in docs/changelog/perturbation_approximations.tex).
     ! Replaces the momentum hierarchy of an eigenstate at the first time when, for any element, a*mass > nu_fluid_am
@@ -288,8 +288,11 @@
     ! k*nu_fluid_relax/sqrt(am**2 + nu_fluid_relax_am2) of the stresses, and flux of the pressure relative to that of
     ! a bulk flow
     real(dl), parameter :: nu_fluid_relax = 4.88474_dl, nu_fluid_relax_am2 = 70._dl, nu_fluid_compress = 1.25200_dl
-    ! Relaxation rate, in units of the conformal Hubble rate, above which the static response is used
-    real(dl), parameter :: nu_fluid_max_rate = 300._dl
+    ! Lag of the fluid behind the static response, relative to the ratio of growth and relaxation rates
+    ! (nu_fluid_compress*<q^2>*<q^-2> - 1, for fast relaxation)
+    real(dl), parameter :: nu_fluid_lag = 5.23_dl
+    ! Relaxation rate, in units of the conformal Hubble rate, above which the response is imposed at this rate
+    real(dl), parameter :: nu_fluid_max_rate = 50._dl
     ! Times when each eigenstate reaches a*mass = nu_fluid_am (set in GaugeInterface_Init)
     real(dl) :: nu_tau_fluid(size(nu_fluid_am), max_nu)
     ! High-precision transfer functions for non-negligible massive neutrinos need
@@ -815,6 +818,7 @@
 
     slip_ep_boosted = slip_ep/max(CP%Accuracy%AccuracyBoost, 1._dl)
     baryon_drag_max_rate_boosted = baryon_drag_max_rate*max(CP%Accuracy%AccuracyBoost, 1._dl)
+    nu_fluid_max_rate_boosted = nu_fluid_max_rate*max(CP%Accuracy%AccuracyBoost, 1._dl)
     max_sound_k_aH = default_max_sound_k_aH*max(CP%Accuracy%AccuracyBoost, 1._dl)
     if (CP%CustomSources%num_custom_sources > 0) max_sound_k_aH = unlimited_sound_k_aH
 

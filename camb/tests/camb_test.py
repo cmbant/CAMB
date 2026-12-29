@@ -3674,8 +3674,9 @@ class CambTest(unittest.TestCase):
             tot, tot_ref = (transfers(method, **kwargs)[-1] for method in ("Nu_best", "Nu_int"))
             np.testing.assert_allclose(tot, tot_ref, rtol=5e-4, err_msg=str(kwargs))
 
-        # with more multipoles and momenta the hierarchy converges to the fluid result, also for light neutrinos
-        pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[0], kmax=0.4)
+        # with more multipoles and momenta the hierarchy converges to the fluid result, also for light neutrinos and at
+        # high k where the relaxation rate of the fluid is limited
+        pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[2], kmax=5)
         pars.Transfer.accurate_massive_neutrinos = True
         pars.Accuracy.neutrino_q_boost = 5
         pars.Accuracy.lAccuracyBoost = 2
@@ -3683,7 +3684,7 @@ class CambTest(unittest.TestCase):
         for method in ("Nu_best", "Nu_int"):
             pars.MassiveNuMethod = method
             nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu"))
-        np.testing.assert_allclose(nu[0], nu[1], rtol=1e-2)
+        np.testing.assert_allclose(nu[0], nu[1], rtol=6e-3)
 
         # when the initial perturbation of nearly relativistic neutrinos has not yet streamed away (against direct
         # solutions), and evolution at very high k where the static response is used
