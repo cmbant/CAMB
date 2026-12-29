@@ -127,6 +127,7 @@
         ! Rayleigh scattering channels (see Rayleigh.f90). If including the effect on the baryons, dotmu and the tables
         ! derived from it include the average Rayleigh opacity, otherwise only Thomson scattering
         integer :: num_rayleigh_channels = 0
+        logical :: rayleigh_baryon_effect = .false.
         type(TOpacityChannel), allocatable :: rayleigh(:)
         ! Interpolation coefficients for the opacity of each channel minus dotmu, (4, channel, table index)
         real(dl), allocatable :: rayleigh_horner(:, :, :)
@@ -3066,6 +3067,7 @@
     integer channel, ix
 
     this%num_rayleigh_channels = CP%Rayleigh%NumChannels()
+    this%rayleigh_baryon_effect = CP%Rayleigh%baryon_effect
     if (allocated(this%rayleigh)) deallocate(this%rayleigh, this%rayleigh_horner)
     if (this%num_rayleigh_channels == 0) return
     allocate(this%rayleigh(this%num_rayleigh_channels))

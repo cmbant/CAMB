@@ -68,7 +68,8 @@
         real(dl) cs2_de, grhov_nonzero, dgrho_de_m, dgq_de_m
         logical TightCoupling, any_tight, mixed
         logical expand_slip(W) ! modes where the baryon-photon slip is found by expansion in its relaxation time
-        logical cosmological_constant, flat, evolve_baryon_cs, evolve_delta_xe, do21cm, windows, custom_sources
+        logical cosmological_constant, flat, evolve_baryon_cs, evolve_delta_xe, do21cm, windows, custom_sources, &
+            baryon_effect
         ! Quantities of each mode
         real(dl), dimension(W) :: slip, clxgdot, clxcdot, clxbdot, clxrdot, etak
         real(dl), dimension(W) :: dgq, sigma, polter, qgdot, qrdot, pigdot, pirdot, vbdot, dgrho
@@ -108,6 +109,7 @@
         windows = State%num_redshiftwindows > 0
         custom_sources = associated(CustomSources)
         num_rayleigh = EV%num_rayleigh
+        baryon_effect = EV%ThermoData%rayleigh_baryon_effect
         nu_fluid = State%CP%Num_Nu_massive > 0 .and. any(EV%nu_fluid(1:State%CP%Nu_mass_eigenstates))
 
         ! All modes tightly coupled, with the variables for tight coupling
@@ -287,7 +289,7 @@
             end if
             xe = opacity*a2/State%akthom
             ! (the first Rayleigh scattering channel then has only Thomson scattering)
-            if (State%CP%Rayleigh%baryon_effect) xe = (opacity + rayleigh_opacity(1))*a2/State%akthom
+            if (baryon_effect) xe = (opacity + rayleigh_opacity(1))*a2/State%akthom
             delta_p_b = barssc0*(1._dl - 0.75d0*State%CP%Yhe + (1._dl - State%CP%Yhe)*xe)*Tmat*(clxb + Delta_TM)
         else
             Delta_TM = clxg/4
@@ -949,7 +951,8 @@
                     ! T and E sources for each frequency are after all the other integrated sources
                     ix_source = 3 + State%num_redshiftwindows + State%num_extra_redshiftwindows + &
                         State%CP%CustomSources%num_custom_sources
-                    num_freq = State%CP%Rayleigh%NumFrequencies()
+                    num_freq = num_rayleigh
+                    if (baryon_effect) num_freq = num_freq - 1
                     if (size(OutputSources, 2) < ix_source + 2*num_freq) num_freq = 0 ! (only CMB sources wanted)
                     do channel = num_rayleigh, 1, -1
                         extra = rayleigh_opacity(channel)
@@ -1001,12 +1004,12 @@
                             channel_Edot, opacity_c, dopacity_c, visibility_c, dvisibility_c, ddvisibility_c, &
                             exptau_c, channel_polter, channel_polterdot, channel_polterddot, source_T, source_E)
                         f = channel
-                        if (State%CP%Rayleigh%baryon_effect) f = f - 1
+                        if (baryon_effect) f = f - 1
                         if (f < 1 .or. f > num_freq) cycle
                         OutputSources(:, ix_source + 2*f - 1) = source_T
                         if (tau < tau0) OutputSources(:, ix_source + 2*f) = source_E/(ang_dist**2*k2)
                     end do
-                    if (State%CP%Rayleigh%baryon_effect) then
+                    if (baryon_effect) then
                         ! The last channel done above has only Thomson scattering. This is used for the standard sources,
                         ! and for any other sources below, rather than the photons coupled to the baryons
                         OutputSources(:, 1) = source_T

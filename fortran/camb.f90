@@ -45,6 +45,11 @@
                 error_unsupported_params)
             return
         end if
+        if (RayleighChanged(CData)) then
+            call GlobalError('Rayleigh scattering frequencies have changed since the CMB transfer functions were ' &
+                // 'calculated', error_unsupported_params)
+            return
+        end if
         if (CData%CP%WantScalars .and. CData%CP%DoLensing) then
             if (allocated(CData%ScalarTimeSources)) then
                 num_sources = CData%ScalarTimeSources%SourceNum
@@ -99,6 +104,29 @@
         RangeChanged = CTrans%ls%l(CTrans%ls%nl) /= max_l .or. CTrans%ls%lmin /= CData%CP%Min_l
 
     end function RangeChanged
+
+    logical function RayleighChanged(CData)
+    ! Whether the number of sources for Rayleigh scattering is not that of the current parameters
+    type(CAMBdata), intent(in) :: CData
+    integer nfreq
+
+    nfreq = CData%CP%Rayleigh%NumFrequencies()
+    RayleighChanged = .false.
+    if (CData%CP%WantScalars) then
+        if (allocated(CData%ScalarTimeSources)) then
+            associate(Sources => CData%ScalarTimeSources)
+                RayleighChanged = Sources%SourceNum - Sources%NonRayleighSourceNum /= 2*nfreq
+            end associate
+        else
+            associate(CTrans => CData%CLdata%CTransScal)
+                RayleighChanged = CTrans%NumSources - CTrans%NonRayleighSourceNum /= 2*nfreq
+            end associate
+        end if
+    end if
+    if (CData%CP%WantTensors) &
+        RayleighChanged = RayleighChanged .or. CData%CLdata%CTransTens%NumSources /= 3*(1 + nfreq)
+
+    end function RayleighChanged
 
     end subroutine CAMB_TransfersToPowers
 
@@ -436,9 +464,9 @@
     else
         num_redshiftwindows = 0
     end if
-    P%Rayleigh%baryon_effect = Ini%Read_Logical('rayleigh_baryon_effect', .false.)
     call ReadRayleighFrequencies(P%Rayleigh%frequencies)
     if (ErrMsg /= '') return
+    P%Rayleigh%baryon_effect = Ini%Read_Logical('rayleigh_baryon_effect', P%Rayleigh%NumFrequencies() > 0)
 
     call Ini%Read('limber_windows', P%SourceTerms%limber_windows)
     if (P%SourceTerms%limber_windows) call Ini%Read('limber_phiphi', P%SourceTerms%limber_phi_lmin)
@@ -835,17 +863,22 @@
     contains
 
     subroutine ReadRayleighFrequencies(frequencies)
-    ! Space-separated list of frequencies in GHz
+    ! List of frequencies in GHz, separated by spaces, commas or tabs
     real(dl), allocatable, intent(out) :: frequencies(:)
     character(len=:), allocatable :: list
     integer i, n, stat
 
     list = ' ' // trim(Ini%Read_String('rayleigh_frequencies'))
+    do i = 1, len(list)
+        if (list(i:i) == ',' .or. list(i:i) == achar(9)) list(i:i) = ' '
+    end do
     n = count([(list(i:i) == ' ' .and. list(i + 1:i + 1) /= ' ', i=1, len(list) - 1)])
     if (n == 0) return
-    allocate(frequencies(n))
-    read(list, *, iostat=stat) frequencies
-    if (stat /= 0) ErrMsg = 'rayleigh_frequencies must be a space-separated list of frequencies in GHz'
+    allocate(frequencies(n), source=0._dl)
+    ! ("/", "*" and ";" have special meanings in a list-directed read)
+    stat = scan(list, '/*;')
+    if (stat == 0) read(list, *, iostat=stat) frequencies
+    if (stat /= 0) ErrMsg = 'rayleigh_frequencies must be a list of frequencies in GHz'
 
     end subroutine ReadRayleighFrequencies
 

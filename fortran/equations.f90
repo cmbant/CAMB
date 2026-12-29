@@ -1827,7 +1827,7 @@
         call EV%ThermoData%RayleighIonizationFunctions(channel, tau, opacity, dopacity, ddopacity, &
             visibility, dvisibility, ddvisibility, exptau)
         call TensorSources(photons + GetPhotons(ix, ix + EV%lmaxt - 1, ix + EV%lmaxt + EV%lmaxpolt - 2), source)
-        if (.not. CP%Rayleigh%baryon_effect) then
+        if (.not. EV%ThermoData%rayleigh_baryon_effect) then
             sources(3*channel + 1:3*channel + 3) = source - source_0
         else if (channel == 1) then
             ! Only Thomson scattering

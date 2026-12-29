@@ -4132,6 +4132,10 @@ class CambTest(unittest.TestCase):
         self.assertLess(np.abs(effect[:28]).max(), 3e-5)
         self.assertTrue(2e-4 < np.sqrt(np.mean(effect[1000:, 0] ** 2)) < 5e-4)
         self.assertTrue(5e-5 < np.sqrt(np.mean(effect[1000:, 1] ** 2)) < 2e-4)
+        # changes with frequency are nearly the same as without the effect
+        change = with_effect[1].get_rayleigh_cls("unlensed_scalar", lmax, difference=True)[1, 1, 30:, :2]
+        expected = (unlensed - unlensed[0, 0])[3, 3, 30:, :2]
+        np.testing.assert_allclose(change, expected, atol=2e-3 * np.abs(expected).max())
         # standard background quantities and evolution of photons are those without Rayleigh scattering
         times = np.linspace(200, 1000, 5)
         opacity = [r.get_background_time_evolution(times, ["opacity"])["opacity"] for r in [no_rayleigh, *with_effect]]
@@ -4163,6 +4167,49 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(
             total, cls + results.get_rayleigh_cls("lensed_scalar", 400), rtol=1e-10, atol=1e-10 * ref.max()
         )
+
+        # changing parameters after a calculation does not give wrong results (or crash)
+        data = camb.get_background(camb.set_params(lmax=lmax, **cosmo))
+        expected = data.get_background_time_evolution(times, ["opacity"])["opacity"]
+        data.Params.set_rayleigh([100])
+        np.testing.assert_array_equal(data.get_background_time_evolution(times, ["opacity"])["opacity"], expected)
+        data = camb.get_results(pars)
+        data.power_spectra_from_transfer()
+        np.testing.assert_allclose(data.get_rayleigh_cls("tensor", 400), cls, rtol=1e-10, atol=1e-10 * ref.max())
+        data.Params.set_rayleigh([100, 200, 300, 400])
+        for call in (
+            data.power_spectra_from_transfer,
+            data.get_unlensed_scalar_array_cls,
+            lambda: data.get_rayleigh_cls("unlensed_scalar"),
+            lambda: data.get_rayleigh_cls("tensor"),
+        ):
+            with self.assertRaises(CAMBError):
+                call()
+
+        # ini files: separators, and including the effect on the baryons by default if there are frequencies
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_file = os.path.join(temp_dir, "rayleigh.ini")
+            camb.set_params(lmax=lmax, **cosmo).write_ini(ini_file)
+            with open(ini_file, encoding="utf-8") as f:
+                lines = [line for line in f if "rayleigh" not in line]
+            for value, expected in (
+                ("143 217", [143, 217]),
+                ("143,217.5", [143, 217.5]),
+                (" 143,\t217 ", [143, 217]),
+                ("", []),
+                ("143 / 217", None),
+                ("2*143", None),
+                ("143 abc", None),
+            ):
+                with open(ini_file, "w", encoding="utf-8") as f:
+                    f.writelines([*lines, f"\nrayleigh_frequencies = {value}\n"])
+                if expected is None:
+                    with self.assertRaises(CAMBValueError):
+                        camb.read_ini(ini_file)
+                else:
+                    rayleigh = camb.read_ini(ini_file).Rayleigh
+                    self.assertEqual(list(rayleigh.frequencies), expected)
+                    self.assertEqual(rayleigh.baryon_effect, bool(expected))
 
         # errors
         for bad in ([0], [-100], [1600], [np.nan], [[100, 200]]):

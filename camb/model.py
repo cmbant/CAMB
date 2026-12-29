@@ -1314,6 +1314,11 @@ class CAMBparams(F2003Class):
         matter power spectrum, if ``baryon_effect`` is True. It is calculated from the average scattering rate over
         the blackbody spectrum (weighted by momentum), neglecting terms that are second order in this.
 
+        With ``baryon_effect``, delta_photon, v_photon and pi_photon from :meth:`.results.CAMBdata.get_time_evolution`
+        (and photon perturbations in matter transfer functions) are the average photon perturbations, which affect the
+        baryons and gravitational potentials. The photon variables in custom sources (see :mod:`.symbolic`), and the
+        opacity and visibility, are for the low-frequency limit, as for the standard CMB sources.
+
         :param frequencies: list of observed frequencies in GHz (at most 1500). These should be the effective band
           frequencies for the :math:`\nu^4` scaling. Can be empty, to include only the effect on the baryons.
         :param baryon_effect: whether to include the momentum exchanged with the baryons

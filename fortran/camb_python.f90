@@ -598,6 +598,16 @@
 
     end function ClsAvailable
 
+    logical function ArraySizeOK(n_calculated, n) result(OK)
+    ! Whether the number of sources in the array of power spectra is that expected (else a global error)
+    integer, intent(in) :: n_calculated, n
+
+    OK = n_calculated == n
+    if (.not. OK) call GlobalError('Sources or Rayleigh scattering frequencies have changed since the power spectra ' &
+        // 'were calculated', error_unsupported_params)
+
+    end function ArraySizeOK
+
     subroutine CAMB_SetTotCls(Data, lmax, tot_scalar_cls)
     type(CAMBdata) Data
     integer, intent(in) :: lmax
@@ -724,7 +734,11 @@
 
     TensorArray = 0
     if (.not. ClsAvailable(Data, .false., .false., Data%CP%WantTensors, .false.)) return
-    if (.not. allocated(Data%CLdata%Cl_Tensor_Array)) return
+    if (.not. allocated(Data%CLdata%Cl_Tensor_Array)) then
+        call GlobalError('Tensor spectra for Rayleigh scattering have not been calculated', error_unsupported_params)
+        return
+    end if
+    if (.not. ArraySizeOK(size(Data%CLdata%Cl_Tensor_Array, 2), n)) return
     do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l_tensor)
         TensorArray(:, :, l) = Data%CLdata%Cl_Tensor_Array(l, 1:n, 1:n)
     end do
@@ -740,6 +754,7 @@
     ScalarArray = 0
     if (.not. ClsAvailable(Data, .false., .false., .false., Data%CP%WantScalars)) return
     if (Data%CP%WantScalars) then
+        if (.not. ArraySizeOK(size(Data%CLdata%Cl_Scalar_Array, 2), n)) return
         do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
             ScalarArray(1:n, 1:n, l) = Data%CLdata%Cl_Scalar_Array(l, 1:n, 1:n)
         end do
@@ -972,7 +987,7 @@
             call T%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
                 visibility, dvisibility, ddvisibility, exptau, lenswindow)
             ! Without the average Rayleigh scattering opacity
-            if (this%CP%Rayleigh%baryon_effect) call T%RayleighIonizationFunctions(1, tau, opacity, dopacity, &
+            if (T%rayleigh_baryon_effect) call T%RayleighIonizationFunctions(1, tau, opacity, dopacity, &
                 ddopacity, visibility, dvisibility, ddvisibility, exptau)
 
             outputs(1, ix) = xe_spline%Value(tau_spline)
