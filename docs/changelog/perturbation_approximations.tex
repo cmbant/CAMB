@@ -402,8 +402,8 @@ $l\le3$ and 3 modes; fluid after $k\tau=41$; dropped after $k\tau=45$, with the 
 Massive neutrinos & 3 momenta truncated at $l=10$ (25 with \code{high\_precision}), reduced to 4 once non-relativistic or in the fluid regime of the massless neutrinos; velocity
 expansion for $k\lesssim0.02\,\Mpc^{-1}$ (for $0.06\,\eV$), otherwise evolved until today &
 3 momenta with $l\le3$ and 3 modes, or truncated at $l\le4$ once non-relativistic, after $k\tau=41$ or at low $k$ (light masses); then a fluid with 4 variables, at all $k$ that meet the conditions of Sec.~\ref{sec:fluidswitch} before today\\
-Tight coupling & until $k\tau_c=0.065$ (0.02 for $k\tau_0\le500$) or $\tau_c/\tau=0.005$ & until $k\tau_c=0.08$ or
-$\tau_c/\tau=0.005$, with higher-order terms. For diffusion-damped modes use 0.2 in place of 0.08, or stop when dropped\\
+Tight coupling & until $k\tau_c=0.065$ (0.02 for $k\tau_0\le500$) or $\tau_c/\tau=0.005$; slip to first order, $\pi_\gamma$ to second & until $k\tau_c=0.08$ or
+$\tau_c/\tau=0.005$; slip to second order, $\pi_\gamma$ to third. For diffusion-damped modes use 0.2 in place of 0.08, or stop when dropped\\
 Baryon-photon slip & from the difference of velocities after tight coupling & expansion in tight coupling and afterwards while $k\tau_c/(1+R)<0.05$ and $\tau_c/\tau<0.005$\\
 Dropping photons & dropped after $k\tau=15$ and $\tau>\tau_{\rm end}$, if $k>0.03\,\Mpc^{-1}$ or there is no CMB & same, but not before $1.5\tau_{5\rm eq}$, or earlier once damped by diffusion
 \end{tabular}
@@ -857,7 +857,10 @@ not sensitive to them there.
 \subsection{Two relaxation rates}
 
 Scattering makes two things small at early times: the difference between the photon and baryon velocities, and the photon anisotropy
-seen by the baryons. Previously both were expanded in $\tau_c$ until tight coupling ended, and both were evolved after that. But they relax at different rates.
+seen by the baryons. The expansion of both to second order in $\tau_c$ was given by Ref.~\cite{CyrRacine:2010bk} (see also Refs.~\cite{Pitrou:2010ai,Blas:2011rf}), and CAMB has used a simplified form of it since 2011,
+with the slip only to first order. Now the slip is to second order and the anisotropic stress to third, in each case leaving out some small terms of the highest order.
+
+Previously both were expanded until tight coupling ended, and both were evolved after that. But they relax at different rates.
 
 Define the slip $\delta=q_\gamma-\frac43v_b$, and let $c_s$ be the baryon sound speed. The exact equations for the photon heat flux and the baryon velocity are
 \begin{align}
@@ -904,7 +907,7 @@ $c_s^2\propto1/a$ then gives
 \ee
 where ${\cal S}_0$ is ${\cal S}$ without $\pi_\gamma$. This is equivalent to the result in the CAMB notes.
 
-\emph{Second order.} The code adds the main terms of the next order,
+\emph{Second order.} The code now adds the main terms of the next order,
 \be
 \delta'_{\rm exp}=\delta'_{(1)}-\tau_s\left\{\frac{2k}{3}\kf_2\left[\pi_\gamma'+(2\H+\Lambda)\pi_\gamma\right]+\left(\frac{2\tau_s'}{\tau_s}+2\H+\Lambda\right)\delta'_{(1)}
 -\frac{k^2\tau_s}{3}q_\gamma'\right\}.
@@ -953,12 +956,29 @@ E_2=\frac{\pi_\gamma}{4}-\frac58\tau_c\pi_\gamma' ,
 \ee
 where the second equation is to second order. The derivatives also act on $\tau_c$.
 
-The leading term is the standard result, and previously only some of the next-order terms were included. The equations have been rederived, correcting some second-order terms, and
-the code now includes the terms in Eq.~\eqref{pigamma}, apart from a few in the second derivative and the anisotropic stress of massive neutrinos in $\sigma'$, which make no difference. Tight coupling can then end at
-$k\tau_c=0.08$. With the previous expansion the limit was 0.065 at high $k$, and the
-largest errors were twice as large. At low $k$ it ends when $\tau_c/\tau=0.005$. Modes where the photons are damped before the end of recombination
+The leading term of $\pi_\gamma$ is first order in $\tau_c$ and is the standard result. The $\frac{11}{6}$ term is second order: it was included before, but with some errors in $q_\gamma'$ that are now corrected.
+The last two terms are third order, and are new. The code includes all of Eq.~\eqref{pigamma}, except for some small terms: in the second derivative it only keeps the photon pressure term of $\sigma''+\frac34q_\gamma''$, and neglects the derivative of $\tau_c'/\tau_c$. It also neglects the anisotropic stress of massive neutrinos in $\sigma'$.
+
+The higher-order terms are needed because tight coupling ends at $k\tau_c=0.08$, when the coefficients $\frac{11}{6}$ and $\frac{83}{18}$ are not small enough to neglect them. Table~\ref{tab:tight} shows
+that the third-order terms reduce the error by more than a factor of 10. The errors grow rapidly if tight coupling ends later, to $2\times10^{-4}$ for $k\tau_c=0.1$. In 2.0.0 they were about $4\times10^{-4}$, although tight coupling ended earlier, at
+$k\tau_c=0.065$ for high $k$. At low $k$ it ends when $\tau_c/\tau=0.005$. Modes where the photons are damped before the end of recombination
 (Sec.~\ref{sec:damped}) contribute negligibly to the primary CMB spectra considered here. They can still affect the matter and hence lensing.
 We use $k\tau_c=0.2$ instead of 0.08 for these modes, subject to the same time limit or the earlier removal of the photons.
+
+\begin{table}
+\caption{Largest fractional error of the unlensed $C_l$ from the tight coupling and slip expansions, for $2\le l\le4000$ in a flat $\Lambda$CDM model with tight coupling ending at the default $k\tau_c=0.08$. This is compared to
+ending both expansions at $\tau_c/\tau=0.0005$ and tight coupling at $k\tau_c=0.0065$, all with \code{IntTolBoost}$=4$ so that integration errors are smaller.\label{tab:tight}}
+\begin{ruledtabular}
+\begin{tabular}{llcc}
+Anisotropic stress & Slip & $C_l^{TT}$ & $C_l^{EE}$\\
+\colrule
+third order & second order (default) & 0.9e-4 & 1.0e-4\\
+second order & second order & 1.2e-3 & 1.3e-3\\
+first order & second order & 3.9e-3 & 6.2e-3\\
+third order & first order & 6e-4 & 7e-4
+\end{tabular}
+\end{ruledtabular}
+\end{table}
 
 \section{Radiation that no longer matters}
 
@@ -1472,8 +1492,8 @@ photons (Sec.~\ref{sec:damped}): a quasi-steady state is used once $(k/k_D)^2>13
 \item \emph{Massive neutrinos.} They solve for each momentum, so there is no closure error and any distribution can be used. The fluid of Sec.~\ref{sec:fluid} is much faster, but has a fixed accuracy and is fitted to a thermal distribution.
 \item \emph{Late times.} Their small-scale approximation keeps the oscillations from free streaming, which are dropped in Sec.~\ref{sec:late}. This makes no difference to the spectra, but gives much more accurate radiation multipoles.
 \end{itemize}
-Their aim is high precision at a cost that increases slowly with $k$, rather than speed at default accuracy. With one thread on the same machine, linear matter power to $k_{\rm max}=100\,\Mpc^{-1}$ takes 10\,s with CLASSIER, 13\,s with CLASS 3.4.5, and 0.05\,s here (0.5\,s with
-\code{AccuracyBoost} and \code{lAccuracyBoost} of 3). A lensed CMB calculation to $l_{\rm max}=4000$ takes 19, 4.3 and 0.15\,s.
+Their aim is high precision at a cost that increases slowly with $k$, rather than speed at default accuracy. With one thread on the same machine, linear matter power to $k_{\rm max}=100\,\Mpc^{-1}$ takes 10\,s with CLASSIER, 13\,s with CLASS 3.4.5, and 0.05\,s here (0.7\,s with
+\code{AccuracyBoost} and \code{lAccuracyBoost} of 3). A lensed CMB calculation to $l_{\rm max}=4000$ takes 19, 4.3 and 0.12\,s. (As in Table~\ref{tab:stages}, the times here include later changes, scaled from a different machine.)
 
 CLASSIER is also a good independent test of the approximations here. For $\sum m_\nu=0.06\,\eV$, with the accuracy settings of CLASSIER increased, $\Delta_\nu/\Delta_c$ agrees to about 0.2\% for $0.001\le k\le1\,\Mpc^{-1}$ at $z=0$, 1 and 5. For $k$ up to
 $30\,\Mpc^{-1}$ the difference was 1.4\% before the lag was included in the limited response of Sec.~\ref{sec:fast}. The shape of the total matter transfer function at $z=0$ agrees to about $10^{-4}$ for $k\le5\,\Mpc^{-1}$, and to the same accuracy for $k$ up to $90\,\Mpc^{-1}$ if there is no reionization. With reionization there is a difference of 0.8\% at $k=90\,\Mpc^{-1}$, which
@@ -1495,6 +1515,10 @@ expansion against the code.
 \begin{thebibliography}{9}
 \bibitem{Blas:2011rf} D.~Blas, J.~Lesgourgues and T.~Tram, ``The Cosmic Linear Anisotropy Solving System (CLASS) II: Approximation schemes'',
 JCAP {\bf 07}, 034 (2011), \arxiv{1104.2933}.
+\bibitem{CyrRacine:2010bk} F.-Y.~Cyr-Racine and K.~Sigurdson, ``Photons and baryons before atoms: Improving the tight-coupling approximation'',
+Phys. Rev. D {\bf 83}, 103521 (2011), \arxiv{1012.0569}.
+\bibitem{Pitrou:2010ai} C.~Pitrou, ``The tight-coupling approximation for baryon acoustic oscillations'',
+Phys. Lett. B {\bf 698}, 1 (2011), \arxiv{1012.0546}.
 \bibitem{Lewis:2002nc} A.~Lewis and A.~Challinor, ``Evolution of cosmological dark matter perturbations'', Phys. Rev. D {\bf 66}, 023531 (2002),
 \href{https://arxiv.org/abs/astro-ph/0203507}{arXiv:astro-ph/0203507}.
 \bibitem{Lee:2026classier} N.~Lee and M.~Kamionkowski, ``Cosmological perturbations with integral equations: an efficient method for photons, massless neutrinos and massive neutrinos'',

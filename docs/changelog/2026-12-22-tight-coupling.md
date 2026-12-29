@@ -28,9 +28,11 @@ Correcting `qgdot` alone would make the results slightly worse, since the error 
 terms.
 The option `second_order_tightcoupling = .false.` is removed.
 
-(The end of tight coupling is now at `k/opacity = 0.08`, see the [integrator note](2026-12-25-low-dispersion-integrator.md).)
+(Tight coupling now ends at `k/opacity = 0.08`, see the [integrator note](2026-12-25-low-dispersion-integrator.md), or 0.2 for
+modes damped by photon diffusion. The current errors, and the effect of each order, are in
+[perturbation_approximations.pdf](perturbation_approximations.pdf).)
 
-Since the expansion is more accurate, tight coupling now ends later at high `k`, at
+Since the expansion is more accurate, with this change tight coupling ended later at high `k`, at
 `k/opacity = 0.1/max(AccuracyBoost, 1)` rather than `0.065/AccuracyBoost` (errors grow rapidly for larger values, so it
 is not increased for `AccuracyBoost < 1`). The same value is used for all `k`: the previous smaller value of `0.02` for
 `k < 500/tau0` is not needed with the new expansion, where the separate limit `1/(opacity*tau) < 0.005` keeps
@@ -43,13 +45,13 @@ models: for `TCMB = 1.5` with `AccuracyBoost = 2` the EE error is `8e-5`, but wo
 
 ## Accuracy and speed
 
-Maximum fractional differences from a calculation ending tight coupling at `k/opacity = 0.0065` and
+This is for the original change, ending at `k/opacity = 0.1`. Maximum fractional differences from a calculation ending tight coupling at `k/opacity = 0.0065` and
 `1/(opacity*tau) = 0.0005`, for `2 <= l <= 4000` in the flat LCDM case and `l <= 3000` otherwise (`l < 1000` for CDM
 and baryon isocurvature, as the spectra are very small at larger `l`). This is for unlensed spectra with
 `IntTolBoost = 4`, to isolate the error from tight coupling: in CMB-only runs with default settings integration errors are about `1e-4` (TT)
 and `2e-4` (EE) for adiabatic modes with lensing, and larger without lensing or for isocurvature modes.
 
-| model | TT before | TT now | EE before | EE now |
+| model | TT before | TT after | EE before | EE after |
 |---|---|---|---|---|
 | flat LCDM | 3.6e-4 | 1.8e-4 | 4.2e-4 | 2.0e-4 |
 | `omk = 0.05` | 3.0e-4 | 1.6e-4 | 3.8e-4 | 1.8e-4 |
