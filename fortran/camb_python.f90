@@ -656,7 +656,7 @@
     logical has_phi
 
     cls = 0
-    has_phi = Data%CP%WantScalars .and. (Data%CP%DoLensing .or. Data%num_redshiftwindows > 0)
+    has_phi = Data%CP%WantScalars .and. Data%CP%WantLateTimeSources()
     if (.not. ClsAvailable(Data, has_phi, .false., .false., .false.)) return
     if (has_phi) then
         do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)

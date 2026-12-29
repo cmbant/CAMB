@@ -126,7 +126,11 @@ def get_emission_delay_BB(
 
     lmax_e = max(1500, lmax * 2)
     pars = params.copy()
-    pars.DoLensing = False  # only the unlensed scalar spectra are used
+    # only the linear unlensed scalar spectra are used
+    pars.WantCls = True
+    pars.WantTransfer = False
+    pars.DoLensing = False
+    pars.NonLinear = model.NonLinear_none
     pars.set_for_lmax(lmax_e)
     cmb = get_source_cmb_cl(pars, CMB_unit=CMB_unit)
 

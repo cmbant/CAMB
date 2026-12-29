@@ -464,7 +464,7 @@
 
     if (allocated(bessel_horner)) deallocate(bessel_horner)
     if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
-    if (allocated(other_table%horner)) deallocate(other_table%horner)
+    other_table = TBesselTable()
     if (allocated(file_l%l)) deallocate(file_l%l)
     file_l%nl = 0
 

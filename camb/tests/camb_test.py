@@ -1588,7 +1588,7 @@ class CambTest(unittest.TestCase):
     def testTensorSampling(self):
         # Tensor spectra had errors up to 9% between sampled L above 200, and 0.8% for reionization EE and BB
         def get_tensors(**accuracy):
-            pars = camb.set_params(H0=67.5, r=0.1, lmax=500, WantScalars=False, WantTensors=True, DoLensing=False)
+            pars = camb.set_params(H0=67.5, r=0.1, max_l_tensor=500, WantScalars=False, WantTensors=True)
             for name, value in accuracy.items():
                 setattr(pars.Accuracy, name, value)
             return camb.get_results(pars).get_tensor_cls(500)[2:, :3]

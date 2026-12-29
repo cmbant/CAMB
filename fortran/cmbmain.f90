@@ -1274,7 +1274,7 @@
 
     dlnk_reion = dlnk0
     ! The tensor polarization source at reionization oscillates with the phase of the quadrupole, ~ k tau, so
-    ! accurate reionization EE and BB (error < 1e-3) need smaller steps at the top of the log-spaced range
+    ! accurate reionization EE and BB (error ~ 1e-3) need smaller steps at the top of the log-spaced range
     if (CP%WantTensors .and. CP%Reion%Reionization .and. CP%Accuracy%AccuratePolarization .and. &
         CP%Accuracy%AccurateReionization) dlnk_reion = min(dlnk0, 0.05_dl/SourceAccuracyBoost)
 
