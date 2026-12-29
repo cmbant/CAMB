@@ -186,7 +186,7 @@ class SPkNonLinear(NonLinearModel):
 
     def __init__(self, **kwargs):
         super().__init__()
-        self.BaseModel = Halofit()
+        self.BaseModel = kwargs.pop("BaseModel", Halofit())
         self.set_params(**kwargs)
 
     def get_settings_key(self) -> str | None:

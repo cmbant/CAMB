@@ -199,16 +199,16 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
 def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
     expected = params.copy()
     if not expected.WantCls:
-        defaults = model.CAMBparams()
         expected.WantScalars = False
         expected.WantVectors = False
         expected.WantTensors = False
-        expected.DoLensing = False
+    if not expected.WantScalars:
+        expected.DoLensing = False  # only read for scalars
+    if not (expected.WantScalars or expected.WantVectors):
+        defaults = model.CAMBparams()
         expected.max_l = defaults.max_l
         expected.max_eta_k = defaults.max_eta_k
         expected.lens_output_margin = defaults.lens_output_margin
-    if not expected.WantScalars:
-        expected.DoLensing = False  # only read for scalars
     if not expected.Reion.Reionization:
         # other reionization parameters are only read when Reionization is True
         expected.Reion = type(expected.Reion)()

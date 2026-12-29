@@ -1005,7 +1005,7 @@
     real(dl) CAMBdata_AngularDiameterDistance2
     real(dl), intent(in) :: z1, z2
 
-    if (z2 < z1 + 1e-4) then
+    if (z2 <= z1) then
         CAMBdata_AngularDiameterDistance2 = 0
     else
         CAMBdata_AngularDiameterDistance2 = this%curvature_radius/(1 + z2)* &
@@ -1059,7 +1059,7 @@
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(n >= arr_omp_min_n)
     do i = 1, n
         if (i == 1) then
-            if (z(i) < 1e-6_dl) then
+            if (z(i) <= 0._dl) then
                 arr(i) = 0
             else
                 arr(i) = this%DeltaTime(1/(1 + z(i)), 1._dl, tol)
@@ -2298,7 +2298,8 @@
         if (this%dotmu(j + 100) <= opacity) exit
         j = j + 100
     end do
-    do while (this%dotmu(j) > opacity)
+    do while (j < this%nthermo)
+        if (this%dotmu(j) <= opacity) exit
         j = j + 1
     end do
 
@@ -2673,6 +2674,7 @@
             if (yheat > 1) yheat = 1
             if (yheat > 0) then
                 Tg = Tb_orig + yheat*(T_reion - Tb_orig)
+                this%tb(i) = Tg
                 muinv = (1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*this%xe(i))
                 cs2_heat = (5._dl/3._dl)*barssc0*muinv*Tg
                 ! Smooth mapping

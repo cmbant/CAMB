@@ -60,7 +60,8 @@ files), default true. Setting it false uses the single-mode code for everything.
   changes results at the 1e-3 level and is not done. (Two switches with little effect are now shared at high `k`, see
   the [integrator note](2026-12-25-low-dispersion-integrator.md).)
 - Only consecutive modes with the same variable layout and approximation choices
-  (`ScalarBatchKey`), spanning at most a factor 1.3 in `k`, are batched. A mode whose
+  (`ScalarBatchKey`), spanning at most a factor 1.3 in `k` (now 2.1 where damped
+  radiation is dropped), are batched. A mode whose
   batch would be more than 16% of the estimated work is evolved alone. The grouping
   depends only on the modes, so results do not depend on the number of threads.
 - Non-flat models are batched like flat ones: the k-dependent curvature factors are

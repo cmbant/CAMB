@@ -18,8 +18,8 @@ delta_nu                 6     :math:`\Delta_\nu` for massive neutrinos
 delta_tot                7     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu}{\rho_c+\rho_b+\rho_\nu}`,
                                CDM+baryons+massive neutrino density
 delta_nonu               8     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b}{\rho_b+\rho_c}`, CDM+baryon  density
-delta_tot_de             9     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu +\rho_{ de}\Delta_{de}}{\rho_c+\rho_b+\rho_\nu}`,
-                               CDM+baryons+massive neutrinos+ dark energy (numerator only)  density
+delta_tot_de             9     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu+\rho_\gamma\Delta_\gamma+\rho_r\Delta_r+\rho_{de}\Delta_{de}}{\rho_c+\rho_b+\rho_\nu}`,
+                               total synchronous-gauge density perturbation (including dark energy and radiation) divided by total matter density
 Weyl                    10     :math:`k^2\Psi\equiv k^2(\phi+\psi)/2`,
                                the Weyl potential scaled by :math:`k^2` to scale in :math:`k` like a density.
 v_newtonian_cdm         11     :math:`-v_{N,c}\, k/{\cal H}` (where :math:`v_{N,c}` is the
@@ -45,6 +45,11 @@ for example at low redshift in standard cosmologies, Psi_N, Phi_N and Weyl coinc
 So for example, requesting var1='delta_baryon', var2='Weyl' or alternatively var1=model.Transfer_b, var2=model.Transfer_Weyl
 would get the power spectrum for the cross-correlation of the baryon density with the Weyl potential.
 All density variables :math:`\Delta_i` here are synchronous gauge.
+
+The massive neutrino perturbation is less accurate than the total matter at high redshift: with default settings and one
+0.06 eV neutrino, the ``delta_nu`` power spectrum has errors up to 0.5% for :math:`z\le 1`, but 10% at :math:`z=30` and
+20% at :math:`z=100`, from using few multipoles and momenta until the neutrinos are non-relativistic. If needed, use both
+``accurate_massive_neutrino_transfers=True`` and ``Accuracy.neutrino_q_boost=4``, which reduces the errors to 2-4%.
 
 When a nonlinear spectrum is requested, the linear spectrum is formed from the requested transfer variables,
 but the same default matter-spectrum nonlinear correction is applied to every ``var1``/``var2`` pair that does not include
@@ -85,8 +90,8 @@ Transfer_Tmat               6     :math:`\Delta_{T_m}`, matter temperature pertu
 Transfer_tot                7     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu}{\rho_c+\rho_b+\rho_\nu}`,
                                   CDM+baryons+massive neutrino density
 Transfer_nonu               8     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b}{\rho_b+\rho_c}`, CDM+baryon  density
-Transfer_tot_de             9     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu +\rho_{ de}\Delta_{de}}{\rho_c+\rho_b+\rho_\nu}`,
-                                  CDM+baryons+massive neutrinos+ dark energy (numerator only)  density
+Transfer_tot_de             9     Same as ``delta_tot_de`` above, including radiation and dark energy
+                                  in the numerator
 Transfer_Weyl              10     :math:`k^2\Psi\equiv k^2(\phi+\psi)/2`,
                                   the Weyl potential scaled by :math:`k^2` to scale in :math:`k` like a density.
 Transfer_Newt_vel_cdm      11     :math:`-v_{N,c}\, k/{\cal H}` (where :math:`v_{N,c}` is the

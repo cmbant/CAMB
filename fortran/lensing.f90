@@ -344,6 +344,7 @@
     logical :: fitted, phi_fitted, ee_from_tt
     real(dl), parameter :: te_decay_l = 150._dl
 
+    call CheckLoadedHighLTemplate() ! (CAMB_FreeGlobalMemory may have been called since the C_l were calculated)
     associate(CP => State%CP)
         do l = lmin, CP%Max_l
             Cphil3(l) = CPP(l)*LensingPhiWeight(l, flat_sky)
