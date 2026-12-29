@@ -342,14 +342,6 @@ class CAMBdata(F2003Class):
         :param params: optional :class:`~.model.CAMBparams` instance to use (default: current Params)
         :return: array of rs/DV, H, DA, F_AP for each redshift as 2D array
         """
-        if params is None and (rdrag := self.ThermoDerivedParams[model.derived_names.index("rdrag")]):
-            # already have the sound horizon
-            z = np.atleast_1d(np.asarray(redshifts, dtype=np.float64))
-            H = self.hubble_parameter(z)
-            DA = self.angular_diameter_distance(z)
-            F_AP = (1 + z) * DA * H * 1e3 / constants.c
-            DV = (z * F_AP**2) ** (1 / 3) * constants.c / 1e3 / H
-            return np.column_stack((rdrag / DV, H, DA, F_AP))
         P = (params if params is not None else self.Params).copy()
         P.z_outputs = redshifts
         P.WantDerivedParameters = True
@@ -1152,7 +1144,7 @@ class CAMBdata(F2003Class):
         return fsigma8
 
     def get_matter_power_spectrum(
-        self, minkh=1e-4, maxkh=1.0, npoints=100, var1=None, var2=None, have_power_spectra=True, params=None
+        self, minkh=1e-4, maxkh=1.0, npoints=100, var1=None, var2=None, have_power_spectra=False, params=None
     ):
         """
         Calculates :math:`P_{xy}(k/h)`, where x, y are one of Transfer_cdm, Transfer_xx etc.
@@ -1165,13 +1157,14 @@ class CAMBdata(F2003Class):
         :param npoints: number of points equally spaced in log k (at least 3)
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
-        :param have_power_spectra: set to False if not already computed power spectra
-        :param params: if have_power_spectra=False or specifying new parameters,
+        :param have_power_spectra: set to True if already computed power spectra, and Params have not been changed since.
+                                   This is much faster, as by default all the power spectra are recalculated.
+        :param params: if have_power_spectra=False and want to specify new parameters,
                        a :class:`~.model.CAMBparams` instance
         :return: kh, z, PK, where kh and z are arrays of k/h and z respectively, and PK[i,j] is value at z[i], k/h[j]
         """
 
-        if self.OnlyTransfers or params is not None or not have_power_spectra:
+        if not have_power_spectra:
             if params is None:
                 self._check_transfers()
             self.calc_power_spectra(params)

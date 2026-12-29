@@ -1612,9 +1612,6 @@ class CambTest(unittest.TestCase):
         cls = results.get_lensed_gradient_cls(200)
         camb.free_global_memory()
         np.testing.assert_array_equal(results.get_lensed_gradient_cls(200), cls)
-        # Results using already-calculated quantities agree with recalculating
-        z = [0.7, 0.3, 2]
-        np.testing.assert_allclose(results.get_BAO(z), results.get_BAO(z, params=results.Params), rtol=1e-6)
         np.testing.assert_allclose(
             results.comoving_radial_distance([5e-7, 1]), [results.comoving_radial_distance(5e-7), distance], rtol=1e-10
         )
@@ -3347,7 +3344,7 @@ class CambTest(unittest.TestCase):
     def testEmissionAngleSampling(self):
         from camb import emission_angle
 
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.06)
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.06, r=0.05, WantTensors=True)
         args = {"kmax": 10, "lmax": 300, "non_linear": False, "include_reionization": False}
         ls = np.array([10, 50, 100, 200, 260])
         BB = emission_angle.get_emission_delay_BB(pars, lsamp=ls, **args)

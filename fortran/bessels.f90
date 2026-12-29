@@ -105,7 +105,8 @@
     logical :: same_lsamp_and_acc
 
     requested_xmax = int(max_bessels_etak) + 1
-    if (CP%WantTensors .neqv. have_tensor_table) call SwapBesselTables()
+    ! (CP%WantScalars is false when calculating tensors, see CAMB_GetResults)
+    if ((CP%WantTensors .and. .not. CP%WantScalars) .neqv. have_tensor_table) call SwapBesselTables()
 
 ! See if already loaded with enough and correct lSamp%l values, accuracy,
 ! and l coverage.
