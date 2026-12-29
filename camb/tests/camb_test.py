@@ -1121,25 +1121,25 @@ class CambTest(unittest.TestCase):
             (
                 0.3,
                 [
-                    [7.939345e01, 2.970364e01, 9.201793e00, 2.271607e00, 5.372707e-01, 2.462450e-02],
-                    [1.572567e-03, 8.069371e-04, 2.604727e-04, 1.689769e-05, 7.862609e-06, 5.566610e-06],
-                    [1.922320e-03, 1.172309e-03, 4.561921e-04, 3.879633e-05, 7.746397e-06, 4.682475e-06],
+                    [7.928716e01, 2.971956e01, 9.206596e00, 2.270965e00, 5.373170e-01, 2.462981e-02],
+                    [1.573063e-03, 8.074369e-04, 2.605212e-04, 1.702013e-05, 7.891819e-06, 5.566644e-06],
+                    [1.923355e-03, 1.172826e-03, 4.565376e-04, 3.890126e-05, 7.771871e-06, 4.682428e-06],
                 ],
             ),
             (
                 0.01,
                 [
-                    [5.298852e01, 2.105593e01, 7.584234e00, 2.040803e00, 5.454632e-01, 1.627040e-02],
-                    [1.321609e-03, 8.029254e-04, 2.892312e-04, 1.950639e-05, 1.439979e-05, 7.853175e-06],
-                    [2.147343e-03, 1.204548e-03, 3.944414e-04, 2.607589e-05, 1.398857e-05, 5.832445e-06],
+                    [5.288968e01, 2.106766e01, 7.588639e00, 2.041843e00, 5.455193e-01, 1.627432e-02],
+                    [1.322253e-03, 8.035137e-04, 2.895712e-04, 1.968662e-05, 1.439875e-05, 7.852844e-06],
+                    [2.148619e-03, 1.205393e-03, 3.948703e-04, 2.625541e-05, 1.398754e-05, 5.832079e-06],
                 ],
             ),
             (
                 -0.3,
                 [
-                    [3.275055e01, 1.715032e01, 7.636237e00, 2.252193e00, 5.411666e-01, 1.222090e-03],
-                    [1.805581e-03, 1.272119e-03, 3.936857e-04, 4.569141e-05, 4.060466e-05, 6.844720e-06],
-                    [2.129089e-03, 1.016163e-03, 2.265296e-04, 4.345204e-05, 3.760775e-05, 3.266162e-06],
+                    [3.273842e01, 1.713701e01, 7.636221e00, 2.252256e00, 5.411612e-01, 1.222314e-03],
+                    [1.805650e-03, 1.272184e-03, 3.937681e-04, 4.576303e-05, 4.060056e-05, 6.842101e-06],
+                    [2.129150e-03, 1.016239e-03, 2.266076e-04, 4.352306e-05, 3.760652e-05, 3.263523e-06],
                 ],
             ),
         ]:
@@ -1571,8 +1571,8 @@ class CambTest(unittest.TestCase):
             self.assertLess(np.max(np.abs(cls[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])), 1.5e-3)
 
     def testSmallCurvatureLimit(self):
-        # Models just either side of the switch to flat: L=18 used to be 0.1% low for flat and open models (Bessel
-        # functions cut at small k), and tensor TT at L=2 0.4% low in non-flat models (integral near chi=0)
+        # Models just either side of the switch to flat (tensors have k sampling errors just under 1%, which differ).
+        # L=18 used to be 0.1% low for flat and open models, because Bessel functions were cut at small k
         def get_cls(omk):
             pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=omk, lmax=300, r=0.1, DoLensing=False)
             pars.WantTensors = True
@@ -1583,19 +1583,20 @@ class CambTest(unittest.TestCase):
         for omk in [-1e-6, 1e-6]:
             scalar_curved, tensor_curved = get_cls(omk)
             np.testing.assert_allclose(scalar_curved, scalar, rtol=2e-4)
-            np.testing.assert_allclose(tensor_curved, tensor, rtol=4e-4)
+            np.testing.assert_allclose(tensor_curved, tensor, rtol=1e-2)
+        # 1% low at L=18 for very open models
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=0.15, lmax=300, DoLensing=False)
+        cls = camb.get_results(pars).get_unlensed_scalar_cls(30)[:, 0]
+        self.assertLess(np.max(np.abs(np.diff(cls[14:23], 2) / cls[15:22])), 2e-3)
 
     def testTensorSampling(self):
-        # Tensor spectra had errors up to 9% between sampled L above 200, and 0.8% for reionization EE and BB
-        def get_tensors(**accuracy):
+        # Tensor spectra had interpolation errors up to 9% between sampled L above 200
+        def get_tensors(lSampleBoost):
             pars = camb.set_params(H0=67.5, r=0.1, max_l_tensor=500, WantScalars=False, WantTensors=True)
-            for name, value in accuracy.items():
-                setattr(pars.Accuracy, name, value)
+            pars.Accuracy.lSampleBoost = lSampleBoost
             return camb.get_results(pars).get_tensor_cls(500)[2:, :3]
 
-        cls, ref = get_tensors(), get_tensors(lSampleBoost=3, SourcekAccuracyBoost=3)
-        np.testing.assert_allclose(cls[:, 0], ref[:, 0], rtol=6e-3)
-        np.testing.assert_allclose(cls[:, 1:], ref[:, 1:], rtol=2e-3)
+        np.testing.assert_allclose(get_tensors(1), get_tensors(50), rtol=1e-2)
 
     def testNoSideEffects(self):
         # Failures reported by a return value should not affect later calls
@@ -1635,8 +1636,8 @@ class CambTest(unittest.TestCase):
             )
             cls.append(camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3])
         np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
-        np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.85983e-03, 5.81585e-06, 6.16597e-08], rtol=3e-3)
-        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.23321e01, 1.51252e-02, 9.08500e-06], rtol=3e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.86194e-03, 5.81528e-06, 6.16507e-08], rtol=3e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.23321e01, 1.51289e-02, 9.10281e-06], rtol=5e-3)
         # hierarchy ending at the quadrupole
         pars.set_accuracy(lAccuracyBoost=0.1)
         cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]

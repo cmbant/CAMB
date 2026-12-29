@@ -1856,7 +1856,8 @@
             call AddRange(11, 14, 1)
             if (Accuracy%lSampleBoost > 1) then
                 call AddRange(15, 37, 1)
-            else if (AccuracyTarget > 0 .and. (State%CP%WantScalars .or. State%CP%WantTensors)) then
+            else if (AccuracyTarget > 0 .and. (State%CP%WantScalars .or. State%flat .and. State%CP%WantTensors)) then
+                ! (flat tensors use the same values as scalars so that they can share a Bessel function table)
                 call AddRange(15, 18, 1)
                 call AddRange(19, 37, 2)
             else
@@ -1915,7 +1916,7 @@
                 end if
                 if (State%CP%WantTensors) then
                     ! Tensor spectra oscillate faster in l than the scalar ones, and are interpolated without a template
-                    tensor_step = max(nint(25*AScale), 4)
+                    tensor_step = max(nint(30*AScale), 4)
                     call AddRange(top + tensor_step, min(lmin_log, State%CP%Max_l_tensor), tensor_step)
                 end if
                 bot = ls(lind) + step

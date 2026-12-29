@@ -1234,7 +1234,7 @@
     subroutine SetkValuesForSources
     implicit none
     real(dl) dlnk0, dkn1, dkn2, q_switch, q_cmb, dksmooth
-    real(dl) qmax_log, q_reion, dlnk_reion
+    real(dl) qmax_log
     real(dl) SourceAccuracyBoost, transferLogDensity
     logical highPrecisionTransferSources
     !     set k values for which the sources for the anisotropy and
@@ -1272,17 +1272,9 @@
         dkn2 = dkn2*0.85_dl
     end if
 
-    dlnk_reion = dlnk0
-    ! The tensor polarization source at reionization oscillates with the phase of the quadrupole, ~ k tau, so
-    ! accurate reionization EE and BB (error ~ 1e-3) need smaller steps at the top of the log-spaced range
-    if (CP%WantTensors .and. CP%Reion%Reionization .and. CP%Accuracy%AccuratePolarization .and. &
-        CP%Accuracy%AccurateReionization) dlnk_reion = min(dlnk0, 0.05_dl/SourceAccuracyBoost)
-
     q_switch = 2*6.3/State%taurst
     ! If the low-k logarithmic grid reaches the horizon-entry switch, skip the intermediate linear interval.
-    qmax_log = min(dkn1/dlnk_reion, q_switch, qmax)
-    q_reion = qmax_log
-    if (dlnk_reion < dlnk0) q_reion = min(max(qmin, 40/State%tau0), qmax_log)
+    qmax_log = min(dkn1/dlnk0, q_switch, qmax)
     ! Want linear spacing for wavenumbers which come inside horizon
     ! Could use sound horizon, but for tensors that is not relevant
 
@@ -1297,8 +1289,7 @@
 
     associate(Evolve_q => ThisSources%Evolve_q)
         call Evolve_q%Init()
-        if (q_reion > qmin) call Evolve_q%Add_delta(qmin, q_reion, dlnk0, IsLog=.true.)
-        if (qmax_log > q_reion) call Evolve_q%Add_delta(q_reion, qmax_log, dlnk_reion, IsLog=.true.)
+        call Evolve_q%Add_delta(qmin, qmax_log, dlnk0, IsLog=.true.)
         if (qmax > qmax_log .and. q_switch > qmax_log) &
             call Evolve_q%Add_delta(qmax_log, min(qmax, q_switch), dkn1)
         if (qmax > q_switch) then
@@ -3428,9 +3419,9 @@
     chi = ChiStart
 
     ! Integrate chi down in dissipative region
-    ! DoRangeIntTensor cuts off when phi gets small (except for l=2)
+    ! DoRangeIntTensor cuts off when phi gets small
     miny1 = 1.d-6/l/BessIntBoost
-    if ((nstart < State%TimeSteps%npoints - 1) .and. (l == 2 .or. y1dis/State%rofChi(ChiStart) > miny1)) then
+    if ((nstart < State%TimeSteps%npoints - 1) .and. (y1dis/State%rofChi(ChiStart) > miny1)) then
         y1 = y1dis
         nnow = nstart
         do nrange = 1, State%TimeSteps%count
@@ -4112,8 +4103,6 @@
     ! Tensor analogue of DoRangeInt: integrates source*phi for steps nstart to nend.
     ! phi is obtained from Numerov stepping of the hyperspherical Bessel ODE,
     ! bootstrapped by two Olver evaluations (at chi and chi+delchi).
-    ! For l=2 the TT source goes as 1/S_K(chi)**2, so the integrand does not become small as chi goes to zero, and
-    ! Olver is used for all time steps there: Numerov stepping down in chi amplifies the irregular solution.
     ! dtau is the spacing of the timesteps (they must be equally spaced).
     ! (The direct-Olver high-substep path in DoRangeInt is not needed here: the denser
     ! tensor time sampling and lower tensor k range keep nSubSteps well below the gate.)
@@ -4210,13 +4199,6 @@
 
     nIntSteps = isgn*(nstart - nend)
     if (nIntSteps <= 0) return
-
-    if (l == 2 .and. isgn < 0) then
-        call FillDirectOlverPhiVals(olver_mode(l, K, nu), dchisource, sgn, isgn, nIntSteps, &
-            chiDispTop, 0._dl, chi, y1, phi_vals, last_ix)
-        call AddRangeSources(IV, phi_vals, last_ix, nstart, isgn, dchisource, out)
-        return
-    end if
 
     nSubSteps = max(1, int(dchisource/dchimax + 0.99_dl))
     delchi = dchisource/nSubSteps
