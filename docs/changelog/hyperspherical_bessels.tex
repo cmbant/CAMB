@@ -245,11 +245,7 @@ small-\(\chi\) curvature expansion the constant expansion parameter is
   h=K\frac{l(l+1)}{\nu^2}=\frac{K}{\alpha^2}.
 \end{equation}
 Thus larger \(\alpha\) means both weaker curvature corrections in the local map
-and a smaller turning-point radius, \(\SK(\chi_t)=1/\alpha\).  The near-flat
-table shortcuts use calibrated endpoint gates based on \(\nu/l\) and the
-small-\(\chi\) range metric \(l^2\chi_{\max}^7/\nu\).  The exact source-range
-gate is given once in \eqref{eq:source-range-gate}; the shifted-\(\nu\) path then
-adds the constant-map residual test described below.
+and a smaller turning-point radius, \(\SK(\chi_t)=1/\alpha\).
 
 This is also why the approximation is normally used in its comfortable regime
 for the near-flat cosmologies of most practical interest.  If
@@ -591,7 +587,9 @@ the peak are \(1.9\times10^{-6}\), \(1.2\times10^{-5}\) and \(5.8\times10^{-5}\)
 
 Flat-Bessel replacements in the near-flat regime were also the central acceleration idea in the \textsc{CLASS} flat-rescaling approximation \cite{lesgourgues-tram2013}.  The shortcut here has the same computational purpose, but its constant rescaling is the constant part of CAMB's local Olver map rather than the \textsc{CLASS} turning-point rescaling \(\gamma\) with a fitted smooth amplitude.
 
-The fastest source-integration shortcut is obtained by taking the local
+This shortcut was used by the source integration until it was replaced by the
+expansion in Sec.~\ref{sec:source-range-gates}, which is as fast and does not need
+small \(\chi\). It is obtained by taking the local
 small-\(\chi\) Olver map and keeping only its \(\chi\)-independent part.  In
 other words, the map is treated as a constant rescaling of the flat Bessel
 argument over the source interval.  This keeps the computation as cheap as a
@@ -633,14 +631,8 @@ For the reduced function this is equivalently
 \begin{equation}
   u_l^\nu(K,\chi)\simeq \sqrt{F_0}\,\chi j_l(\nu_{\rm eff}\chi).
 \end{equation}
-This is exactly what the production code implements in the shifted near-flat
-paths:
-\begin{equation}
-  \code{nu_eff}=\nu\,\code{F0},\qquad
-  \code{nu_amp}=\sqrt{\code{F0}},
-\end{equation}
-followed by a lookup of the already-tabulated flat \(j_l\) at
-\(\nu_{\rm eff}\chi\), multiplication by \(\code{nu_amp}\), and the geometrical
+This needs only a lookup of the already-tabulated flat \(j_l\) at
+\(\nu_{\rm eff}\chi\), multiplication by \(\sqrt{F_0}\), and the geometrical
 factor \(\chi/\SK(\chi)\) for the unreduced value.
 
 It is useful to expand the effective wavenumber squared:
@@ -684,21 +676,16 @@ The leading omitted amplitude correction follows from
   \frac{F/\sqrt D}{\sqrt{F_0}}-1
   \simeq \frac{t^2}{180\alpha^4}.
 \end{equation}
-At the endpoint \(t_{\max}=\alpha\chi_{\max}\), the current code combines these
-as
+At the endpoint \(t_{\max}=\alpha\chi_{\max}\), these were combined as
 \begin{equation}
   \epsilon_{\rm shift}=
   \frac{1}{2}\frac{\ell\,t_{\max}^3}{90\alpha^4}
   +\frac{t_{\max}^2}{180\alpha^4},
   \label{eq:shift-error}
 \end{equation}
-with a threshold scaled by the requested accuracy.  This shifted-\(\nu\) test is
-not the whole source-range decision: the caller first requires the common
-near-flat range gate \eqref{eq:source-range-gate}.  Thus the shifted-\(\nu\)
-branch is used only when the local small-\(\chi\) Olver map is valid across the
-range and freezing that map to \(F_0\) is accurate enough.  The error estimate
-above is a comparison against omitted local Olver terms, rather than a
-pointwise relative-error test, which would be inappropriate near Bessel zeros.
+with a maximum of \(10^{-3}\) for using the shortcut at the default accuracy. This
+compares to the omitted local Olver terms, rather than being a pointwise
+relative-error test, which would be inappropriate near Bessel zeros.
 
 \subsection*{Note: a simpler constant-potential shift that is not used}
 
@@ -732,7 +719,7 @@ The corresponding amplitude-corrected form would be
   \frac{\chi}{\SK(\chi)}j_l(\nu_{\rm pot}\chi).
   \label{eq:constant-potential-shift}
 \end{equation}
-This agrees with the implemented formula through first order in \(h\), since
+This agrees with the shifted-\(\nu\) formula through first order in \(h\), since
 \begin{equation}
   \frac{\nu_{\rm pot}}{\nu}
   =\sqrt{1-\frac{h}{3}}
@@ -884,51 +871,54 @@ low \(\chi\), turning points, closed endpoints, and open oscillatory tails.
 For a target of about \(10^{-4}\) of peak, the largest sampled error was
 \(1.19\times10^{-4}\), in the open leading map at \(\nu/l=2.9\).
 
-\subsection{Near-flat scalar source ranges}
+\subsection{Line of sight integrals with the flat Bessel table}
 \label{sec:source-range-gates}
 
-Let \(B_{\rm acc}\) be the non-flat integration accuracy boost, bounded
-below by one.
-
-Near-flat scalar sources can be filled directly from the flat spherical-Bessel
-table, without Numerov integration. \code{DoSourceIntegration} first applies the
-gates below to all the source times of a wavenumber, with \(\chi_{\max}\) at the
-earliest one, and if they pass calls \code{DoNearFlatIntegration}
-(shifted-\(\nu\)) or \code{DoNearFlatSmallChiIntegration}. Otherwise
-\code{DoRangeInt} applies them to each time range. The table is extended to the
-largest argument needed for the shifted-\(\nu\) lookup by
-\code{ShiftedNuBesselTableMaxEtak}. Both the shifted-\(\nu\) lookup and the local
-small-\(\chi\) Olver-map lookup require the common near-flat range gate
+Evaluating the leading Olver map \eqref{eq:basic-olver-phi} for each source time
+needs several special functions, and the small-\(\chi\) form
+\eqref{eq:smallchi-olver-phi} is only accurate for nearly flat models. However, in
 \begin{equation}
-  \left[\frac{\nu}{l}>2.5\quad\hbox{or}\quad
-  \left(l\ge50\ \hbox{and}\ \frac{\nu}{l}>1\right)\right],\qquad
-  \frac{l^2\chi_{\max}^7}{\nu}
-  <\frac{0.1}{B_{\rm acc}}.
-  \label{eq:source-range-gate}
+  \phi_l^\nu(\chi)\simeq\frac{\chi}{\SK(\chi)}\,W\,j_l(\nu\chi F),\qquad
+  F=\frac{z}{\chi},\qquad
+  W=F\left(\frac{\dd z}{\dd\chi}\right)^{-1/2},
+  \label{eq:map-table}
 \end{equation}
-This gate uses \(\nu/l\) and \(l^2\) as cheap high-\(l\) proxies for the
-curvature scale in the hot source-integration path.  Relative to the earlier
-source gate, it is stricter in the endpoint metric but less restrictive in
-\(\nu/l\), which keeps the tested high-\(l\), low-\(\nu/l\) near-flat band.
-\begin{enumerate}[leftmargin=*]
-\item \code{UseShiftedNuNearFlatIntegration} also requires
-\(\epsilon_{\rm shift}<10^{-3}/B_{\rm acc}\), with \(\epsilon_{\rm shift}\)
-defined by \eqref{eq:shift-error}. When selected, \code{FillShiftedNuPhiVals}
-uses \(j_l(\nu\chi F_0)\) with the amplitude \(\sqrt{F_0}\).
-\item Otherwise \code{FillSmallChiPhiVals} can use \(j_l(\nu\chi F)\) with
-the weight \(F/\sqrt D\) if the range gate passes.
-\end{enumerate}
-Both gates were tested against \code{phi_recurs} for random open and closed modes
-with \(3\le l\le6000\) and \(0.03<\chi_{\max}<1.5\), with \(B_{\rm acc}=1\). Of the
-ranges passing \eqref{eq:source-range-gate}, 70\% can use the shifted-\(\nu\) form.
-Its largest error in the range, relative to the peak, is at most
-\(1.1\,\epsilon_{\rm shift}\) for \(\epsilon_{\rm shift}>3\times10^{-5}\), so at most
-\(1.1\times10^{-3}\) (at \(l<10\), and \(7.4\times10^{-4}\) for \(l\ge50\)), and usually far
-smaller. For the other ranges the largest error of the small-\(\chi\) form is
-\(2.3\times10^{-4}\). These gates are looser than those for pointwise calls, as the
-errors increase with \(\chi\), so are largest only at the end of the range.
-Both fillers include the \(\chi/\SK(\chi)\) geometric factor. The pointwise
-gate in Sec.~\ref{sec:pointwise-bessels} uses a separate threshold.
+\(F\) and \(W\) do not depend on \(l\) and \(\nu\) separately, only on \(\chi\) and
+\(\alpha\), or equivalently the turning point \(\chi_{\rm t}\). They are smooth functions
+of \(\chi^2\), also through the turning point, where the action integrals
+\eqref{eq:curved-action} and \eqref{eq:flat-action} change form. So one
+two-dimensional polynomial expansion can be used for all modes of a model.
+
+The other variable used is the log of
+\begin{equation}
+  \cos_K^2\chi_{\rm t}=1-\frac{K\,l(l+1)}{\nu^2},
+\end{equation}
+where \(\cos_K\) is \(\cos\) for closed and \(\cosh\) for open models. The square is
+\(1-h\) in the notation of \eqref{eq:F-smallchi}, and the log moves the singularity at
+\(\chi_{\rm t}=\pi/2\) in closed models to infinity. In closed models \(F\) is also singular
+where \(\chi+\chi_{\rm t}=\pi\), so the expansion converges slowly for large
+\(\chi_{\max}\).
+
+\code{OlverMapTable} makes the expansion for \(\chi\le\chi_{\max}\), the comoving distance
+to the earliest source, by interpolating between Chebyshev nodes. It has 7 powers of
+\(\chi^2\) for \(F\) and 5 for \(W\), and 12 of the turning point variable. It takes a
+negligible time, once per model. For each mode, the sums over powers of the turning point
+variable give the coefficients of \(\chi^2\), and the loop over source times then has only
+two short polynomials and the interpolation of the flat table, which vectorize.
+\code{DoOlverMapIntegration} uses this for scalar, vector and tensor sources, for modes where
+the leading map is accurate enough (\code{OlverMapTable_ValidFor}):
+\begin{itemize}
+\item \(\chi_{\max}<1.5\) in closed models, and \(\chi_{\max}<2.6\) in open models;
+\item the turning point is not much beyond \(\chi_{\max}\) (otherwise the mode is negligible);
+\item the pointwise evaluation would also use the leading map (it is not one of the closed
+endpoint modes in Sec.~\ref{sec:closed-endpoint}, or an open mode with small \(\nu/l\)), or
+\(\chi_{\max}\) is so small that its error is negligible. For this,
+\(l^2\chi_{\max}^7/\nu<0.1\) is required, with \(\nu/l>2.5\), or \(\nu/l>1\) for
+\(l\ge50\), which is based on \eqref{eq:smallchi-error}.
+\end{itemize}
+Other modes use Numerov integration. Compared to evaluating
+the Olver approximation directly at each source time, the temperature power spectrum
+differs by less than \(3\times10^{-4}\) for \(|\Omega_K|\le0.1\).
 
 \section{Stable recursive fallback: exact seeds, upward recurrence and Miller recurrence}
 
@@ -1134,17 +1124,18 @@ pointwise approximation independently at every sample.
 
 For flat models, \code{FlatSourceTransfers} uses precomputed flat Bessel tables.  It converts each time point to a flat argument \(x=q(\tau_0-\tau)\), finds the bracketing table point, and evaluates a cubic spline in Horner form.  This is the baseline fast method.
 
-For curved models, \code{IntegrateScalarSourcesBessels} and
+For curved models, \code{DoOlverMapIntegration} uses the same table for most
+modes, with the argument and weight from the leading Olver map
+(Sec.~\ref{sec:source-range-gates}). For the others,
+\code{IntegrateScalarSourcesBessels} and
 \code{IntegrateTensorSourcesBessels} use the turning condition
 \eqref{eq:turning-condition} to locate the onset of oscillations. They
 evaluate \(u\) at a nearby source sample and start both integration
 directions there. In the direction of smaller \(\chi\) the physical
 solution decays towards the origin. In the other direction it enters the
 oscillatory region. Time ranges set the source spacing for the substeps.
-The scalar integrator
-\code{DoRangeInt} tries the flat-table fillers in
-Sec.~\ref{sec:source-range-gates} before using Numerov or direct evaluation
-on the source grid. The tensor integrator \code{DoRangeIntTensor} uses
+The scalar integrator \code{DoRangeInt} uses Numerov or direct evaluation
+on the source grid, and the tensor integrator \code{DoRangeIntTensor} uses
 Numerov.
 
 \section{Nearby values by Numerov integration}
@@ -1316,7 +1307,7 @@ Tram, arXiv:1311.0839 \cite{tram2013}
 & \code{phi_recurs} uses the same recurrence structure and a direct Gegenbauer Miller start as a fallback/start mechanism. \\
 Lesgourgues--Tram, arXiv:1312.2697 \cite{lesgourgues-tram2013}
 & Non-flat \textsc{CLASS} transfer implementation, interpolation strategy, curved-space Limber discussion, and a high-\(\nu\) flat-rescaling approximation.
-& CAMB shares the goal of avoiding repeated expensive hyperspherical evaluations and ensuring a smooth flat limit, but uses pointwise Olver-to-flat mapping plus local \(F,D,F_0\) near-flat fillers rather than the \textsc{CLASS} \(\gamma,A_\nu^l\) flat-rescaling model. \\
+& CAMB shares the goal of avoiding repeated expensive hyperspherical evaluations and ensuring a smooth flat limit, but uses the Olver map to the flat functions (pointwise, or expanded in \(\chi^2\) for source integration) rather than the \textsc{CLASS} \(\gamma,A_\nu^l\) flat-rescaling model. \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1334,7 +1325,6 @@ Mathematical quantity & Code name or code path \\
 \(\phi_l^\nu=u/\SK\) & \code{phi_olver}; in source integration \code{phi=y1/sh} \\
 \(Q=l(l+1)/\SK^2-\nu^2\) & \code{q_now}, \code{q_prev}, \code{q_next} for tensors; scalars step \code{w1} \(=(1-\eta^2Q/12)u\) \\
 \(z(\chi),A(\chi)\) & \code{compute_olver_z_amp} / \code{compute_olver_z_amp_smallchi} \\
-\(\nu_{\rm eff}=\nu F_0\), \(\nu_{\rm amp}=\sqrt{F_0}\) & \code{F0}, \code{nu_eff}, \code{nu_amp} in near-flat shifted-\(\nu\) paths \\
 \(F,D\) small-\(\chi\) map & \code{F0,F2,F4,D0,D2,D4} polynomial coefficients \\
 Flat Bessel lookup & \code{BessRanges}, \code{bessel_horner}, \code{BJL} \\
 Second-order Airy fallback & high-\(l\) pointwise fallback before \code{phi_recurs} \\

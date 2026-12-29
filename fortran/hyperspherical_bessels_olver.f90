@@ -60,8 +60,9 @@
     !     phi_l^nu(chi) = (chi/S_K(chi))*W*j_l(nu*chi*F),
     ! where F = z/chi and W = F/sqrt(dz/dchi) are functions only of chi**2 and the turning point turn_chi. These are
     ! smooth, also through the turning point, so polynomials in chi**2 and in log(cos_K(turn_chi)) converge quickly, where
-    ! cos_K(turn_chi)**2 = 1 - K*l(l+1)/nu**2 (the log moves the singularity at turn_chi = pi/2 for K=1 to infinity). The coefficients in chi**2 for each mode are then fast to calculate, and evaluating phi needs no
-    ! special functions other than j_l, unlike compute_olver_z_amp.
+    ! cos_K(turn_chi)**2 = 1 - K*l(l+1)/nu**2 (the log moves the singularity at turn_chi = pi/2 for K=1 to infinity).
+    ! The coefficients in chi**2 for each mode are then fast to calculate, and evaluating phi needs no special functions
+    ! other than j_l, unlike compute_olver_z_amp.
     type, public :: OlverMapTable
         integer :: K = 0
         real(dl) :: chi_max = 0._dl, turn_max = 0._dl ! largest chi and turn_chi (chi_max = 0 if not used)
