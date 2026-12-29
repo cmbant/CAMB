@@ -268,8 +268,8 @@ First five all off & 2.6 & 4.3 & 2.7 & 4.7 & 13 & 23\\
 \subsection{What is evolved when}
 
 Figure~\ref{fig:map} shows which equations are used for each component, and Table~\ref{tab:compare} compares this with 2.0.0.
-The full hierarchies are only used for modes between tight coupling and the time when the component is either well
-inside the horizon ($k\tau\gg1$) and streaming freely, or damped.
+The photon hierarchy starts at the end of tight coupling and those of the neutrinos at the start. They are only used until the component is either well
+inside the horizon ($k\tau\gg1$) and streaming freely, or damped. (Modes that are evolved together change some of the equations at the same time, which can be slightly later than shown.)
 
 \begin{figure}
 \begin{tikzpicture}
@@ -468,7 +468,7 @@ time between the two gauges.) The CDM is at rest in its own frame, so its Newton
 \sigma'+\H\sigma=k\Psi,
 \label{sigmadot}
 \ee
-where $\Psi$ is the Newtonian potential, neglecting anisotropic stress. Well inside the horizon $\clz\approx\sigma$, because the
+where $\Psi$ is the Newtonian potential (the one that accelerates slow particles, if they differ because of anisotropic stress). Well inside the horizon $\clz\approx\sigma$, because the
 constraint equation gives $\sigma-\clz=3\kappa a^2\sum_i\rho_iq_i/2k^2$ in a flat model.
 
 Now consider collisionless particles of any mass that have been in a slowly-changing potential for much longer than they take to cross a wavelength.
@@ -504,7 +504,7 @@ those of a free-streaming solution, $J_l\propto j_l(k\tau)$ in a flat model, giv
 J_{l_{\rm max}}'=kJ_{l_{\rm max}-1}-(l_{\rm max}+1)\cot_K J_{l_{\rm max}},
 \label{truncation}
 \ee
-where $\cot_K=1/\tau$ in a flat model. This is only correct if all the perturbation started streaming at $\tau=0$. The hierarchy
+where $\cot_K=1/\tau$ in a flat model. This is only correct for a monopole that started streaming at $\tau=0$. The hierarchy
 is driven at all times by $\sigma$ and $\clz$ (and by scattering, for the photons). For perturbations that started streaming at some other
 time, Eq.~\eqref{truncation} has the wrong coefficient, and they are partly reflected at $l_{\rm max}$. They return to low $l$ after a
 time $\Delta\tau\approx 2 l_{\rm max}/k$, as shown in the upper panel of Fig.~\ref{fig:response}. Increasing
@@ -649,7 +649,7 @@ follow the slow decay at late times.
 \end{groupplot}
 \end{tikzpicture}
 \caption{The memory kernel for the effect of all multipoles with $l>3$ in the intensity and neutrino hierarchies. Left: the exact transform has a branch cut (gray), a continuous range of
-undamped frequencies. Setting $J_{15}=0$ replaces it with 11 undamped oscillations, and the damped modes used here with 3 or 5 damped ones (and their complex conjugates).
+undamped frequencies. Setting $J_{15}=0$ replaces it with 11 undamped ones, and the damped modes used here with 3 or 5 damped ones (and their complex conjugates).
 Right: the undamped oscillations give a kernel that is right until $x\approx2(l_{\rm max}-3)$, and then returns. With 3 modes the kernel cannot be distinguished from the exact one in this plot for $x>3$.}
 \label{fig:kernel}
 \end{figure}
@@ -816,7 +816,7 @@ far from those allowed by data. The errors are about the same in all of them. As
 of 2 to 3 agrees with the current code with similar settings to $10^{-4}$ rms in $C_l^{TT}$ and $C_l^{EE}$ at $l\ge30$ for $\Omega_bh^2=0.05$, $\Omega_ch^2=0.03$ or $N_{\rm eff}=8$, as for the standard model.
 
 \begin{table}
-\caption{Largest fractional change from the default number of modes to \code{lAccuracyBoost}$=4$ (which also delays the neutrino fluid approximation), with \code{IntTolBoost}$=3$, for unlensed
+\caption{Largest fractional change from the default number of modes to \code{lAccuracyBoost}$=4$ (which also delays the fluid approximation for massless neutrinos), with \code{IntTolBoost}$=3$, for unlensed
 $C_l$ at $2\le l\le2500$, the lensing potential at $L\le2000$ and the linear matter power at $k<3\,h\,\Mpc^{-1}$, $z=0$. The
 model is $H_0=67.5$, $\Omega_bh^2=0.0223$, $\Omega_ch^2=0.12$, $\sum m_\nu=0.06\,\eV$, optical depth $0.06$ apart from the parameters given.\label{tab:closurecosmo}}
 \begin{ruledtabular}
@@ -906,7 +906,7 @@ where ${\cal S}_0$ is ${\cal S}$ without $\pi_\gamma$. This is equivalent to the
 \label{slip2}
 \ee
 The first bracket is from $\pi_\gamma$ in ${\cal S}$. The others are from the second term of Eq.~\eqref{slipexp}, where the last one is the largest part of $\Delta_\gamma''$ on small scales. The
-smaller terms that are dropped are in \code{docs/TightCoupling.ipynb}.
+smaller terms that are dropped are in \code{docs/TightCoupling.ipynb}. The effect of $\delta'$ on the $v_b'$ in ${\cal S}'$ is also dropped, as it is of relative order $\H\tau_s$.
 
 This has two uses:
 \begin{itemize}
@@ -949,7 +949,7 @@ E_2=\frac{\pi_\gamma}{4}-\frac58\tau_c\pi_\gamma' ,
 where the second equation is to second order. The derivatives also act on $\tau_c$.
 
 The leading term is the standard result, and previously only some of the next-order terms were included. The equations have been rederived, correcting some second-order terms, and
-the code now includes the terms in Eq.~\eqref{pigamma}, apart from a few in the second derivative that make no difference. Tight coupling can then end at
+the code now includes the terms in Eq.~\eqref{pigamma}, apart from a few in the second derivative and the anisotropic stress of massive neutrinos in $\sigma'$, which make no difference. Tight coupling can then end at
 $k\tau_c=0.08$ for all $k$. With the previous expansion the limit was 0.065 at high $k$, and the
 largest errors were twice as large. At low $k$ it ends when $\tau_c/\tau=0.005$.
 
@@ -973,7 +973,7 @@ correction. Solving Eq.~\eqref{qg} for $\Delta_\gamma$ with $\pi_\gamma=0$ and $
 \Delta_\gamma=\Delta_\nu-\frac{4\opacity}{k}\left(v_b+\clz\right),\qquad q_\gamma=q_\nu,
 \label{rsa}
 \ee
-and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'$ are calculated from the matter perturbations only. This is by far the most important approximation at high $k$ (Table~\ref{tab:ablation}).
+and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'=-\H\clz-\kappa a^2\delta\rho/2k$ are calculated from the density perturbation of the matter only, neglecting pressure. The other equations use $\clz$ from all the components. This is by far the most important approximation at high $k$ (Table~\ref{tab:ablation}).
 
 The changes make it more accurate. The fluid is now used from $k\tau=41$ rather than 20, as this was the
 main error left in the lensing potential. It takes over before the accuracy of the
@@ -1001,7 +1001,7 @@ The amplitude decays at half the rate multiplying $\Delta_\gamma'$, so as $e^{-(
 \ee
 The first term is from the slip (heat conduction), and the second from the anisotropic stress (viscosity). At early times when $R\gg1$ the viscosity dominates. This assumes $k\tau_c\ll1$, so it is only an estimate when $k\tau_c$ approaches 1.
 
-Once $(k/k_D)^2>10$, the oscillations have been reduced by a factor of more than $e^{10}$. What remains is the quasi-static response of the photons to the metric and baryons, which is
+Once $(k/k_D)^2>10$, the oscillations have been reduced by a factor of about $e^{10}$ or more. What remains is the quasi-static response of the photons to the metric and baryons, which is
 Eq.~\eqref{rsa} with its opacity term. The massless neutrinos do not diffuse, but their initial perturbations have streamed away if $k\tau\gg1$. The photon and
 massless neutrino equations are therefore no longer evolved after the first time when $(k/k_D)^2>10$ and $k\tau>100$, if this is before the end of recombination and while the photons are still
 diffusing ($k\tau_c<1$). (Both thresholds are multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost} if that is larger than 1.) For the parameters used here this applies for $k>1.3\,\Mpc^{-1}$. At $k=10\,\Mpc^{-1}$ the
@@ -1047,7 +1047,7 @@ works on all scales. The steps are:
 \item Write down the exact moment equations, to see what is unknown (Sec.~\ref{sec:moments}).
 \item Solve the non-relativistic problem exactly. The density is a memory integral over the past potential, and its
 response depends on one parameter $\alpha$, the ratio of the free-streaming and growth times (Sec.~\ref{sec:response}).
-\item Choose a closure for the unknown moments with two constants, so that the fluid has this response for all $\alpha$ (Sec.~\ref{sec:nuclosure}).
+\item Choose a closure for the unknown moments with two constants, fitted so that the fluid has this response to 0.3\% for all $\alpha$ (Sec.~\ref{sec:nuclosure}).
 \item Extend it to neutrinos that are not non-relativistic, using the static solution, which is known for any mass (Sec.~\ref{sec:nueqs}).
 \end{enumerate}
 
@@ -1160,7 +1160,7 @@ For a growing source, the derivatives in Eqs.~\eqref{nrmoments} and \eqref{chieq
 G_{\rm fluid}(\alpha)=\frac{c_1(\alpha+a_2)}{\alpha^3+a_2\alpha^2+c\av{q^2}\alpha+a_2c_1},\qquad c_1\equiv\frac{1}{\av{q^{-2}}}=2.6013.
 \label{Gfluid}
 \ee
-For any $c$ and $a_2$ this is exact at $\alpha\to0$, because the relaxation is to the exact static state, and is also correct at leading order for $\alpha\to\infty$, because mass and momentum are conserved. The two
+For any $a_2>0$ and $c\av{q^2}>c_1$ (needed for the fluid to be stable) this is exact at $\alpha\to0$, because the relaxation is to the exact static state, and is also correct at leading order for $\alpha\to\infty$, because mass and momentum are conserved. The two
 constants only have to describe the transition between these. Fitting $G(\alpha)$ for all $\alpha$ gives
 \be
 a_2=4.88474,\qquad c=1.25200,
@@ -1225,7 +1225,7 @@ fluid response, Eq.~\eqref{Gfluid}.}
 \subsection{General equations}\label{sec:nueqs}
 
 The code evolves four variables for each mass eigenstate, $\Delta_\nu$, $\Delta_P$, $q_\nu$ and $\pi_\nu$. The density and flux obey the exact Eqs.~\eqref{first} and \eqref{fluxeq}. For the stresses, the
-closure of the last section is applied to Eqs.~\eqref{Pexact} and \eqref{piexact}: the flux of the pressure is $c$ times that of a bulk flow, and relaxation terms replace the octupole,
+closure of the last section is applied to Eqs.~\eqref{Pexact} and \eqref{piexact}: the flux of the pressure is $c$ times that of a bulk flow, and relaxation terms replace the octupole and the rest of $g$,
 \begin{align}
 \Delta_P'&=-D\Delta_P-\frac k3\left[g+\Pdot(\clz-\sigma)\right]-\Gamma\left(\Delta_P^N-\csnu\Delta_\nu^N\right),\label{Pfluid}\\
 \pi_\nu'&=-D\pi_\nu+\frac{2k}{5}g-\Gamma\pi_\nu ,\label{last}
@@ -1240,7 +1240,7 @@ $\pi_\nu=0$ in the Newtonian gauge, so the relaxation term uses the Newtonian ga
 \Delta_\nu^N=\Delta_\nu-3(1+w)\frac{\H\sigma}{k},\qquad \Delta_P^N=\Delta_P-\Pdot\frac{\H\sigma}{k}.
 \ee
 The pressure and anisotropic stress are separate variables because gravity depends on the anisotropic stress, and only the combination $\Delta_P-\frac23\pi_\nu$ was determined by the response of the density. They are
-taken to relax at the same rate. In the non-relativistic limit $\Pdot\to5w=5\av{q^2}/(3a^2m^2)$ and $D\to2\H$, and $\Delta_P-\frac23\pi_\nu$ then obeys Eq.~\eqref{chieq}. No potential appears explicitly, so the neutrinos respond to everything that sources
+taken to relax at the same rate. In the non-relativistic limit $\Pdot\to5w=5\av{q^2}/(3a^2m^2)$ and $D\to2\H$, and $\chi=(am)^2(\Delta_P-\frac23\pi_\nu)$ then obeys Eq.~\eqref{chieq}. No potential appears explicitly, so the neutrinos respond to everything that sources
 the metric, including radiation and clustering dark energy.
 
 The coefficients are functions only of $am$ for a thermal distribution:
@@ -1263,9 +1263,10 @@ increases with time as the neutrinos slow down. The density lags behind its stat
 $\delta f=\epsilon^2f'\Psi/q+h$, the correction obeys $h'+ikv\mu h=-2\H a^2m^2f'\Psi/q$. The solution at first order in $\H/k$, averaged over directions, is $h=-\pi\H a^2m^2\epsilon f'\Psi/(kq^2)$, and therefore
 \be
 \frac{\Delta_\nu^N}{-B\Psi}=1-\frac{\H}{k}\,\frac{\pi (am)^2\left[\half (am)^2+\frac{\pi^2}{6}\right]}{B\int\ud q\,q^2\epsilon f}
-+O(\H^2/k^2).
++O\!\left(\frac{\H^2}{k^2}\ln\frac k\H\right).
 \label{lag}
 \ee
+(The logarithm is from the slowest neutrinos, which take the longest to cross a wavelength.)
 The corresponding lag of the fluid can be found in the same way from Eqs.~\eqref{first}, \eqref{fluxeq}, \eqref{Pfluid} and \eqref{last}. The rate that would reproduce Eq.~\eqref{lag} has the two limits given above. The value 70 was chosen by comparison with exact solutions at $z=5$--50, and is
 close to a fit to the lag: the lag of the fluid is then within 6\% of Eq.~\eqref{lag} for $am\ge4$. For smaller $am$ the lag is too large, by up to a factor of about 2, but there it is a small effect. For $am\gg1$ the lag is fixed by the constants already chosen: it is $2(c\av{q^2}\av{q^{-2}}-1)/a_2=2.14$ in units of $am\H/k$, compared to the exact
 $\pi/(2\ln2)=2.27$. (This is the first-order term in $\alpha$ of $1-G$.)
@@ -1300,7 +1301,7 @@ where $\Psi$ is found from the total density and heat flux, neglecting anisotrop
 y'=(1-\lambda)\,y'_{\rm fluid}+\lambda\left[\Gamma_{\rm max}\left(y_{\rm static}-y\right)+y'_0\right],\qquad
 \lambda=1-\left(\Gamma_{\rm max}/\Gamma\right)^2 .
 \ee
-The rate is then never much larger than $\Gamma_{\rm max}$. The term $y_0'$ is only used for the flux, where
+The rate is then never much larger than $\Gamma_{\rm max}$, but Eqs.~\eqref{first} and \eqref{fluxeq} are no longer exact. The term $y_0'$ is only used for the flux, where
 $y_0'=\H[(3w-1)q_\nu+\Pdot\sigma]-k(1+w)\Psi$ (the exact $q_\nu'$ at the static $\Delta_P$ and $\pi_\nu=0$, which equals $q_{\rm static}'$ when $q_\nu=q_{\rm static}$). Without it the flux would lag, and as the total flux drives $\eta$ this would slowly
 violate momentum conservation. The change is continuous in $k$ and time, since a sharp change of equations costs rejected steps.
 
@@ -1389,11 +1390,11 @@ These do not change the physical approximations, but are part of the reduction i
 \item \textbf{Modes evolved together.} Four neighbouring wavenumbers are integrated with the same steps, so the equations vectorize, and
 the background is only calculated once for the four. This needs slightly more evaluations but halves the time.
 \item \textbf{Integrator.} A Runge-Kutta method of order 7(5) with small phase errors for oscillations replaces the Dormand-Prince 5(4) method. The step is no longer cut
-at every time where the sources are needed: they are interpolated within the step. The largest steps allowed are also longer, as the error estimate is now reliable
+at every time where the sources are needed: they are interpolated within the step (except in tight coupling). The largest steps allowed are also longer, as the error estimate is now reliable
 for modes outside the horizon (20 rather than 2\,\Mpc\ before the end of recombination for $k<0.02\,\Mpc^{-1}$, and up to 300 rather than 20\,\Mpc\ after it). Low
 $k$ gain most from this (Fig.~\ref{fig:cost}).
-\item \textbf{Dark energy.} The sound speed of dark energy fluids is limited so that $c_sk\le200\H$, as sound waves far inside the sound horizon have
-no effect.
+\item \textbf{Dark energy.} The sound speed of dark energy fluids is limited so that $c_sk\le200\H$ (more for larger \code{AccuracyBoost}), as sound waves far inside the sound horizon have
+no effect on the other components. There is no limit with custom sources or time evolution output, which can use the dark energy perturbations.
 \item \textbf{Line-of-sight integration.} The integral is done for blocks of multipoles and wavenumbers together, so that it vectorizes and reads
 the Bessel functions from cache. There are fewer time steps (497 rather than 1107 for $l_{\rm max}=4000$), which are longer where the sources are smooth, and
 fewer wavenumbers in the final integral (3078 rather than 4982) from a more accurate quadrature.
@@ -1461,7 +1462,7 @@ neutrino fluid. \code{equations\_scalar\_nu.f90}: the damped modes (\code{Hierar
 \code{slip\_ep}, \code{damped\_exponent}, \code{baryon\_drag\_max\_rate}, \code{nu\_fluid\_*}), and the times when they change
 (\code{GetScalarSwitchTimes}, \code{GetDampedTime}).
 \item \code{equations\_batch.f90}: modes evolved together, which are chosen to use the same approximations.
-\item Tests: \code{testMassiveNuFluid} compares with the exact neutrino solution, and \code{docs/TightCoupling.ipynb} checks the tight coupling
+\item Tests: \code{testMassiveNuFluid} compares with the direct neutrino solution, and \code{docs/TightCoupling.ipynb} checks the tight coupling
 expansion against the code.
 \end{itemize}
 
