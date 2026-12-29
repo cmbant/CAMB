@@ -122,6 +122,9 @@
     ! Lowest L to use the Limber approximation for the correlations of the CMB with redshift windows (also times
     ! LimberBoost). In tests this changes them by < 4e-4 of sqrt(C_TT C_WW).
     integer, parameter :: limber_cmb_window_lmin = 103
+    ! Largest aH W''/k^2 relative to the window W for the redshift distortions of number counts to be used in the Limber
+    ! approximation (0.02 or less for smooth windows, see SetWindowSharpness)
+    real(dl), parameter :: limber_max_sharpness = 0.1_dl
 
     ! Number of consecutive wavenumbers integrated together in flat models
     integer, parameter :: flat_q_batch = 32
@@ -571,8 +574,10 @@
     integer ell_switch(State%num_redshiftwindows)
     type(LimberRec), pointer :: LimbRec
     integer nd1, nd2, s_dens
-    logical next_order, low_switch, need_bessels
+    logical next_order, low_switch, need_bessels, has_dens
     real(dl), allocatable :: ddDens(:, :), LCorr(:, :), ddLCorr(:, :)
+    ! For each time step, see SetWindowSharpness
+    real(dl), allocatable :: sharpness(:), dd_sharp(:, :)
 
     call Init_Limber(ThisCT, State)
 
@@ -606,12 +611,14 @@
 
         next_order = .false.
         low_switch = .false.
+        has_dens = .false.
         if (i == 0) then
             ell_limb = CP%SourceTerms%limber_phi_lmin
         else
             W => State%Redshift_W(i)
             s_dens = ThisSources%SourceNum + W%limber_dens_index
-            next_order = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2)
+            has_dens = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2)
+            next_order = has_dens
             if (next_order) next_order = DensitySmoothForLimber(W, s_ix, s_dens, nd1, nd2, low_switch)
             ell_limb = Win_Limber_ell(W, CP, ThisCT%ls%l(ThisCT%ls%nl), low_switch)
         end if
@@ -655,6 +662,7 @@
                     s_ix_lens = 3 + W%mag_index + State%num_redshiftwindows
                 end if
             end if
+            if (has_dens) call SetWindowSharpness(W, s_dens, n1, n2, ThisCT%ls%l(ThisCT%Limber_l_min(s_ix)))
             if (next_order) then
                 allocate(LCorr(ThisSources%Evolve_q%npoints, nd1:nd2))
                 allocate(ddLCorr, ddDens, mold=LCorr)
@@ -668,7 +676,7 @@
                 LimbRec%n1 = n1
                 LimbRec%n2 = n2
                 reall = ThisCT%ls%l(ell)
-                call SetLimberSource(LimbRec, reall, s_ix, s_ix_lens)
+                call SetLimberSource(LimbRec, reall, s_ix, s_ix_lens, merge(s_dens, 0, has_dens))
                 if (next_order) then
                     allocate(LimbRec%Dens(nd1:nd2), LimbRec%DensCorr(nd1:nd2), source=0._dl)
                     do n = nd1, nd2
@@ -703,12 +711,42 @@
 
     contains
 
-    subroutine SetLimberSource(LimbRec, reall, s_ix, s_ix_lens)
-    ! Set the source s_ix, plus any magnification source s_ix_lens, at k = (l + 1/2)/chi for each time step
+    subroutine SetWindowSharpness(W, s_dens, n1, n2, l_min)
+    ! The redshift distortion and velocity terms of number counts have time derivatives of the window, from integrating
+    ! by parts: aH W''/k^2 relative to the W of the density term. In the Limber approximation they only make sense if
+    ! small, as for smooth windows (< 0.02 where Limber is used). At a sharp edge (e.g. a top hat, or a W(z) table that
+    ! ends before W falls to zero) they are only limited by the time step dtau, and C_l gets spurious power as dtau^-3
+    ! (50 times the total just above the Limber switch for a top hat). The real contribution of an edge is small there.
+    ! Sets sharpness = aH |W''|/max(W) at each time step, and the second derivatives in k (dd_sharp) of the density
+    ! source s_dens, used alone where the sharpness/k^2 is large at any multipole from l_min.
+    type(TRedWin), intent(in) :: W
+    integer, intent(in) :: s_dens, n1, n2, l_min
+    integer n, nq
+    real(dl) max_wing
+
+    nq = ThisSources%Evolve_q%npoints
+    if (allocated(sharpness)) deallocate(sharpness, dd_sharp)
+    allocate(sharpness(n1:n2), source=0._dl)
+    allocate(dd_sharp(nq, n1:n2))
+    max_wing = maxval(W%wing(n1:n2))
+    if (max_wing <= 0) return
+    ! (wing/wing2 = aH; at the peak, as wing is zero just outside an edge)
+    sharpness = abs(W%ddwing2(n1:n2))/W%wing2(n1 - 1 + maxloc(W%wing(n1:n2), dim=1))
+    do n = n1, n2
+        if (sharpness(n) > limber_max_sharpness*((l_min + 0.5_dl)/(State%tau0 - State%TimeSteps%points(n)))**2) &
+            call cubic_spline_second_derivs(ThisSources%Evolve_q%points, ScaledSrc(:, s_dens, n), nq, dd_sharp(:, n))
+    end do
+
+    end subroutine SetWindowSharpness
+
+    subroutine SetLimberSource(LimbRec, reall, s_ix, s_ix_lens, s_ix_dens)
+    ! Set the source s_ix, plus any magnification source s_ix_lens, at k = (l + 1/2)/chi for each time step.
+    ! If s_ix_dens > 0 it is the density part of s_ix, used alone where the window is sharp (see SetWindowSharpness).
     type(LimberRec), intent(inout) :: LimbRec
     real(dl), intent(in) :: reall
-    integer, intent(in) :: s_ix, s_ix_lens
+    integer, intent(in) :: s_ix, s_ix_lens, s_ix_dens
     integer n, klo, khi
+    logical sharp
     real(dl) k, chi, ho, a0, b0, a03, b03, ho2o6
 
     allocate(LimbRec%Source(LimbRec%n1:LimbRec%n2))
@@ -725,9 +763,17 @@
             a03 = (a0**3 - a0)
             b03 = (b0**3 - b0)
 
-            LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
-                (a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
-                (a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))*ho2o6)
+            sharp = .false.
+            if (s_ix_dens > 0) sharp = sharpness(n) > limber_max_sharpness*k**2
+            if (sharp) then
+                LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
+                    (a0*ScaledSrc(klo, s_ix_dens, n) + b0*ScaledSrc(khi, s_ix_dens, n) + &
+                    (a03*dd_sharp(klo, n) + b03*dd_sharp(khi, n))*ho2o6)
+            else
+                LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
+                    (a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
+                    (a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))*ho2o6)
+            end if
             if (s_ix_lens > 0) then
                 LimbRec%Source(n) = LimbRec%Source(n) + reall*(reall + 1)* &
                     sqrt(chi*State%TimeSteps%dpoints(n))*(a0*ScaledSrc(klo, s_ix_lens, n) + &
@@ -756,7 +802,7 @@
         do s_ix = 1, 2
             ThisCT%Limber_windows(s_ix, ell)%n1 = n1
             ThisCT%Limber_windows(s_ix, ell)%n2 = State%TimeSteps%npoints - 1
-            call SetLimberSource(ThisCT%Limber_windows(s_ix, ell), real(ThisCT%ls%l(ell), dl), s_ix, 0)
+            call SetLimberSource(ThisCT%Limber_windows(s_ix, ell), real(ThisCT%ls%l(ell), dl), s_ix, 0, 0)
         end do
     end do
     !$OMP END PARALLEL DO

@@ -637,7 +637,8 @@
             Win%sigma_tau = sigma_z*dtauda(this, 1/(1 + zpeak))/(1 + zpeak)**2
             Win%tau_peakstart = this%TimeOfz(zpeakstart, tol=1e-4_dl)
             Win%tau_peakend = this%TimeOfz(max(0._dl, zpeakend), tol=1e-4_dl)
-            Win%chi0 = this%tau0 - Win%tau
+            ! (at least the window width, as it sets k ranges ~ l/chi0: zero for a window with its maximum at z=0)
+            Win%chi0 = max(this%tau0 - Win%tau, Win%sigma_tau)
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
             !$OMP CRITICAL
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxForL(Win, this%CP, this%CP%Max_l))

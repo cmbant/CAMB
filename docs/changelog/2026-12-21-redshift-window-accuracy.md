@@ -70,6 +70,13 @@ narrow windows to 1.5 times faster with lensing windows).
   steps, and keeps the approximation at all `k`. The error only matters for narrow windows
   dominated by magnification (about 1.4e-3 at `L = 103` for bias 0.05 and `sigma_z = 0.005`, less
   than 2e-4 for bias 0.5).
+- **Sharp edges.** The redshift distortions of number counts are integrated by parts, giving terms in
+  the second derivative of the window over `k^2`. At a sharp edge (a top hat, or a `W(z)` table that
+  ends before `W` reaches zero) this is only limited by the time steps, and in the Limber
+  approximation gave spurious power falling quickly with `L`: 46 times the total at `L = 112` for a
+  top hat over `0.8 < z < 1.2`, and 19% at `L = 200` for a Gaussian cut at 2 sigma. Where these terms
+  are not small compared to the density (`limber_max_sharpness`) Limber now uses the density source
+  alone: 2% and 0.1% errors in these cases. Smooth windows are unchanged.
 - **Windows with separate peaks.** The end of a window was set where it first became negligible,
   so in the Limber approximation the later peaks were lost (also before these changes).
 

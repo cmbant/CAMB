@@ -2487,6 +2487,45 @@ class CambTest(unittest.TestCase):
         ref = camb.get_results(pars).get_source_cls_dict(lmax=200)
         np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=5e-4)
 
+    def testSharpEdgedWindows(self):
+        # Redshift distortions have derivatives of the window, which are not valid in the Limber approximation at a
+        # sharp edge (gave up to 50 times the total just above the Limber switch, from L of about 100 here)
+        def tophat(zmin, zmax):
+            z = np.linspace(zmin, zmax, 81)
+            return sources.SplinedSourceWindow(z=z, W=np.ones(len(z)), source_type="counts", bias=1.5)
+
+        z_cut = np.linspace(0.8, 1.2, 81)
+        gauss_cut = sources.SplinedSourceWindow(
+            z=z_cut, W=np.exp(-0.5 * ((z_cut - 1) / 0.1) ** 2), source_type="counts", bias=1.5
+        )
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=400, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        for windows, tol in (([tophat(0.8, 1.2), tophat(1.2, 1.6)], 0.03), ([gauss_cut], 0.005)):
+            pars.SourceWindows = windows
+            pars.SourceTerms.limber_windows = True
+            cls = camb.get_results(pars).get_source_cls_dict(lmax=400)
+            pars.SourceTerms.limber_windows = False
+            ref = camb.get_results(pars).get_source_cls_dict(lmax=400)
+            for i in range(1, len(windows) + 1):
+                norm = np.sqrt(ref["W1xW1"][60:] * ref[f"W{i}xW{i}"][60:])
+                self.assertLess(np.max(np.abs(cls[f"W1xW{i}"][60:] - ref[f"W1xW{i}"][60:]) / norm), tol)
+
+    def testWindowPeakAtZeroRedshift(self):
+        # The largest W(z) being at z=0 must not give an infinite k range
+        z = np.linspace(0, 0.5, 60)
+        W = np.ones(len(z))
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=200, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        cls = []
+        for peak in (0, 30):
+            W[peak] = 1.00001
+            pars.SourceWindows = [sources.SplinedSourceWindow(z=z, W=W, source_type="lensing")]
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=200)["W1xW1"][2:])
+            W[peak] = 1
+        np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
+
     def testLensingWindowKRange(self):
         # Above the Limber switch the low-chi tail still needs high k, especially with non-linear power.
         pars = camb.set_params(
