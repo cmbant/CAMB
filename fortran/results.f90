@@ -135,7 +135,7 @@
 
     type LimberRec
         integer n1, n2 ! corresponding time step array indices
-        real(dl), dimension(:), allocatable :: k
+        ! source at k = (l + 1/2)/chi for each time step
         real(dl), dimension(:), allocatable :: Source
         ! next-order Limber (number counts), if used: density term and its correction, for which
         ! P(k) [Dens DensCorr' + DensCorr Dens'] is subtracted from C_l for pairs of windows that both have it
@@ -3234,7 +3234,8 @@
     end if
 
     ! Sources
-    if (.not. State%CP%Want_CMB .and. State%CP%WantCls) then
+    ! (redshift windows are only for scalars, Want_CMB is not used for tensors and vectors)
+    if (.not. State%CP%Want_CMB .and. State%CP%WantCls .and. State%CP%WantScalars) then
         if (State%num_redshiftwindows == 0) then
             call GlobalError('Want_CMB=false and WantCls=true, but no redshift windows either', &
                 error_unsupported_params)

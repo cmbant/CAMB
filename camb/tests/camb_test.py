@@ -2486,6 +2486,73 @@ class CambTest(unittest.TestCase):
             norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
             self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
 
+    def testNonFlatLineOfSight(self):
+        # Mapping to flat Bessel functions should agree with the slower methods it replaces
+        config = camb.config
+        for omk in (0.05, -0.05):
+            pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0, As=2e-9, ns=0.965, r=0.1, lmax=350, omk=omk)
+            cls = []
+            for olver_map in (True, False):
+                config.enable_olver_map_integration = olver_map
+                config.enable_olver_source_integration = not olver_map
+                try:
+                    results = camb.get_results(pars)
+                finally:
+                    config.enable_olver_map_integration = True
+                    config.enable_olver_source_integration = False
+                cls.append([f(350)[2:] for f in (results.get_unlensed_scalar_cls, results.get_tensor_cls)])
+                cls[-1].append(results.get_lens_potential_cls(350)[2:, :1])
+            for (cl, ref), rtol in zip(zip(*cls), (5e-4, 3e-3, 5e-4)):
+                n = min(3, cl.shape[1])
+                np.testing.assert_allclose(cl[2:, :n], ref[2:, :n], rtol=rtol, atol=1e-30)
+
+    def testLimberWindowCrossSpectra(self):
+        # Limber is also used for the correlation of the CMB with windows, if not at low L
+        pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0, As=2e-9, ns=0.965, lmax=350)
+        pars.SourceWindows = [
+            sources.GaussianSourceWindow(redshift=0.6, source_type="counts", bias=1.5, sigma=0.08),
+            sources.GaussianSourceWindow(redshift=1, source_type="lensing", sigma=0.07),
+        ]
+        cls = []
+        for pars.SourceTerms.limber_windows in (True, False):
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=350))
+        for key in itertools.product("TE", ("W1", "W2")):
+            norm = np.sqrt(cls[1]["x".join([key[0]] * 2)] * cls[1]["x".join([key[1]] * 2)])[2:]
+            delta = (cls[0]["x".join(key)] - cls[1]["x".join(key)])[2:] / norm
+            self.assertLess(np.max(np.abs(delta)), 1e-3, key)
+
+        # Cross-spectra use the higher of the two Limber switches, so need higher k for the other window: for lensing or
+        # magnification with a narrow window, and for a nearby window with the magnification of a distant one
+        for windows in (
+            [
+                sources.GaussianSourceWindow(redshift=0.28, source_type="counts", bias=1, sigma=0.003),
+                sources.GaussianSourceWindow(redshift=3, source_type="lensing", sigma=0.3),
+            ],
+            [
+                sources.GaussianSourceWindow(redshift=0.17, source_type="counts", bias=1, sigma=0.012),
+                sources.GaussianSourceWindow(redshift=4.3, source_type="counts", bias=2, sigma=0.23, dlog10Ndm=0.3),
+            ],
+        ):
+            pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0, As=2e-9, ns=0.965, lmax=500)
+            pars.Want_CMB = False
+            pars.SourceWindows = windows
+            pars.SourceTerms.counts_lensing = True
+            cls = []
+            for pars.SourceTerms.limber_windows in (True, False):
+                cls.append(camb.get_results(pars).get_source_cls_dict(lmax=500))
+            delta = (cls[0]["W1xW2"] - cls[1]["W1xW2"])[2:] / np.sqrt(cls[1]["W1xW1"] * cls[1]["W2xW2"])[2:]
+            self.assertLess(np.max(np.abs(delta)), 2e-3)
+
+    def testWindowsWithTensors(self):
+        # Want_CMB=False only applies to scalars
+        pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0, As=2e-9, ns=0.965, r=0.1, lmax=200)
+        tensors = camb.get_results(pars).get_tensor_cls(200)
+        pars.Want_CMB = False
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1, source_type="counts", sigma=0.1)]
+        results = camb.get_results(pars)
+        self.assertGreater(results.get_source_cls_dict()["W1xW1"][100], 0)
+        np.testing.assert_allclose(results.get_tensor_cls(200), tensors, rtol=5e-3, atol=1e-30)
+
     def testEvolutionOptions(self):
         # Evolving the spin temperature is stiff, but should not take many times longer
         pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12)

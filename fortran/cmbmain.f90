@@ -107,7 +107,7 @@
     real(dl) :: max_bessels_etak = 1000000*2
     ! largest k at which each redshift-window source (by source index) is integrated without Limber
     real(dl), allocatable :: window_qmax(:)
-    ! largest k used for each number counts or 21cm window (by window index) at each sampled L, see GetLimberTransfers
+    ! largest k used for each redshift-window source (by source index) at each sampled L, see SetWindowqmax
     real(dl), allocatable :: window_qmax_l(:, :)
     ! k the time steps over each window are set for: lensing windows use the single-point Limber approximation above it
     real(dl), allocatable :: window_q_resolved(:)
@@ -118,6 +118,10 @@
     ! once a single time step would need at least this many Numerov substeps (one u_olver
     ! evaluation costs about the same as 13 substeps, and avoids accumulated phase drift).
     integer, parameter :: direct_olver_min_substeps = 10
+
+    ! Lowest L to use the Limber approximation for the correlations of the CMB with redshift windows (also times
+    ! LimberBoost). In tests this changes them by < 4e-4 of sqrt(C_TT C_WW).
+    integer, parameter :: limber_cmb_window_lmin = 103
 
     ! Number of consecutive wavenumbers integrated together in flat models
     integer, parameter :: flat_q_batch = 32
@@ -130,6 +134,8 @@
     ! large, these are kept for the next calculation, so may be larger than needed (allocating new memory each time is
     ! slow, especially with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
+    ! Range of time steps where each source is non-zero
+    integer, dimension(:), allocatable :: source_first, source_last
 
     ! Non-flat integration using the flat Bessel functions: expansion of the map to them, chi = (tau0 - tau_n)/
     ! curvature_radius at the time steps, and the time integration weights dtau_n*chi/S_K(chi). These are the same for
@@ -138,6 +144,11 @@
     real(dl), dimension(:), allocatable :: curved_chi, curved_time_weight
     ! x for each multipole sample below which j_l(x) is negligible
     real(dl), dimension(:), allocatable :: nonflat_x_start
+
+    ! Subset of the time steps to use for multipoles where redshift windows are not needed (allocated only if used):
+    ! indices, integration weights, and the number of them up to each time step
+    integer, dimension(:), allocatable :: cmb_steps, cmb_steps_upto
+    real(dl), dimension(:), allocatable :: cmb_step_weight
 
     integer n_source_points ! number of CL source wavenumbers (for use when calculated remaining non-CL transfers)
 
@@ -379,6 +390,7 @@
         ! Preferably stick to Max_l being a multiple of 50
 
         call SetkValuesForInt(ThisCT)
+        if (State%flat) call SetCMBTimeSteps(ThisCT)
 
         if (DebugMsgs .and. FeedbackLevel > 0) call WriteFormat('Set %d integration k values', ThisCT%q%npoints)
 
@@ -471,65 +483,79 @@
     end subroutine ClTransferToCl
 
     subroutine CalcLimberScalCls(CTrans)
-    type(ClTransferData), target :: CTrans
-    integer ell, i, s_ix
+    type(ClTransferData) :: CTrans
+    integer ell, i, j, n, n1, n2, s_ix, s_ix2
     real(dl) Cl, reall, fac
-    integer s_ix2, j, n
-    type(LimberRec), pointer :: LimbRec, LimbRec2
+    real(dl), allocatable :: power(:)
 
     if (CTrans%NumSources < 3) return
-    do i = 0, State%num_redshiftwindows
-        s_ix = 3 + i
-        if (CTrans%Limber_l_min(s_ix) /= 0) then
-            do j = i, State%num_redshiftwindows
+    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Cl, ell, reall, fac, i, j, n, n1, n2, s_ix, s_ix2, power)
+    allocate(power(State%TimeSteps%npoints))
+    !$OMP DO SCHEDULE(DYNAMIC)
+    do ell = 1, CTrans%ls%nl
+        reall = real(CTrans%ls%l(ell), dl)
+        ! Primordial power at each time step where any source is used: k only depends on the multipole and time
+        n1 = State%TimeSteps%npoints
+        n2 = 0
+        do s_ix = 1, 3 + State%num_redshiftwindows
+            if (.not. UsesLimber(s_ix, ell)) cycle
+            n1 = min(n1, CTrans%Limber_windows(s_ix, ell)%n1)
+            n2 = max(n2, CTrans%Limber_windows(s_ix, ell)%n2)
+        end do
+        do n = n1, n2
+            power(n) = CP%InitPower%ScalarPower((reall + 0.5_dl)/(State%tau0 - State%TimeSteps%points(n)))
+        end do
+        ! i and j are 0 for the lensing potential, then the windows. i = -2, -1 are T and E, only correlated with windows
+        do i = -2, State%num_redshiftwindows
+            s_ix = 3 + i
+            if (.not. UsesLimber(s_ix, ell)) cycle
+            do j = merge(1, i, i < 0), State%num_redshiftwindows
                 s_ix2 = 3 + j
-                if (CTrans%Limber_l_min(s_ix2) /= 0) then
-                    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), &
-                    !$OMP PRIVATE(Cl, ell, reall, fac, n, LimbRec, LimbRec2)
-                    do ell = max(CTrans%Limber_l_min(s_ix), CTrans%Limber_l_min(s_ix2)), CTrans%ls%nl
-                        ! Don't use associate to avoid ifort omp bug
-                        LimbRec => CTrans%Limber_windows(s_ix, ell)
-                        LimbRec2 => CTrans%Limber_windows(s_ix2, ell)
-                        Cl = 0
-
-                        do n = max(LimbRec%n1, LimbRec2%n1), min(LimbRec%n2, LimbRec2%n2)
-                            ! Actually integral over chi; source has sqrt( chi dchi)
-                            ! Same n corresponds to same k since ell fixed here
-                            Cl = Cl + LimbRec%Source(n)*LimbRec2%Source(n)*CP%InitPower%ScalarPower(LimbRec%k(n))
-                        end do
-                        if (allocated(LimbRec%DensCorr) .and. allocated(LimbRec2%DensCorr)) then
-                            ! Next-order Limber for the density terms, see GetLimberDensityCorrection
-                            do n = max(LimbRec%n1, LimbRec2%n1, lbound(LimbRec%Dens, 1), lbound(LimbRec2%Dens, 1)), &
-                                min(LimbRec%n2, LimbRec2%n2, ubound(LimbRec%Dens, 1), ubound(LimbRec2%Dens, 1))
-                                Cl = Cl - (LimbRec%Dens(n)*LimbRec2%DensCorr(n) + &
-                                    LimbRec%DensCorr(n)*LimbRec2%Dens(n))*CP%InitPower%ScalarPower(LimbRec%k(n))
-                            end do
-                        end if
-
-                        reall = real(CTrans%ls%l(ell), dl)
-                        fac = (2*const_pi**2)/const_fourpi/(reall + 0.5_dl)**3 ! fourpi because
-                        ! multiplied by fourpi later
-                        if (j >= 1) then
-                            if (State%Redshift_W(j)%kind == window_lensing) &
-                                fac = fac/2*reall*(reall + 1)
-                        end if
-                        if (i >= 1) then
-                            if (State%Redshift_W(i)%kind == window_lensing) &
-                                fac = fac/2*reall*(reall + 1)
-                        end if
-                        Cl = Cl*fac
-
-                        if (j == 0 .and. i == 0) iCl_scalar(ell, C_Phi) = Cl
-                        if (State%CP%Want_cl_2D_Array) then
-                            iCl_Array(ell, s_ix, s_ix2) = Cl
-                            if (i /= j) iCl_Array(ell, s_ix2, s_ix) = Cl
-                        end if
+                if (.not. UsesLimber(s_ix2, ell)) cycle
+                associate(LimbRec => CTrans%Limber_windows(s_ix, ell), LimbRec2 => CTrans%Limber_windows(s_ix2, ell))
+                    Cl = 0
+                    do n = max(LimbRec%n1, LimbRec2%n1), min(LimbRec%n2, LimbRec2%n2)
+                        ! Actually integral over chi; source has sqrt( chi dchi)
+                        Cl = Cl + LimbRec%Source(n)*LimbRec2%Source(n)*power(n)
                     end do
-                    !$OMP END PARALLEL DO
+                    if (allocated(LimbRec%DensCorr) .and. allocated(LimbRec2%DensCorr)) then
+                        ! Next-order Limber for the density terms, see GetLimberDensityCorrection
+                        do n = max(LimbRec%n1, LimbRec2%n1, lbound(LimbRec%Dens, 1), lbound(LimbRec2%Dens, 1)), &
+                            min(LimbRec%n2, LimbRec2%n2, ubound(LimbRec%Dens, 1), ubound(LimbRec2%Dens, 1))
+                            Cl = Cl - (LimbRec%Dens(n)*LimbRec2%DensCorr(n) + &
+                                LimbRec%DensCorr(n)*LimbRec2%Dens(n))*power(n)
+                        end do
+                    end if
+                end associate
+
+                fac = (2*const_pi**2)/const_fourpi/(reall + 0.5_dl)**3 ! fourpi because multiplied by fourpi later
+                if (j >= 1) then
+                    if (State%Redshift_W(j)%kind == window_lensing) fac = fac/2*reall*(reall + 1)
+                end if
+                if (i >= 1) then
+                    if (State%Redshift_W(i)%kind == window_lensing) fac = fac/2*reall*(reall + 1)
+                end if
+                Cl = Cl*fac
+
+                if (j == 0 .and. i == 0) iCl_scalar(ell, C_Phi) = Cl
+                if (State%CP%Want_cl_2D_Array) then
+                    iCl_Array(ell, s_ix, s_ix2) = Cl
+                    if (i /= j) iCl_Array(ell, s_ix2, s_ix) = Cl
                 end if
             end do
-        end if
+        end do
     end do
+    !$OMP END DO
+    !$OMP END PARALLEL
+
+    contains
+
+    logical function UsesLimber(s_ix, ell)
+    integer, intent(in) :: s_ix, ell
+
+    UsesLimber = CTrans%Limber_l_min(s_ix) /= 0 .and. ell >= CTrans%Limber_l_min(s_ix)
+
+    end function UsesLimber
 
     end subroutine CalcLimberScalCls
 
@@ -541,7 +567,7 @@
     integer n1, n2, n, ell_limb
     real(dl) k, chi
     integer klo, khi
-    real(dl) a0, b0, ho2o6, a03, b03, ho, reall
+    real(dl) a0, b0, a03, b03, ho, reall
     integer ell_switch(State%num_redshiftwindows)
     type(LimberRec), pointer :: LimbRec
     integer nd1, nd2, s_dens
@@ -636,43 +662,13 @@
             end if
 
             !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), &
-            !$OMP PRIVATE(LimbRec, reall, n, chi, k, klo, khi, ho, a0, b0, ho2o6, a03, b03)
+            !$OMP PRIVATE(LimbRec, reall, n, chi, k, klo, khi, ho, a0, b0, a03, b03)
             do ell = ThisCT%Limber_l_min(s_ix), ThisCT%ls%nl
                 LimbRec => ThisCT%Limber_windows(s_ix, ell)
                 LimbRec%n1 = n1
                 LimbRec%n2 = n2
                 reall = ThisCT%ls%l(ell)
-
-                allocate(LimbRec%k(n1:n2))
-                allocate(LimbRec%Source(n1:n2))
-
-                do n = n1, n2
-                    chi = (State%tau0 - State%TimeSteps%points(n))
-                    k = (reall + 0.5_dl)/chi
-                    LimbRec%k(n) = k
-                    if (k < qmax) then
-                        klo = ThisSources%Evolve_q%IndexOf(k)
-                        khi = klo + 1
-                        ho = ThisSources%Evolve_q%points(khi) - ThisSources%Evolve_q%points(klo)
-                        a0 = (ThisSources%Evolve_q%points(khi) - k)/ho
-                        b0 = (k - ThisSources%Evolve_q%points(klo))/ho
-                        ho2o6 = ho**2/6
-                        a03 = (a0**3 - a0)
-                        b03 = (b0**3 - b0)
-
-                        LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
-                            (a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
-                            (a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))*ho2o6)
-                        if (s_ix_lens > 0) then
-                            LimbRec%Source(n) = LimbRec%Source(n) + reall*(reall + 1)* &
-                                sqrt(chi*State%TimeSteps%dpoints(n))*(a0*ScaledSrc(klo, s_ix_lens, n) + &
-                                b0*ScaledSrc(khi, s_ix_lens, n) + (a03*ddScaledSrcT(n, s_ix_lens, klo) + &
-                                b03*ddScaledSrcT(n, s_ix_lens, khi))*ho2o6)
-                        end if
-                    else
-                        LimbRec%Source(n) = 0
-                    end if
-                end do
+                call SetLimberSource(LimbRec, reall, s_ix, s_ix_lens)
                 if (next_order) then
                     allocate(LimbRec%Dens(nd1:nd2), LimbRec%DensCorr(nd1:nd2), source=0._dl)
                     do n = nd1, nd2
@@ -701,7 +697,71 @@
         end if
     end do
 
+    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%SourceTerms%limber_windows .and. &
+        State%num_redshiftwindows > 0 .and. CP%CustomSources%num_custom_sources == 0) call SetLimberCMB
     call SetWindowqmax(ThisCT, ell_switch)
+
+    contains
+
+    subroutine SetLimberSource(LimbRec, reall, s_ix, s_ix_lens)
+    ! Set the source s_ix, plus any magnification source s_ix_lens, at k = (l + 1/2)/chi for each time step
+    type(LimberRec), intent(inout) :: LimbRec
+    real(dl), intent(in) :: reall
+    integer, intent(in) :: s_ix, s_ix_lens
+    integer n, klo, khi
+    real(dl) k, chi, ho, a0, b0, a03, b03, ho2o6
+
+    allocate(LimbRec%Source(LimbRec%n1:LimbRec%n2))
+    do n = LimbRec%n1, LimbRec%n2
+        chi = (State%tau0 - State%TimeSteps%points(n))
+        k = (reall + 0.5_dl)/chi
+        if (k < qmax) then
+            klo = ThisSources%Evolve_q%IndexOf(k)
+            khi = klo + 1
+            ho = ThisSources%Evolve_q%points(khi) - ThisSources%Evolve_q%points(klo)
+            a0 = (ThisSources%Evolve_q%points(khi) - k)/ho
+            b0 = (k - ThisSources%Evolve_q%points(klo))/ho
+            ho2o6 = ho**2/6
+            a03 = (a0**3 - a0)
+            b03 = (b0**3 - b0)
+
+            LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
+                (a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
+                (a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))*ho2o6)
+            if (s_ix_lens > 0) then
+                LimbRec%Source(n) = LimbRec%Source(n) + reall*(reall + 1)* &
+                    sqrt(chi*State%TimeSteps%dpoints(n))*(a0*ScaledSrc(klo, s_ix_lens, n) + &
+                    b0*ScaledSrc(khi, s_ix_lens, n) + (a03*ddScaledSrcT(n, s_ix_lens, klo) + &
+                    b03*ddScaledSrcT(n, s_ix_lens, khi))*ho2o6)
+            end if
+        else
+            LimbRec%Source(n) = 0
+        end if
+    end do
+
+    end subroutine SetLimberSource
+
+    subroutine SetLimberCMB
+    ! Late-time CMB temperature and polarization sources for the Limber approximation of their correlations with windows
+    integer ell, s_ix, n1
+
+    do ell = 1, ThisCT%ls%nl
+        if (ThisCT%ls%l(ell) >= limber_cmb_window_lmin*CP%Accuracy%AccuracyBoost*CP%Accuracy%LimberBoost) exit
+    end do
+    if (ell > ThisCT%ls%nl) return
+    ThisCT%Limber_l_min(1:2) = ell
+    n1 = State%TimeSteps%IndexOf(minval(State%Redshift_W(1:State%num_redshiftwindows)%tau_start))
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(s_ix)
+    do ell = ThisCT%Limber_l_min(1), ThisCT%ls%nl
+        do s_ix = 1, 2
+            ThisCT%Limber_windows(s_ix, ell)%n1 = n1
+            ThisCT%Limber_windows(s_ix, ell)%n2 = State%TimeSteps%npoints - 1
+            call SetLimberSource(ThisCT%Limber_windows(s_ix, ell), real(ThisCT%ls%l(ell), dl), s_ix, 0)
+        end do
+    end do
+    !$OMP END PARALLEL DO
+
+    end subroutine SetLimberCMB
 
     end subroutine GetLimberTransfers
 
@@ -709,52 +769,50 @@
     ! Set the ranges of k to which the window sources are integrated, for windows with Limber switches at ell_switch
     type(ClTransferData), intent(in) :: ThisCT
     integer, intent(in) :: ell_switch(State%num_redshiftwindows)
-    real(dl) q_counts, q_lens
-    integer i, ell, nl
+    real(dl) q_lens, q_cmb
+    integer i, ell, l, l_window, nl
 
     if (AccuracyTarget <= 0 .or. State%num_redshiftwindows == 0) return
 
-    ! Number counts use the k range that the time steps of any of the windows resolve, and at least that of the CMB
-    ! (for T x window and E x window, which do not use Limber); window_qmax_l then limits each window.
-    ! Lensing windows and magnification go further, all to the largest of their WindowKmaxNonLimber: a lensing x
-    ! magnification spectrum needs the full range of both below the higher of the two switches.
-    ! Sources above their limit are zeroed in FlatSourceTransfers.
-    q_counts = 0
-    q_lens = 0
+    ! Lensing windows and magnification all use the largest of their WindowKmaxNonLimber, and at least the range of the
+    ! other windows: a cross-spectrum needs the full range of both below the higher of the two switches.
     allocate(window_q_resolved(State%num_redshiftwindows))
-    do i = 1, State%num_redshiftwindows
-        window_q_resolved(i) = WindowKmaxResolved(State%Redshift_W(i), ell_switch(i))
-        q_counts = max(q_counts, window_q_resolved(i))
-        if (State%Redshift_W(i)%kind == window_lensing .or. &
-            State%Redshift_W(i)%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
-            q_lens = max(q_lens, WindowKmaxNonLimber(State%Redshift_W(i), CP, ell_switch(i)))
-    end do
-    if (CP%Want_CMB .or. CP%CustomSources%num_custom_sources > 0) &
-        q_counts = max(q_counts, min(CP%Max_eta_k, &
-        min(ThisCT%ls%l(ThisCT%ls%nl), 3000)*2.5_dl*CP%Accuracy%AccuracyBoost)/State%tau0)
-    q_lens = max(min(q_lens, CP%Max_eta_k/State%tau0), q_counts)
-    allocate(window_qmax(4:ThisSources%SourceNum), source=huge(1._dl))
+    q_lens = 0
     do i = 1, State%num_redshiftwindows
         associate(W => State%Redshift_W(i))
-            window_qmax(3 + i) = merge(q_lens, q_counts, W%kind == window_lensing)
-            if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
-                window_qmax(3 + State%num_redshiftwindows + W%mag_index) = q_lens
+            window_q_resolved(i) = WindowKmaxResolved(W, ell_switch(i))
+            if (W%kind == window_lensing .or. W%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
+                q_lens = max(q_lens, WindowKmaxNonLimber(W, CP, ell_switch(i)))
         end associate
     end do
-    max_bessels_etak = max(max_bessels_etak, maxval(window_qmax(4:ThisSources%NonCustomSourceNum))*State%tau0)
+    q_lens = max(q_lens, maxval(window_q_resolved))
 
-    ! The time steps over a window only resolve the k needed up to its own switch, so do not use the larger k
-    ! range of other windows for it (which would add spurious power) at L below that. Above it the window is
-    ! only needed for cross-spectra with windows with higher switches.
+    ! Each number counts or 21cm window uses the k range needed at each multipole (also above its Limber switch, for
+    ! cross-spectra with windows with higher switches): using the larger range of other windows would add spurious
+    ! power, as the time steps over the window only resolve the k needed up to its own switch.
     ! (the same multipoles as Delta_p_l_k, see Init_ClTransfer)
     nl = min(max_bessels_l_index, ThisCT%ls%nl)
-    allocate(window_qmax_l(State%num_redshiftwindows, nl), source=huge(1._dl))
+    allocate(window_qmax_l(4:ThisSources%NonCustomSourceNum, nl), source=q_lens)
+    ! Windows are needed at all multipoles for correlations with the CMB or custom sources if not using Limber
+    q_cmb = 0
+    if ((CP%Want_CMB .or. CP%CustomSources%num_custom_sources > 0) .and. ThisCT%Limber_l_min(1) == 0) &
+        q_cmb = min(ThisCT%ls%l(ThisCT%ls%nl), 3000)*2.5_dl*CP%Accuracy%AccuracyBoost/State%tau0
     do i = 1, State%num_redshiftwindows
         if (State%Redshift_W(i)%kind == window_lensing) cycle
         do ell = 1, nl
-            window_qmax_l(i, ell) = WindowKmaxResolved(State%Redshift_W(i), max(ThisCT%ls%l(ell), ell_switch(i)))
+            l = ThisCT%ls%l(ell)
+            ! (not used above the largest switch except for q_cmb. At low L the k range decreases more slowly than L, as
+            ! sources extend to distances much less than chi0)
+            l_window = min(l, maxval(ell_switch))
+            if (l < ell_switch(i)) l_window = nint(sqrt(real(l, dl)*ell_switch(i)))
+            window_qmax_l(3 + i, ell) = max(WindowKmaxResolved(State%Redshift_W(i), l_window), &
+                min(q_cmb, WindowKmaxResolved(State%Redshift_W(i), max(l, ell_switch(i)))))
         end do
     end do
+    window_qmax_l = min(window_qmax_l, CP%Max_eta_k/State%tau0)
+    allocate(window_qmax(4:ThisSources%SourceNum), source=huge(1._dl))
+    window_qmax(4:ThisSources%NonCustomSourceNum) = maxval(window_qmax_l, dim=2)
+    max_bessels_etak = max(max_bessels_etak, maxval(window_qmax_l)*State%tau0)
 
     end subroutine SetWindowqmax
 
@@ -1808,6 +1866,17 @@
     end do
     !$OMP END PARALLEL DO
 
+    source_first = [(1, j=1, nsrc)]
+    source_last = [(ntime, j=1, nsrc)]
+    do j = 4, nsrc
+        do while (source_first(j) < ntime .and. all(ScaledSrc(1:nq, j, source_first(j)) == 0))
+            source_first(j) = source_first(j) + 1
+        end do
+        do while (source_last(j) > source_first(j) .and. all(ScaledSrc(1:nq, j, source_last(j)) == 0))
+            source_last(j) = source_last(j) - 1
+        end do
+    end do
+
     end subroutine InitSourceInterpolation
 
     subroutine SetkValuesForInt(ThisCT)
@@ -2129,7 +2198,10 @@
     end do
 
     do j = 1, nsrc
-        do i = 2, last
+        if (allocated(window_qmax) .and. j > 3) then
+            if (q > window_qmax(j)) cycle
+        end if
+        do i = max(2, source_first(j)), min(last, source_last(j))
             IV%Source_q(i, j) = a0*ScaledSrcT(i, j, klo) + b0*ScaledSrcT(i, j, khi) + &
                 (a03*ddScaledSrcT(i, j, klo) + b03*ddScaledSrcT(i, j, khi))*ho2o6
         end do
@@ -2394,7 +2466,16 @@
     integer :: n, m
 
     t = 0
-    do n = 1, nsteps
+    ! (four steps at a time, so that less time is spent waiting for the previous addition)
+    do n = 1, nsteps - 3, 4
+        !$OMP SIMD
+        do m = 1, bessel_block
+            t(m) = t(m) + ((src(n)*J_all(m, n) + src(n + 1)*J_all(m, n + 1)) + &
+                (src(n + 2)*J_all(m, n + 2) + src(n + 3)*J_all(m, n + 3)))
+        end do
+    end do
+    do n = nsteps - mod(nsteps, 4) + 1, nsteps
+        !$OMP SIMD
         do m = 1, bessel_block
             t(m) = t(m) + src(n)*J_all(m, n)
         end do
@@ -2402,6 +2483,40 @@
     total = t
 
     end function IntegrateBlock
+
+    subroutine SetCMBTimeSteps(ThisCT)
+    ! The CMB sources do not need the small time steps used for redshift windows, after reionization: where windows are
+    ! not needed at high L, use there the subset of time steps with about the spacing used without windows
+    type(ClTransferData), intent(in) :: ThisCT
+    real(dl) :: dtau_max
+    integer :: n, n_smooth, last
+
+    if (allocated(cmb_steps)) deallocate(cmb_steps, cmb_steps_upto, cmb_step_weight)
+    if (.not. CP%WantScalars .or. ThisSources%SourceNum <= 3) return
+    if (ThisCT%Limber_l_min(1) == 0) return
+    associate(tau => State%TimeSteps%points, nstep => State%TimeSteps%npoints)
+        allocate(cmb_steps(nstep), cmb_steps_upto(nstep))
+        dtau_max = State%tau0/(500*CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost)
+        n_smooth = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
+        if (CP%Reion%Reionization) n_smooth = max(n_smooth, State%TimeSteps%IndexOf(State%reion_tau_complete) + 1)
+        last = 0
+        do n = 1, nstep
+            if (n > n_smooth .and. n < nstep) then
+                cmb_steps_upto(n) = last
+                if (tau(n + 1) - tau(cmb_steps(last)) < dtau_max) cycle
+            end if
+            last = last + 1
+            cmb_steps(last) = n
+            cmb_steps_upto(n) = last
+        end do
+        cmb_steps = cmb_steps(1:last)
+        allocate(cmb_step_weight(last))
+        cmb_step_weight(1) = (tau(cmb_steps(2)) - tau(1))/2
+        cmb_step_weight(last) = (tau(nstep) - tau(cmb_steps(last - 1)))/2
+        cmb_step_weight(2:last - 1) = (tau(cmb_steps(3:last)) - tau(cmb_steps(1:last - 2)))/2
+    end associate
+
+    end subroutine SetCMBTimeSteps
 
     subroutine FlatSourceTransfers(ThisCT, q_first, nq)
     ! Flat line of sight integration for nq consecutive wavenumbers, for all types of source.
@@ -2414,7 +2529,7 @@
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: q_first, nq
     type(IntegrationVars) :: IV
-    integer :: i, j, jb, j1, j2, m, n, n1, s_ix, nl_max, nsource, first_custom, nwin, j_win_need
+    integer :: i, j, jb, j1, j2, m, n, n1, s_ix, nl_max, nsource, first_custom, nwin, j_win_need, j_win_cmb, j_cmb_only
     integer :: ls(max_bessels_l_index)
     integer :: nl(nq) ! multipoles up to index nl contribute
     integer, dimension((max_bessels_l_index - 1)/bessel_block + 1, nq) :: n_start, n_start_win, n_end
@@ -2427,15 +2542,17 @@
     ! Range of time steps where each source is non-zero, and as used for one block
     integer, dimension(ThisSources%SourceNum, nq) :: src_start, src_end
     integer, dimension(4:ThisSources%SourceNum) :: s_start, s_end
+    ! Arrays for each time step, wavenumber, and set of steps: all of them, and if used the subset cmb_steps
     ! (allocated, as can be too large for the stack of each thread)
-    integer, allocatable :: bes_index(:, :)
+    integer, allocatable :: bes_index(:, :, :)
     ! src3 has the first three sources, and src the others
-    real(dl), allocatable :: left_weight(:, :), src3(:, :, :), src(:, :, :)
+    real(dl), allocatable :: left_weight(:, :, :), src3(:, :, :, :), src(:, :, :)
     real(bessel_kind), allocatable :: J_all(:, :)
     real(dl), dimension(max_bessels_l_index) :: x_start, x_end, qmax_int, qmax_lens, qmax_lens_cmb
     real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, BessIntBoostL, tail_lmax, tau, fac
     logical :: scalar_lens, lens_cmb, narrow_window, used, any_cmb
+    integer :: nset, iset
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     nsource = ThisSources%SourceNum
@@ -2445,6 +2562,15 @@
     if (nsource > 3) first_custom = ThisSources%NonCustomSourceNum + 1
     nl_max = max_bessels_l_index
     ls = ThisCT%ls%l(1:nl_max)
+    ! Windows are needed below j_win_cmb for their correlation with the CMB, and not at all from j_cmb_only
+    j_win_cmb = nl_max + 1
+    if (first_custom > 4) then
+        if (ThisCT%Limber_l_min(1) /= 0) j_win_cmb = ThisCT%Limber_l_min(1)
+        j_cmb_only = max(j_win_cmb, WindowsNonLimberIndex(0._dl, ThisCT) + 1)
+    else
+        j_cmb_only = 1
+    end if
+    nset = merge(2, 1, allocated(cmb_steps))
 
     nwin = State%TimeSteps%npoints + 1
     tail_lmax = 0
@@ -2480,11 +2606,11 @@
             BessIntBoostL = BessIntBoost
             ! Very narrow redshift windows need a minimum tail at low l
             if (narrow_window) BessIntBoostL = max(BessIntBoost, 20._dl/ls(j))
-            if (tail_lmax > 0) x_end(j) = max(x_end(j), &
+            if (tail_lmax > 0 .and. j < j_cmb_only) x_end(j) = max(x_end(j), &
                 80*ls(j)*BessIntBoostL*max(1._dl, min(8._dl, tail_lmax/ls(j))))
             ! Only do the integral if any useful contribution to the CMB, or large scale effects
             ! (the Bessel table is capped at this range in TimeSourcesToCl: change both together)
-            if (nsource == 3) then
+            if (nsource == 3 .or. first_custom > 4 .and. j >= j_cmb_only) then
                 qmax_int(j) = CMBIntegralMaxq(ls(j))
             else
                 qmax_int(j) = max(CMBIntegralMaxq(ls(j)), max(850, ls(j))*3*BessIntBoostL/State%tau0*1.2)
@@ -2496,8 +2622,8 @@
     end do
     if (full_bessel_integration) x_end = 1e30_dl
 
-    allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
-    allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
+    allocate(bes_index(State%TimeSteps%npoints, nq, nset), left_weight(State%TimeSteps%npoints, nq, nset))
+    allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq, nset))
     allocate(src(State%TimeSteps%npoints, 4:nsource, nq), J_all(bessel_block, State%TimeSteps%npoints))
 
     do i = 1, nq
@@ -2505,10 +2631,13 @@
         call SetRanges(i)
         if (scalar_lens) call LimberSources(i)
         do s_ix = 1, min(nsource, 3)
-            src3(s_ix, :, i) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
+            src3(s_ix, :, i, 1) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
+            if (nset == 2) src3(s_ix, 1:size(cmb_steps), i, 2) = IV%Source_q(cmb_steps, s_ix)*cmb_step_weight
         end do
         do s_ix = 4, nsource
-            src(:, s_ix, i) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
+            do n = src_start(s_ix, i), src_end(s_ix, i)
+                src(n, s_ix, i) = IV%Source_q(n, s_ix)*State%TimeSteps%dpoints(n)
+            end do
         end do
     end do
     deallocate(IV%Source_q)
@@ -2526,18 +2655,24 @@
             any_cmb = any(do_cmb(j1:j2, i))
             n1 = n_start(jb, i)
             n = n_end(jb, i) - n1 + 1
+            iset = BlockSteps(j1)
             if (any_cmb .and. n > 0) then
                 if (nsource > 3 .or. nsource == 3 .and. .not. all(limber_phi(j1:j2, i))) then
-                    call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
-                        src3(1, n1, i), sums(1, 1), sums(1, 2), sums(1, 3), J_all(1, n1))
+                    call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i, iset), &
+                        left_weight(n1, i, iset), src3(1, n1, i, iset), sums(1, 1), sums(1, 2), sums(1, 3), &
+                        J_all(1, n1))
                 else
-                    call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
-                        src3(1, n1, i), sums(1, 1), sums(1, 2))
+                    call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i, iset), &
+                        left_weight(n1, i, iset), src3(1, n1, i, iset), sums(1, 1), sums(1, 2))
                 end if
             else
                 sums(:, :min(nsource, 3)) = 0
             end if
-            if (nsource > 3) call IntegrateOtherSources(i)
+            if (iset == 2) then
+                sums(:, 4:) = 0
+            else if (nsource > 3) then
+                call IntegrateOtherSources(i)
+            end if
 
             associate(Delta => ThisCT%Delta_p_l_k(:, :, q_first + i - 1))
                 do j = j1, j2
@@ -2566,11 +2701,20 @@
     if (allocated(window_qmax_l)) then
         do i = 1, nq
             where (ThisCT%q%points(q_first + i - 1) > window_qmax_l) &
-                ThisCT%Delta_p_l_k(4:3 + State%num_redshiftwindows, :, q_first + i - 1) = 0
+                ThisCT%Delta_p_l_k(4:first_custom - 1, :, q_first + i - 1) = 0
         end do
     end if
 
     contains
+
+    integer function BlockSteps(j1)
+    ! Which set of time steps is used for the block of multipoles from index j1
+    integer, intent(in) :: j1
+
+    BlockSteps = 1
+    if (nset == 2 .and. j1 >= j_cmb_only) BlockSteps = 2
+
+    end function BlockSteps
 
     subroutine SetSources(i)
     ! Get the sources for wavenumber i of the batch, and which of them are used
@@ -2583,16 +2727,13 @@
     call InterpolateSources(IV)
     if (nsource <= 3) return
 
+    src_start(4:, i) = max(2, source_first(4:nsource))
+    src_end(4:, i) = min(IV%SourceSteps, source_last(4:nsource))
     if (allocated(window_qmax)) then
         do s_ix = lbound(window_qmax, 1), ubound(window_qmax, 1)
-            if (IV%q > window_qmax(s_ix)) IV%Source_q(:, s_ix) = 0
+            if (IV%q > window_qmax(s_ix)) src_end(s_ix, i) = 0
         end do
     end if
-    do s_ix = 4, nsource
-        src_start(s_ix, i) = findloc(IV%Source_q(:IV%SourceSteps, s_ix) /= 0._dl, .true., dim=1)
-        src_end(s_ix, i) = findloc(IV%Source_q(:IV%SourceSteps, s_ix) /= 0._dl, .true., dim=1, back=.true.)
-        if (src_end(s_ix, i) == 0) src_start(s_ix, i) = State%TimeSteps%npoints
-    end do
 
     ! Lensing windows and the magnification of number counts have broad lensing kernels, not resolved by the time
     ! steps at high k: use the same approximation as for the CMB lensing potential. For lensing windows only above
@@ -2631,7 +2772,7 @@
         limber_phi(j, i) = scalar_lens .and. used .and. IV%q >= qmax_lens(j)
         ! (above the lensing Limber switch, only the window sources use samples that are only there for windows)
         do_cmb(j, i) = used .and. do_int(j) .and. (l_sample_cmb(j) .or. .not. limber_phi(j, i))
-        do_win(j, i) = first_custom > 4 .and. used .and. (do_int(j) .or. j <= j_win_need)
+        do_win(j, i) = first_custom > 4 .and. used .and. (do_int(j) .and. j < j_win_cmb .or. j <= j_win_need)
     end do
 
     n1 = State%TimeSteps%npoints
@@ -2650,10 +2791,21 @@
         n_end(jb, i) = min(IV%SourceSteps, State%TimeSteps%IndexOf(State%tau0 - x_start(j1)/IV%q))
         n1 = min(n1, n_start(jb, i), n_start_win(jb, i))
         n2 = max(n2, n_end(jb, i))
+        if (BlockSteps(j1) == 2) then
+            n_start(jb, i) = cmb_steps_upto(n_start(jb, i))
+            n_end(jb, i) = cmb_steps_upto(n_end(jb, i))
+        end if
     end do
     if (n2 < n1) return
+    if (nset == 2) n1 = cmb_steps(cmb_steps_upto(n1)) ! (steps of either set can start before the other)
     x(n1:n2) = IV%q*(State%tau0 - State%TimeSteps%points(n1:n2))
-    call BesselIndicesDescending(x(n1:n2), n2 - n1 + 1, bes_index(n1:n2, i), left_weight(n1:n2, i))
+    call BesselIndicesDescending(x(n1:n2), n2 - n1 + 1, bes_index(n1:n2, i, 1), left_weight(n1:n2, i, 1))
+    if (nset == 2) then
+        n1 = cmb_steps_upto(n1)
+        n2 = cmb_steps_upto(n2)
+        bes_index(n1:n2, i, 2) = bes_index(cmb_steps(n1:n2), i, 1)
+        left_weight(n1:n2, i, 2) = left_weight(cmb_steps(n1:n2), i, 1)
+    end if
 
     end subroutine SetRanges
 
@@ -2673,7 +2825,7 @@
         fac = (tau - State%TimeSteps%points(n))/(State%TimeSteps%points(n + 1) - State%TimeSteps%points(n))
         do s_ix = 3, first_custom - 1
             if (s_ix > 3) then
-                if (.not. lens_win(s_ix, i)) cycle
+                if (.not. (lens_win(s_ix, i) .and. do_win(j, i))) cycle
             end if
             ThisCT%Delta_p_l_k(s_ix, j, IV%q_ix) = ThisCT%Delta_p_l_k(s_ix, j, IV%q_ix) + &
                 ((1 - fac)*IV%Source_q(n, s_ix) + fac*IV%Source_q(n + 1, s_ix))*sqrt(const_pi/2/(ls(j) + 0.5_dl))/IV%q
@@ -2700,6 +2852,8 @@
             else
                 used = any(do_win(j1:j2, i))
             end if
+            if (used .and. allocated(window_qmax_l)) &
+                used = ThisCT%q%points(q_first + i - 1) <= maxval(window_qmax_l(s_ix, j1:j2))
         end if
         if (.not. used) s_end(s_ix) = 0
     end do
@@ -2711,7 +2865,8 @@
         n1 = max(n2 + 1, minval(s_start, mask=s_end > n2))
         n2 = maxval(s_end, mask=s_start <= n1)
         if (any_cmb .and. n1 >= n_start(jb, i)) cycle
-        call BesselBlock(n2 - n1 + 1, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), J_all(1, n1))
+        call BesselBlock(n2 - n1 + 1, bessel_horner(1, 1, 1, jb), bes_index(n1, i, 1), left_weight(n1, i, 1), &
+            J_all(1, n1))
     end do
 
     do s_ix = 4, nsource
@@ -3983,7 +4138,7 @@
     real(dl) delta(l_block, size(fac)), sums(l_block, size(fac), size(fac))
     real(dl) cl(C_Temp:State%Scalar_C_last), cl_arr(CTrans%NumSources, CTrans%NumSources)
     real(dl) delta_lens_cmb(l_block)
-    integer limber_min(size(fac))
+    integer limber_min(size(fac), size(fac))
     logical is_cmb(size(fac)) ! T, E and custom sources
     logical lens_cmb
     integer nscal, i
@@ -4004,12 +4159,16 @@
     lens_cmb = allocated(CTrans%Delta_lens_cmb)
     nout = min(CTrans%NumSources, 3)
     if (State%CP%Want_cl_2D_Array) nout = CTrans%NumSources - State%num_extra_redshiftwindows
-    ! Pairs of sources use the direct Limber result (from CalcLimberScalCls) from the larger limber_min
-    do w_ix = 1, nout
-        is_cmb(w_ix) = w_ix < 3 .or. w_ix > 3 + State%num_redshiftwindows
-        limber_min(w_ix) = huge(1)
-        if (is_cmb(w_ix)) cycle
-        if (CTrans%Limber_l_min(w_ix) /= 0) limber_min(w_ix) = CTrans%Limber_l_min(w_ix)
+    ! Pairs of sources use the direct Limber result (from CalcLimberScalCls) from index limber_min
+    limber_min = huge(1)
+    do w_ix2 = 1, nout
+        is_cmb(w_ix2) = w_ix2 < 3 .or. w_ix2 > 3 + State%num_redshiftwindows
+        if (is_cmb(w_ix2)) cycle
+        do w_ix = 1, w_ix2
+            if (w_ix < 3 .and. w_ix2 == 3) cycle
+            if (CTrans%Limber_l_min(w_ix) /= 0 .and. CTrans%Limber_l_min(w_ix2) /= 0) &
+                limber_min(w_ix, w_ix2) = max(CTrans%Limber_l_min(w_ix), CTrans%Limber_l_min(w_ix2))
+        end do
     end do
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, 1), PRIVATE(j, j1, j2, m, n, q_ix, w_ix, w_ix2), &
@@ -4030,7 +4189,7 @@
                 if (lens_cmb) delta_lens_cmb(1:n) = CTrans%Delta_lens_cmb(j1:j1 + n - 1, q_ix)
                 do w_ix2 = 1, nout
                     do w_ix = 1, w_ix2
-                        if (j1 >= max(limber_min(w_ix), limber_min(w_ix2))) cycle
+                        if (j1 >= limber_min(w_ix, w_ix2)) cycle
                         if (lens_cmb .and. w_ix2 == 3 .and. is_cmb(w_ix)) then
                             sums(:, w_ix, 3) = sums(:, w_ix, 3) + weight*delta(:, w_ix)*delta_lens_cmb
                         else if (lens_cmb .and. w_ix == 3 .and. is_cmb(w_ix2)) then
@@ -4051,7 +4210,7 @@
             cl(C_E) = sums(m, 2, 2)
             cl(C_Cross) = sums(m, 1, 2)
             if (CTrans%NumSources > 2) then
-                if (j < limber_min(3)) cl(C_Phi) = sums(m, 3, 3)
+                if (j < limber_min(3, 3)) cl(C_Phi) = sums(m, 3, 3)
                 cl(C_PhiTemp) = sums(m, 1, 3)
                 cl(C_PhiE) = sums(m, 2, 3)
             end if
@@ -4077,7 +4236,7 @@
                 cl_arr = iCl_Array(j, :, :)
                 do w_ix2 = 1, nout
                     do w_ix = 1, w_ix2
-                        if (j < max(limber_min(w_ix), limber_min(w_ix2))) cl_arr(w_ix, w_ix2) = sums(m, w_ix, w_ix2)
+                        if (j < limber_min(w_ix, w_ix2)) cl_arr(w_ix, w_ix2) = sums(m, w_ix, w_ix2)
                         cl_arr(w_ix, w_ix2) = cl_arr(w_ix, w_ix2)*fac(w_ix)*fac(w_ix2)*dbletmp
                         cl_arr(w_ix2, w_ix) = cl_arr(w_ix, w_ix2)
                     end do

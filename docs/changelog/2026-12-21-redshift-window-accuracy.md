@@ -18,9 +18,11 @@ narrow windows to 1.5 times faster with lensing windows).
   is about 1% off at the old switch). Smooth windows now switch at 7, see
   [2026-12-22-next-order-limber.md](2026-12-22-next-order-limber.md).
 - **Lensing windows and magnification** are integrated without Limber to twice the `k`
-  (`WindowKmaxNonLimber`); number count windows are integrated to the `k` their time steps resolve
-  (and at least that of the CMB, for the crosses with it), and window sources
-  above their own limit are zeroed (`window_qmax`). The magnification source of a number count
+  (`WindowKmaxNonLimber`); number count windows are integrated to the `k` needed at each `L`
+  (`window_qmax_l`). This includes `L` above their own Limber switch if another window has a higher
+  one, as their cross-spectrum uses both transfer functions there: otherwise `z = 0.2` counts lost
+  most of their correlation with the magnification of `z = 4` counts at `L = 200-400` (8e-2 of
+  `sqrt(C_ii C_jj)`). The magnification source of a number count
   window has the lensing kernel of the window: it is integrated to the `k` a lensing window at
   the same distance would need at the counts Limber switch (`36 L/chi0`), not to the counts
   `k` range (which left it up to 2% of `sqrt(C_ii C_jj)` off for a broad `z = 2` window at
@@ -83,8 +85,11 @@ narrow windows to 1.5 times faster with lensing windows).
 - **Window sources only where used.** At each `k` the window sources are integrated only up to
   the last multipole at which one of the windows whose sources are non-zero at that `k`, or the
   lensing potential, is not yet Limber (window x window spectra use the transfer functions of both
-  where either is not Limber), and wherever the CMB is integrated (for their crosses). Above this,
-  window and magnification sources contributed nothing to any spectrum. This changes no results.
+  where either is not Limber). Above this, window and magnification sources contribute nothing to
+  any spectrum, except for their correlations with the CMB temperature and polarization. These use
+  Limber from `L = 103` (`limber_cmb_window_lmin`), changing them by up to 4e-4 of
+  `sqrt(C_ii C_jj)`. Where no window is needed, the CMB sources use only a subset of the time steps
+  (`cmb_steps`), without most of those added for the windows.
 - **Recombination time steps.** With redshift windows `max_eta_k` is set by the windows' high-`k`
   needs (often `k*tau0 ~ 1e5`), and the recombination time step `4/qmax` with it. As for CMB-only
   runs with lensing, recombination is now sampled for the range the CMB needs (number count and
@@ -184,7 +189,4 @@ high `k` up to about 1.2 times slower than without the high-`k` step fix.
 
 - Integrating the CMB sources above `max_k_dk` only over the window times (their part correlated
   with the windows) would save more for narrow windows but changes TT by 1.7e-4.
-- Dropping the window transfer functions above all Limber switches where the CMB is integrated
-  (used only for their crosses with T and E) is not safe: those correlations reach 1e-3 at
-  `L > 300` for high-redshift windows.
 - A next-order Limber approximation for number counts: see `2026-12-22-next-order-limber.md`.
