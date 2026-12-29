@@ -3338,7 +3338,7 @@ class CambTest(unittest.TestCase):
 
         pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.12, tau=0.06, r=0.05, WantTensors=True)
         args = {"kmax": 10, "lmax": 300, "non_linear": False, "include_reionization": False}
-        ls = np.array([10, 50, 100, 200, 260])
+        ls = np.array([10, 50, 100, 200, 260, 290])
         BB = emission_angle.get_emission_delay_BB(pars, lsamp=ls, **args)
         # does not depend on which spectra are requested
         pars.WantScalars = False
