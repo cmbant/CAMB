@@ -13,10 +13,11 @@ for repeated calculations with changed settings, and many invalid settings now g
 
 ### Perturbation evolution and speed
 
-For the default lensed CMB the scalar perturbations are evolved more than 30 times faster, and more accurately. New approximations
-give a factor of about 5, and the rest is from the integrator, vectorization and faster code. The derivations, tests and
-where the time is saved are in [perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf). It also compares them with the related
-integral equation methods of CLASSIER ([arXiv:2612.23137](https://arxiv.org/abs/2612.23137)).
+For the default lensed CMB the scalar perturbations are evolved more than 30 times faster, and more accurately. New
+approximations give a factor of about 5, and the rest is from the integrator, vectorization and faster code. For
+derivations, tests, and a comparison with the integral equation methods of CLASSIER
+([arXiv:2612.23137](https://arxiv.org/abs/2612.23137)), see
+[perturbation_approximations.pdf](docs/changelog/perturbation_approximations.pdf).
 
 - **Multipole hierarchies** for photons and neutrinos end in a few damped modes, rather than being truncated (except on
   large scales in non-flat models).
@@ -33,8 +34,8 @@ Time in seconds with one thread, after the first call, for builds from source:
 
 | Calculation | 2.0.5 | 2.1.0 |
 |---|---|---|
-| Default lensed CMB, `lmax = 4000` | 2.7 | 0.13 |
-| with matter power at 25 redshifts, `kmax = 10` | 3.5 | 0.16 |
+| Default lensed CMB, `lmax = 4000` | 2.7 | 0.11 |
+| with matter power at 25 redshifts, `kmax = 10` | 3.5 | 0.14 |
 | `omk = -0.05`, `lmax = 2500` | 11.7 | 0.77 |
 | Three source windows, `lmax = 2000` | 5.3 | 0.45 |
 
@@ -44,7 +45,7 @@ With default settings, for standard models compared to 2.0.5 (the new results ar
 
 | | Maximum change |
 |---|---|
-| Lensed TT | 9e-4 |
+| Lensed TT | 9e-4, except 1.5e-3 at `L = 18` |
 | Lensed EE | 1.5e-3 |
 | Lensed BB | 1e-3 for `l < 3000`, 8e-3 at `l = 4000`; 1-2% near `lmax` if `lmax` is 2500 or less |
 | Lensing potential | 1e-3 for `L < 2000`, 2e-3 at `L = 4000` |
@@ -66,7 +67,8 @@ Some models and options change by more:
   ([note](docs/changelog/2026-12-21-redshift-window-accuracy.md), [note](docs/changelog/2026-12-22-next-order-limber.md)).
   Correlations of the lensing potential with T and E were wrong by up to about 40% in runs with windows, and 21cm window
   spectra were 1% too high at `z = 50` and 3% at `z = 100`.
-- **Very closed models:** in runs without lensing, TT and EE were too low at high `l` (by 4% at `l = 2000` for `omk = -0.3`).
+- **Open models:** TT at `L = 18` was too low, by 0.3% for `omk = 0.05` and 1% for `omk = 0.15`.
+- **Very closed models:** for `omk = -0.3`, tensor BB was 13% too low at `L = 3`, and EE 5% at `L = 2`. In runs without lensing, TT and EE were too low at high `l` (by 4% at `l = 2000` for `omk = -0.3`).
 - **Heavy or sterile neutrinos:** species that behave as cold matter are treated as such in non-linear models, changing the
   power by 5e-3 for a total mass of 0.6 eV, and up to 2% with 5% of the dark matter in heavy sterile neutrinos
   ([note](docs/changelog/2026-12-26-heavy-neutrinos-nonlinear.md)).

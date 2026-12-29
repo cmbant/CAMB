@@ -1115,7 +1115,7 @@ class CambTest(unittest.TestCase):
 
     def testNonFlatTensors(self):
         # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds), and BB at L=3
-        # of the closed model 13% too small in 2.1.0 (truncation of the hierarchies when they end at nu - 1)
+        # of the closed model 13% too small in 2.0.5 (truncation of the hierarchies when they end at nu - 1)
         ells = [2, 3, 5, 10, 20, 80]
         for omk, reference in [
             (
