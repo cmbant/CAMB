@@ -493,6 +493,8 @@
                         ! Truncate the neutrino expansion
                         ix = EV%r_ix + EV%lmaxnr
                         ayprime(:, ix) = k*ay(:, ix - 1) - (EV%lmaxnr + 1)*cothxor*ay(:, ix)
+                        if (State%closed) ayprime(:, ix) = merge(denlk(:, EV%lmaxnr)*ay(:, ix - 1), &
+                            ayprime(:, ix), abs(Kf(:, EV%lmaxnr)) < 1e-6_dl)
                     end if
                 else
                     pirdot = denlk(:, 2)*qr + 8._dl/15._dl*k*sigma
@@ -663,6 +665,9 @@
                                 ! Truncate moment expansion.
                                 ind = ind + EV%lmaxnu_tau(nu_i)
                                 ayprime(:, ind) = k*v*ay(:, ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(:, ind)
+                                if (State%closed) ayprime(:, ind) = merge( &
+                                    v*denlk(:, EV%lmaxnu_tau(nu_i))*ay(:, ind - 1), &
+                                    ayprime(:, ind), abs(Kf(:, EV%lmaxnu_tau(nu_i))) < 1e-6_dl)
                             end if
                         end if
                         ind = ind + 1
@@ -691,6 +696,9 @@
                     end do
                 else
                     ayprime(:, ind) = k*(ay(:, ind - 1) - a2*ay(:, ind2 - 1)) - (EV%lmaxnu_pert + 1)*cothxor*ay(:, ind)
+                    if (State%closed) ayprime(:, ind) = merge( &
+                        denlk(:, EV%lmaxnu_pert)*(ay(:, ind - 1) - a2*ay(:, ind2 - 1)), &
+                        ayprime(:, ind), abs(Kf(:, EV%lmaxnu_pert)) < 1e-6_dl)
                 end if
             end if
         end if

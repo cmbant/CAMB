@@ -100,7 +100,7 @@
     end type TInitialPower
 
     type, extends(TCambComponent) :: TRecombinationModel
-        real(dl) :: min_a_evolve_Tm = 1/(1 + 900.) ! scale factor at which to start evolving Delta_TM
+        real(dl) :: min_a_evolve_Tm = 1._dl/(1 + 900._dl) ! scale factor at which to start evolving Delta_TM
     contains
     procedure :: Init => TRecombinationModel_init
     procedure :: x_e => TRecombinationModel_xe ! ionization fraction

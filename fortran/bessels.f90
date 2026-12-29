@@ -51,6 +51,18 @@
 
     type(TRanges), save :: BessRanges
 
+    ! The table above is for tensors or for anything else; the other one is kept here, so that calculating both tensors
+    ! and scalars (with different l samples) does not need to remake the tables each time
+    type TBesselTable
+        real(bessel_kind), dimension(:, :, :, :), allocatable :: horner
+        integer :: num_xx = 0, max_ix = 0
+        type(lSamples) :: l
+        real(dl) :: acc = 0._dl, bessel_boost = 0._dl, xmax = 0._dl
+        type(TRanges) :: Ranges
+    end type TBesselTable
+    type(TBesselTable), save :: other_table
+    logical :: have_tensor_table = .false. ! whether the table in use is the one for tensors
+
     public bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
     public BJL, Bessels_Free, BJL_recurrence, bessel_horner_by_l, MakeBesselHornerByL
 
@@ -93,6 +105,7 @@
     logical :: same_lsamp_and_acc
 
     requested_xmax = int(max_bessels_etak) + 1
+    if (CP%WantTensors .neqv. have_tensor_table) call SwapBesselTables()
 
 ! See if already loaded with enough and correct lSamp%l values, accuracy,
 ! and l coverage.
@@ -124,6 +137,42 @@
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Calculated Bessels'
 
     end subroutine InitSpherBessels
+
+    subroutine SwapBesselTables
+    ! Exchange the table in use with other_table
+    type(TBesselTable) :: tmp
+
+    call move_alloc(bessel_horner, tmp%horner)
+    tmp%num_xx = num_xx
+    tmp%max_ix = max_ix
+    tmp%l = file_l
+    tmp%acc = file_acc
+    tmp%bessel_boost = file_bessel_boost
+    tmp%xmax = bessel_xmaxfile
+    tmp%Ranges = BessRanges
+
+    call move_alloc(other_table%horner, bessel_horner)
+    num_xx = other_table%num_xx
+    max_ix = other_table%max_ix
+    file_l = other_table%l
+    file_acc = other_table%acc
+    file_bessel_boost = other_table%bessel_boost
+    bessel_xmaxfile = other_table%xmax
+    BessRanges = other_table%Ranges
+
+    call move_alloc(tmp%horner, other_table%horner)
+    other_table%num_xx = tmp%num_xx
+    other_table%max_ix = tmp%max_ix
+    other_table%l = tmp%l
+    other_table%acc = tmp%acc
+    other_table%bessel_boost = tmp%bessel_boost
+    other_table%xmax = tmp%xmax
+    other_table%Ranges = tmp%Ranges
+
+    have_tensor_table = .not. have_tensor_table
+    bessel_horner_version = bessel_horner_version + 1
+
+    end subroutine SwapBesselTables
 
     elemental subroutine BJL_deriv(l, x, jl, djl)
     ! d(j_l)/dx via the standard recurrence dj_l/dx = j_{l-1}(x) - (l+1)*j_l(x)/x,
@@ -414,6 +463,7 @@
 
     if (allocated(bessel_horner)) deallocate(bessel_horner)
     if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
+    if (allocated(other_table%horner)) deallocate(other_table%horner)
     if (allocated(file_l%l)) deallocate(file_l%l)
     file_l%nl = 0
 

@@ -1114,32 +1114,32 @@ class CambTest(unittest.TestCase):
             results.get_lensed_gradient_cls()
 
     def testNonFlatTensors(self):
-        # values from integrating with phi_recurs instead of the approximate hyperspherical Bessel functions;
-        # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds)
+        # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds), and BB at L=3
+        # of the closed model 13% too small in 2.1.0 (truncation of the hierarchies when they end at nu - 1)
         ells = [2, 3, 5, 10, 20, 80]
         for omk, reference in [
             (
                 0.3,
                 [
-                    [7.928716e01, 2.971956e01, 9.206596e00, 2.270965e00, 5.350559e-01, 2.462981e-02],
-                    [1.573063e-03, 8.074369e-04, 2.605212e-04, 1.702013e-05, 7.891819e-06, 5.566644e-06],
-                    [1.923355e-03, 1.172826e-03, 4.565376e-04, 3.890126e-05, 7.771871e-06, 4.682428e-06],
+                    [7.939345e01, 2.970364e01, 9.201793e00, 2.271607e00, 5.372707e-01, 2.462450e-02],
+                    [1.572567e-03, 8.069371e-04, 2.604727e-04, 1.689769e-05, 7.862609e-06, 5.566610e-06],
+                    [1.922320e-03, 1.172309e-03, 4.561921e-04, 3.879633e-05, 7.746397e-06, 4.682475e-06],
                 ],
             ),
             (
                 0.01,
                 [
-                    [5.288968e01, 2.106766e01, 7.588639e00, 2.041843e00, 5.455193e-01, 1.627432e-02],
-                    [1.322253e-03, 8.035137e-04, 2.895712e-04, 1.968662e-05, 1.439875e-05, 7.852844e-06],
-                    [2.148619e-03, 1.205393e-03, 3.948703e-04, 2.625541e-05, 1.398754e-05, 5.832079e-06],
+                    [5.298852e01, 2.105593e01, 7.584234e00, 2.040803e00, 5.454632e-01, 1.627040e-02],
+                    [1.321609e-03, 8.029254e-04, 2.892312e-04, 1.950639e-05, 1.439979e-05, 7.853175e-06],
+                    [2.147343e-03, 1.204548e-03, 3.944414e-04, 2.607589e-05, 1.398857e-05, 5.832445e-06],
                 ],
             ),
             (
                 -0.3,
                 [
-                    [3.273842e01, 1.713701e01, 7.636221e00, 2.252256e00, 5.411612e-01, 1.222314e-03],
-                    [1.710594e-03, 1.253590e-03, 3.937681e-04, 4.576303e-05, 4.060056e-05, 6.842101e-06],
-                    [2.071684e-03, 8.890488e-04, 2.263787e-04, 4.352306e-05, 3.760652e-05, 3.263523e-06],
+                    [3.275055e01, 1.715032e01, 7.636237e00, 2.252193e00, 5.411666e-01, 1.222090e-03],
+                    [1.805581e-03, 1.272119e-03, 3.936857e-04, 4.569141e-05, 4.060466e-05, 6.844720e-06],
+                    [2.129089e-03, 1.016163e-03, 2.265296e-04, 4.345204e-05, 3.760775e-05, 3.266162e-06],
                 ],
             ),
         ]:
@@ -1570,6 +1570,63 @@ class CambTest(unittest.TestCase):
             np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1.5e-3)
             self.assertLess(np.max(np.abs(cls[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])), 1.5e-3)
 
+    def testSmallCurvatureLimit(self):
+        # Models just either side of the switch to flat: L=18 used to be 0.1% low for flat and open models (Bessel
+        # functions cut at small k), and tensor TT at L=2 0.4% low in non-flat models (integral near chi=0)
+        def get_cls(omk):
+            pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=omk, lmax=300, r=0.1, DoLensing=False)
+            pars.WantTensors = True
+            results = camb.get_results(pars)
+            return results.get_unlensed_scalar_cls(30)[2:, :2], results.get_tensor_cls(30)[2:, :3]
+
+        scalar, tensor = get_cls(0)
+        for omk in [-1e-6, 1e-6]:
+            scalar_curved, tensor_curved = get_cls(omk)
+            np.testing.assert_allclose(scalar_curved, scalar, rtol=2e-4)
+            np.testing.assert_allclose(tensor_curved, tensor, rtol=4e-4)
+
+    def testTensorSampling(self):
+        # Tensor spectra had errors up to 9% between sampled L above 200, and 0.8% for reionization EE and BB
+        def get_tensors(**accuracy):
+            pars = camb.set_params(H0=67.5, r=0.1, lmax=500, WantScalars=False, WantTensors=True, DoLensing=False)
+            for name, value in accuracy.items():
+                setattr(pars.Accuracy, name, value)
+            return camb.get_results(pars).get_tensor_cls(500)[2:, :3]
+
+        cls, ref = get_tensors(), get_tensors(lSampleBoost=3, SourcekAccuracyBoost=3)
+        np.testing.assert_allclose(cls[:, 0], ref[:, 0], rtol=6e-3)
+        np.testing.assert_allclose(cls[:, 1:], ref[:, 1:], rtol=2e-3)
+
+    def testNoSideEffects(self):
+        # Failures reported by a return value should not affect later calls
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, lmax=300)
+        results = camb.get_results(pars)
+        distance = results.comoving_radial_distance(1)
+        self.assertEqual(camb.get_zre_from_tau(pars, 0.8), -1)
+        self.assertEqual(results.comoving_radial_distance(1), distance)
+        pars.set_initial_power_table(np.logspace(-5, 1, 50), np.full(50, 2e-9))
+        with self.assertRaises(CAMBError):
+            pars.tensor_power(np.array([0.01, 0.1]))
+        self.assertEqual(results.comoving_radial_distance(1), distance)
+        # Used to crash
+        cls = results.get_lensed_gradient_cls(200)
+        camb.free_global_memory()
+        np.testing.assert_array_equal(results.get_lensed_gradient_cls(200), cls)
+        # Results using already-calculated quantities agree with recalculating
+        z = [0.7, 0.3, 2]
+        np.testing.assert_allclose(results.get_BAO(z), results.get_BAO(z, params=results.Params), rtol=1e-6)
+        np.testing.assert_allclose(
+            results.comoving_radial_distance([5e-7, 1]), [results.comoving_radial_distance(5e-7), distance], rtol=1e-10
+        )
+
+    def testReionizationHeating(self):
+        pars = camb.set_params(H0=67.5, tau=0.06)
+        T_b = camb.get_background(pars).get_background_redshift_evolution([0, 20], ["T_b"])["T_b"]
+        pars.Reion.include_heating = True
+        T_heated = camb.get_background(pars).get_background_redshift_evolution([0, 20], ["T_b"])["T_b"]
+        self.assertAlmostEqual(T_heated[0], pars.Reion.reion_temperature, delta=1)
+        self.assertAlmostEqual(T_heated[1], T_b[1], delta=0.01)
+
     def testTensorMassiveNeutrinos(self):
         # neutrinos heavy enough to be evolved in the tensor hierarchy: their anisotropic stress previously summed
         # the wrong multipoles, reading past the end of the state (results were wrong by several percent and
@@ -1581,8 +1638,8 @@ class CambTest(unittest.TestCase):
             )
             cls.append(camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3])
         np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
-        np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.86194e-03, 5.81528e-06, 6.21518e-08], rtol=3e-3)
-        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.23321e01, 1.51289e-02, 8.72526e-06], rtol=3e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.85983e-03, 5.81585e-06, 6.16597e-08], rtol=3e-3)
+        np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.23321e01, 1.51252e-02, 9.08500e-06], rtol=3e-3)
         # hierarchy ending at the quadrupole
         pars.set_accuracy(lAccuracyBoost=0.1)
         cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
@@ -2839,7 +2896,9 @@ class CambTest(unittest.TestCase):
                 sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)
             ]
             pars.Want_CMB = want_cmb
-            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=400))
+            results = camb.get_results(pars)
+            cls.append(results.get_cmb_unlensed_scalar_array_dict(lmax=400))
+            np.testing.assert_allclose(results.get_lens_potential_cls(400)[2:, 0], cls[-1]["PxP"][2:], rtol=1e-3)
         for name in ("TxT", "ExE", "PxP", "W1xW1", "TxP", "TxW1", "PxW1"):
             a, b = name.split("x")
             norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
@@ -3153,8 +3212,9 @@ class CambTest(unittest.TestCase):
         # Baryonic feedback should be the same as in the base model
         feedback = nonlinear.Halofit(halofit_version="mead2020_feedback", HMCode_logT_AGN=8)
         spk = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
-        spk_pt = nonlinear.SPkNonLinear(SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13)
-        spk_pt.BaseModel = nonlinear.PTHalofit()
+        spk_pt = nonlinear.SPkNonLinear(
+            BaseModel=nonlinear.PTHalofit(), SPk_feedback=True, SPk_fb_a=0.4, SPk_fb_pow=0.3, SPk_fb_pivot=3e13
+        )
         no_feedback = get_ratio(nonlinear.Halofit(), ks)
         for pt_model, base_model in [(nonlinear.PTHalofit(BaseModel=feedback), feedback), (spk_pt, spk)]:
             suppression = get_ratio(base_model, ks) / no_feedback

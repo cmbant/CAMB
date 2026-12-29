@@ -973,13 +973,14 @@
 
             nu_l_accuracy_boost = MassiveNuTransferLAccuracyBoost(State%nu_masses(nu_i), EV%q, &
                 nu_tau_nonrelativistic_physical(nu_i))
+            EV%lmaxnu_tau(nu_i) = max(min(nint(0.8_dl*EV%q*nu_tau_nonrelativistic(nu_i) &
+                *nu_l_accuracy_boost), EV%lmaxnu), 3)
             if (EV%high_ktau_neutrino_approx) then
-                EV%lmaxnu_tau(nu_i) = int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor
-            else
-                EV%lmaxnu_tau(nu_i) = max(min(nint(0.8_dl*EV%q*nu_tau_nonrelativistic(nu_i) &
-                    *nu_l_accuracy_boost), EV%lmaxnu), 3)
-                if (EV%nu_nonrelativistic(nu_i)) EV%lmaxnu_tau(nu_i) = &
-                    min(EV%lmaxnu_tau(nu_i), nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
+                EV%lmaxnu_tau(nu_i) = min(EV%lmaxnu_tau(nu_i), &
+                    int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor)
+            else if (EV%nu_nonrelativistic(nu_i)) then
+                EV%lmaxnu_tau(nu_i) = min(EV%lmaxnu_tau(nu_i), &
+                    nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
@@ -1734,7 +1735,11 @@
     E => yt(EV%E_ix + 1:)
     Eprime => ytprime(EV%E_ix + 1:)
     Bprime => ytprime(EV%B_ix + 1:)
-    octg = ytprime(EV%g_ix + 3)
+    if (EV%lmaxt > 2) then
+        octg = ytprime(EV%g_ix + 3)
+    else
+        octg = 0._dl
+    end if
 
     sinhxr = State%rofChi(x)*State%curvature_radius
 
@@ -1745,9 +1750,10 @@
         polter = 0.1_dl*pig + 9._dl/15._dl*E(2)
         polterdot = 9._dl/15._dl*Eprime(2) + 0.1_dl*pigdot
         polterddot = 9._dl/15._dl*(-dopacity*(E(2) - polter) - opacity*( &
-            Eprime(2) - polterdot) + k*(2._dl/3._dl*Bprime(2)*aux - 5._dl/27._dl*Eprime(3)*EV%Kft(2))) &
+            Eprime(2) - polterdot) + k*2._dl/3._dl*Bprime(2)*aux) &
             + 0.1_dl*(k*(-octg*EV%Kft(2)/3._dl + 8._dl/15._dl*ytprime(ixt_shear)) - &
             dopacity*(pig - polter) - opacity*(pigdot - polterdot))
+        if (EV%lmaxpolt > 2) polterddot = polterddot - k*Eprime(3)*EV%Kft(2)/9._dl
 
         dt = (shear*exptau + (15._dl/8._dl)*polter*visibility/k)*State%curvature_radius/sinhxr**2/prefac
 
@@ -2459,8 +2465,12 @@
 
             ! Truncate the hierarchy
             ind = ind + 1
-            aytprime(ind) = k*EV%lmaxt/(EV%lmaxt - 2._dl)*ayt(ind - 1) - &
-                (EV%lmaxt + 3._dl)*cothxor*ayt(ind) - opacity*ayt(ind)
+            if (State%closed .and. abs(EV%Kft(EV%lmaxt)) < 1e-6_dl) then
+                aytprime(ind) = EV%denlkt(1, EV%lmaxt)*ayt(ind - 1) - opacity*ayt(ind)
+            else
+                aytprime(ind) = k*EV%lmaxt/(EV%lmaxt - 2._dl)*ayt(ind - 1) - &
+                    (EV%lmaxt + 3._dl)*cothxor*ayt(ind) - opacity*ayt(ind)
+            end if
 
             ! E and B-bar equations
 
@@ -2518,8 +2528,12 @@
             end do
 
             ! Truncate the hierarchy
-            neutprime(EV%lmaxnrt) = k*EV%lmaxnrt/(EV%lmaxnrt - 2._dl)*neut(EV%lmaxnrt - 1) - &
-                (EV%lmaxnrt + 3._dl)*cothxor*neut(EV%lmaxnrt)
+            if (State%closed .and. abs(EV%Kft(EV%lmaxnrt)) < 1e-6_dl) then
+                neutprime(EV%lmaxnrt) = EV%denlkt(1, EV%lmaxnrt)*neut(EV%lmaxnrt - 1)
+            else
+                neutprime(EV%lmaxnrt) = k*EV%lmaxnrt/(EV%lmaxnrt - 2._dl)*neut(EV%lmaxnrt - 1) - &
+                    (EV%lmaxnrt + 3._dl)*cothxor*neut(EV%lmaxnrt)
+            end if
         else
             pirdt = 8._dl/15._dl*k*shear
             neutprime(2) = pirdt
@@ -2548,8 +2562,12 @@
                             end do
                             ind = ind + 1
                             ! Truncate moment expansion.
-                            aytprime(ind) = &
-                                k*v*EV%lmaxnut/(EV%lmaxnut - 2._dl)*ayt(ind - 1) - (EV%lmaxnut + 3)*cothxor*ayt(ind)
+                            if (State%closed .and. abs(EV%Kft(EV%lmaxnut)) < 1e-6_dl) then
+                                aytprime(ind) = v*EV%denlkt(1, EV%lmaxnut)*ayt(ind - 1)
+                            else
+                                aytprime(ind) = &
+                                    k*v*EV%lmaxnut/(EV%lmaxnut - 2._dl)*ayt(ind - 1) - (EV%lmaxnut + 3)*cothxor*ayt(ind)
+                            end if
                         else
                             aytprime(ind) = 8._dl/15._dl*k*shear
                         end if

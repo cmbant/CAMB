@@ -3,7 +3,7 @@ CAMB Variables and Gauge Conventions
 
 This page provides a comprehensive guide to the variable naming conventions used in CAMB and their relationship to different gauge choices, particularly the synchronous gauge. For detailed mathematical derivations and symbolic manipulation, see the `ScalEqs notebook <https://camb.readthedocs.io/en/latest/ScalEqs.html>`_, the :doc:`symbolic` module documentation, and the `technical notes <https://cosmologist.info/notes/CAMB.pdf>`_.
 
-**Units Convention:** CAMB uses natural units where :math:`c = 1` and distances are measured in Mpc. The gravitational coupling is :math:`\kappa = 8\pi G` with units of :math:`\text{Mpc}^{-2}`.
+**Units Convention:** CAMB uses natural units where :math:`c = 1` and distances are measured in Mpc. The gravitational coupling is :math:`\kappa = 8\pi G`, so that :math:`\kappa\rho a^2` has units of :math:`\text{Mpc}^{-2}`.
 
 Overview
 --------

@@ -342,6 +342,14 @@ class CAMBdata(F2003Class):
         :param params: optional :class:`~.model.CAMBparams` instance to use (default: current Params)
         :return: array of rs/DV, H, DA, F_AP for each redshift as 2D array
         """
+        if params is None and (rdrag := self.ThermoDerivedParams[model.derived_names.index("rdrag")]):
+            # already have the sound horizon
+            z = np.atleast_1d(np.asarray(redshifts, dtype=np.float64))
+            H = self.hubble_parameter(z)
+            DA = self.angular_diameter_distance(z)
+            F_AP = (1 + z) * DA * H * 1e3 / constants.c
+            DV = (z * F_AP**2) ** (1 / 3) * constants.c / 1e3 / H
+            return np.column_stack((rdrag / DV, H, DA, F_AP))
         P = (params if params is not None else self.Params).copy()
         P.z_outputs = redshifts
         P.WantDerivedParameters = True
@@ -812,13 +820,15 @@ class CAMBdata(F2003Class):
 
     def get_background_densities(self, a, vars=model.density_names, format="dict") -> dict | np.ndarray:
         r"""
-        Get the individual densities as a function of scale factor. Returns :math:`8\pi G a^4 \rho_i` in Mpc units.
+        Get the individual densities as a function of scale factor. Returns :math:`8\pi G a^4 \rho_i` in
+        :math:`{\rm Mpc}^{-2}` units.
         :math:`\Omega_i` can be simply obtained by taking the ratio of the components to tot.
 
         :param a: scale factor or array of scale factors
         :param vars: list of variables to output (default all)
         :param format: 'dict' or 'array', for either dict of 1D arrays indexed by name, or 2D array
-        :return: n_a x len(vars) 2D numpy array or dict of 1D arrays of :math:`8\pi G a^4 \rho_i` in Mpc units.
+        :return: n_a x len(vars) 2D numpy array or dict of 1D arrays of :math:`8\pi G a^4 \rho_i` in
+                 :math:`{\rm Mpc}^{-2}` units.
         """
         if isinstance(vars, str):
             vars = [vars]
@@ -941,7 +951,8 @@ class CAMBdata(F2003Class):
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
-        :param hubble_units: if true, output power spectrum in (Mpc/h) units, otherwise Mpc
+        :param hubble_units: if true, output power spectrum in :math:`({\rm Mpc}/h)^{3}` units,
+                             otherwise :math:`{\rm Mpc}^{3}`
         :param k_hunit: if true, matter power is a function of k/h, if false, just k (both :math:`{\rm Mpc}^{-1}` units)
         :param have_power_spectra: set to False if not already computed power spectra
         :param params: if have_power_spectra=False, optional :class:`~.model.CAMBparams` instance
@@ -1003,7 +1014,7 @@ class CAMBdata(F2003Class):
 
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
-        :param hubble_units: if true, output power spectrum in :Math:`({\rm Mpc}/h)^{3}` units,
+        :param hubble_units: if true, output power spectrum in :math:`({\rm Mpc}/h)^{3}` units,
                              otherwise :math:`{\rm Mpc}^{3}`
         :param k_hunit: if true, matter power is a function of k/h, if false, just k (both :math:`{\rm Mpc}^{-1}` units)
         :param have_power_spectra: set to False if not already computed power spectra
@@ -1141,7 +1152,7 @@ class CAMBdata(F2003Class):
         return fsigma8
 
     def get_matter_power_spectrum(
-        self, minkh=1e-4, maxkh=1.0, npoints=100, var1=None, var2=None, have_power_spectra=False, params=None
+        self, minkh=1e-4, maxkh=1.0, npoints=100, var1=None, var2=None, have_power_spectra=True, params=None
     ):
         """
         Calculates :math:`P_{xy}(k/h)`, where x, y are one of Transfer_cdm, Transfer_xx etc.
@@ -1154,13 +1165,13 @@ class CAMBdata(F2003Class):
         :param npoints: number of points equally spaced in log k (at least 3)
         :param var1: variable i (index, or name of variable; default delta_tot)
         :param var2: variable j (index, or name of variable; default delta_tot)
-        :param have_power_spectra: set to True if already computed power spectra
-        :param params: if have_power_spectra=False and want to specify new parameters,
+        :param have_power_spectra: set to False if not already computed power spectra
+        :param params: if have_power_spectra=False or specifying new parameters,
                        a :class:`~.model.CAMBparams` instance
-        :return: kh, z, PK, where kz and z are arrays of k/h and z respectively, and PK[i,j] is value at z[i], k/h[j]
+        :return: kh, z, PK, where kh and z are arrays of k/h and z respectively, and PK[i,j] is value at z[i], k/h[j]
         """
 
-        if not have_power_spectra:
+        if self.OnlyTransfers or params is not None or not have_power_spectra:
             if params is None:
                 self._check_transfers()
             self.calc_power_spectra(params)
@@ -1172,7 +1183,7 @@ class CAMBdata(F2003Class):
         self._check_transfers()
         if self.Params.Transfer.kmax < maxkh * self.Params.h:
             logger.warning("get_matter_power_spectrum using larger k_max than input parameter Transfer.kmax")
-        if self.Params.NonLinear != model.NonLinear_none and self.Params.Transfer.kmax < 1:
+        if self.Params.NonLinear in (model.NonLinear_pk, model.NonLinear_both) and self.Params.Transfer.kmax < 1:
             logger.warning("get_matter_power_spectrum Transfer.kmax small to get non-linear spectrum")
 
         nz = self.Params.Transfer.PK_num_redshifts
@@ -1240,7 +1251,8 @@ class CAMBdata(F2003Class):
                             (useful for tails of integrals)
         :param silent: Set True to silence warnings
         :return: An object PK based on :class:`~scipy:scipy.interpolate.RectBivariateSpline`,
-                 that can be called with PK.P(z,kh) or PK(z,log(kh)) to get log matter power values.
+                 that can be called with PK.P(z,kh) to get matter power values (or PK(z,log(kh)) for log power if
+                 log_interp=True).
                  If return_z_k=True, instead return interpolator, z, k where z, k are the grid used.
         """
 
@@ -1676,13 +1688,14 @@ class CAMBdata(F2003Class):
     def get_lensed_cls_with_spectrum(self, clpp, lmax=None, CMB_unit=None, raw_cl=False, lensing_method=None):
         r"""
         Get lensed CMB power spectra using a correlation-function lensing method, using
-        cpp as the lensing spectrum. Useful for e.g. getting partially-delensed spectra.
+        clpp as the lensing spectrum. Useful for e.g. getting partially-delensed spectra.
 
         :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
         :param lmax: lmax to output to
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
         :param raw_cl: return :math:`C_\ell` rather than :math:`\ell(\ell+1)C_\ell/2\pi`
-        :param lensing_method: optional temporary override for ``camb.config.lensing_method``
+        :param lensing_method: optional temporary override for ``camb.config.lensing_method`` (the flat_corr and harmonic
+                               methods are not available here, curv_corr is used instead)
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE.
         """
         self._check_lensed_scalars()

@@ -6,6 +6,7 @@ from typing import ClassVar, overload
 from . import _ini, bbn, constants
 from . import recombination as recomb
 from . import reionization as reion
+from ._config import config
 from .baseconfig import (
     AllocatableArrayDouble,
     AllocatableArrayInt,
@@ -172,8 +173,8 @@ class AccuracyParams(CAMB_Structure):
     """
     Structure with parameters governing numerical accuracy. AccuracyBoost will also scale almost all the other
     parameters except for lSampleBoost (which is specific to the output interpolation) and lAccuracyBoost
-    (which is specific to the multipole hierarchy evolution), e.g. setting AccuracyBoost=2, IntTolBoost=1.5, means
-    that internally the k sampling for integration will be boosted by AccuracyBoost*IntTolBoost = 3.
+    (which is specific to the multipole hierarchy evolution), e.g. setting AccuracyBoost=2, IntkAccuracyBoost=1.5, means
+    that internally the k sampling for integration will be boosted by AccuracyBoost*IntkAccuracyBoost = 3.
 
     Not intended to be separately instantiated, only used as part of CAMBparams.
     If you want to set fields with :func:`.camb.set_params`, use 'Accuracy.xxx':yyy in the parameter dictionary.
@@ -441,7 +442,7 @@ class CAMBparams(F2003Class):
             c_bool,
             "Evolve the spin temperature perturbation (slow, only for checking the equilibrium result used for 21cm)",
         ),
-        ("Do21cm", c_bool, "21cm is not yet implemented via the python wrapper"),
+        ("Do21cm", c_bool, "calculate 21cm quantities (set automatically for 21cm SourceWindows)"),
         ("transfer_21cm_cl", c_bool, "Get 21cm C_L at a given fixed redshift"),
         ("Log_lvalues", c_bool, "Use log spacing for sampling in L"),
         (
@@ -463,7 +464,7 @@ class CAMBparams(F2003Class):
         ("SetNeutrinoHierarchy", _set_neutrinos_args),
         ("SetNeutrinoMasses", _set_neutrinos_args),
         ("Validate", None, c_int),
-        ("PrimordialPower", [numpy_1d, numpy_1d, POINTER(c_int), POINTER(c_int)]),
+        ("PrimordialPower", [numpy_1d, numpy_1d, POINTER(c_int), POINTER(c_int)], c_int),
         ("SetCustomSourcesFunc", [POINTER(c_int), POINTER(ctypes.c_void_p), numpy_1d_int]),
     )
 
@@ -782,7 +783,7 @@ class CAMBparams(F2003Class):
                 heating of neutrinos at electron-positron annihilation and QED effects)
         :param TCMB: CMB temperature (in Kelvin)
         :param tau: optical depth; if None and zrei is None, current Reion settings are not changed
-        :param zrei: reionization mid-point optical depth (set tau=None to use this)
+        :param zrei: reionization mid-point redshift (set tau=None to use this)
         :param Alens: (non-physical) scaling of the lensing potential compared to prediction
         :param bbn_predictor: :class:`.bbn.BBNPredictor` instance used to get YHe from BBN consistency if YHe is None,
          or name of a BBN predictor class, or file name of an interpolation table
@@ -1209,7 +1210,8 @@ class CAMBparams(F2003Class):
         karr = np.ascontiguousarray([k] if np.isscalar(k) else k, dtype=np.float64)
         n = karr.shape[0]
         powers = np.empty(n)
-        self.f_PrimordialPower(karr, powers, byref(c_int(n)), byref(c_int(ix)))
+        if self.f_PrimordialPower(karr, powers, byref(c_int(n)), byref(c_int(ix))):
+            config.check_global_error("primordial_power")
         if np.isscalar(k):
             return powers[0]
         else:

@@ -1234,7 +1234,7 @@
     subroutine SetkValuesForSources
     implicit none
     real(dl) dlnk0, dkn1, dkn2, q_switch, q_cmb, dksmooth
-    real(dl) qmax_log
+    real(dl) qmax_log, q_reion, dlnk_reion
     real(dl) SourceAccuracyBoost, transferLogDensity
     logical highPrecisionTransferSources
     !     set k values for which the sources for the anisotropy and
@@ -1272,9 +1272,17 @@
         dkn2 = dkn2*0.85_dl
     end if
 
+    dlnk_reion = dlnk0
+    ! The tensor polarization source at reionization oscillates with the phase of the quadrupole, ~ k tau, so
+    ! accurate reionization EE and BB (error < 1e-3) need smaller steps at the top of the log-spaced range
+    if (CP%WantTensors .and. CP%Reion%Reionization .and. CP%Accuracy%AccuratePolarization .and. &
+        CP%Accuracy%AccurateReionization) dlnk_reion = min(dlnk0, 0.05_dl/SourceAccuracyBoost)
+
     q_switch = 2*6.3/State%taurst
     ! If the low-k logarithmic grid reaches the horizon-entry switch, skip the intermediate linear interval.
-    qmax_log = min(dkn1/dlnk0, q_switch, qmax)
+    qmax_log = min(dkn1/dlnk_reion, q_switch, qmax)
+    q_reion = qmax_log
+    if (dlnk_reion < dlnk0) q_reion = min(max(qmin, 40/State%tau0), qmax_log)
     ! Want linear spacing for wavenumbers which come inside horizon
     ! Could use sound horizon, but for tensors that is not relevant
 
@@ -1289,7 +1297,8 @@
 
     associate(Evolve_q => ThisSources%Evolve_q)
         call Evolve_q%Init()
-        call Evolve_q%Add_delta(qmin, qmax_log, dlnk0, IsLog=.true.)
+        if (q_reion > qmin) call Evolve_q%Add_delta(qmin, q_reion, dlnk0, IsLog=.true.)
+        if (qmax_log > q_reion) call Evolve_q%Add_delta(q_reion, qmax_log, dlnk_reion, IsLog=.true.)
         if (qmax > qmax_log .and. q_switch > qmax_log) &
             call Evolve_q%Add_delta(qmax_log, min(qmax, q_switch), dkn1)
         if (qmax > q_switch) then
@@ -1347,8 +1356,9 @@
         R%points = nu_array(1:nmax)/State%curvature_radius
         deallocate(nu_array)
     else
-        lastnu = 3
+        lastnu = max(3, nint(R%points(1)*State%curvature_radius))
         nmax = 1
+        R%points(1) = lastnu/State%curvature_radius
 
         do i = 2, R%npoints
             nu = nint(R%points(i)*State%curvature_radius)
@@ -1358,7 +1368,6 @@
                 R%points(nmax) = nu/State%curvature_radius
             end if
         end do
-        R%points(1) = 3/State%curvature_radius
     end if
 
     R%Lowest = R%points(1)
@@ -1931,7 +1940,8 @@
         call SetClosedkValuesFromArr(ThisCT%q, .true.)
         ! half end at top for consistency with flat if tail not converged
         call ThisCT%q%Getdpoints(half_ends=.true.)
-        ThisCT%q%dpoints(1) = 1/State%curvature_radius
+        if (nint(ThisCT%q%points(1)*State%curvature_radius) == 3) &
+            ThisCT%q%dpoints(1) = 1/State%curvature_radius
         deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
         allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
             min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
@@ -2181,12 +2191,9 @@
             llmax = min(llmax, nint(nu) - 1) ! nu >= l+1
         end if
     else
-        llmax = nint(IV%q*State%DMt0)
-        if (llmax < 15) then
-            llmax = 17 ! AL Sept2010 changed from 15 to get l=16 smooth
-        else
-            llmax = nint(nu*State%rofChi(State%tau0/State%curvature_radius + sixpibynu))
-        end if
+        ! Bessel functions are negligible for l further than this above the turning point at tau0
+        llmax = nint(IV%q*State%DMt0 + &
+            max(6*const_pi, 4.5_dl*(IV%q*State%DMt0)**(1._dl/3))*cosh(State%tau0/State%curvature_radius))
     end if
 
     do j = 1, ThisCT%ls%nl
@@ -2465,7 +2472,7 @@
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: q_first, nq
     type(IntegrationVars) :: IV
-    integer :: i, j, jb, j1, j2, m, n, n1, s_ix, llmax, nl_max, nsource, first_custom, nwin, j_win_need
+    integer :: i, j, jb, j1, j2, m, n, n1, s_ix, nl_max, nsource, first_custom, nwin, j_win_need
     integer :: ls(max_bessels_l_index)
     integer :: nl(nq) ! multipoles up to index nl contribute
     integer, dimension((max_bessels_l_index - 1)/bessel_block + 1, nq) :: n_start, n_start_win, n_end
@@ -2670,9 +2677,7 @@
     real(dl) :: tmin
     logical :: do_int(max_bessels_l_index)
 
-    llmax = nint(IV%q*State%tau0 + 6*const_pi)
-    if (nint(IV%q*State%tau0) < 15) llmax = 17 ! get l=16 smooth
-    nl(i) = count(ls <= llmax .and. x_start <= IV%q*(State%tau0 - State%TimeSteps%points(2)))
+    nl(i) = count(x_start <= IV%q*(State%tau0 - State%TimeSteps%points(2)))
 
     ! Use all multipoles up to the last that a window needs here, then only those used for the CMB spectra (and
     ! their crosses with windows), skipping samples that are only there for windows (ResolveWindowBAO)
@@ -3423,9 +3428,9 @@
     chi = ChiStart
 
     ! Integrate chi down in dissipative region
-    ! DoRangeInt cuts off when phi gets small
+    ! DoRangeIntTensor cuts off when phi gets small (except for l=2)
     miny1 = 1.d-6/l/BessIntBoost
-    if ((nstart < State%TimeSteps%npoints - 1) .and. (y1dis > miny1)) then
+    if ((nstart < State%TimeSteps%npoints - 1) .and. (l == 2 .or. y1dis/State%rofChi(ChiStart) > miny1)) then
         y1 = y1dis
         nnow = nstart
         do nrange = 1, State%TimeSteps%count
@@ -4013,7 +4018,9 @@
     out = 0._dl
     if (last_ix > 0) then
         phi_vals(1) = 0.5_dl*phi_vals(1)
-        if (last_ix > 1) phi_vals(last_ix) = 0.5_dl*phi_vals(last_ix)
+        ! phi = 0 at tau0 (chi=0), so the last step before it has full weight to include the final interval
+        if (last_ix > 1 .and. .not. (isgn < 0 .and. start_n + last_ix - 1 == State%TimeSteps%npoints - 1)) &
+            phi_vals(last_ix) = 0.5_dl*phi_vals(last_ix)
 
         src_ix = start_n
 
@@ -4105,13 +4112,15 @@
     ! Tensor analogue of DoRangeInt: integrates source*phi for steps nstart to nend.
     ! phi is obtained from Numerov stepping of the hyperspherical Bessel ODE,
     ! bootstrapped by two Olver evaluations (at chi and chi+delchi).
+    ! For l=2 the TT source goes as 1/S_K(chi)**2, so the integrand does not become small as chi goes to zero, and
+    ! Olver is used for all time steps there: Numerov stepping down in chi amplifies the irregular solution.
     ! dtau is the spacing of the timesteps (they must be equally spaced).
     ! (The direct-Olver high-substep path in DoRangeInt is not needed here: the denser
     ! tensor time sampling and lower tensor k range keep nSubSteps well below the gate.)
     ! y1_is_olver: the incoming y1 is already u_olver(l, K, nu, chi) at the incoming chi.
 
     type(IntegrationVars) :: IV
-    integer l, nIntSteps, nstart, nend, isgn, i, step_ix, nSubSteps, src_ix, last_ix, K
+    integer l, nIntSteps, nstart, nend, isgn, i, step_ix, nSubSteps, last_ix, K
     real(dl) nu, dtau, num1, num2, delchi, scalel
     real(dl) nu2, chi, chiDisp, chiDispTop
 
@@ -4202,6 +4211,13 @@
     nIntSteps = isgn*(nstart - nend)
     if (nIntSteps <= 0) return
 
+    if (l == 2 .and. isgn < 0) then
+        call FillDirectOlverPhiVals(olver_mode(l, K, nu), dchisource, sgn, isgn, nIntSteps, &
+            chiDispTop, 0._dl, chi, y1, phi_vals, last_ix)
+        call AddRangeSources(IV, phi_vals, last_ix, nstart, isgn, dchisource, out)
+        return
+    end if
+
     nSubSteps = max(1, int(dchisource/dchimax + 0.99_dl))
     delchi = dchisource/nSubSteps
 
@@ -4274,21 +4290,7 @@
     chi = chi_now
     y1 = y_now
 
-    last_ix = i
-    if (last_ix > 0) then
-        phi_vals(1) = 0.5_dl*phi_vals(1)
-        if (last_ix > 1) phi_vals(last_ix) = 0.5_dl*phi_vals(last_ix)
-        src_ix = nstart
-        do step_ix = 1, last_ix
-            phi = phi_vals(step_ix)
-            out(1) = out(1) + phi*IV%Source_q(src_ix, 1)
-            out(2) = out(2) + phi*IV%Source_q(src_ix, 2)
-            out(3) = out(3) + phi*IV%Source_q(src_ix, 3)
-            src_ix = src_ix - isgn
-        end do
-    end if
-
-    out = out*dchisource*State%curvature_radius
+    call AddRangeSources(IV, phi_vals, i, nstart, isgn, dchisource, out)
 
     end subroutine DoRangeIntTensor
 

@@ -137,7 +137,7 @@ Some models and options change by more:
 - New non-linear models: `SPkNonLinear` for the SP(k) baryon suppression on top of a Halofit or HMcode model,
   `ExternalNonLinearRatio` for externally supplied ratios, and `SecondOrderPK` for second-order perturbation theory.
 - HMcode is faster. HMcode-2020's BAO wiggles are only extracted once, and scaled by the growth factor for models with a
-  small neutrino fraction (below `Halofit.HMcode_wiggle_max_fnu`, default 0.01) and scale-independent low-redshift growth
+  small neutrino fraction (below `Halofit.HMCode_wiggle_max_fnu`, default 0.01) and scale-independent low-redshift growth
   ([note](docs/changelog/2026-08-04-hmcode-wiggle-reuse-batched-nonlinear.md)).
 
 ### Recombination, reionization, and backgrounds

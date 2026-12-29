@@ -18,8 +18,8 @@ delta_nu                 6     :math:`\Delta_\nu` for massive neutrinos
 delta_tot                7     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu}{\rho_c+\rho_b+\rho_\nu}`,
                                CDM+baryons+massive neutrino density
 delta_nonu               8     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b}{\rho_b+\rho_c}`, CDM+baryon  density
-delta_tot_de             9     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu +\rho_{ de}\Delta_{de}}{\rho_c+\rho_b+\rho_\nu}`,
-                               CDM+baryons+massive neutrinos+ dark energy (numerator only)  density
+delta_tot_de             9     :math:`\frac{\rho_c\Delta_c+\rho_b\Delta_b+\rho_\nu\Delta_\nu+\rho_\gamma\Delta_\gamma+\rho_r\Delta_r+\rho_{de}\Delta_{de}}{\rho_c+\rho_b+\rho_\nu}`,
+                               total synchronous-gauge density perturbation (including dark energy and radiation) divided by total matter density
 Weyl                    10     :math:`k^2\Psi\equiv k^2(\phi+\psi)/2`,
                                the Weyl potential scaled by :math:`k^2` to scale in :math:`k` like a density.
 v_newtonian_cdm         11     :math:`-v_{N,c}\, k/{\cal H}` (where :math:`v_{N,c}` is the

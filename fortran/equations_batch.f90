@@ -105,7 +105,7 @@
     real(dl), intent(in) :: tau
     integer, intent(out) :: key(batch_key_size)
     real(dl), intent(out) :: cost
-    type(EvolutionVars) EVs
+    type(TEvolutionLayout) EVs
     type(TScalarSwitchTimes) sw
     real(dl), allocatable :: y(:)
     integer nu_i, ix
@@ -136,11 +136,11 @@
             key(ix + 2) = merge(1, 0, EV%NuFluidTime(nu_i) < State%tau0)
             ! massive neutrino hierarchy lmax in each regime
             key(ix + 3) = merge(1, -1, EV%tail_nu_tau(nu_i) > 0)*EV%lmaxnu_tau(nu_i)
-            EVs = EV
+            EVs = EV%TEvolutionLayout
             EVs%nu_nonrelativistic(nu_i) = .true.
             call SetupScalarArrayIndices(EVs)
             key(ix + 4) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
-            EVs = EV
+            EVs = EV%TEvolutionLayout
             EVs%high_ktau_neutrino_approx = .true.
             call SetupScalarArrayIndices(EVs)
             key(ix + 5) = merge(1, -1, EVs%tail_nu_tau(nu_i) > 0)*EVs%lmaxnu_tau(nu_i)
