@@ -8,8 +8,8 @@ on:
 
 env:
   # Test each wheel after building it, so that failures stop the upload. Uses the tests in the source directory, as some
-  # need other source files (all except hmcode_test, which needs separate data)
-  CIBW_TEST_COMMAND: python -m unittest discover -s {project}/camb/tests -p "[!h]*_test*.py"
+  # need other source files
+  CIBW_TEST_COMMAND: python -m unittest discover -s {project}/camb/tests -p "*_test*.py"
 
 jobs:
   build_wheels:
@@ -175,4 +175,4 @@ jobs:
       - name: test
         shell: bash
         working-directory: ${{ runner.temp }}
-        run: python -m unittest discover -s "$GITHUB_WORKSPACE/camb/tests" -p "[!h]*_test*.py"
+        run: python -m unittest discover -s "$GITHUB_WORKSPACE/camb/tests" -p "*_test*.py"
