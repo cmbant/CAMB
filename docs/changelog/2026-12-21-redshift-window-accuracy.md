@@ -78,10 +78,13 @@ narrow windows to 1.5 times faster with lensing windows).
     `L = 30` and 4% at `L = 100`. Derivatives are now finite differences that sum by parts exactly
     (`SetCountDerivatives`), and the first and last steps are weighted by the part of them in the
     window (`WeightWindowEdges`). This agrees with direct projection onto `j_l''` to 5e-4.
+    Top hats thinner than `dz` of about 0.001 are still not converged at the lowest `L`, and those starting
+    at `z` near 0 are only accurate to 2-5%.
   - In the Limber approximation the spikes are squared, giving 46 times the total at `L = 112` for a
     top hat over `0.8 < z < 1.2`. Where these terms are not small compared to the density
     (`limber_max_sharpness`) Limber now uses the density source alone, and windows with a large step at
-    the end of their table (`sharp_counts_edge`) also use a higher Limber switch and `k` range.
+    the end of their table (`sharp_counts_edge`) also use a higher Limber switch and `k` range
+    (making thin top hats 2-3 times slower at high `lmax`).
 - **Windows with separate peaks.** The end of a window was set where it first became negligible,
   so in the Limber approximation the later peaks were lost (also before these changes).
 

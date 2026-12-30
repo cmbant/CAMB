@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -119,6 +120,7 @@ def remove_stale_dependency_files(build_dir, expected_forutils_path):
 
         # (spaces are escaped, and paths can be relative to the fortran directory)
         dep_contents = dep_contents.replace("\\ ", " ").replace("\\", "/").replace("/fortran/../", "/")
+        dep_contents = re.sub("/+", "/", dep_contents)  # e.g. CAMB_BUILD_DIR ending in a slash
         if "/forutils/" in dep_contents and normalized_forutils_path not in dep_contents:
             os.remove(dep_path)
 
