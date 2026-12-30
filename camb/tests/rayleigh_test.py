@@ -422,7 +422,7 @@ class RayleighTest(unittest.TestCase):
         np.testing.assert_allclose(lensed[..., :3], lensed[..., :3].swapaxes(0, 1), rtol=1e-12)
 
         # lensed spectra of a run with all photons at one frequency
-        for i, nu, tolerance in ((1, 353, 1e-4), (2, 545, 5e-4)):
+        for i, nu, tolerance in ((1, 353, 2e-4), (2, 545, 1e-3)):
             with self._single_frequency(nu):
                 actual = camb.get_results(self._params(lmax=lmax)).get_rayleigh_cls(nu, lmax=lmax)[0, 0, 2:]
                 expected = camb.get_results(self._params(0, lmax)).get_lensed_scalar_cls(lmax)[2:]
@@ -448,6 +448,9 @@ class RayleighTest(unittest.TestCase):
             for k, norm in enumerate((primary[2:1001, 0], primary[2:1001, 1], primary[2:1001, 2], scale)):
                 self.assertLess(np.abs(error[:, k] / norm).max(), 0.05 * np.abs(signal[:, k] / norm).max())
             np.testing.assert_array_equal(unlensed[i, j, :, 2], 0)
+
+        low = camb.get_results(self._params(lmax=20)).get_rayleigh_cls(frequencies)
+        self.assertTrue(np.all(np.isfinite(low)))
 
         # normalized with the other spectra
         pars = self._params(lmax=500, lensing=False)

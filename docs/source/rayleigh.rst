@@ -63,10 +63,10 @@ Conventions
 Accuracy and limitations
 ------------------------
 
-Interpolation in frequency with the default ``num_nodes=3`` gives errors of at most about :math:`4\times 10^{-4}` (rms) of the
-Rayleigh signal up to 800 GHz, increasing to :math:`2\times 10^{-3}` at 900 GHz. ``num_nodes=4`` can be used up to 1000
-GHz, and ``num_nodes=2`` is faster, with errors up to 2% of the signal to 800 GHz. A warning is logged for higher
-frequencies than are accurate, and frequencies above 1200 GHz are not allowed.
+Interpolation in frequency with the default ``num_nodes=3`` gives errors of at most about :math:`4\times 10^{-4}`
+(rms) of the Rayleigh signal up to 800 GHz, increasing to :math:`2\times 10^{-3}` at 900 GHz. ``num_nodes=4`` can be
+used up to 1000 GHz, and ``num_nodes=2`` is faster, with errors up to 2% of the signal to 800 GHz. A warning is logged
+for higher frequencies than are accurate, and frequencies above 1200 GHz are not allowed.
 
 At default accuracy the total error is larger, mostly from interpolation in :math:`\ell`: about 1% (rms) of the EE
 Rayleigh signal at :math:`30 < \ell < 1000`, largest near the minimum of the primary EE at :math:`\ell\approx 220`, and
@@ -75,9 +75,12 @@ less than 0.3% for TT and TE. It is reduced by increasing ``lSampleBoost``.
 A bandpass is usually well approximated by a single effective frequency :math:`\langle\nu^4\rangle^{1/4}`, but not by
 its central frequency.
 
-For lensed BB, set ``lmax`` to 1200 or more: the lensing calculation needs the spectra above the maximum multipole,
-which are extrapolated. The error in the Rayleigh BB signal is then below 1%, but about 10% for ``lmax=800`` and over
-30% for ``lmax=500``. The calculation is a few times slower than without Rayleigh scattering.
+For lensed BB, set ``lmax`` well above the multipoles needed: lensing uses the spectra above the maximum multipole,
+where the Rayleigh signal is taken as a constant fraction of the primary. The error in the Rayleigh BB signal is about
+6% (rms) for ``lmax=1200``, 1.5% for 2000 and 0.3% for 3000, and BB is not useful for ``lmax`` below about 1000. The
+effect on lensed TT, EE and TE is small.
+
+The calculation is a few times slower than without Rayleigh scattering.
 
 Not supported: non-flat models (but see below), vector modes, 21cm ``line_reionization``, correlations of the
 frequency-dependent CMB with the lensing potential, source windows or custom sources, and output of the

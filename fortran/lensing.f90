@@ -1087,6 +1087,7 @@
     ! This is the full curved-sky method of CorrFuncFullSky for any lensing_method, so that the (0,0) element is the
     ! same as Cl_lensed for the default method.
     class(CAMBdata), target :: State
+    integer, parameter :: ratio_window = 300
     integer :: n, p, q, l, c, lmin, lmax, lmax_phi, lmax_out, lcut, nchannels
     integer, allocatable :: iTT(:, :), iEE(:, :), iTE(:, :), channel_u(:), channel_v(:)
     real(dl) :: fac
@@ -1146,7 +1147,22 @@
                 end do
             end do
         end do
-        if (lmax > lcut) call RayleighHighLTails()
+        ! Above Max_l use the primary tail, multiplied by the average ratio to the primary just below Max_l
+        ! (above the low-L taper, where C^EE can be zero)
+        l = max(min(nint(low_l_ee_lensing_taper_lmax), lcut), lcut - ratio_window + 1)
+        do q = 0, n
+            do p = 0, n
+                c = iTE(p, q)
+                ! (weighted by 1/(C^TT C^EE), as TE goes through zero)
+                fac = sum(source(c, l:lcut)*CTE(l:lcut)/(CTT(l:lcut)*CEE(l:lcut))) &
+                    /sum(CTE(l:lcut)**2/(CTT(l:lcut)*CEE(l:lcut)))
+                source(c, lcut + 1:) = fac*CTE(lcut + 1:)
+                if (p > q) cycle
+                c = iTT(p, q)
+                source(c, lcut + 1:) = sum(source(c, l:lcut)/CTT(l:lcut))/(lcut - l + 1)*CTT(lcut + 1:)
+                source(c + 1, lcut + 1:) = sum(source(c + 1, l:lcut)/CEE(l:lcut))/(lcut - l + 1)*CEE(lcut + 1:)
+            end do
+        end do
         ! The primary exactly as for the usual lensed spectra
         source(iTT(0, 0), lmin:) = CTT
         do l = max(2, lmin), lmax
@@ -1186,92 +1202,6 @@
             end do
         end do
     end associate
-
-    contains
-
-    subroutine RayleighHighLTails
-    ! Spectra above Max_l. These have either sign, so cannot use the log fits of the primary tail. Instead
-    ! fit each as a combination of the primary spectrum and its derivatives (which describe the small changes of
-    ! acoustic phase and damping), with coefficients linear in l, over the last (up to) 600 multipoles below Max_l,
-    ! and apply it to the primary tail. TE is fitted using the primary correlation coefficient and its derivative.
-    integer, parameter :: fit_window = 600, min_fit_l = 200, n_basis = 5
-    real(dl), parameter :: max_extrap = 0.5_dl ! linear terms of the coefficients are frozen beyond this
-    integer :: l0, l, i, nb, spec
-    real(dl) :: x
-    real(dl), allocatable :: prim(:), dcl(:), ddcl(:), basis(:, :), norm(:), r(:), ratios(:, :)
-
-    l0 = max(min_fit_l, lcut - fit_window)
-    nb = n_basis
-    if (lcut - l0 < 100) then
-        ! too few multipoles to fit: freeze the ratio to the primary at Max_l
-        l0 = lcut
-        nb = 1
-    end if
-
-    do spec = CT_Temp, CT_E
-        allocate(prim(l0 - 1:lmax + 1), dcl(l0:lmax), ddcl(l0:lmax), basis(l0:lmax, n_basis), norm(l0:lmax))
-        do l = l0 - 1, lmax
-            if (spec == CT_Temp) then
-                prim(l) = CTT(l)/LensingClWeight(l, .false.)
-            else
-                prim(l) = CEE(l)/LensingClWeight(l, .false.)
-            end if
-        end do
-        prim(lmax + 1) = 2*prim(lmax) - prim(lmax - 1)
-        do l = l0, lmax
-            dcl(l) = (prim(l + 1) - prim(l - 1))/2
-            ddcl(l) = prim(l + 1) + prim(l - 1) - 2*prim(l)
-            norm(l) = prim(l)
-            x = min(real(l - lcut, dl)/fit_window, max_extrap)
-            basis(l, :) = [prim(l), x*prim(l), dcl(l), x*dcl(l), ddcl(l)]
-            if (l <= lcut) basis(l, :) = basis(l, :)/norm(l)
-        end do
-        do q = 0, n
-            do p = 0, q
-                if (q == 0) cycle
-                c = merge(iTT(p, q), iEE(p, q), spec == CT_Temp)
-                call ExtrapolateRatio(l0, lcut, lmax, basis(:, 1:nb), norm, &
-                    State%CLdata%Cl_rayleigh(l0:lcut, spec, p, q), source(c, lcut + 1:lmax))
-                do l = lcut + 1, lmax
-                    source(c, l) = source(c, l)*LensingClWeight(l, .false.)
-                end do
-            end do
-        end do
-        deallocate(prim, dcl, ddcl, basis, norm)
-    end do
-
-    allocate(r(l0 - 1:lmax + 1), norm(l0 - 1:lmax), basis(l0:lmax, 3), ratios(l0:lcut, 1))
-    do l = l0 - 1, lmax
-        norm(l) = sqrt(max(0._dl, CTT(l)*CEE(l)))
-        r(l) = 0
-        if (norm(l) > 0) r(l) = CTE(l)/norm(l)
-        norm(l) = norm(l)/LensingClWeight(l, .false.)
-    end do
-    r(lmax + 1) = r(lmax)
-    do l = l0, lmax
-        basis(l, :) = [r(l), (r(l + 1) - r(l - 1))/2, 1._dl]
-        if (l > lcut) basis(l, :) = basis(l, :)*norm(l)
-    end do
-    ! (with only one term, the ratio to sqrt(TT EE))
-    i = 3
-    if (nb == 1) then
-        basis(l0, 1) = 1
-        basis(lcut + 1:lmax, 1) = norm(lcut + 1:lmax)
-        i = 1
-    end if
-    do q = 0, n
-        do p = 0, n
-            if (p == 0 .and. q == 0) cycle
-            c = iTE(p, q)
-            call ExtrapolateRatio(l0, lcut, lmax, basis(:, 1:i), norm(l0:lmax), &
-                State%CLdata%Cl_rayleigh(l0:lcut, CT_Cross, p, q), source(c, lcut + 1:lmax))
-            do l = lcut + 1, lmax
-                source(c, l) = source(c, l)*LensingClWeight(l, .false.)
-            end do
-        end do
-    end do
-
-    end subroutine RayleighHighLTails
 
     end subroutine LensRayleighCls
 
