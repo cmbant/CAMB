@@ -2859,11 +2859,18 @@ class CambTest(unittest.TestCase):
                 lens_potential_accuracy=0,
                 DoLensing=lensing,
             )
-            cls = camb.get_results(pars).get_unlensed_scalar_cls(4000)[1200:]
+            data = camb.get_results(pars)
+            cls = data.get_unlensed_scalar_cls(4000)[1200:]
             pars.Accuracy.BessIntBoost = 6
-            ref = camb.get_results(pars).get_unlensed_scalar_cls(4000)[1200:]
+            data_ref = camb.get_results(pars)
+            ref = data_ref.get_unlensed_scalar_cls(4000)[1200:]
             np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1e-4)
             self.assertLess(np.max(np.abs(cls[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])), 1e-4)
+            if lensing:
+                # The late ISW correlation comes from times near the peak (time steps are too long to compare at higher L)
+                lens, lens_ref = (d.get_lens_potential_cls(4000)[1200:2500] for d in (data, data_ref))
+                diff = np.abs(lens[:, 1] - lens_ref[:, 1]) / np.sqrt(lens_ref[:, 0] * ref[:1300, 0])
+                self.assertLess(np.max(diff), 3e-4)
 
     def testLensingIntegrationRange(self):
         # A longer range of Bessel integration, longer time steps, or a higher Limber switch should not include

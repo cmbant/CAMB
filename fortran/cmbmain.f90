@@ -2514,7 +2514,8 @@
     ! The late-time sources vary slowly, so where j_l oscillates with a large radial wavenumber
     ! sqrt(k**2 - (l/chi)**2) the integral cancels. At high k only integrate T and E from recombination to the end of
     ! the early ISW, and then near the peak of j_l at chi ~ l/k (for the correlation of the ISW with lensing).
-    k_radial = 0.1_dl*max(1._dl, BessIntBoost)
+    ! (scaling with TimeStepBoost for convergence with very sharp reionization, where the cancellation is less complete)
+    k_radial = 0.1_dl*max(1._dl, BessIntBoost)*max(1._dl, CP%Accuracy%TimeStepBoost)
     n_skip = State%TimeSteps%IndexOf(max(1000._dl, 1.5_dl*State%taurend))
     if (full_bessel_integration) n_skip = State%TimeSteps%npoints
 
