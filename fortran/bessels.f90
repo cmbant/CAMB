@@ -31,7 +31,7 @@
     integer, parameter :: bessel_block = 8
     real(bessel_kind), dimension(:, :, :, :), allocatable :: bessel_horner
     ! Copy with the l index last, bessel_horner_by_l(:, i, j) for multipole index j, made on request by
-    ! MakeBesselHornerByL for loops over x at fixed l (non-flat near-flat integration), which only need
+    ! MakeBesselHornerByL for loops over x at fixed l (non-flat Olver map integration), which only need
     ! one of the multipoles in each block
     real(bessel_kind), dimension(:, :, :), allocatable :: bessel_horner_by_l
     ! Incremented whenever bessel_horner changes, so bessel_horner_by_l is only remade when needed

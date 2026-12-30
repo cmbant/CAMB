@@ -365,31 +365,28 @@
         allocate(l_sample_cmb(ThisCT%ls%nl), source=.not. allocated(ThisCT%ls%cmb_ix))
         if (allocated(ThisCT%ls%cmb_ix)) l_sample_cmb(ThisCT%ls%cmb_ix) = .true.
 
-        spline_bessels_etak = max_bessels_etak
-        if (State%flat .and. CP%WantScalars) then
-            if (ThisSources%SourceNum == 3) then
-                ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
-                spline_bessels_etak = min(spline_bessels_etak, &
-                    CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
-            else if (allocated(window_qmax)) then
-                ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
-                spline_bessels_etak = min(spline_bessels_etak, &
-                    max(LensingOnlyWindowsMinq(0._dl), maxval(window_q_resolved))*State%tau0 + 1)
+        if (.not. State%flat) call SetCurvedIntegration(ThisCT%ls%l(1:max_bessels_l_index))
+        ! The flat table can be very large for closed models near the antipode, where the map is not used.
+        if (State%flat .or. UseOlverMap()) then
+            spline_bessels_etak = max_bessels_etak
+            if (CP%WantScalars) then
+                if (ThisSources%SourceNum == 3) then
+                    ! Above the CMB range only the lensing potential contributes, via Limber
+                    spline_bessels_etak = min(spline_bessels_etak, &
+                        CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
+                else if (allocated(window_qmax)) then
+                    ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
+                    spline_bessels_etak = min(spline_bessels_etak, &
+                        max(LensingOnlyWindowsMinq(0._dl), maxval(window_q_resolved))*State%tau0 + 1)
+                end if
             end if
-        end if
-        if (.not. State%flat) then
-            if (CP%WantScalars .and. ThisSources%SourceNum == 3) spline_bessels_etak = min(spline_bessels_etak, &
-                CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
-            spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), spline_bessels_etak)
-        end if
-        call InitSpherBessels(ThisCT%ls, CP, max_bessels_l_index, spline_bessels_etak)
-        if (.not. State%flat) then
+            ! Only open models need extra range. In closed models the argument is less than nu*chi.
+            if (.not. State%flat .and. .not. State%closed) spline_bessels_etak = &
+                OpenBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), spline_bessels_etak)
+            call InitSpherBessels(ThisCT%ls, CP, max_bessels_l_index, spline_bessels_etak)
             ! Non-flat integration evaluates the table along x at fixed l
-            call MakeBesselHornerByL
-            call SetCurvedIntegration(ThisCT%ls%l(1:max_bessels_l_index))
+            if (.not. State%flat) call MakeBesselHornerByL
         end if
-        ! This is only slow if not called before with same (or higher) Max_l, Max_eta_k
-        ! Preferably stick to Max_l being a multiple of 50
 
         call SetkValuesForInt(ThisCT)
 
@@ -2296,6 +2293,12 @@
 
     end subroutine SetCurvedIntegration
 
+    pure logical function UseOlverMap()
+    ! Keep table allocation and the choice of integrator in sync. Direct Olver evaluation takes priority for scalars.
+    UseOlverMap = enable_olver_map_integration .and. OlverMap%chi_max > 0 .and. ThisSources%SourceNum <= 3 &
+        .and. .not. (CP%WantScalars .and. enable_olver_source_integration)
+    end function UseOlverMap
+
     subroutine DoSourceIntegration(IV, ThisCT) ! for particular wave number q
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
@@ -2324,7 +2327,7 @@
         if (ll > llmax) exit
         if (CP%WantScalars .and. enable_olver_source_integration .and. ThisSources%SourceNum <= 3) then
             call DoCurvedOlverIntegration(IV, ThisCT, j, ll, nu)
-        else if (enable_olver_map_integration .and. OlverMap%ValidFor(ll, nu) .and. ThisSources%SourceNum <= 3) then
+        else if (UseOlverMap() .and. OlverMap%ValidFor(ll, nu)) then
             call DoOlverMapIntegration(IV, ThisCT, j, ll, nu)
         else if (.not. CP%WantScalars) then
             call IntegrateTensorSourcesBessels(IV, ThisCT, j, ll, nu)
@@ -2569,6 +2572,9 @@
     real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, tau, fac
     logical :: scalar_lens, lens_cmb, used, any_cmb
+    ! Late time steps from n_skip + 1 to n_resume - 1 are not needed for T and E (if n_resume > 0)
+    integer :: n_skip, n_resume((max_bessels_l_index - 1)/bessel_block + 1, nq)
+    real(dl) :: k_radial, sums_late(bessel_block, 2)
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     nsource = ThisSources%SourceNum
@@ -2607,6 +2613,14 @@
     end do
     if (full_bessel_integration) x_end = 1e30_dl
 
+    ! The late-time sources vary slowly, so where j_l oscillates with a large radial wavenumber
+    ! sqrt(k**2 - (l/chi)**2) the integral cancels. At high k only integrate T and E from recombination to the end of
+    ! the early ISW, and then near the peak of j_l at chi ~ l/k (for the correlation of the ISW with lensing).
+    ! (scaling with TimeStepBoost for convergence with very sharp reionization, where the cancellation is less complete)
+    k_radial = 0.1_dl*max(1._dl, BessIntBoost)*max(1._dl, CP%Accuracy%TimeStepBoost)
+    n_skip = State%TimeSteps%IndexOf(max(1000._dl, 1.5_dl*State%taurend))
+    if (full_bessel_integration) n_skip = State%TimeSteps%npoints
+
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
     allocate(src(State%TimeSteps%npoints, 4:nsource, nq), J_all(bessel_block, State%TimeSteps%npoints))
@@ -2644,8 +2658,15 @@
                     call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src3(1, n1, i), sums(1, 1), sums(1, 2), sums(1, 3), J_all(1, n1))
                 else
+                    if (n_resume(jb, i) > 0) n = n_skip - n1 + 1
                     call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src3(1, n1, i), sums(1, 1), sums(1, 2))
+                    if (n_resume(jb, i) > 0) then
+                        n1 = n_resume(jb, i)
+                        call IntegrateBlock2(n_end(jb, i) - n1 + 1, bessel_horner(1, 1, 1, jb), bes_index(n1, i), &
+                            left_weight(n1, i), src3(1, n1, i), sums_late(1, 1), sums_late(1, 2))
+                        sums(:, 1:2) = sums(:, 1:2) + sums_late
+                    end if
                 end if
             else
                 sums(:, :min(nsource, 3)) = 0
@@ -2756,6 +2777,20 @@
         if (first_custom > 4 .and. first_custom > nsource .and. .not. CP%Want_CMB .and. .not. CP%Want_CMB_lensing) &
             n_start(jb, i) = max(n_start(jb, i), nwin)
         n_end(jb, i) = min(IV%SourceSteps, State%TimeSteps%IndexOf(State%tau0 - x_start(j1)/IV%q))
+        n_resume(jb, i) = 0
+        if (CP%WantScalars .and. nsource <= 3 .and. IV%q > k_radial .and. &
+            n_start(jb, i) <= n_skip .and. n_end(jb, i) > n_skip) then
+            if (nsource == 2 .or. all(limber_phi(j1:j2, i))) then
+                ! (the last multipole of the block peaks at the earliest time)
+                tmin = State%tau0 - (ls(j2) + 0.5_dl)/sqrt(IV%q**2 - k_radial**2)
+                if (tmin > State%TimeSteps%points(n_skip + 1)) n_resume(jb, i) = State%TimeSteps%IndexOf(tmin)
+                if (n_resume(jb, i) > n_end(jb, i)) then
+                    ! Without lensing the sources can end before the peak
+                    n_end(jb, i) = n_skip
+                    n_resume(jb, i) = 0
+                end if
+            end if
+        end if
         n1 = min(n1, n_start(jb, i), nwin)
         n2 = max(n2, n_end(jb, i))
     end do
@@ -2961,19 +2996,22 @@
 
     end function OlverMapX
 
-    subroutine OlverMapBessels(n, chi, x_coeff, j, x, J_l)
-    ! Bessel functions J_l = j_l(x) from the table for multipole index j, where x is the argument for each chi
-    ! (OlverMapX), monotonic in the time step. The loops over the steps in each range of the table vectorize.
+    subroutine OlverMapSums(n, chi, x_coeff, w_coeff, j, x, weight, src1, src2, src3, sums)
+    ! Sums over time steps of three sources times weight*W(chi)*j_l(x), with j_l from the table for multipole index j.
+    ! Here x is the argument for each chi (OlverMapX), monotonic in the time step. The loops over the steps in each
+    ! range of the table vectorize.
     use SpherBessels, only: BessRanges, bessel_horner_by_l
     integer, intent(in) :: n, j
-    real(dl), intent(in) :: chi(n), x_coeff(olver_x_order)
-    real(dl), intent(out) :: x(n), J_l(n)
+    real(dl), intent(in) :: chi(n), x_coeff(olver_x_order), w_coeff(olver_w_order)
+    real(dl), intent(in) :: weight(n), src1(n), src2(n), src3(n)
+    real(dl), intent(out) :: x(n), sums(3)
     integer :: i, i1, i2, i_out, i_mid, reg
 
     do i = 1, n
         x(i) = OlverMapX(chi(i), x_coeff)
     end do
 
+    sums = 0
     i1 = 1
     do while (i1 <= n)
         reg = BessRanges%count
@@ -2995,8 +3033,8 @@
             end do
         end if
         associate(R => BessRanges%R(reg))
-            call EvaluateTable(i2 - i1 + 1, x(i1), R%Low, R%delta, R%steps, bessel_horner_by_l(1, R%start_index, j), &
-                J_l(i1))
+            call AddRange(i2 - i1 + 1, x(i1), R%Low, R%delta, R%steps, bessel_horner_by_l(1, R%start_index, j), &
+                chi(i1), weight(i1), src1(i1), src2(i1), src3(i1))
         end associate
         i1 = i2 + 1
     end do
@@ -3011,30 +3049,39 @@
 
     end function in_range
 
-    subroutine EvaluateTable(n, x, low, delta, steps, horner, J_l)
-    ! Values at x in one range of the table. The explicit array shapes, and indexing horner(4, 0:steps-1) as one
-    ! dimension with a 32-bit index, are needed for efficient vectorization.
+    subroutine AddRange(n, x, low, delta, steps, horner, chi, weight, src1, src2, src3)
+    ! Add the steps in one range of the table to sums. The explicit array shapes, and indexing horner(4, 0:steps-1)
+    ! as one dimension with a 32-bit index, are needed for efficient vectorization.
     integer, intent(in) :: n, steps
     real(dl), intent(in) :: x(n), low, delta
     real(bessel_kind), intent(in) :: horner(4*steps)
-    real(dl), intent(out) :: J_l(n)
-    real(dl) :: t, inv_delta
+    real(dl), intent(in) :: chi(n), weight(n), src1(n), src2(n), src3(n)
+    real(dl) :: t, inv_delta, chi2, phi, sum1, sum2, sum3
     real(bessel_kind) :: w
     integer :: i, ix
 
     inv_delta = 1/delta
-    !$OMP SIMD PRIVATE(t, ix, w)
+    sum1 = 0
+    sum2 = 0
+    sum3 = 0
+    !$OMP SIMD PRIVATE(t, ix, w, chi2, phi), REDUCTION(+: sum1, sum2, sum3)
     do i = 1, n
         t = (x(i) - low)*inv_delta
         ix = min(int(t), steps - 1)
         w = real((ix + 1) - t, bessel_kind)
         ix = 4*ix
-        J_l(i) = horner(ix + 1) + w*(horner(ix + 2) + w*(horner(ix + 3) + w*horner(ix + 4)))
+        chi2 = chi(i)**2
+        phi = (horner(ix + 1) + w*(horner(ix + 2) + w*(horner(ix + 3) + w*horner(ix + 4))))*weight(i)* &
+            (w_coeff(1) + chi2*(w_coeff(2) + chi2*(w_coeff(3) + chi2*(w_coeff(4) + chi2*w_coeff(5)))))
+        sum1 = sum1 + src1(i)*phi
+        sum2 = sum2 + src2(i)*phi
+        sum3 = sum3 + src3(i)*phi
     end do
+    sums = sums + [sum1, sum2, sum3]
 
-    end subroutine EvaluateTable
+    end subroutine AddRange
 
-    end subroutine OlverMapBessels
+    end subroutine OlverMapSums
 
     subroutine SumSources(n, phi, src1, src2, sum1, sum2)
     ! Sums of sources times phi (with explicit array shapes, so that these vectorize efficiently)
@@ -3070,23 +3117,6 @@
 
     end function SumSource
 
-    subroutine OlverMapWeights(n, chi, w_coeff, factor, phi)
-    ! Multiply phi by factor*W(chi), see OlverMapTable
-    integer, intent(in) :: n
-    real(dl), intent(in) :: chi(n), w_coeff(olver_w_order), factor(n)
-    real(dl), intent(inout) :: phi(n)
-    real(dl) :: chi2
-    integer :: i
-
-    !$OMP SIMD PRIVATE(chi2)
-    do i = 1, n
-        chi2 = chi(i)**2
-        phi(i) = phi(i)*factor(i)*(w_coeff(1) + chi2*(w_coeff(2) + chi2*(w_coeff(3) + &
-            chi2*(w_coeff(4) + chi2*w_coeff(5)))))
-    end do
-
-    end subroutine OlverMapWeights
-
     subroutine DoOlverMapIntegration(IV, ThisCT, j, l, nu)
     ! Non-flat line of sight integral with the hyperspherical Bessel functions from the table of flat ones (OlverMap)
     type(IntegrationVars) :: IV
@@ -3105,7 +3135,6 @@
     if (lensing) then
         qmax_int = CMBIntegralMaxq(l)
         limber = UseLimber(l) .or. IV%q >= min(qmax_int, LensingResolvedq())
-        if (limber) sums(3) = NonFlatLimberLensing(IV, l, nu)
     end if
 
     if (IV%q < qmax_int) then
@@ -3117,8 +3146,7 @@
         n2 = LastStepAbove(nonflat_x_start(j))
         n = n2 - n1 + 1
         if (n > 0) then
-            call OlverMapBessels(n, curved_chi(n1), x_coeff, j, IV%x_vals, IV%phi_vals)
-            call OlverMapWeights(n, curved_chi(n1), w_coeff, curved_time_weight(n1), IV%phi_vals)
+            IV%phi_vals(1:n) = curved_time_weight(n1:n2)
             ! A late-time step spanning a full radial oscillation can alias smooth ISW sources into high-l TT.
             ! Use the radial wavenumber squared q**2 - l*(l+1)/D_M**2 from the hyperspherical Bessel equation.
             ! Taper smoothly from the Nyquist limit (pi per step) to zero at 1.5*pi, before the first alias at 2*pi.
@@ -3132,11 +3160,13 @@
                     IV%phi_vals(i - n1 + 1) = IV%phi_vals(i - n1 + 1)*(1 - u*u*(3 - 2*u))
                 end do
             end if
-            call SumSources(n, IV%phi_vals, IV%Source_q(n1, 1), IV%Source_q(n1, 2), sums(1), sums(2))
-            if (ThisSources%SourceNum == 3 .and. .not. limber) &
-                sums(3) = SumSource(n, IV%phi_vals, IV%Source_q(n1, 3))
+            ! Always accumulate three sums to keep the SIMD loop branch-free. For two sources, repeat the second
+            ! and discard the last sum. With Limber, replace the last sum below.
+            call OlverMapSums(n, curved_chi(n1), x_coeff, w_coeff, j, IV%x_vals, IV%phi_vals, IV%Source_q(n1, 1), &
+                IV%Source_q(n1, 2), IV%Source_q(n1, ThisSources%SourceNum), sums)
         end if
     end if
+    if (limber) sums(3) = NonFlatLimberLensing(IV, l, nu)
 
     n = ThisSources%SourceNum
     ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums(1:n)
@@ -3150,6 +3180,7 @@
 
     n_lo = 1
     n_hi = IV%SourceSteps + 1
+    if (OlverMapX(curved_chi(IV%SourceSteps), x_coeff) > x_limit) n_lo = IV%SourceSteps ! usual at high k
     do while (n_hi - n_lo > 1)
         n_mid = (n_lo + n_hi)/2
         if (OlverMapX(curved_chi(n_mid), x_coeff) > x_limit) then
@@ -3475,7 +3506,7 @@
 
     end subroutine IntegrateTensorSourcesBessels
 
-    real(dl) function ShiftedNuBesselTableMaxEtak(lmax, base_etak) result(bessel_etak)
+    real(dl) function OpenBesselTableMaxEtak(lmax, base_etak) result(bessel_etak)
     integer, intent(in) :: lmax
     real(dl), intent(in) :: base_etak
     real(dl), parameter :: safety_margin = 10._dl
@@ -3492,7 +3523,7 @@
 
     bessel_etak = hypot(scale_x, curve_x) + safety_margin
 
-    end function ShiftedNuBesselTableMaxEtak
+    end function OpenBesselTableMaxEtak
 
     subroutine SinKStepInit(chi_start, chi_step, sh, dsh, alpha_sh)
     ! Set up the second-difference recurrence for S = S_K(chi) (sin closed, sinh open) on the equally
