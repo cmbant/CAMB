@@ -87,6 +87,10 @@ Some models and options change by more:
 
 ### New features and changed defaults
 
+- `camb.get_derivatives` gives derivatives of the power spectra, derived parameters and other results with respect to input
+  parameters, at fixed `H0` or `theta`, by finite differences. Nearly degenerate parameters can be varied in uncorrelated
+  combinations, and with `H0` other differences are taken at fixed angle, avoiding errors along degeneracies.
+  `camb.jax_interface.get_jax_function` provides likelihood gradients with JAX, which is not a required dependency.
 - `PTHalofit` non-linear model, using one-loop perturbation theory on quasi-linear scales and HMcode on smaller scales. The
   default model has not changed ([note](docs/changelog/2026-12-24-perturbation-theory.md)).
 - Warm dark matter, with new `set_cosmology` parameters `omwdmh2` and `m_wdm`.

@@ -64,6 +64,7 @@ Main high-level modules:
    camb
    model
    results
+   derivatives
    bispectrum
    symbolic
 
