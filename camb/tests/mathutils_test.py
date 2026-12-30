@@ -489,7 +489,7 @@ class MathutilsTest(unittest.TestCase):
             return values, [np.abs(terms).sum() for terms in (TT, TE, PP, PP)]
 
         rng = np.random.default_rng(1)
-        for lmax in (0, 1, 2, 3, 5, 24, 40, 400):
+        for lmax in (0, 1, 2, 3, 5, 24, 40, 400, 4000):
             ls = np.arange(2 * lmax + 1)
             steep = (2 * ls + 1) * rng.chisquare(3, (3, ls.size)) / (1.0 + ls) ** 3
             weight_sets = [steep, rng.normal(size=(3, ls.size)), steep[:, : lmax // 4 + 1], (ls > 1.5 * lmax) * steep]
@@ -497,16 +497,25 @@ class MathutilsTest(unittest.TestCase):
                 pairs = [(l1, l2) for l1 in range(lmax + 1) for l2 in range(lmax + 1)]
             else:
                 pairs = [(int(l1), int(l2)) for l1, l2 in rng.integers(0, lmax + 1, (300, 2))]
-                pairs += [(lmax, l2) for l2 in (0, 1, 2, 3, 5, 6, 7, 49, 50, 51, 399, 400)]
+                # including both sides of the columns the spin-2 recursion restarts from, at lmax/8 and lmax/64
+                restarts = [lmax // ratio + i for ratio in (64, 8) for i in (-1, 0, 1)]
+                pairs += [(lmax, l2) for l2 in (0, 1, 2, 3, *restarts, lmax - 1, lmax)]
+            large = lmax > 400  # check less, for speed
+            if large:
+                weight_sets = weight_sets[:1]
+            sample = np.s_[::7, ::7] if large else np.s_[:, :]
             index = tuple(np.array(pairs).T)
             for weights in weight_sets:
                 weights = list(weights)
                 expected, scale = np.array([direct_sum(weights, *pair) for pair in pairs]).transpose(1, 2, 0)
                 result = threej_coupling(weights, lmax, pol=True)
                 for matrix, expect, error_scale in zip(result, expected, scale):
-                    np.testing.assert_array_equal(matrix, matrix.T)
+                    np.testing.assert_array_equal(matrix[sample], matrix.T[sample])
                     self.assertTrue(np.all(np.abs(matrix[index] - expect) <= 5e-12 * error_scale))
-                masks = threej_coupling(weights, lmax)
+                masks = threej_coupling(weights[:1] if large else weights, lmax)
+                if large:
+                    np.testing.assert_allclose(masks[sample], result[0][sample], rtol=1e-14)
+                    continue
                 np.testing.assert_allclose(masks[0], result[0], rtol=1e-14)
                 for matrix, weight in zip(masks, weights):
                     np.testing.assert_allclose(threej_coupling(weight, lmax), matrix, rtol=1e-14)
