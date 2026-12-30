@@ -79,6 +79,10 @@ class SplinedSourceWindow(SourceWindow):
         Set arrays of z and W(z) for cubic spline interpolation. Note that W(z) is the total count distribution
         observed, not a fractional selection function on an underlying distribution.
 
+        W(z) should ideally go smoothly to zero at both ends of the table. Sharp edges (e.g. a top hat) are supported for
+        number counts, but are slower, and less accurate for very thin bins (width in z of about 0.001 or less) or bins
+        starting near z=0.
+
         :param z: array of redshift values (monotonically increasing)
         :param W: array of window function values. It must be well enough sampled to smoothly cubic-spline interpolate
         :param bias_z: optional array of bias values at each z for scale-independent bias
