@@ -2434,6 +2434,16 @@ class CambTest(unittest.TestCase):
         expected = (cls["W1xW1"] + cls["W2xW2"] + 2 * cls["W1xW2"])[30:] / 4
         np.testing.assert_allclose(cls["W3xW3"][30:], expected, rtol=1e-2)
 
+        # The Limber switch and time steps must be accurate for a lower peak further away than the tallest one
+        z = np.linspace(0.3, 3.5, 800)
+        W = np.exp(-(((z - 0.8) / 0.08) ** 2) / 2) + 0.8 * np.exp(-(((z - 2.5) / 0.08) ** 2) / 2)
+        pars.set_for_lmax(500)
+        pars.SourceWindows = [SplinedSourceWindow(z=z, W=W, source_type="counts", bias=1.5)]
+        cls = []
+        for pars.SourceTerms.limber_windows in (True, False):
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=500)["W1xW1"][2:])
+        np.testing.assert_allclose(cls[0], cls[1], rtol=2e-3)
+
     def testBroadWindowWithNarrow(self):
         from camb.sources import GaussianSourceWindow
 
@@ -2447,6 +2457,117 @@ class CambTest(unittest.TestCase):
             pars.SourceWindows = windows
             cls.append(camb.get_results(pars).get_source_cls_dict(lmax=1000)["W1xW1"][30:220])
         np.testing.assert_allclose(cls[1], cls[0], rtol=2e-3)
+
+    def testNarrowWindowRadialModes(self):
+        # At low lmax the radial modes of narrow bins can need much higher k than the transverse modes.
+        from camb.sources import GaussianSourceWindow
+
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=400, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        for windows in (
+            [GaussianSourceWindow(redshift=z, source_type="counts", bias=1.5, sigma=0.005) for z in (3, 3.01)],
+            [GaussianSourceWindow(redshift=50, source_type="21cm", sigma=0.1 / 1420)],
+        ):
+            with self.subTest(source=windows[0].source_type):
+                pars.SourceWindows = windows
+                cls = camb.get_results(pars).get_source_cls_dict(lmax=400)
+                extended = pars.copy()
+                extended.max_eta_k = 16000
+                extended.Accuracy.IntkAccuracyBoost = 2
+                ref = camb.get_results(extended).get_source_cls_dict(lmax=400)
+                for i in range(1, len(windows) + 1):
+                    key = f"W1xW{i}"
+                    norm = np.sqrt(ref["W1xW1"][2:] * ref[f"W{i}xW{i}"][2:])
+                    self.assertLess(np.max(np.abs(cls[key][2:] - ref[key][2:]) / norm), 5e-4)
+
+    def testLensingWindowSampling(self):
+        # 1/chi needs care in the last few steps near the observer, and non-linear power needs high k above the Limber switch
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=400, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_lens"
+        )
+        pars.SourceWindows = [
+            sources.GaussianSourceWindow(redshift=0.1, source_type="lensing", sigma=0.05),
+            sources.GaussianSourceWindow(redshift=2, source_type="lensing", sigma=0.16),
+        ]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=400)
+        pars.Accuracy.BackgroundTimeStepBoost = 5
+        pars.max_eta_k = 80000
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=400)
+        np.testing.assert_allclose(cls["W1xW1"][2:200], ref["W1xW1"][2:200], rtol=5e-4)
+        np.testing.assert_allclose(cls["W2xW2"][100:], ref["W2xW2"][100:], rtol=3e-3)
+
+    def testLimberSwitchForCounts(self):
+        # No Limber should agree for windows cut before they are zero, where derivatives of the window in the redshift
+        # distortions are not valid with Limber, and for evolving counts where the time step changes at a narrower window
+        z = np.linspace(0.8, 1.2, 81)
+        cut = [sources.SplinedSourceWindow(z=z, W=np.exp(-(((z - 1) / 0.1) ** 2) / 2), bias=1.5)]
+        overlapping = [sources.GaussianSourceWindow(redshift=3, sigma=sigma) for sigma in (0.27, 0.014)]
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=500, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        for windows, evolve in ((cut, False), (overlapping, True)):
+            pars.SourceWindows = windows
+            pars.SourceTerms.counts_evolve = evolve
+            cls = []
+            for pars.SourceTerms.limber_windows in (True, False):
+                cls.append(camb.get_results(pars).get_source_cls_dict(lmax=500)["W1xW1"][2:])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=5e-3)
+
+    def testTopHatRedshiftDistortions(self):
+        # Compare with direct projection onto j_l and its derivatives, without differentiating the
+        # window. A top hat is a hard case, which used to give order-unity errors that varied with the time grid.
+        from scipy.interpolate import CubicSpline
+        from scipy.special import roots_legendre, spherical_jn
+
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=300, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        pars.SourceTerms.counts_ISW = False
+        pars.SourceTerms.counts_timedelay = False
+        pars.SourceTerms.counts_potential = False
+        bias = 1.5
+        nodes, weights = roots_legendre(36)
+        z = 0.5 - 0.01 * nodes
+        matter = pars.copy()
+        matter.WantCls = False
+        matter.set_matter_power(redshifts=z, kmax=1, k_per_logint=100)
+        results = camb.get_results(matter)
+        transfer = results.get_matter_transfer_data()
+        chi = results.comoving_radial_distance(z)
+        H = results.h_of_z(z) / (1 + z)
+        dk = 1.5 / chi.max()
+        k = np.arange(dk / 2, 1, dk)
+        indices = np.array([model.Transfer_cdm, model.Transfer_Newt_vel_cdm, model.Transfer_Psi_N]) - 1
+        cdm, vel, psi = CubicSpline(np.log(transfer.q), transfer.transfer_data[indices], axis=1)(np.log(k))
+        delta = cdm * k[:, None] ** 2
+        sigma = -vel * H * k[:, None]
+        x = k[:, None] * chi
+        power = pars.scalar_power(k) * dk / k
+        ells = [2, 30, 100, 300]
+        reference = {False: [], True: []}
+        for ell in ells:
+            j = spherical_jn(ell, x)
+            dj = spherical_jn(ell - 1, x) - (ell + 1) * j / x
+            ddj = (ell * (ell + 1) / x**2 - 1) * j - 2 * dj / x
+            density = (bias * delta - 3 * H * sigma / k[:, None]) * j
+            rsd = k[:, None] * sigma / H * ddj
+            # For counts_evolve the population is the observed distribution. Integrating its derivative
+            # by parts cancels the j'' term and leaves a j' term via sigma' + H sigma = k Psi.
+            evolved = ((2 / chi + H) * sigma / k[:, None] - psi) * j + k[:, None] * psi / H * dj
+            for evolve, term in ((False, rsd), (True, evolved)):
+                window = np.sum((density + term) * weights / 2, axis=1)
+                reference[evolve].append(2 * ell * (ell + 1) * np.dot(power, window**2))
+
+        z = np.linspace(0.49, 0.51, 101)
+        top_hat = sources.SplinedSourceWindow(z=z, W=np.ones_like(z), bias=bias)
+        for evolve, ref in reference.items():
+            pars.SourceTerms.counts_evolve = evolve
+            pars.SourceTerms.counts_velocity = evolve
+            pars.SourceWindows = [top_hat]
+            with self.subTest(evolve=evolve):
+                cls = camb.get_results(pars).get_source_cls_dict(lmax=300)
+                np.testing.assert_allclose(cls["W1xW1"][ells], ref, rtol=6e-3)
 
     def testWindowMagnificationKRange(self):
         # magnification has the lensing kernel of the window, and needs its higher k range without Limber
@@ -2493,6 +2614,46 @@ class CambTest(unittest.TestCase):
             a, b = key.split("x")
             norm = np.sqrt(ref[f"{a}x{a}"][ls] * ref[f"{b}x{b}"][ls])
             self.assertLess(np.max(np.abs(cls[key][ls] - ref[key][ls]) / norm), 2e-3, key)
+
+    def testLimberWindowCrossSpectra(self):
+        # Limber is also used for the correlation of the CMB with windows, if not at low L
+        pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0, As=2e-9, ns=0.965, lmax=350)
+        pars.SourceWindows = [
+            sources.GaussianSourceWindow(redshift=0.6, source_type="counts", bias=1.5, sigma=0.08),
+            sources.GaussianSourceWindow(redshift=1, source_type="lensing", sigma=0.07),
+        ]
+        cls = []
+        for pars.SourceTerms.limber_windows in (True, False):
+            cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=350))
+        for key in itertools.product("TE", ("W1", "W2")):
+            norm = np.sqrt(cls[1]["x".join([key[0]] * 2)] * cls[1]["x".join([key[1]] * 2)])[2:]
+            delta = (cls[0]["x".join(key)] - cls[1]["x".join(key)])[2:] / norm
+            self.assertLess(np.max(np.abs(delta)), 1e-3, key)
+
+        # but not for lensing windows at recombination
+        pars.SourceTerms.limber_windows = True
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1089, source_type="lensing", sigma=30)]
+        cl = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=350)
+        ls = np.arange(2, 351)
+        for x in "TE":
+            scale = np.sqrt(cl["W1xW1"][ls] / cl["PxP"][ls])
+            norm = np.sqrt(cl[f"{x}x{x}"][ls] * cl["W1xW1"][ls])
+            delta = np.abs(np.abs(cl[f"{x}xW1"][ls]) - np.abs(cl[f"{x}xP"][ls]) * scale) / norm
+            self.assertLess(np.max(delta), 1e-3)
+
+        # Cross-spectra use the higher of the two Limber switches, so need higher k for the other window
+        pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0, As=2e-9, ns=0.965, lmax=500)
+        pars.Want_CMB = False
+        pars.SourceWindows = [
+            sources.GaussianSourceWindow(redshift=0.17, source_type="counts", bias=1, sigma=0.012),
+            sources.GaussianSourceWindow(redshift=4.3, source_type="counts", bias=2, sigma=0.23, dlog10Ndm=0.3),
+        ]
+        pars.SourceTerms.counts_lensing = True
+        cls = []
+        for pars.SourceTerms.limber_windows in (True, False):
+            cls.append(camb.get_results(pars).get_source_cls_dict(lmax=500))
+        delta = (cls[0]["W1xW2"] - cls[1]["W1xW2"])[2:] / np.sqrt(cls[1]["W1xW1"] * cls[1]["W2xW2"])[2:]
+        self.assertLess(np.max(np.abs(delta)), 2e-3)
 
     def testEvolutionOptions(self):
         # Evolving the spin temperature is stiff, but should not take many times longer
@@ -2919,7 +3080,7 @@ class CambTest(unittest.TestCase):
                 H0=67.5, ombh2=0.0223, omch2=0.12, lmax=400, DoLensing=want_cmb, NonLinear="NonLinear_none"
             )
             pars.SourceWindows = [
-                sources.GaussianSourceWindow(redshift=0.5, source_type="counts", bias=1.5, sigma=0.03)
+                sources.GaussianSourceWindow(redshift=0.3, source_type="counts", bias=1.5, sigma=0.08)
             ]
             pars.Want_CMB = want_cmb
             results = camb.get_results(pars)
@@ -2929,6 +3090,13 @@ class CambTest(unittest.TestCase):
             a, b = name.split("x")
             norm = np.sqrt(cls[0][f"{a}x{a}"] * cls[0][f"{b}x{b}"])[2:]
             np.testing.assert_array_less(np.abs(cls[1][name] - cls[0][name])[2:], 5e-3 * norm, err_msg=name)
+        # small, but smooth in L where it changes to Limber
+        np.testing.assert_allclose(cls[1]["TxW1"][60:200], cls[0]["TxW1"][60:200], rtol=1e-2)
+
+        # Tensors are still calculated
+        pars.InitPower.set_params(r=0.1)
+        pars.WantTensors = True
+        self.assertGreater(camb.get_results(pars).get_tensor_cls(100)[50, 0], 0)
 
     def testWindowLensingCorrelation(self):
         # Correlations of the lensing potential with T, E and custom sources do not depend on whether there are source windows

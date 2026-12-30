@@ -135,7 +135,7 @@
 
     type LimberRec
         integer n1, n2 ! corresponding time step array indices
-        real(dl), dimension(:), allocatable :: k
+        ! source at k = (l + 1/2)/chi for each time step
         real(dl), dimension(:), allocatable :: Source
         ! next-order Limber (number counts), if used: density term and its correction, for which
         ! P(k) [Dens DensCorr' + DensCorr Dens'] is subtracted from C_l for pairs of windows that both have it
@@ -279,7 +279,7 @@
 
         integer :: num_redshiftwindows = 0
         integer :: num_extra_redshiftwindows = 0
-        ! number of density-only sources kept (after the others) for next-order Limber
+        ! number of density-only sources kept (after the others) for the Limber approximation
         integer :: num_limber_dens_sources = 0
         type(TRedWin), allocatable :: Redshift_W(:)
         real(dl), dimension(:), allocatable :: optical_depths_for21cm
@@ -634,20 +634,17 @@
             end if
             Win%Redshift = zpeak
             Win%tau = this%TimeOfz(zpeak, tol=1e-4_dl)
-            Win%sigma_tau = sigma_z*dtauda(this, 1/(1 + zpeak))/(1 + zpeak)**2
             Win%tau_peakstart = this%TimeOfz(zpeakstart, tol=1e-4_dl)
             Win%tau_peakend = this%TimeOfz(max(0._dl, zpeakend), tol=1e-4_dl)
-            Win%chi0 = this%tau0 - Win%tau
+            ! A second peak at higher redshift has a smaller conformal width for the same sigma_z.
+            ! Allow three widths for the tail of a single peak.
+            if (Win%kind == window_counts) zpeak = max(zpeak, zpeakstart - 3*sigma_z)
+            Win%sigma_tau = sigma_z*dtauda(this, 1/(1 + zpeak))/(1 + zpeak)**2
+            ! (at least the window width, as it sets k ranges ~ l/chi0: zero for a window with its maximum at z=0)
+            Win%chi0 = max(this%tau0 - Win%tau, Win%sigma_tau)
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
             !$OMP CRITICAL
             this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxForL(Win, this%CP, this%CP%Max_l))
-            ! Magnification has a lensing kernel, so needs the k range of a lensing window
-            if (AccuracyTarget > 0 .and. Win%kind == window_counts .and. this%CP%SourceTerms%counts_lensing) &
-                this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*this%CP%Accuracy%AccuracyBoost* &
-                this%CP%Accuracy%KmaxBoost*18*this%CP%Max_l/Win%chi0)
-            ! k used without Limber below the switch (more than the above for lensing at low Max_l)
-            this%CP%Max_eta_k = max(this%CP%Max_eta_k, this%tau0*WindowKmaxNonLimber(Win, this%CP, &
-                min(this%CP%Max_l, Win_Limber_ell(Win, this%CP, this%CP%Max_l))))
             if (Win%Window%source_type == window_21cm) this%CP%Do21cm = .true.
             !$OMP END CRITICAL
         end do
@@ -657,7 +654,10 @@
                 this%num_extra_redshiftwindows = this%num_extra_redshiftwindows + 1
                 this%Redshift_W(nu_i)%mag_index = this%num_extra_redshiftwindows
             end if
-            if (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP)) then
+            ! (also used alone where windows are not smooth, see SetDensityOnly in cmbmain)
+            if (this%Redshift_W(nu_i)%kind == window_counts .and. this%CP%SourceTerms%limber_windows .and. &
+                (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP) .or. this%CP%SourceTerms%counts_redshift .or. &
+                this%CP%SourceTerms%counts_velocity .or. this%CP%SourceTerms%counts_radial)) then
                 this%num_limber_dens_sources = this%num_limber_dens_sources + 1
                 this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
             end if
@@ -1729,7 +1729,8 @@
     end function binary_search
 
     ! Sources
-    function WindowKmaxForL(W, CP, ell) result(res)
+    function WindowKmaxForSteps(W, CP, ell) result(res)
+    ! Largest k that the time steps for direct integration of the window need to resolve.
     class(CAMBParams), intent(in) :: CP
     type(TRedWin), intent(in) :: W
     real(dl) res
@@ -1741,25 +1742,26 @@
         ! On large scales power can be aliased from smaller, so make sure k goes up until at least the turnover
         ! in the matter power spectrum
         res = max(0.05_dl, 2.5*ell/W%chimin)
-        ! Very narrow windows at low lmax also get power from radial modes up to k ~ 1/sigma_tau
-        if (AccuracyTarget > 0) res = max(res, min(0.5_dl, 1/W%sigma_tau))
+        ! Even at low l, narrow bins get power from radial modes. A Gaussian window suppresses the power
+        ! by exp(-(k_parallel*sigma_tau)**2), so cutting at 1/sigma_tau still loses several percent.
+        if (AccuracyTarget > 0) res = max(res, 2.5_dl/W%sigma_tau)
         res = CP%Accuracy%AccuracyBoost*res
     end if
 
     res = res*CP%Accuracy%KmaxBoost
 
-    end function WindowKmaxForL
+    end function WindowKmaxForSteps
 
-    function WindowKmaxNonLimber(W, CP, ell) result(res)
-    ! k to which a window is integrated without Limber below its switch L = ell. Lensing kernels reach small
-    ! chi, where k ~ l/chi: 18 l/chi0 left lensing C_l about 1% low just below the switch. The magnification
-    ! source of number counts has the lensing kernel of the window (and only it goes beyond WindowKmaxForL).
+    function WindowKmaxForL(W, CP, ell) result(res)
+    ! Full range for the sources at lmax, and for the Bessel integrals at the Limber switch.
+    ! Lensing and magnification reach small chi where k ~ l/chi. Stopping at 18 l/chi0 also misses
+    ! up to 1% of the non-linear power above the switch, where Limber needs no extra time steps.
     class(CAMBParams), intent(in) :: CP
     type(TRedWin), intent(in) :: W
     integer, intent(in) :: ell
     real(dl) res
 
-    res = WindowKmaxForL(W, CP, ell)
+    res = WindowKmaxForSteps(W, CP, ell)
     if (AccuracyTarget > 0) then
         if (W%kind == window_lensing) then
             res = 2*res
@@ -1768,7 +1770,7 @@
         end if
     end if
 
-    end function WindowKmaxNonLimber
+    end function WindowKmaxForL
 
     function lSamples_CMBSamples(this) result(lCMB)
     ! The samples used for the CMB spectra: all, or those listed in cmb_ix when samples were added for windows
@@ -2318,7 +2320,7 @@
     real(dl), intent(in) :: taumin
     integer nthermo
     real(dl) bg_ratio
-    real(dl) tau01, a0, barssc, dtau
+    real(dl) a0, barssc
     real(dl) tau, a, a2
     real(dl) adot, fe, thomc0
     real(dl) dtbdla, vfi, cf1, maxvis, vis, z_scale
@@ -2331,11 +2333,10 @@
     real(dl) a_eq, rs_eq, tau_eq, rstar
     integer noutput
     type(CalWins), dimension(:), allocatable, target :: RW
-    real(dl) awin_lens1(State%num_redshiftwindows), awin_lens2(State%num_redshiftwindows)
-    real(dl) Tspin, Trad, rho_fac, window, tau_eps
+    real(dl) Tspin, Trad, rho_fac, tau_eps
     integer transfer_ix(State%CP%Transfer%PK_num_redshifts)
     integer RW_i, j2
-    real(dl) Tb21cm, winamp, z, background_boost
+    real(dl) Tb21cm, z, background_boost
     character(len=:), allocatable :: outstr
     real(dl), allocatable :: taus(:), dcs2(:)
     real(dl), allocatable :: xe_a(:), sdotmu(:), opts(:)
@@ -2366,17 +2367,6 @@
     this%tauminn = 0.95d0*taumin
     this%dlntau = log(State%tau0/this%tauminn)/(nthermo - 1)
 
-    do RW_i = 1, State%num_redshiftwindows
-        ! Make sure steps small enough for any features in source window functions
-        associate(win => State%Redshift_W(RW_i))
-            if ((win%kind /= window_21cm .or. .not. CP%transfer_21cm_cl) .and. &
-                win%sigma_tau/5/background_boost < win%tau*(exp(this%dlntau) - 1)) then
-                this%dlntau = log(win%sigma_tau/5/background_boost/win%tau + 1)
-                nthermo = nint(log(State%tau0/this%tauminn)/this%dlntau) + 1
-                this%dlntau = log(State%tau0/this%tauminn)/(nthermo - 1)
-            end if
-        end associate
-    end do
     this%nthermo = nthermo
     this%dlntau_inv = 1/this%dlntau
     allocate(spline_data(nthermo), sdotmu(nthermo), dcs2(nthermo))
@@ -2415,7 +2405,6 @@
                 .and. CP%SourceTerms%counts_lensing) then
                 allocate(RW(RW_i)%awin_lens(nthermo))
                 allocate(RW(RW_i)%dawin_lens(nthermo))
-                RW(RW_i)%awin_lens(1) = 0
             end if
         end associate
     end do
@@ -2443,8 +2432,6 @@
 
     !$OMP SECTION
     ! Do other stuff while recombination calculating
-    awin_lens1 = 0
-    awin_lens2 = 0
     transfer_ix = 0
 
     call init_unit_grid_pade_derivative(spline_data, nthermo)
@@ -2511,12 +2498,10 @@
         this%arhos_fac(1) = 0
     end if
 
-    tau01 = this%tauminn
     do i = 2, nthermo
         ! Get recombination-independent parts of background now as function of conformal time tau
         ! Now at the log spaced time steps
         tau = taus(i)
-        dtau = tau - tau01
         a = this%ScaleFactor(i)
         adot = 1/dtauda(State, a)
         this%adot(i) = adot
@@ -2527,41 +2512,6 @@
         if (State%num_redshiftwindows > 0) then
             this%redshift_time(i) = z
             if (a <= 1d-4) this%arhos_fac(i) = 0
-            do RW_i = 1, State%num_redshiftwindows
-                associate(win => RW(RW_i), RedWin => State%Redshift_W(RW_i))
-                    if (a > 1d-4) then
-                        window = RedWin%Window%Window_f_a(a, winamp)
-
-                        if (RedWin%kind == window_lensing .or. RedWin%kind == window_counts &
-                            .and. CP%SourceTerms%counts_lensing) then
-                            if (State%tau0 - tau > 2) then
-                                dwing_lens = adot*window*dtau
-                                awin_lens1(RW_i) = awin_lens1(RW_i) + dwing_lens
-                                awin_lens2(RW_i) = awin_lens2(RW_i) + dwing_lens/(State%tau0 - tau)
-                                win%awin_lens(i) = awin_lens1(RW_i)/(State%tau0 - tau) - awin_lens2(RW_i)
-                            else
-                                win%awin_lens(i) = 0
-                            end if
-                        end if
-
-                        if (RedWin%tau_start == 0 .and. winamp > 1e-8) then
-                            RedWin%tau_start = tau01
-                        else if (RedWin%tau_start /= 0 .and. RedWin%tau_end == State%tau0 .and. winamp < 1e-8) then
-                            RedWin%tau_end = min(State%tau0, tau + dtau)
-                            if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', &
-                                RW_i, RedWin%tau_start, RedWin%tau_end)
-                        else if (RedWin%tau_end /= State%tau0 .and. winamp > 1e-8) then
-                            ! window with separate peaks: not the end yet
-                            RedWin%tau_end = State%tau0
-                        end if
-                    else
-                        if (RedWin%kind == window_lensing .or. RedWin%kind == window_counts &
-                            .and. CP%SourceTerms%counts_lensing) then
-                            win%awin_lens(i) = 0
-                        end if
-                    end if
-                end associate
-            end do
         end if
         if (CP%WantTransfer .and. CP%Do21cm .and. CP%transfer_21cm_cl) then
             do RW_i = 1, CP%Transfer%PK_num_redshifts
@@ -2570,24 +2520,9 @@
                 end if
             end do
         end if
-        tau01 = tau
     end do
     do RW_i = 1, State%num_redshiftwindows
-        associate(win => RW(RW_i))
-            if (State%Redshift_W(RW_i)%kind == window_lensing .or. &
-                State%Redshift_W(RW_i)%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
-                if (awin_lens1(RW_i) /= 0._dl) then
-                    this%has_lensing_windows = .true.
-                    State%Redshift_W(RW_i)%has_lensing_window = .true.
-                    if (FeedbackLevel > 0) write(*, '(I1," Int W              = ",f9.6)') RW_i, awin_lens1(RW_i)
-                    win%awin_lens = win%awin_lens/awin_lens1(RW_i)
-                else
-                    State%Redshift_W(RW_i)%has_lensing_window = .false.
-                end if
-            else
-                State%Redshift_W(RW_i)%has_lensing_window = .false.
-            end if
-        end associate
+        call SampleWindow(RW_i, State%Redshift_W(RW_i), RW(RW_i))
     end do
     !$OMP END PARALLEL SECTIONS
 
@@ -3015,6 +2950,92 @@
 
     contains
 
+    subroutine SampleWindow(ix, RedWin, win)
+    ! Locate the window and integrate its lensing kernel. Only the window needs to resolve sigma_tau:
+    ! refining the entire log-spaced thermal history for one narrow bin can cost hundreds of thousands of steps.
+    integer, intent(in) :: ix
+    type(TRedWin), intent(inout) :: RedWin
+    type(CalWins), intent(inout) :: win
+    real(dl) t, step, a, amin, amax, weight, prev_weight, chi, amp, window, norm, inv_chi
+    integer i, j, nsub
+    logical lens
+
+    lens = allocated(win%awin_lens)
+    RedWin%has_lensing_window = .false.
+    ! Bound the search for narrow windows without assuming there is only one peak.
+    amin = 1.e-4_dl
+    amax = 1
+    select type (W => RedWin%Window)
+    type is (TGaussianSourceWindow)
+        if (RedWin%kind == window_21cm) then
+            amin = max(amin, 1/(1 + W%redshift) - 9*W%sigma)
+            amax = 1/(1 + W%redshift) + 9*W%sigma
+        else
+            amin = max(amin, 1/(1 + W%redshift + 9*W%sigma))
+            amax = 1/(1 + max(0._dl, W%redshift - 9*W%sigma))
+        end if
+    type is (TSplinedSourceWindow)
+        amin = max(amin, 1/(1 + W%Window%X(W%Window%n)))
+        amax = 1/(1 + max(0._dl, W%Window%X(1)))
+    end select
+    ! At least five samples across sigma_tau at the peak. Use the same subdivision throughout
+    ! so the step varies smoothly across the window.
+    nsub = max(1, ceiling(5*background_boost*RedWin%tau*(exp(this%dlntau) - 1)/RedWin%sigma_tau))
+    norm = 0
+    inv_chi = 0
+    prev_weight = 0
+    if (lens) win%awin_lens = 0
+    do i = 2, nthermo
+        if (this%ScaleFactor(i) < amin) cycle
+        if (this%ScaleFactor(i - 1) > amax) then
+            ! In front of the entire source distribution chi times the kernel is linear in chi.
+            if (lens) win%awin_lens(i:) = norm - (State%tau0 - taus(i:))*inv_chi
+            exit
+        end if
+        step = (taus(i) - taus(i - 1))/nsub
+        do j = 1, nsub
+            t = taus(i) - (nsub - j)*step
+            if (j == nsub) then
+                a = this%ScaleFactor(i)
+            else
+                a = this%ScaleFactorAtTime%Value(t)
+            end if
+            window = RedWin%Window%Window_f_a(a, amp)
+            if (amp > 1.e-8_dl) then
+                if (RedWin%tau_start == 0) RedWin%tau_start = t - step
+                ! Use the last peak of windows with separate peaks
+                RedWin%tau_end = min(State%tau0, t + 2*step)
+            end if
+            if (lens) then
+                ! Spline chi times the kernel: integral of W(z') [1 - chi/chi'] dz', smooth even
+                ! near the observer. The zero-distance endpoint contributes only to the normalization.
+                chi = State%tau0 - t
+                if (j == nsub) then
+                    weight = this%adot(i)*window
+                else
+                    weight = window/dtauda(State, a)
+                end if
+                norm = norm + step/2*(prev_weight + weight)
+                if (chi > 0) inv_chi = inv_chi + step/2*(prev_weight/(chi + step) + weight/chi)
+                prev_weight = weight
+            end if
+        end do
+        if (lens) then
+            win%awin_lens(i) = norm - chi*inv_chi
+            ! Leading endpoint error of the trapezoid rule: the integrand vanishes here with slope -weight/chi.
+            if (chi > 0) win%awin_lens(i) = win%awin_lens(i) + step**2*weight/(12*chi)
+        end if
+    end do
+    if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', ix, RedWin%tau_start, RedWin%tau_end)
+    if (lens .and. norm /= 0) then
+        this%has_lensing_windows = .true.
+        RedWin%has_lensing_window = .true.
+        if (FeedbackLevel > 0) write(*, '(I1," Int W              = ",f9.6)') ix, norm
+        win%awin_lens = win%awin_lens/norm
+    end if
+
+    end subroutine SampleWindow
+
     subroutine free_window_temps
     ! Free the temporary window arrays allocated above, when returning early
 
@@ -3198,13 +3219,16 @@
                 if (win%kind == window_21cm .and. (State%CP%SourceTerms%line_phot_dipole .or. &
                     State%CP%SourceTerms%line_phot_quadrupole)) nwindow = nwindow*3
 
-                L_limb = Win_Limber_ell(win, State%CP, State%CP%Max_l)
-                ! (lensing windows are integrated to higher k, WindowKmaxNonLimber, but sampling for that k
+                L_limb = min(State%CP%Max_l, Win_Limber_ell(win, State%CP, State%CP%Max_l))
+                ! (lensing windows are integrated to higher k, WindowKmaxForL, but sampling for that k
                 ! does not change their C_l)
-                keff = WindowKmaxForL(win, State%CP, L_limb)
+                keff = WindowKmaxForSteps(win, State%CP, L_limb)
 
-                ! Keep sampling in x better than Nyquist
-                nwindow = max(nwindow, nint(TimeSampleBoost*(win_end - win%tau_start)*keff/3))
+                ! For a smooth lensing kernel, the sum aliases the oscillations of j_l(k chi) to a constant
+                ! at k*delta_chi = 2*pi. Leave a margin as for LensingResolvedq. Counts and 21cm have sharp
+                ! features and need finer steps.
+                delta = merge(5.25_dl, 3._dl, win%kind == window_lensing .and. AccuracyTarget > 0)
+                nwindow = max(nwindow, nint(TimeSampleBoost*(win_end - win%tau_start)*keff/delta))
                 if (win%kind /= window_lensing .and. win%sigma_tau < (win_end - win%tau_start)/nwindow*8) then
                     nwindow = nint(TimeSampleBoost*(win_end - win%tau_start)/win%sigma_tau*8)
                 end if
@@ -3234,7 +3258,8 @@
     end if
 
     ! Sources
-    if (.not. State%CP%Want_CMB .and. State%CP%WantCls) then
+    ! (redshift windows are only for scalars, Want_CMB is not used for tensors and vectors)
+    if (.not. State%CP%Want_CMB .and. State%CP%WantCls .and. State%CP%WantScalars) then
         if (State%num_redshiftwindows == 0) then
             call GlobalError('Want_CMB=false and WantCls=true, but no redshift windows either', &
                 error_unsupported_params)
@@ -3281,13 +3306,13 @@
     class(TThermoData) :: this
     class(CAMBdata) :: State
     type(TRanges) :: TimeSteps
-    integer i, j, jstart, ix
+    integer i, j, jstart
     real(dl) tau, a, a2
     real(dl) Tspin, Trad, rho_fac, tau_eps
     real(dl) window, winamp
     real(dl) z, rhos, adot, exp_fac
     real(dl) tmp(TimeSteps%npoints), tmp2(TimeSteps%npoints), hubble_tmp(TimeSteps%npoints)
-    real(dl), allocatable, dimension(:, :) :: int_tmp, back_count_tmp
+    real(dl), allocatable, dimension(:, :) :: int_tmp
     integer ninterp
 
     ! Prevent false positive warnings for uninitialized
@@ -3315,16 +3340,12 @@
             RedWin%dwingtau = 0
             RedWin%ddwingtau = 0
             RedWin%Fq = 0
-            if (RedWin%kind == window_counts) then
-                RedWin%comoving_density_ev = 0
-            end if
+            if (RedWin%kind == window_counts) RedWin%comoving_density_ev = 0
         end associate
     end do
 
     allocate(int_tmp(jstart:TimeSteps%npoints, State%num_redshiftwindows))
     int_tmp = 0
-    allocate(back_count_tmp(jstart:TimeSteps%npoints, State%num_redshiftwindows))
-    back_count_tmp = 0
 
     do j = jstart, TimeSteps%npoints
         tau = TimeSteps%points(j)
@@ -3367,7 +3388,6 @@
                     ! Window for tau_s for the self-absoption term
                     RedWin%wingtau(j) = RedWin%wing(j)*(1 - exp(-tau_eps)/exp_fac)
                 else if (RedWin%kind == window_counts) then
-
                     ! window is n(a) where n is TOTAL not fractional number
                     ! delta = int wing(eta) delta(eta) deta
                     RedWin%wing(j) = adot*window
@@ -3381,15 +3401,6 @@
                         int_tmp(j, i) = RedWin%wing(j)/(State%tau0 - tau)
                     else
                         int_tmp(j, i) = 0
-                    end if
-
-                    if (State%CP%SourceTerms%counts_evolve) then
-                        back_count_tmp(j, i) = RedWin%Window%counts_background_z(1/a - 1)/a
-                        if (tau < State%tau0 - 0.1) then
-                            RedWin%comoving_density_ev(j) = back_count_tmp(j, i)*(adot/a)/(State%tau0 - tau)**2
-                        else
-                            RedWin%comoving_density_ev(j) = 0
-                        end if
                     end if
                 end if
             end associate
@@ -3406,20 +3417,19 @@
             RedWin%winV(jstart:TimeSteps%npoints) = &
                 RedWin%winV(jstart:TimeSteps%npoints) + tmp2(jstart:TimeSteps%npoints)
 
-            call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%winV(jstart:), ninterp, &
-                RedWin%ddwinV(jstart:), RedWin%dwinV(jstart:))
-
-            call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing(jstart:), ninterp, &
-                RedWin%ddwing(jstart:), RedWin%dwing(jstart:))
-
-            call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing2(jstart:), ninterp, &
-                RedWin%ddwing2(jstart:), RedWin%dwing2(jstart:))
-
-            call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wing(jstart:), &
-                RedWin%ddwing(jstart:), RedWin%winF(jstart:), ninterp)
-            RedWin%Fq = RedWin%winF(TimeSteps%npoints)
-
             if (RedWin%kind == window_21cm) then
+                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%winV(jstart:), ninterp, &
+                    RedWin%ddwinV(jstart:), RedWin%dwinV(jstart:))
+
+                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing(jstart:), ninterp, &
+                    RedWin%ddwing(jstart:), RedWin%dwing(jstart:))
+
+                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing2(jstart:), ninterp, &
+                    RedWin%ddwing2(jstart:), RedWin%dwing2(jstart:))
+
+                call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wing(jstart:), &
+                    RedWin%ddwing(jstart:), RedWin%winF(jstart:), ninterp)
+                RedWin%Fq = RedWin%winF(TimeSteps%npoints)
                 call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wing2(jstart:), &
                     RedWin%ddwing2(jstart:), tmp(jstart:), ninterp)
                 RedWin%optical_depth_21 = tmp(TimeSteps%npoints)/(State%CP%TCMB*1000)
@@ -3428,58 +3438,81 @@
                 call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wingtau(jstart:), ninterp, &
                     RedWin%ddwingtau(jstart:), RedWin%dwingtau(jstart:))
             else if (RedWin%kind == window_counts) then
+                ! Normalize with the same weights as the projection
+                RedWin%Fq = dot_product(TimeSteps%dpoints, RedWin%wing)
 
-                if (State%CP%SourceTerms%counts_evolve) then
-                    call cubic_spline_derivatives(TimeSteps%points(jstart:), back_count_tmp(jstart:, i), ninterp, tmp, &
-                        tmp2(jstart:))
-                    do ix = jstart, TimeSteps%npoints
-                        if (RedWin%wing(ix) == 0._dl) then
-                            RedWin%wingtau(ix) = 0
-                        else
-                            ! evo bias is computed with total derivative
-                            RedWin%wingtau(ix) = -tmp2(ix)*RedWin%wing(ix)/(back_count_tmp(ix, i)*hubble_tmp(ix)) &
-                            ! + 5*RedWin%dlog10Ndm * ( RedWin%Wing(ix)- int_tmp(ix,i)/hubble_tmp(ix))
-                            ! The correction from total to partial derivative takes 1/adot(tau0-tau) cancels
-                                + 10*RedWin%Window%dlog10Ndm*RedWin%wing(ix)
-                        end if
-                    end do
-
-                    ! comoving_density_ev is d log(a^3 n_s)/d eta * window
-                    call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%comoving_density_ev(jstart:), &
-                        ninterp, tmp, tmp2(jstart:))
-                    do ix = jstart, TimeSteps%npoints
-                        if (RedWin%wing(ix) == 0._dl) then
-                            RedWin%comoving_density_ev(ix) = 0
-                        else if (RedWin%comoving_density_ev(ix) /= 0._dl) then
-                            ! correction needs to be introduced from total derivative to partial derivative
-                            RedWin%comoving_density_ev(ix) = tmp2(ix)/RedWin%comoving_density_ev(ix) &
-                                - 5*RedWin%Window%dlog10Ndm*(hubble_tmp(ix) + int_tmp(ix, i)/RedWin%wing(ix))
-                        end if
-                    end do
-                else
-                    RedWin%comoving_density_ev = 0
-                    call cubic_spline_derivatives(TimeSteps%points(jstart:), hubble_tmp(jstart:), ninterp, tmp, &
-                        tmp2(jstart:))
-
-                    ! assume d( a^3 n_s) of background population is zero, so remaining terms are
-                    ! wingtau = g*(2/H\chi + Hdot/H^2)  when s = 0; int_tmp = window/chi
-                    RedWin%wingtau(jstart:TimeSteps%npoints) = &
-                        2*(1 - 2.5*RedWin%Window%dlog10Ndm)*int_tmp(jstart:TimeSteps%npoints, i)/ &
-                        hubble_tmp(jstart:TimeSteps%npoints) &
-                        + 5*RedWin%Window%dlog10Ndm*RedWin%wing(jstart:TimeSteps%npoints) &
-                        + tmp2(jstart:TimeSteps%npoints)/hubble_tmp(jstart:TimeSteps%npoints)**2 &
-                        *RedWin%wing(jstart:TimeSteps%npoints)
-                end if
-
-                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wingtau(jstart:), ninterp, &
-                    RedWin%ddwingtau(jstart:), RedWin%dwingtau(jstart:))
-
-                ! WinF is int[ g*(...)]
-                call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wingtau(jstart:), &
-                    RedWin%ddwingtau(jstart:), RedWin%winF(jstart:), ninterp)
+                call SetCountDerivatives(RedWin, int_tmp(:, i))
             end if
         end associate
     end do
+
+    contains
+
+    subroutine SetCountDerivatives(win, int_g_chi)
+    ! Set derivatives of the number counts window w = g/H (wing2), where g is wing and H = a'/a, and
+    ! v = g [ (2-5s)/(H chi) + 5s + H'/H^2 - (ln(a^3 n_s))'/H ] (wingtau) with its derivative and integral.
+    ! The redshift distortion and velocity terms are integrated by parts. With the trapezoidal weights dt, the
+    ! differences here sum by parts even at changes of time step: the integral of w'' times any linear function is zero.
+    ! Pointwise spline derivatives do not cancel if the window is not smooth, amplified by 1/k^2 at low k.
+    type(TRedWin), intent(inout) :: win
+    real(dl), intent(in) :: int_g_chi(jstart:) ! g/chi
+    integer j, n, n1
+    real(dl) s, population(TimeSteps%npoints), dpop
+
+    n = TimeSteps%npoints
+    n1 = max(jstart, 2)
+    s = win%Window%dlog10Ndm
+
+    associate(t => TimeSteps%points, dt => TimeSteps%dpoints, g => win%wing, w => win%wing2, v => win%wingtau)
+        win%dwing2(n1:n - 1) = (w(n1 + 1:n) - w(n1 - 1:n - 2))/(2*dt(n1:n - 1))
+        ! (cancel the h^2 w^(4)/12 error of the slope differences for uniform steps h)
+        tmp = w
+        do j = n1, n - 1
+            tmp(j) = w(j) - ((t(j) - t(j - 1))*(w(j + 1) - w(j)) - (t(j + 1) - t(j))*(w(j) - w(j - 1)))/(12*dt(j))
+        end do
+        do j = n1, n - 1
+            win%ddwing2(j) = ((tmp(j + 1) - tmp(j))/(t(j + 1) - t(j)) - (tmp(j) - tmp(j - 1))/(t(j) - t(j - 1)))/dt(j)
+        end do
+
+        ! Constant comoving density of the background population
+        call cubic_spline_derivatives(t(jstart:), hubble_tmp(jstart:), ninterp, tmp, tmp2(jstart:))
+        associate(H => hubble_tmp(jstart:n), dH => tmp2(jstart:n))
+            v(jstart:n) = (2 - 5*s)*int_g_chi/H + (5*s + dH/H**2)*g(jstart:n)
+        end associate
+        tmp = v
+        if (State%CP%SourceTerms%counts_evolve) then
+            ! The population per dz divided by a is proportional to w if all of the sources are observed (the default)
+            population = 0
+            do j = jstart, n
+                associate(z => this%step_redshift(j))
+                    population(j) = win%Window%counts_background_z(z)*(1 + z)
+                end associate
+            end do
+            call cubic_spline_derivatives(t(jstart:), population(jstart:), ninterp, win%winF(jstart:), tmp2(jstart:))
+            do j = n1, n - 1
+                win%comoving_density_ev(j) = tmp(j) + win%dwing2(j)
+                v(j) = -win%dwing2(j)
+                if (population(j) == 0) cycle
+                dpop = (population(j + 1) - population(j - 1))/(2*dt(j))
+                v(j) = 10*s*g(j) - w(j)*dpop/population(j)
+                ! The density term is not integrated by parts, but must be smooth where the time step changes
+                if (population(j - 1) /= 0 .and. population(j + 1) /= 0) dpop = tmp2(j)
+                win%comoving_density_ev(j) = tmp(j) - 10*s*g(j) + w(j)*dpop/population(j)
+            end do
+            win%comoving_density_ev(jstart:n) = hubble_tmp(jstart:n)*win%comoving_density_ev(jstart:n)
+            ! Use w'' directly for the main term, which then cancels in the redshift distortions
+            tmp = v + win%dwing2
+        end if
+        win%dwingtau(n1:n - 1) = (tmp(n1 + 1:n) - tmp(n1 - 1:n - 2))/(2*dt(n1:n - 1))
+        call cubic_spline_second_derivs(t(jstart:), tmp(jstart:), ninterp, tmp2(jstart:))
+        call cubic_spline_integral_array(t(jstart:), tmp(jstart:), tmp2(jstart:), win%winF(jstart:), ninterp)
+        if (State%CP%SourceTerms%counts_evolve) then
+            win%dwingtau = win%dwingtau - win%ddwing2
+            win%winF = win%winF - w
+        end if
+    end associate
+
+    end subroutine SetCountDerivatives
 
     end subroutine SetTimeStepWindows
 
@@ -3538,13 +3571,14 @@
             *this%dlntau)
 
         do RW_i = 1, State%num_redshiftwindows
-            if (State%Redshift_W(RW_i)%has_lensing_window) then
+            if (State%Redshift_W(RW_i)%has_lensing_window .and. tau < State%tau0) then
                 associate(w => State%Redshift_W(RW_i), C => RW(RW_i))
 
-                    w%win_lens(j2) = C%awin_lens(i) + &
+                    w%win_lens(j2) = (C%awin_lens(i) + &
                         d*(C%dawin_lens(i) + d* &
                         (3._dl*(C%awin_lens(i + 1) - C%awin_lens(i)) - 2._dl*C%dawin_lens(i) - C%dawin_lens(i + 1) + &
-                        d*(C%dawin_lens(i) + C%dawin_lens(i + 1) + 2._dl*(C%awin_lens(i) - C%awin_lens(i + 1)))))
+                        d*(C%dawin_lens(i) + C%dawin_lens(i + 1) + 2._dl*(C%awin_lens(i) - C%awin_lens(i + 1)))))) &
+                        /(State%tau0 - tau)
                 end associate
             else
                 State%Redshift_W(RW_i)%win_lens(j2) = 0
@@ -3679,7 +3713,7 @@
     integer, intent(in) :: lmax
     logical, intent(in), optional :: next_order
     integer ell_limb
-    real(dl) LimBoost
+    real(dl) LimBoost, chi
 
     if (CP%SourceTerms%limber_windows) then
         LimBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%SourceLimberBoost
@@ -3687,13 +3721,15 @@
         if (W%kind == window_lensing) then
             ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(50*LimBoost))
         else
+            ! The most distant peak can need a higher switch than the tallest one.
+            chi = W%chi0 + max(0._dl, W%tau - W%tau_peakstart - 3*W%sigma_tau)
             ! First-order Limber is about 1% off at L = 6 chi/sigma_chi, ~1e-3 at twice that
             if (PresentDefault(.false., next_order) .and. Win_NextOrderLimber(W, CP)) then
                 ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
-                    nint(LimBoost*limber_next_order_switch*W%chi0/W%sigma_tau))
+                    nint(LimBoost*limber_next_order_switch*chi/W%sigma_tau))
             else
                 ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
-                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*W%chi0/W%sigma_tau))
+                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*chi/W%sigma_tau))
             end if
         end if
     else

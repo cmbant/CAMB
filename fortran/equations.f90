@@ -1511,8 +1511,8 @@
 
                 ! Main density source
                 if (CP%SourceTerms%counts_density) then
-                    counts_density_source = w%wing(j)*(clxc*w%Window%GetBias(k, a) &
-                        + (w%comoving_density_ev(j) - 3*adotoa)*sigma/k)
+                    counts_density_source = w%wing(j)*clxc*w%Window%GetBias(k, a) &
+                        + (w%comoving_density_ev(j) - 3*adotoa*w%wing(j))*sigma/k
                     ! Newtonian gauge count density; bias assumed to be on synchronous gauge CDM density
                 else
                     counts_density_source = 0
@@ -1576,7 +1576,7 @@
                 sources(3 + w_ix) = sources(3 + w_ix)/w%Fq
 
                 if (w%limber_dens_index > 0) then
-                    ! density source alone, for the next-order Limber correction (kept after all other sources)
+                    ! density source alone, for the Limber approximation (kept after all other sources)
                     lix = 3 + State%num_redshiftwindows + State%num_extra_redshiftwindows + &
                         CP%CustomSources%num_custom_sources + w%limber_dens_index
                     if (size(sources) >= lix) sources(lix) = counts_density_source/w%Fq
