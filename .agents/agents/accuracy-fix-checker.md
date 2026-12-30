@@ -72,7 +72,7 @@ Work through the groups below; raise a `[BLOCK]` whenever one applies.
 
 **Gating & continuity:**
 - hard floors where multiplicative scaling should be used;
-- missing precision gates (AccuracyTarget > 0, WantTransfer, or the relevant one);
+- missing precision gates (WantTransfer, or the relevant one);
 - non-monotone or discontinuous parameter scaling without justification;
 - hard gates, branch predicates, or thresholds over otherwise continuous
   physical/numerical controls without boundary-side continuity evidence and a

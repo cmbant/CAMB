@@ -115,8 +115,8 @@ Some models and options change by more:
 
 ### Accuracy defaults and diagnostics
 
-- Targeted accuracy improvements are on by default, with the internal setting `AccuracyTarget = 1`. Set `AccuracyTarget = 0`
-  in an `.ini` file, or `camb.config.AccuracyTarget = 0` from Python, for numerical errors closer to CAMB 1.x.
+- Targeted accuracy improvements are on by default. (The internal setting `AccuracyTarget = 0` to turn them off has been
+  removed after 2.1.0.)
 - `CAMBparams.set_for_lmax(..., lens_potential_accuracy=None)` is the new default, which sets `lens_potential_accuracy` to
   `max(4, (lmax - 1500) / 500)`. Explicit values keep their old meaning, so `lens_potential_accuracy=0` gives the previous
   default. `set_params_cosmomc` still has a default of 1.
@@ -165,5 +165,4 @@ Some models and options change by more:
 
 - The new `camb.bispectrum` module calculates CMB lensing and local primordial bispectra from Python.
 - Python 3.10 or later is needed, and 32 bit builds are not supported. The LLVM flang compiler has experimental support.
-- For results closer to CAMB 1.x, use `AccuracyTarget = 0` and `lens_potential_accuracy=0`. Use `camb check_accuracy` to
-  assess differences between old and new results.
+- Use `camb check_accuracy` to assess differences between old and new results.

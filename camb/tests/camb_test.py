@@ -1392,15 +1392,9 @@ class CambTest(unittest.TestCase):
         # used by the full Fortran curved-sky path.
         unlensed_scalar = data.get_unlensed_scalar_cls(data.Params.max_l)
         clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
-        lens_lmax = data.Params.max_l - data.Params.lens_output_margin + 50 + 750
-        if camb.config.AccuracyTarget > 0:
-            boost = data.Params.Accuracy.AccuracyBoost * data.Params.Accuracy.LensingBoost
-            lens_lmax = (
-                data.Params.max_l
-                - data.Params.lens_output_margin
-                + 50
-                + max(750, int(np.ceil((0.45 * (data.Params.max_l - data.Params.lens_output_margin) + 400) * boost)))
-            )
+        boost = data.Params.Accuracy.AccuracyBoost * data.Params.Accuracy.LensingBoost
+        output_lmax = data.Params.max_l - data.Params.lens_output_margin
+        lens_lmax = output_lmax + 50 + max(750, int(np.ceil((0.45 * output_lmax + 400) * boost)))
         lens_lmax = min(8000, lens_lmax)
         cls_lensed2 = correlations.lensed_cls(
             unlensed_scalar,

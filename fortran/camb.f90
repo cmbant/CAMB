@@ -1109,7 +1109,7 @@
     highL_unlensed_cl_template = Ini%Read_String_Default( &
         'highL_unlensed_cl_template', highL_unlensed_cl_template)
     call Ini%Read('number_of_threads', ThreadNum)
-    call Ini%Read('AccuracyTarget', AccuracyTarget)
+    if (Ini%Read_Int('AccuracyTarget', 1) <= 0) error stop 'AccuracyTarget = 0 is no longer supported'
     call Ini%Read('DebugParam', DebugParam)
     if (Ini%HasKey('enable_olver_source_integration')) &
         call Ini%Read('enable_olver_source_integration', enable_olver_source_integration)

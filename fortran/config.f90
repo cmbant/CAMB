@@ -16,8 +16,6 @@
 
     logical :: print_fortran_warnings = .true. ! Whether Fortran code prints warnings (resolution, narrow window, etc.)
 
-    integer :: AccuracyTarget = 1 ! if >0 enable targeted accuracy improvements
-
     logical :: enable_olver_map_integration = .true.
     logical :: enable_olver_source_integration = .false.
     ! Evolve groups of neighbouring scalar k modes together, vectorizing over modes (equations_batch.f90).

@@ -17,9 +17,6 @@ class _config:
     # if True, the Fortran code prints warnings (e.g. low-resolution, narrow window, parameter sanity checks)
     print_fortran_warnings = import_property(c_bool, "config", "print_fortran_warnings")
 
-    # enable targeted accuracy improvements if > 0, AccuracyTarget being SO-like.
-    AccuracyTarget = import_property(c_int, "config", "AccuracyTarget")
-
     enable_olver_map_integration = import_property(c_bool, "config", "enable_olver_map_integration")
 
     enable_olver_source_integration = import_property(c_bool, "config", "enable_olver_source_integration")
@@ -51,6 +48,16 @@ class _config:
     lensing_includes_tensors = import_property(c_bool, "lensing", "lensing_includes_tensors")
 
     transfer_power_var = import_property(c_int, "transfer", "transfer_power_var")
+
+    @property
+    def AccuracyTarget(self):
+        # removed option, so that old scripts setting it to zero do not silently get different results
+        return 1
+
+    @AccuracyTarget.setter
+    def AccuracyTarget(self, value):
+        if value <= 0:
+            raise CAMBError("AccuracyTarget = 0 is no longer supported (use CAMB 2.1.0 or earlier)")
 
     _global_error_message = import_property(c_char * 1024, "config", "global_error_message")
 
