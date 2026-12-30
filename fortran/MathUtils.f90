@@ -1461,6 +1461,7 @@
     real(dl) row, below, diag, chi2
 
     chi2 = 0
+    if (n < 1) return ! flang 21 divides by zero in a parallel loop with no iterations and a chunked schedule
     !$OMP PARALLEL DO PRIVATE(i, j, k, last, row, below, diag), REDUCTION(+:chi2), SCHEDULE(STATIC, 4) &
     !$OMP IF(n >= MATHUTILS_OMP_CHI2_THRESHOLD)
     do j = 1, n, nblock
