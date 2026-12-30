@@ -77,12 +77,16 @@ The GitHub workflows run all the Python tests (skipping `camb_test_slow` if `CAM
 files with reference results. To do the same locally:
 
 ```bash
+# All Python tests (about 2 minutes with four cores)
 python -m unittest discover -s camb/tests -p "*_test*.py"
+
+# Regression test against reference results (about a minute)
 python fortran/tests/run_tests.py --clean --keep_reference
 ```
 
-With `--keep_reference` the reference results are only downloaded the first time, and kept in the system temporary
-directory.
+The regression test can be skipped if numerical results cannot change. If a change is meant to alter the results, explain
+any mismatches in the pull request. With `--keep_reference` the reference results are only downloaded the first time, and
+kept in the system temporary directory.
 
 ## VS Code Setup
 

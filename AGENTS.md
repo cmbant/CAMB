@@ -33,12 +33,9 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 - If `python setup.py make` produces stale `.mod` type-mismatch errors, or errors after changing fortran type layout, run `python setup.py clean` first (not normally needed).
 
 ## Testing
-- **Default test:** `python -m unittest camb.tests.camb_test`. This takes about a minute with four cores, allow enough timeout.
-  - After changing the perturbation equations or their evolution also run `camb.tests.batched_evolution_test`.
-  - After changing the non-linear power also run `camb.tests.hmcode_test` (under a second).
-- **Regression test** against precomputed results: `python fortran/tests/run_tests.py --clean --keep_reference` (about a minute;
-  keeps the reference outputs in the temporary directory). Run it after changes that can affect numerical results.
-- For (hyper-)spherical Bessel functions and other mathutils run `python -m unittest camb.tests.mathutils_test`.
+- **While working:** `python -m unittest camb.tests.camb_test` (about a minute), or the relevant module in `camb/tests`.
+- **Before a pull request or requested merge:** run the same tests as GitHub, see "Testing" in `CONTRIBUTING.md` (about 3
+  minutes in total, allow enough timeout).
 - Only add tests worth their run time (at most a few seconds each), extending existing ones where possible.
 
 ## Configuration
