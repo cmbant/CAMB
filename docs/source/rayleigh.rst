@@ -76,6 +76,38 @@ multipole, and these are extrapolated less accurately than the primary (errors o
 signal for ``lmax=1200``).
 The calculation is a few times slower than without Rayleigh scattering.
 
-Not supported: non-flat models, vector modes, 21cm ``line_reionization``, correlations of the frequency-dependent
+Not supported: non-flat models (but see below), vector modes, 21cm ``line_reionization``, correlations of the frequency-dependent
 CMB with the lensing potential, source windows or custom sources, and output of the frequency-dependent spectra
 from the command line program.
+
+Non-flat models
+---------------
+
+Rayleigh scattering is only calculated in flat models, but the fractional change in the spectra is nearly the same
+in a flat model with the same :math:`\theta_*` and physical densities. For small curvature it can be
+applied to the spectra of the non-flat model calculated without Rayleigh scattering::
+
+   import numpy as np
+   import camb
+
+   common = dict(ombh2=0.0224, omch2=0.12, mnu=0.06, tau=0.055, As=2.1e-9, ns=0.965, lmax=2500)
+   curved = camb.get_results(camb.set_params(H0=67.4, omk=0.005, **common))
+   primary = curved.get_lensed_scalar_cls(CMB_unit="muK")
+
+   # flat model with the same thetastar, with and without Rayleigh scattering
+   pars = camb.set_params(thetastar=curved.get_derived_params()["thetastar"] / 100, **common)
+   flat = camb.get_results(pars).get_lensed_scalar_cls(CMB_unit="muK")
+   pars.set_rayleigh()
+   flat_rayleigh = camb.get_results(pars).get_rayleigh_cls([353], CMB_unit="muK")[0, 0]
+
+   def norm(cls):
+       # TT, EE, BB, and sqrt(TT*EE) for TE (which crosses zero)
+       return np.column_stack([cls[:, :3], np.sqrt(cls[:, 0] * cls[:, 1])])[2:]
+
+   cls = primary.copy()
+   cls[2:] += (flat_rayleigh - flat)[2:] * norm(primary) / norm(flat)
+
+It is important to match ``thetastar`` rather than ``H0``. For :math:`|\Omega_K| \le 0.005` the lensed scalar Rayleigh
+signal is then accurate to better than 0.5% (rms at :math:`30 \le \ell \le 2300`), and for
+:math:`|\Omega_K| = 0.02` to better than 1% for TT, EE and BB and 2% for TE. Most of the error is from the difference in the lensing
+potential, so unlensed spectra are more accurate.

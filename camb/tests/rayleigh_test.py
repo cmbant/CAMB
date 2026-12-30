@@ -495,8 +495,8 @@ class RayleighTest(unittest.TestCase):
                 camb.write_ini(pars, ini)
 
     def test_errors(self):
-        for kwargs in ({"omk": 0.01}, {"WantVectors": True, "mnu": 0}):
-            with self.assertRaisesRegex(CAMBError, "Rayleigh"):
+        for kwargs, message in (({"omk": 0.01}, "same thetastar"), ({"WantVectors": True, "mnu": 0}, "vector modes")):
+            with self.assertRaisesRegex(CAMBError, message):
                 camb.get_results(self._params(**kwargs))
         with self.assertRaises(CAMBValueError):
             camb.CAMBparams().set_rayleigh(5)

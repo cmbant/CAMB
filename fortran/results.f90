@@ -818,7 +818,9 @@
         call GlobalError('Rayleigh num_nodes must be 0, 2, 3 or 4', error_unsupported_params)
     if (P%Rayleigh%num_nodes /= 0 .or. P%Rayleigh%test_frequency /= 0) then
         if (abs(P%omk) > OmegaKFlat) &
-            call GlobalError('Rayleigh scattering is only supported in flat models', error_unsupported_params)
+            call GlobalError('Rayleigh scattering is only supported in flat models. For small curvature, use the ' // &
+            'fractional change in a flat model with the same thetastar (see Non-flat models in the Rayleigh docs)', &
+            error_unsupported_params)
         if (P%WantCls .and. P%WantVectors) &
             call GlobalError('Rayleigh scattering is not supported for vector modes', error_unsupported_params)
         if (P%SourceTerms%line_reionization) &
