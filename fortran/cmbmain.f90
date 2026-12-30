@@ -2516,6 +2516,7 @@
     ! the early ISW, and then near the peak of j_l at chi ~ l/k (for the correlation of the ISW with lensing).
     k_radial = 0.1_dl*max(1._dl, BessIntBoost)
     n_skip = State%TimeSteps%IndexOf(max(1000._dl, 1.5_dl*State%taurend))
+    if (full_bessel_integration) n_skip = State%TimeSteps%npoints
 
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
@@ -2683,6 +2684,11 @@
                 ! (the last multipole of the block peaks at the earliest time)
                 tmin = State%tau0 - (ls(j2) + 0.5_dl)/sqrt(IV%q**2 - k_radial**2)
                 if (tmin > State%TimeSteps%points(n_skip + 1)) n_resume(jb, i) = State%TimeSteps%IndexOf(tmin)
+                if (n_resume(jb, i) > n_end(jb, i)) then
+                    ! Without lensing the sources can end before the peak
+                    n_end(jb, i) = n_skip
+                    n_resume(jb, i) = 0
+                end if
             end if
         end if
         n1 = min(n1, n_start(jb, i), n_start_win(jb, i))
