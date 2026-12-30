@@ -1364,7 +1364,7 @@ Mathematical quantity & Code name or code path \\
 \(\phi_l^\nu=u/\SK\) & \code{phi_olver}; in source integration \code{phi=y1/sh} \\
 \(Q=l(l+1)/\SK^2-\nu^2\) & \code{q_now}, \code{q_prev}, \code{q_next} for tensors; scalars step \code{w1} \(=(1-\eta^2Q/12)u\) \\
 \(z(\chi),A(\chi)\) & \code{compute_olver_z_amp} / \code{compute_olver_z_amp_smallchi} \\
-\(F,D\) small-\(\chi\) map & \code{OlverMapTable} polynomial coefficients \\
+\(F\), \(F/\sqrt{D}\) small-\(\chi\) map & \code{OlverMapTable} polynomial coefficients \\
 Flat Bessel lookup & \code{BessRanges}, \code{bessel_horner}, \code{BJL} \\
 Second-order Airy fallback & high-\(l\) pointwise fallback before \code{phi_recurs} \\
 Recursive fallback & \code{phi_recurs} \\
