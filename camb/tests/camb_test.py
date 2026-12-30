@@ -111,6 +111,14 @@ class CambTest(unittest.TestCase):
         pars = camb.set_params_cosmomc(cosmomc_params, lens_potential_accuracy=None)
         self.assertEqual(pars.max_eta_k, 72000)
 
+        # without lmax, ranges already set are not changed, and arguments that need it give a clear error
+        pars = camb.set_params(H0=67, cp=camb.CAMBparams().set_for_lmax(4000))
+        self.assertEqual((pars.max_l, pars.max_eta_k), (4200, 90000))
+        self.assertEqual(camb.set_params(H0=67, nonlinear=True).NonLinear, model.NonLinear_pk)
+        for args in ({"max_eta_k": 40000}, {"lens_potential_accuracy": None, "nonlinear": True}):
+            with self.assertRaisesRegex(CAMBValueError, "lmax must also be set"):
+                camb.set_params(H0=67, **args)
+
         from camb import check_accuracy
 
         class FakeAccuracyParams:
