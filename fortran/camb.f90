@@ -423,6 +423,12 @@
     global_error_message = ''
 
     CAMB_ReadParams = .false.
+    if (Ini%HasKey('AccuracyTarget')) then
+        if (Ini%Read_Int('AccuracyTarget') <= 0) then
+            ErrMsg = 'AccuracyTarget = 0 is no longer supported (use CAMB 2.1.0 or earlier)'
+            return
+        end if
+    end if
     call CAMB_SetDefParams(P)
 
     P%WantScalars = Ini%Read_Logical('get_scalar_cls')
@@ -1109,7 +1115,6 @@
     highL_unlensed_cl_template = Ini%Read_String_Default( &
         'highL_unlensed_cl_template', highL_unlensed_cl_template)
     call Ini%Read('number_of_threads', ThreadNum)
-    if (Ini%Read_Int('AccuracyTarget', 1) <= 0) error stop 'AccuracyTarget = 0 is no longer supported'
     call Ini%Read('DebugParam', DebugParam)
     if (Ini%HasKey('enable_olver_source_integration')) &
         call Ini%Read('enable_olver_source_integration', enable_olver_source_integration)

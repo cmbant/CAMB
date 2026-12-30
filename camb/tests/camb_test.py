@@ -330,6 +330,27 @@ class CambTest(unittest.TestCase):
         ):
             camb.read_ini(os.path.join(os.path.dirname(__file__), "..", "..", "inifiles", "planck_2018.ini"))
 
+    def testRemovedAccuracyTarget(self):
+        # setting it to zero must give an error rather than silently different results
+        camb.config.AccuracyTarget = 1
+        with self.assertRaises(camb.CAMBError):
+            camb.config.AccuracyTarget = 0
+        base_ini = os.path.join(os.path.dirname(__file__), "..", "..", "inifiles", "params.ini")
+        if not os.path.exists(base_ini):
+            self.skipTest("inifiles not available")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ini_file = os.path.join(temp_dir, "accuracy_target.ini")
+            for value in (0, 1):
+                with open(ini_file, "w") as f:
+                    f.write(f"DEFAULT({os.path.abspath(base_ini)})\nAccuracyTarget = {value}\n")
+                if value:
+                    camb.read_ini(ini_file, no_validate=True)
+                else:
+                    with self.assertRaisesRegex(camb.CAMBError, "AccuracyTarget"):
+                        camb.read_ini(ini_file, no_validate=True)
+                    with self.assertRaisesRegex(camb.CAMBError, "AccuracyTarget"):
+                        camb.run_ini(ini_file, no_validate=True)
+
     def testWriteIniFromPythonParams(self):
         pars = new_def_params()
         pars.set_cosmology(H0=67, ombh2=0.0224, omch2=0.119, tau=0.054, mnu=0.06)
