@@ -2532,6 +2532,22 @@ class CambTest(unittest.TestCase):
                     norm = np.sqrt(ref["W1xW1"][60:] * ref[f"W{i}xW{i}"][60:])
                     self.assertLess(np.max(np.abs(cls[f"W1xW{i}"][60:] - ref[f"W1xW{i}"][60:]) / norm), tol)
 
+    def testLimberSwitchForCounts(self):
+        # No Limber should agree for counts not small at z=0, and for evolving counts where the time step changes at a
+        # narrower window at the same redshift
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=300, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        near_observer = [sources.GaussianSourceWindow(redshift=0.02, sigma=0.05)]
+        overlapping = [sources.GaussianSourceWindow(redshift=3, sigma=sigma) for sigma in (0.27, 0.014)]
+        for evolve, windows in ((False, near_observer), (True, overlapping)):
+            pars.SourceWindows = windows
+            pars.SourceTerms.counts_evolve = evolve
+            cls = []
+            for pars.SourceTerms.limber_windows in (True, False):
+                cls.append(camb.get_results(pars).get_source_cls_dict(lmax=300)["W1xW1"][2:])
+            np.testing.assert_allclose(cls[0], cls[1], rtol=4e-3)
+
     def testTopHatRedshiftDistortions(self):
         # Compare with direct projection onto j_l and its derivatives, without differentiating the
         # window. A top hat is a hard case, which used to give order-unity errors that varied with the time grid.

@@ -622,7 +622,8 @@
         eta_k = this%CP%Max_eta_k
         if (allocated(this%Redshift_W)) deallocate(this%Redshift_W)
         allocate(this%Redshift_W(this%num_redshiftwindows))
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(zpeak, sigma_z, zpeakstart, zpeakend, amp, nu_i, Win)
+        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), &
+        !$OMP PRIVATE(zpeak, sigma_z, zpeakstart, zpeakend, amp, nu_i, Win)
         do nu_i = 1, this%num_redshiftwindows
             Win => this%Redshift_W(nu_i)
             Win%Window => this%CP%SourceWindows(nu_i)%Window
