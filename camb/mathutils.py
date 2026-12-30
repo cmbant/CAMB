@@ -23,6 +23,9 @@ def chi_squared(covinv, x):
     :param x: vector
     :return: covinv.dot(x).dot(x), but parallelized and using symmetry
     """
+    covinv = np.asarray(covinv)
+    if np.isfortran(covinv):
+        covinv = covinv.T  # same as symmetric, but avoids a copy
     covinv = np.ascontiguousarray(covinv, dtype=np.float64)
     x = np.ascontiguousarray(x, dtype=np.float64)
     if covinv.ndim != 2 or len(x) != covinv.shape[0] or covinv.shape[0] != covinv.shape[1]:

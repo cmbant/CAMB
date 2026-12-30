@@ -182,11 +182,14 @@ class MathutilsTest(unittest.TestCase):
         self.assertAlmostEqual(chi_squared(cinv, vec), cinv.dot(vec).dot(vec))
         self.assertAlmostEqual(chi_squared(np.asfortranarray(cinv), list(vec)), cinv.dot(vec).dot(vec))
 
-        # large enough to use multiple threads
-        cinv = np.random.default_rng(1).normal(size=(600, 600))
-        cinv += cinv.T
-        vec = np.arange(600.0)
-        np.testing.assert_allclose(chi_squared(cinv, vec), cinv.dot(vec).dot(vec), rtol=1e-11)
+        # with and without incomplete blocks of columns, up to large enough to use multiple threads
+        rng = np.random.default_rng(1)
+        for n in (0, 1, 7, 8, 9, 16, 31, 600, 603):
+            cinv = rng.normal(size=(n, n))
+            cinv = cinv + cinv.T + 4 * np.sqrt(n) * np.eye(n)
+            vec = rng.normal(size=n)
+            for matrix in (cinv, np.asfortranarray(cinv)):
+                np.testing.assert_allclose(chi_squared(matrix, vec), cinv.dot(vec).dot(vec), rtol=1e-12)
 
         # out-of-range m must not reach the Fortran routine (which stops the process)
         self.assertEqual(threej_pt(3, 2, 3, 0, 3, -3), 0)

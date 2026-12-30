@@ -1429,23 +1429,40 @@
 
     function GetChiSquared(c_inv, Y, n) result(chi2)
     ! get dot_product(matmul(C_inv,Y), Y) efficiently assuming c_inv symmetric
+    ! Only uses elements below the diagonal, doing nblock columns together to make better use of memory bandwidth.
     integer, intent(in) :: n
     real(dl), intent(in) :: Y(n)
     real(dl), intent(in) :: c_inv(n, n)
-    integer i, j
-    real(dl) ztemp, chi2
+    integer, parameter :: nblock = 8
+    integer i, j, k, last
+    real(dl) row, below, diag, chi2
 
     chi2 = 0
-    !$OMP PARALLEL DO PRIVATE(i, j, ztemp), REDUCTION(+:chi2), SCHEDULE(STATIC, 16) &
+    !$OMP PARALLEL DO PRIVATE(i, j, k, last, row, below, diag), REDUCTION(+:chi2), SCHEDULE(STATIC, 4) &
     !$OMP IF(n >= MATHUTILS_OMP_CHI2_THRESHOLD)
-    do j = 1, n
-        ztemp = 0
-        !$OMP SIMD REDUCTION(+:ztemp)
-        do i = j + 1, n
-            ztemp = ztemp + Y(i)*c_inv(i, j)
+    do j = 1, n, nblock
+        last = min(j + nblock - 1, n)
+        ! triangle at the diagonal
+        diag = 0
+        do k = j, last
+            diag = diag + c_inv(k, k)*Y(k)**2
+            do i = k + 1, last
+                diag = diag + 2*c_inv(i, k)*Y(i)*Y(k)
+            end do
         end do
-        chi2 = chi2 + (ztemp*2 + c_inv(j, j)*Y(j))*Y(j)
+        ! rows below (none if this is an incomplete block)
+        below = 0
+        !$OMP SIMD PRIVATE(row, k), REDUCTION(+:below)
+        do i = j + nblock, n
+            row = 0
+            do k = 0, nblock - 1
+                row = row + c_inv(i, j + k)*Y(j + k)
+            end do
+            below = below + row*Y(i)
+        end do
+        chi2 = chi2 + diag + 2*below
     end do
+    !$OMP END PARALLEL DO
 
     end function GetChiSquared
 
