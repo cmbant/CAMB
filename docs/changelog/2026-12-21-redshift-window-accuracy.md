@@ -71,12 +71,17 @@ narrow windows to 1.5 times faster with lensing windows).
   dominated by magnification (about 1.4e-3 at `L = 103` for bias 0.05 and `sigma_z = 0.005`, less
   than 2e-4 for bias 0.5).
 - **Sharp edges.** The redshift distortions of number counts are integrated by parts, giving terms in
-  the second derivative of the window over `k^2`. At a sharp edge (a top hat, or a `W(z)` table that
-  ends before `W` reaches zero) this is only limited by the time steps, and in the Limber
-  approximation gave spurious power falling quickly with `L`: 46 times the total at `L = 112` for a
-  top hat over `0.8 < z < 1.2`, and 19% at `L = 200` for a Gaussian cut at 2 sigma. Where these terms
-  are not small compared to the density (`limber_max_sharpness`) Limber now uses the density source
-  alone: 2% and 0.1% errors in these cases. Smooth windows are unchanged.
+  the second derivative of the window over `k^2`, which is only limited by the time steps at a sharp
+  edge (a top hat, or a `W(z)` table that ends before `W` reaches zero). This had two problems:
+  - Spline derivatives did not cancel when integrated where the time step changes, giving spurious
+    power at low `L`: for a top hat over `0.49 < z < 0.51` 24 times the total at `L = 2`, 30% at
+    `L = 30` and 4% at `L = 100`. Derivatives are now finite differences that sum by parts exactly
+    (`SetCountDerivatives`), and the first and last steps are weighted by the part of them in the
+    window (`WeightWindowEdges`). This agrees with direct projection onto `j_l''` to 5e-4.
+  - In the Limber approximation the spikes are squared, giving 46 times the total at `L = 112` for a
+    top hat over `0.8 < z < 1.2`. Where these terms are not small compared to the density
+    (`limber_max_sharpness`) Limber now uses the density source alone, and windows with a large step at
+    the end of their table (`sharp_counts_edge`) also use a higher Limber switch and `k` range.
 - **Windows with separate peaks.** The end of a window was set where it first became negligible,
   so in the Limber approximation the later peaks were lost (also before these changes).
 

@@ -137,6 +137,7 @@
         integer n1, n2 ! corresponding time step array indices
         ! source at k = (l + 1/2)/chi for each time step
         real(dl), dimension(:), allocatable :: Source
+        real(dl) :: edge_source(2) = 0 ! local counts source before adding magnification
         ! next-order Limber (number counts), if used: density term and its correction, for which
         ! P(k) [Dens DensCorr' + DensCorr Dens'] is subtracted from C_l for pairs of windows that both have it
         real(dl), dimension(:), allocatable :: Dens, DensCorr
@@ -628,6 +629,12 @@
             Win%Window => this%CP%SourceWindows(nu_i)%Window
             Win%kind = Win%Window%source_type
             call Win%Window%GetScales(zpeak, sigma_z, zpeakstart, zpeakend)
+            if (Win%kind == window_counts .and. AccuracyTarget > 0) then
+                select type (w => Win%Window)
+                type is (TSplinedSourceWindow)
+                    Win%sharp_counts_edge = max(w%Window%F(1), w%Window%F(w%Window%n)) > 0.25_dl*w%maxwin
+                end select
+            end if
             if (FeedbackLevel > 1) then
                 write(*, *) FormatString('Window scales: %d peak: %f, sigma: %f, start:%f, end %f', &
                     nu_i, zpeak, sigma_z, zpeakstart, zpeakend)
@@ -1740,6 +1747,9 @@
         ! Even at low l, narrow bins get power from radial modes. A Gaussian window suppresses the power
         ! by exp(-(k_parallel*sigma_tau)**2), so cutting at 1/sigma_tau still loses several percent.
         if (AccuracyTarget > 0) res = max(res, 2.5_dl/W%sigma_tau)
+        ! A top hat has a sinc radial transform. Extend the range by several radial modes
+        ! without increasing the asymptotic k/l at high l.
+        if (W%sharp_counts_edge) res = max(0.1_dl, 2.5_dl*ell/W%chimin + 6/W%sigma_tau)
         res = CP%Accuracy%AccuracyBoost*res
     end if
 
@@ -3215,6 +3225,8 @@
                     State%CP%SourceTerms%line_phot_quadrupole)) nwindow = nwindow*3
 
                 L_limb = Win_Limber_ell(win, State%CP, State%CP%Max_l)
+                ! For sharp windows the switch can be far beyond the last multipole actually integrated.
+                if (win%sharp_counts_edge) L_limb = min(L_limb, State%CP%Max_l)
                 ! (lensing windows are integrated to higher k, WindowKmaxForL, but sampling for that k
                 ! does not change their C_l)
                 keff = WindowKmaxForSteps(win, State%CP, L_limb)
@@ -3223,6 +3235,7 @@
                 ! at k*delta_chi = 2*pi. Leave a margin as for LensingResolvedq. Counts and 21cm have sharp
                 ! features and need finer steps.
                 delta = merge(5.25_dl, 3._dl, win%kind == window_lensing .and. AccuracyTarget > 0)
+                if (win%sharp_counts_edge) delta = 2
                 nwindow = max(nwindow, nint(TimeSampleBoost*(win_end - win%tau_start)*keff/delta))
                 if (win%kind /= window_lensing .and. win%sigma_tau < (win_end - win%tau_start)/nwindow*8) then
                     nwindow = nint(TimeSampleBoost*(win_end - win%tau_start)/win%sigma_tau*8)
@@ -3301,13 +3314,13 @@
     class(TThermoData) :: this
     class(CAMBdata) :: State
     type(TRanges) :: TimeSteps
-    integer i, j, jstart, ix
+    integer i, j, jstart
     real(dl) tau, a, a2
     real(dl) Tspin, Trad, rho_fac, tau_eps
     real(dl) window, winamp
     real(dl) z, rhos, adot, exp_fac
     real(dl) tmp(TimeSteps%npoints), tmp2(TimeSteps%npoints), hubble_tmp(TimeSteps%npoints)
-    real(dl), allocatable, dimension(:, :) :: int_tmp, back_count_tmp
+    real(dl), allocatable, dimension(:, :) :: int_tmp
     integer ninterp
 
     ! Prevent false positive warnings for uninitialized
@@ -3335,16 +3348,14 @@
             RedWin%dwingtau = 0
             RedWin%ddwingtau = 0
             RedWin%Fq = 0
-            if (RedWin%kind == window_counts) then
-                RedWin%comoving_density_ev = 0
-            end if
+            RedWin%edge_step = 0
+            RedWin%edge_weight = 1
+            if (RedWin%kind == window_counts) RedWin%comoving_density_ev = 0
         end associate
     end do
 
     allocate(int_tmp(jstart:TimeSteps%npoints, State%num_redshiftwindows))
     int_tmp = 0
-    allocate(back_count_tmp(jstart:TimeSteps%npoints, State%num_redshiftwindows))
-    back_count_tmp = 0
 
     do j = jstart, TimeSteps%npoints
         tau = TimeSteps%points(j)
@@ -3387,7 +3398,11 @@
                     ! Window for tau_s for the self-absoption term
                     RedWin%wingtau(j) = RedWin%wing(j)*(1 - exp(-tau_eps)/exp_fac)
                 else if (RedWin%kind == window_counts) then
-
+                    select type (win => RedWin%Window)
+                    type is (TSplinedSourceWindow)
+                        if (window /= 0) call WeightWindowEdges(RedWin, j, win%Window%X(1), &
+                            win%Window%X(win%Window%n), window)
+                    end select
                     ! window is n(a) where n is TOTAL not fractional number
                     ! delta = int wing(eta) delta(eta) deta
                     RedWin%wing(j) = adot*window
@@ -3401,15 +3416,6 @@
                         int_tmp(j, i) = RedWin%wing(j)/(State%tau0 - tau)
                     else
                         int_tmp(j, i) = 0
-                    end if
-
-                    if (State%CP%SourceTerms%counts_evolve) then
-                        back_count_tmp(j, i) = RedWin%Window%counts_background_z(1/a - 1)/a
-                        if (tau < State%tau0 - 0.1) then
-                            RedWin%comoving_density_ev(j) = back_count_tmp(j, i)*(adot/a)/(State%tau0 - tau)**2
-                        else
-                            RedWin%comoving_density_ev(j) = 0
-                        end if
                     end if
                 end if
             end associate
@@ -3426,20 +3432,19 @@
             RedWin%winV(jstart:TimeSteps%npoints) = &
                 RedWin%winV(jstart:TimeSteps%npoints) + tmp2(jstart:TimeSteps%npoints)
 
-            call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%winV(jstart:), ninterp, &
-                RedWin%ddwinV(jstart:), RedWin%dwinV(jstart:))
-
-            call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing(jstart:), ninterp, &
-                RedWin%ddwing(jstart:), RedWin%dwing(jstart:))
-
-            call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing2(jstart:), ninterp, &
-                RedWin%ddwing2(jstart:), RedWin%dwing2(jstart:))
-
-            call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wing(jstart:), &
-                RedWin%ddwing(jstart:), RedWin%winF(jstart:), ninterp)
-            RedWin%Fq = RedWin%winF(TimeSteps%npoints)
-
             if (RedWin%kind == window_21cm) then
+                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%winV(jstart:), ninterp, &
+                    RedWin%ddwinV(jstart:), RedWin%dwinV(jstart:))
+
+                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing(jstart:), ninterp, &
+                    RedWin%ddwing(jstart:), RedWin%dwing(jstart:))
+
+                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wing2(jstart:), ninterp, &
+                    RedWin%ddwing2(jstart:), RedWin%dwing2(jstart:))
+
+                call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wing(jstart:), &
+                    RedWin%ddwing(jstart:), RedWin%winF(jstart:), ninterp)
+                RedWin%Fq = RedWin%winF(TimeSteps%npoints)
                 call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wing2(jstart:), &
                     RedWin%ddwing2(jstart:), tmp(jstart:), ninterp)
                 RedWin%optical_depth_21 = tmp(TimeSteps%npoints)/(State%CP%TCMB*1000)
@@ -3448,58 +3453,126 @@
                 call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wingtau(jstart:), ninterp, &
                     RedWin%ddwingtau(jstart:), RedWin%dwingtau(jstart:))
             else if (RedWin%kind == window_counts) then
+                ! Normalize with the same weights as the projection, including any partial intervals.
+                RedWin%Fq = dot_product(TimeSteps%dpoints, RedWin%wing)
 
-                if (State%CP%SourceTerms%counts_evolve) then
-                    call cubic_spline_derivatives(TimeSteps%points(jstart:), back_count_tmp(jstart:, i), ninterp, tmp, &
-                        tmp2(jstart:))
-                    do ix = jstart, TimeSteps%npoints
-                        if (RedWin%wing(ix) == 0._dl) then
-                            RedWin%wingtau(ix) = 0
-                        else
-                            ! evo bias is computed with total derivative
-                            RedWin%wingtau(ix) = -tmp2(ix)*RedWin%wing(ix)/(back_count_tmp(ix, i)*hubble_tmp(ix)) &
-                            ! + 5*RedWin%dlog10Ndm * ( RedWin%Wing(ix)- int_tmp(ix,i)/hubble_tmp(ix))
-                            ! The correction from total to partial derivative takes 1/adot(tau0-tau) cancels
-                                + 10*RedWin%Window%dlog10Ndm*RedWin%wing(ix)
-                        end if
-                    end do
-
-                    ! comoving_density_ev is d log(a^3 n_s)/d eta * window
-                    call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%comoving_density_ev(jstart:), &
-                        ninterp, tmp, tmp2(jstart:))
-                    do ix = jstart, TimeSteps%npoints
-                        if (RedWin%wing(ix) == 0._dl) then
-                            RedWin%comoving_density_ev(ix) = 0
-                        else if (RedWin%comoving_density_ev(ix) /= 0._dl) then
-                            ! correction needs to be introduced from total derivative to partial derivative
-                            RedWin%comoving_density_ev(ix) = tmp2(ix)/RedWin%comoving_density_ev(ix) &
-                                - 5*RedWin%Window%dlog10Ndm*(hubble_tmp(ix) + int_tmp(ix, i)/RedWin%wing(ix))
-                        end if
-                    end do
-                else
-                    RedWin%comoving_density_ev = 0
-                    call cubic_spline_derivatives(TimeSteps%points(jstart:), hubble_tmp(jstart:), ninterp, tmp, &
-                        tmp2(jstart:))
-
-                    ! assume d( a^3 n_s) of background population is zero, so remaining terms are
-                    ! wingtau = g*(2/H\chi + Hdot/H^2)  when s = 0; int_tmp = window/chi
-                    RedWin%wingtau(jstart:TimeSteps%npoints) = &
-                        2*(1 - 2.5*RedWin%Window%dlog10Ndm)*int_tmp(jstart:TimeSteps%npoints, i)/ &
-                        hubble_tmp(jstart:TimeSteps%npoints) &
-                        + 5*RedWin%Window%dlog10Ndm*RedWin%wing(jstart:TimeSteps%npoints) &
-                        + tmp2(jstart:TimeSteps%npoints)/hubble_tmp(jstart:TimeSteps%npoints)**2 &
-                        *RedWin%wing(jstart:TimeSteps%npoints)
-                end if
-
-                call cubic_spline_derivatives(TimeSteps%points(jstart:), RedWin%wingtau(jstart:), ninterp, &
-                    RedWin%ddwingtau(jstart:), RedWin%dwingtau(jstart:))
-
-                ! WinF is int[ g*(...)]
-                call cubic_spline_integral_array(TimeSteps%points(jstart:), RedWin%wingtau(jstart:), &
-                    RedWin%ddwingtau(jstart:), RedWin%winF(jstart:), ninterp)
+                call SetCountDerivatives(RedWin, i)
             end if
         end associate
     end do
+
+    contains
+
+    subroutine WeightWindowEdges(win, j, zmin, zmax, value)
+    ! The trapezoidal sum puts a jump to zero outside a table halfway between samples. Give the first and
+    ! last samples inside the table the actual partial intervals, linearly interpolating z over each step.
+    type(TRedWin), intent(inout) :: win
+    integer, intent(in) :: j
+    real(dl), intent(in) :: zmin, zmax
+    real(dl), intent(inout) :: value
+
+    associate(z => this%step_redshift, t => TimeSteps%points, dt => TimeSteps%dpoints)
+        if (j > 1) then
+            if (z(j - 1) > zmax) then
+                win%edge_step(1) = j
+                win%edge_weight(1) = 1 + ((zmax - z(j))/(z(j - 1) - z(j)) - 0.5_dl)*(t(j) - t(j - 1))/dt(j)
+                value = value*win%edge_weight(1)
+            end if
+        end if
+        if (j < TimeSteps%npoints) then
+            if (z(j + 1) < zmin) then
+                win%edge_step(2) = j
+                win%edge_weight(2) = 1 + ((z(j) - zmin)/(z(j) - z(j + 1)) - 0.5_dl)*(t(j + 1) - t(j))/dt(j)
+                value = value*win%edge_weight(2)
+            end if
+        end if
+    end associate
+
+    end subroutine WeightWindowEdges
+
+    subroutine SetCountDerivatives(win, i)
+    type(TRedWin), intent(inout) :: win
+    integer, intent(in) :: i
+    integer j, n
+    real(dl) s
+    logical evolve_all
+    real(dl), allocatable :: population(:)
+
+    n = TimeSteps%npoints
+    s = win%Window%dlog10Ndm
+    evolve_all = .false.
+
+    associate(t => TimeSteps%points, dt => TimeSteps%dpoints, g => win%wing, w => win%wing2, v => win%wingtau)
+        ! Velocity and redshift distortion terms are integrated by parts. With the trapezoidal
+        ! weights dt the differences below sum by parts even at changes of step: the integral of
+        ! W'' against any linear function vanishes for a window of compact support. Pointwise spline
+        ! derivatives can leave large residuals at sharp edges, amplified by 1/k^2 at low k.
+        ! First cancel the h^2 W''''/12 error of the slope differences on a uniform grid.
+        tmp = w
+        do j = max(jstart, 2), n - 1
+            tmp(j) = w(j) - ((t(j) - t(j - 1))*(w(j + 1) - w(j)) &
+                - (t(j + 1) - t(j))*(w(j) - w(j - 1)))/(12*dt(j))
+        end do
+        do j = max(jstart, 2), n - 1
+            win%dwing2(j) = (w(j + 1) - w(j - 1))/(2*dt(j))
+            win%ddwing2(j) = ((tmp(j + 1) - tmp(j))/(t(j + 1) - t(j)) &
+                - (tmp(j) - tmp(j - 1))/(t(j) - t(j - 1)))/dt(j)
+        end do
+
+        call cubic_spline_derivatives(t(jstart:), hubble_tmp(jstart:), ninterp, tmp, tmp2(jstart:))
+        ! w = g/H and v = g [ (2-5s)/(H chi) + 5s + H'/H^2 - (ln(a^3 n_s))'/H ], H = a'/a.
+        ! Start with constant comoving density. For evolving populations keep the evolution term
+        ! weighted by g, so that it is well defined even at an edge where g vanishes.
+        associate(H => hubble_tmp(jstart:n), dH => tmp2(jstart:n))
+            v(jstart:n) = (2 - 5*s)*int_tmp(jstart:n, i)/H + (5*s + dH/H**2)*g(jstart:n)
+        end associate
+        if (State%CP%SourceTerms%counts_evolve) then
+            win%comoving_density_ev = v
+            ! For the built-in windows the observed sample is the whole population. A user-defined
+            ! window may supply a different underlying population via counts_background_z.
+            select type (source => win%Window)
+            type is (TGaussianSourceWindow)
+                evolve_all = .true.
+            type is (TSplinedSourceWindow)
+                evolve_all = .true.
+            end select
+            if (evolve_all) then
+                ! The population per dz divided by a is w itself. Differentiating the same w twice
+                ! here and in the redshift distortion term cancels the W'' contributions exactly.
+                v = -win%dwing2 + 10*s*g
+            else
+                allocate(population(jstart:n))
+                do j = jstart, n
+                    associate(z => this%step_redshift(j))
+                        population(j) = win%Window%counts_background_z(z)*(1 + z)
+                    end associate
+                end do
+                call cubic_spline_derivatives(t(jstart:), population, ninterp, tmp, tmp2(jstart:))
+                do j = jstart, n
+                    if (g(j) /= 0) v(j) = -tmp2(j)*w(j)/population(j) + 10*s*g(j)
+                end do
+            end if
+            win%comoving_density_ev(jstart:n) = hubble_tmp(jstart:n)*(win%comoving_density_ev(jstart:n) - v(jstart:n))
+        end if
+
+        if (evolve_all) then
+            do j = max(jstart, 2), n - 1
+                win%dwingtau(j) = -win%ddwing2(j) + 10*s*(g(j + 1) - g(j - 1))/(2*dt(j))
+            end do
+            ! Integral of v from the back of the window
+            call cubic_spline_second_derivs(t(jstart:), g(jstart:), ninterp, tmp)
+            call cubic_spline_integral_array(t(jstart:), g(jstart:), tmp, win%winF(jstart:), ninterp)
+            win%winF = -w + 10*s*win%winF
+        else
+            do j = max(jstart, 2), n - 1
+                win%dwingtau(j) = (v(j + 1) - v(j - 1))/(2*dt(j))
+            end do
+            call cubic_spline_second_derivs(t(jstart:), v(jstart:), ninterp, tmp)
+            call cubic_spline_integral_array(t(jstart:), v(jstart:), tmp, win%winF(jstart:), ninterp)
+        end if
+    end associate
+
+    end subroutine SetCountDerivatives
 
     end subroutine SetTimeStepWindows
 
@@ -3707,6 +3780,10 @@
         ! Turn on limber when k is a scale smaller than window width
         if (W%kind == window_lensing) then
             ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(50*LimBoost))
+        else if (W%sharp_counts_edge) then
+            ! At a step the missing radial power falls only as 1/(k Delta chi). Delay Limber until
+            ! k Delta chi ~ 180 for a top hat (sigma_tau ~ Delta chi/3).
+            ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(LimBoost*60*W%chi0/W%sigma_tau))
         else
             ! First-order Limber is about 1% off at L = 6 chi/sigma_chi, ~1e-3 at twice that
             if (PresentDefault(.false., next_order) .and. Win_NextOrderLimber(W, CP)) then

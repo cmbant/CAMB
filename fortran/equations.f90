@@ -1511,8 +1511,8 @@
 
                 ! Main density source
                 if (CP%SourceTerms%counts_density) then
-                    counts_density_source = w%wing(j)*(clxc*w%Window%GetBias(k, a) &
-                        + (w%comoving_density_ev(j) - 3*adotoa)*sigma/k)
+                    counts_density_source = w%wing(j)*clxc*w%Window%GetBias(k, a) &
+                        + (w%comoving_density_ev(j) - 3*adotoa*w%wing(j))*sigma/k
                     ! Newtonian gauge count density; bias assumed to be on synchronous gauge CDM density
                 else
                     counts_density_source = 0

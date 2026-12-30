@@ -488,12 +488,13 @@
     subroutine CalcLimberScalCls(CTrans)
     type(ClTransferData), target :: CTrans
     type(LimberRec), pointer :: LimbRec, LimbRec2
-    integer ell, i, j, n, n1, n2, s_ix, s_ix2
+    integer ell, i, j, n, n1, n2, s_ix, s_ix2, edge
     real(dl) Cl, reall, fac
     real(dl), allocatable :: power(:)
 
     if (CTrans%NumSources < 3) return
-    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Cl, ell, reall, fac, i, j, n, n1, n2, s_ix, s_ix2, power, LimbRec, LimbRec2)
+    !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Cl, ell, reall, fac, i, j, n, n1, n2, s_ix, s_ix2, power, edge), &
+    !$OMP PRIVATE(LimbRec, LimbRec2)
     allocate(power(State%TimeSteps%npoints))
     !$OMP DO SCHEDULE(DYNAMIC)
     do ell = 1, CTrans%ls%nl
@@ -524,6 +525,16 @@
                     ! Actually integral over chi; source has sqrt( chi dchi)
                     Cl = Cl + LimbRec%Source(n)*LimbRec2%Source(n)*power(n)
                 end do
+                ! Limber uses a single radial integral. If both windows end on the same step, replace
+                ! the product of the two weights by the weight of their overlap (the smaller one).
+                if (i > 0) then
+                    do edge = 1, 2
+                        n = State%Redshift_W(i)%edge_step(edge)
+                        if (n < n1 .or. n > n2 .or. n /= State%Redshift_W(j)%edge_step(edge)) cycle
+                        Cl = Cl + LimbRec%edge_source(edge)*LimbRec2%edge_source(edge)*power(n)* &
+                            (1/max(State%Redshift_W(i)%edge_weight(edge), State%Redshift_W(j)%edge_weight(edge)) - 1)
+                    end do
+                end if
                 if (allocated(LimbRec%DensCorr) .and. allocated(LimbRec2%DensCorr)) then
                     ! Next-order Limber for the density terms, see GetLimberDensityCorrection
                     do n = max(LimbRec%n1, LimbRec2%n1, lbound(LimbRec%Dens, 1), lbound(LimbRec2%Dens, 1)), &
@@ -730,7 +741,7 @@
     ! source s_dens, used alone where the sharpness/k^2 is large at any multipole from l_min.
     type(TRedWin), intent(in) :: W
     integer, intent(in) :: s_dens, n1, n2, l_min
-    integer n, nq
+    integer n, nq, edge
     real(dl) max_wing
 
     nq = ThisSources%Evolve_q%npoints
@@ -740,7 +751,19 @@
     max_wing = maxval(W%wing(n1:n2))
     if (max_wing <= 0) return
     ! (wing/wing2 = aH; at the peak, as wing is zero just outside an edge)
-    sharpness = abs(W%ddwing2(n1:n2))/W%wing2(n1 - 1 + maxloc(W%wing(n1:n2), dim=1))
+    sharpness = abs(W%ddwing2(n1:n2))
+    ! With source evolution the velocity term also contains a second derivative of the population.
+    if (CP%SourceTerms%counts_evolve .and. CP%SourceTerms%counts_velocity) &
+        sharpness = max(sharpness, abs(W%dwingtau(n1:n2)))
+    sharpness = sharpness/W%wing2(n1 - 1 + maxloc(W%wing(n1:n2), dim=1))
+    ! A jump affects the entire five-point stencil. None of these derivative terms has a
+    ! pointwise Limber limit, even if an individual coefficient happens to be small.
+    if (W%sharp_counts_edge) then
+        do edge = 1, 2
+            n = W%edge_step(edge)
+            if (n > 0) sharpness(max(n1, n - 2):min(n2, n + 2)) = huge(1._dl)
+        end do
+    end if
     do n = n1, n2
         if (sharpness(n) > limber_max_sharpness*((l_min + 0.5_dl)/(State%tau0 - State%TimeSteps%points(n)))**2) &
             call cubic_spline_second_derivs(ThisSources%Evolve_q%points, ScaledSrc(:, s_dens, n), nq, dd_sharp(:, n))
@@ -782,6 +805,9 @@
                 LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
                     (a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
                     (a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))*ho2o6)
+            end if
+            if (s_ix > 3) then
+                where (State%Redshift_W(s_ix - 3)%edge_step == n) LimbRec%edge_source = LimbRec%Source(n)
             end if
             if (s_ix_lens > 0) then
                 LimbRec%Source(n) = LimbRec%Source(n) + reall*(reall + 1)* &

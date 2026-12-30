@@ -2489,7 +2489,7 @@ class CambTest(unittest.TestCase):
 
     def testSharpEdgedWindows(self):
         # Redshift distortions have derivatives of the window, which are not valid in the Limber approximation at a
-        # sharp edge (gave up to 50 times the total just above the Limber switch, from L of about 100 here)
+        # sharp edge (gave up to 50 times the total just above the old Limber switch, at L of about 100)
         def tophat(zmin, zmax):
             z = np.linspace(zmin, zmax, 81)
             return sources.SplinedSourceWindow(z=z, W=np.ones(len(z)), source_type="counts", bias=1.5)
@@ -2499,21 +2499,34 @@ class CambTest(unittest.TestCase):
             z=z_cut, W=np.exp(-0.5 * ((z_cut - 1) / 0.1) ** 2), source_type="counts", bias=1.5
         )
         pars = camb.set_params(
-            H0=67, ombh2=0.0224, omch2=0.12, lmax=400, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=750, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
         )
-        for windows, tol in (([tophat(0.8, 1.2), tophat(1.2, 1.6)], 0.03), ([gauss_cut], 0.005)):
+        for windows, tol in (([tophat(0.8, 1.2), tophat(1.2, 1.6)], 0.01), ([gauss_cut], 0.005)):
             pars.SourceWindows = windows
-            pars.SourceTerms.limber_windows = True
-            cls = camb.get_results(pars).get_source_cls_dict(lmax=400)
-            pars.SourceTerms.limber_windows = False
-            ref = camb.get_results(pars).get_source_cls_dict(lmax=400)
-            for i in range(1, len(windows) + 1):
-                norm = np.sqrt(ref["W1xW1"][60:] * ref[f"W{i}xW{i}"][60:])
-                self.assertLess(np.max(np.abs(cls[f"W1xW{i}"][60:] - ref[f"W1xW{i}"][60:]) / norm), tol)
+            for evolve in (False, True):
+                pars.SourceTerms.counts_evolve = evolve
+                pars.SourceTerms.limber_windows = True
+                cls = camb.get_results(pars).get_source_cls_dict(lmax=750)
+                pars.SourceTerms.limber_windows = False
+                ref = camb.get_results(pars).get_source_cls_dict(lmax=750)
+                for i in range(1, len(windows) + 1):
+                    norm = np.sqrt(ref["W1xW1"][60:] * ref[f"W{i}xW{i}"][60:])
+                    self.assertLess(np.max(np.abs(cls[f"W1xW{i}"][60:] - ref[f"W1xW{i}"][60:]) / norm), tol)
+
+        # In Limber the partial time interval at a shared boundary enters the product only once.
+        pars.SourceTerms.counts_evolve = False
+        pars.SourceTerms.limber_windows = True
+        pars.SourceWindows = [tophat(0.8, 1.2), tophat(0.8, 1.28)]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=750)
+        refined = pars.copy()
+        refined.Accuracy.TimeStepBoost = 3
+        ref = camb.get_results(refined).get_source_cls_dict(lmax=750)
+        for key in ("W1xW1", "W1xW2"):
+            np.testing.assert_allclose(cls[key][650:], ref[key][650:], rtol=3e-4)
 
         # No spurious redshift distortion power without the density term or with the lower accuracy target either
         pars.SourceWindows = [tophat(0.8, 1.2)]
-        pars.SourceTerms.limber_windows = True
+        pars.Accuracy.SourceLimberBoost = 0.2  # force the early switch
         total = camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:]
         pars.SourceTerms.counts_density = False
         self.assertLess(np.max(camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:] / total), 0.02)
@@ -2525,6 +2538,63 @@ class CambTest(unittest.TestCase):
         finally:
             camb.config.AccuracyTarget = accuracy_target
         np.testing.assert_allclose(low, total, rtol=0.1)
+
+    def testTopHatRedshiftDistortions(self):
+        # Compare with direct projection onto j_l and its derivatives, without differentiating the
+        # window. A top hat used to give order-unity errors that varied with the time grid.
+        from scipy.interpolate import CubicSpline
+        from scipy.special import roots_legendre, spherical_jn
+
+        pars = camb.set_params(
+            H0=67, ombh2=0.0224, omch2=0.12, lmax=300, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
+        )
+        pars.SourceTerms.counts_ISW = False
+        pars.SourceTerms.counts_timedelay = False
+        pars.SourceTerms.counts_potential = False
+        bias = 1.5
+        nodes, weights = roots_legendre(36)
+        z = 0.5 - 0.01 * nodes
+        matter = pars.copy()
+        matter.WantCls = False
+        matter.set_matter_power(redshifts=z, kmax=1, k_per_logint=100)
+        results = camb.get_results(matter)
+        transfer = results.get_matter_transfer_data()
+        chi = results.comoving_radial_distance(z)
+        H = results.h_of_z(z) / (1 + z)
+        dk = 1.5 / chi.max()
+        k = np.arange(dk / 2, 1, dk)
+        indices = np.array([model.Transfer_cdm, model.Transfer_Newt_vel_cdm, model.Transfer_Psi_N]) - 1
+        cdm, vel, psi = CubicSpline(np.log(transfer.q), transfer.transfer_data[indices], axis=1)(np.log(k))
+        delta = cdm * k[:, None] ** 2
+        sigma = -vel * H * k[:, None]
+        x = k[:, None] * chi
+        power = pars.scalar_power(k) * dk / k
+        ells = [2, 30, 100, 300]
+        reference = {False: [], True: []}
+        for ell in ells:
+            j = spherical_jn(ell, x)
+            dj = spherical_jn(ell - 1, x) - (ell + 1) * j / x
+            ddj = (ell * (ell + 1) / x**2 - 1) * j - 2 * dj / x
+            density = (bias * delta - 3 * H * sigma / k[:, None]) * j
+            rsd = k[:, None] * sigma / H * ddj
+            # For counts_evolve the population is the observed distribution. Integrating its derivative
+            # by parts cancels the j'' term and leaves a j' term via sigma' + H sigma = k Psi.
+            evolved = ((2 / chi + H) * sigma / k[:, None] - psi) * j + k[:, None] * psi / H * dj
+            for evolve, term in ((False, rsd), (True, evolved)):
+                window = np.sum((density + term) * weights / 2, axis=1)
+                reference[evolve].append(2 * ell * (ell + 1) * np.dot(power, window**2))
+
+        z = np.linspace(0.49, 0.51, 101)
+        top_hat = sources.SplinedSourceWindow(z=z, W=np.ones_like(z), bias=bias)
+        neighbour = sources.GaussianSourceWindow(redshift=0.51, sigma=0.002)
+        for evolve, ref in reference.items():
+            pars.SourceTerms.counts_evolve = evolve
+            pars.SourceTerms.counts_velocity = evolve
+            for windows in ([top_hat], [top_hat, neighbour]):
+                with self.subTest(evolve=evolve, windows=len(windows)):
+                    pars.SourceWindows = windows
+                    cls = camb.get_results(pars).get_source_cls_dict(lmax=300)
+                    np.testing.assert_allclose(cls["W1xW1"][ells], ref, rtol=2e-3)
 
     def testWindowPeakAtZeroRedshift(self):
         # The largest W(z) being at z=0 must not give an infinite k range

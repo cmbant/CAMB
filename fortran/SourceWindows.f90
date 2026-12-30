@@ -78,11 +78,15 @@
         real(dl) tau, tau_start, tau_end, tau_peakstart, tau_peakend
         real(dl) sigma_tau ! approx width in conformal time (set by code)
         real(dl) chi0, chimin
+        logical :: sharp_counts_edge = .false. ! significant jump at the end of a tabulated counts window
+        integer :: edge_step(2) = 0 ! first and last samples with partial quadrature intervals
+        real(dl) :: edge_weight(2) = 1
         integer :: mag_index = 0 ! The index into the extra sources used for adding magnification to counts
         ! Index (after the sources integrated over l) of the density-only source for the Limber approximation, or 0
         integer :: limber_dens_index = 0
         real(dl), dimension(:), allocatable :: winF, wing, wing2, wingtau, dwing, dwing2, dwingtau, ddwing, ddwing2, &
-            ddwingtau, winV, dwinV, ddwinV, win_lens, comoving_density_ev
+            ddwingtau, winV, dwinV, ddwinV, win_lens
+        real(dl), allocatable :: comoving_density_ev(:) ! wing times the evolution rate d ln(a^3 n_s)/d eta
         real(dl) Fq, optical_depth_21
         logical has_lensing_window
     end type TRedWin
