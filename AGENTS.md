@@ -36,6 +36,7 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 - **Default test:** `python -m unittest camb.tests.camb_test`. This takes about a minute with four cores, allow enough timeout.
   - After changing the perturbation equations or their evolution also run `camb.tests.batched_evolution_test`.
   - Do **not** run `camb.tests.hmcode_test` unless specifically relevant.
+  - Only add tests worth their run time (at most a few seconds each), extending existing ones where possible.
 - **Long test** against precomputed results: `python fortran/tests/run_tests.py`, which calls `CAMB_test_files.py`. Only run this if explicitly asked.
 - For (hyper-)spherical Bessel functions and other mathutils run `python -m unittest camb.tests.mathutils_test`.
 
