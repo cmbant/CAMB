@@ -558,14 +558,16 @@ class CAMBparams(F2003Class):
 
         :param num_nodes: number of node frequencies at which the photon perturbations are calculated, from which those
                           at other frequencies are interpolated, or 0 to turn Rayleigh scattering off. The default 3
-                          is accurate to 1e-4 of the Rayleigh signal up to 800 GHz (and better than 1e-3 to 900 GHz),
-                          4 can be used up to 1000 GHz, and 2 is faster with 1% accuracy up to 800 GHz.
+                          is accurate to about 2e-4 of the Rayleigh signal up to 800 GHz (and 2e-3 at 900 GHz),
+                          4 can be used up to 1000 GHz, and 2 is faster with 2% accuracy up to 800 GHz.
         :param baryon_coupling: include the effect of Rayleigh scattering on the baryons and metric
-        :param helium_ratio: Rayleigh cross section of neutral helium divided by that of neutral hydrogen
+        :param helium_ratio: Rayleigh cross section of neutral helium divided by that of neutral hydrogen (0 to 1)
         :return: self
         """
         if num_nodes not in (0, 2, 3, 4):
             raise CAMBValueError("Rayleigh num_nodes must be 0, 2, 3 or 4")
+        if not 0 <= helium_ratio <= 1:
+            raise CAMBValueError("Rayleigh helium_ratio must be between 0 and 1")
         self.Rayleigh.num_nodes = num_nodes
         self.Rayleigh.baryon_coupling = baryon_coupling
         self.Rayleigh.helium_ratio = helium_ratio

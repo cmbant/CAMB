@@ -211,7 +211,7 @@
         ! Spectra of the Rayleigh scattering signal, (l, CT_Temp:CT_Cross, p, q) for field 1 of p and field 2 of q, where 0 is
         ! the primary (low-frequency limit) and p > 0 is the change from this at node frequency p
         real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh
-        ! The same for the lensed spectra, only calculated when requested (see lensing LensRayleighCls)
+        ! The same for the lensed spectra (see lensing LensRayleighCls)
         real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh_lensed
         ! and for tensors, including BB
         real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh_tensor
@@ -824,6 +824,8 @@
         if (P%SourceTerms%line_reionization) &
             call GlobalError('Rayleigh scattering is not supported with 21cm line_reionization', &
             error_unsupported_params)
+        if (.not. (P%Rayleigh%helium_ratio >= 0 .and. P%Rayleigh%helium_ratio <= 1)) &
+            call GlobalError('Rayleigh helium_ratio must be between 0 and 1', error_unsupported_params)
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)

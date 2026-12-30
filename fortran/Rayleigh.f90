@@ -15,8 +15,8 @@
     private
 
     integer, parameter, public :: max_rayleigh_nodes = 4
-    ! Observed node frequencies (GHz) for each number of nodes. The error in D is at most about 1e-2 (2 nodes) or 1e-4 (3)
-    ! up to 800 GHz, or 2e-4 up to 1000 GHz (4)
+    ! Observed node frequencies (GHz) for each number of nodes. The error in D is at most about 2e-2 (2 nodes) or 2e-4 (3)
+    ! up to 800 GHz, or 5e-4 up to 1000 GHz (4)
     real(dl), parameter :: node_frequencies(max_rayleigh_nodes, 2:max_rayleigh_nodes) = reshape( &
         [400._dl, 800._dl, 0._dl, 0._dl, 300._dl, 650._dl, 800._dl, 0._dl, 300._dl, 600._dl, 800._dl, 1000._dl], &
         [max_rayleigh_nodes, max_rayleigh_nodes - 1])

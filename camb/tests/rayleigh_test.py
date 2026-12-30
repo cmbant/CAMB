@@ -500,6 +500,8 @@ class RayleighTest(unittest.TestCase):
                 camb.get_results(self._params(**kwargs))
         with self.assertRaises(CAMBValueError):
             camb.CAMBparams().set_rayleigh(5)
+        with self.assertRaises(CAMBValueError):
+            camb.CAMBparams().set_rayleigh(helium_ratio=-1)
         pars = self._params()
         pars.Rayleigh.num_nodes = 7
         with self.assertRaisesRegex(CAMBError, "num_nodes"):
@@ -520,6 +522,14 @@ class RayleighTest(unittest.TestCase):
         for frequency in (-1, 1300):
             with self.assertRaises(CAMBValueError):
                 data.get_rayleigh_cls([frequency], lensed=False)
+        with self.assertRaisesRegex(CAMBValueError, "bandpass"):
+            data.get_rayleigh_cls((np.linspace(300, 400, 11), np.ones(11)), lensed=False)
+        # results do not depend on later parameter changes
+        for lensed in (False, True):
+            before = data.get_rayleigh_cls([353], lensed=lensed, lmax=400)
+            data.Params.max_l, max_l = 3000, data.Params.max_l
+            np.testing.assert_array_equal(data.get_rayleigh_cls([353], lensed=lensed, lmax=400), before)
+            data.Params.max_l = max_l
         with self.assertLogs("camb.results", "WARNING"):
             data.get_rayleigh_cls([950], lensed=False)
         with self.assertRaisesRegex(CAMBError, "not been calculated"):

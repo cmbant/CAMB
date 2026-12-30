@@ -1422,25 +1422,27 @@ class CAMBdata(F2003Class):
         :return: numpy array CL[0:nfreq, 0:nfreq, 0:lmax+1, 0:4], where the last index is TT, EE, BB, TE
                  for the first field at the first frequency and the second field at the second
         """
-        n = CAMB_GetRayleighTensorNodes(byref(self))
-        if not n:
-            raise CAMBError(
-                "Rayleigh tensor power spectra have not been calculated (use CAMBparams.set_rayleigh and WantTensors)"
-            )
         if lmax is None:
             lmax = self.Params.max_l_tensor
-        res = np.empty((n + 1) ** 2 * (lmax + 1) * 4)
-        CAMB_SetRayleighTensorCls(byref(self), byref(c_int(lmax)), byref(c_int(n)), res)
-        cls = self._scale_rayleigh_cls(res, n, lmax, CMB_unit, raw_cl)
-        weights = self._rayleigh_weights(frequencies, n, difference)
+        cls = self._rayleigh_node_cls(2, lmax, CMB_unit, raw_cl)
+        weights = self._rayleigh_weights(frequencies, len(cls) - 1, difference)
         return np.einsum("ip,jq,pqlk->ijlk", weights, weights, cls, optimize=True)
 
-    def _scale_rayleigh_cls(self, res, n, lmax, CMB_unit, raw_cl):
+    def _rayleigh_node_cls(self, spectra, lmax, CMB_unit, raw_cl):
         """
-        Spectra of the primary and changes at each node as array [p, q, l, TT:TE] in the requested units, from the
-        Fortran-ordered flat array
+        Unlensed (spectra=0), lensed (1) or tensor (2) spectra of the primary and changes at each node as array
+        [p, q, l, TT:TE] in the requested units
         """
-        res = res.reshape((n + 1, n + 1, lmax + 1, 4)).swapaxes(0, 1).copy()
+        n = c_int(0)
+        CAMB_GetRayleighCls(byref(self), byref(c_int(spectra)), byref(c_int(lmax)), byref(n), np.empty(1))
+        if not n.value:
+            raise CAMBError(
+                f"{('Rayleigh', 'Rayleigh lensed', 'Rayleigh tensor')[spectra]} power spectra have not been calculated "
+                f"(use CAMBparams.set_rayleigh{' and WantTensors' if spectra == 2 else ''} before calculating results)"
+            )
+        res = np.empty((n.value + 1) ** 2 * (lmax + 1) * 4)
+        CAMB_GetRayleighCls(byref(self), byref(c_int(spectra)), byref(c_int(lmax)), byref(n), res)
+        res = res.reshape((n.value + 1, n.value + 1, lmax + 1, 4)).swapaxes(0, 1).copy()
         if raw_cl:
             ls = np.arange(1, lmax + 1, dtype=np.float64)
             res[:, :, 1:, :] /= (ls * (ls + 1) / (2 * np.pi))[:, np.newaxis]
@@ -1457,10 +1459,10 @@ class CAMBdata(F2003Class):
         set up with :meth:`.model.CAMBparams.set_rayleigh`. No further calculation is needed to change frequencies.
 
         Frequency 0 is the low-frequency limit, equal to :meth:`get_lensed_scalar_cls` (with the default lensing
-        method) or, if lensed is False, :meth:`get_unlensed_scalar_cls`. The first request for lensed spectra
-        does the lensing for all frequencies (using the full curved-sky method whatever the lensing_method setting).
+        method) or, if lensed is False, :meth:`get_unlensed_scalar_cls`. Lensed spectra always use the full curved-sky
+        method, whatever the lensing_method setting.
 
-        :param frequencies: list of observed frequencies in GHz. An element can instead be a pair of arrays
+        :param frequencies: list of observed frequencies in GHz. An element can instead be a pair (tuple) of arrays
                (frequencies, weights) defining a bandpass, where the weights are for thermodynamic (CMB) temperature
         :param lensed: lensed spectra (requires Params.DoLensing)
         :param CMB_unit: scale results from dimensionless. Use 'muK' for :math:`\mu K^2` units for CMB :math:`C_\ell`
@@ -1473,20 +1475,11 @@ class CAMBdata(F2003Class):
                  for the first field at the first frequency and the second field at the second (so the TE entry is
                  :math:`T_i E_j`, not symmetric in the frequencies). Unlensed BB is zero.
         """
-        n = CAMB_GetRayleighNodes(byref(self))
-        if not n:
-            raise CAMBError("Rayleigh power spectra have not been calculated (use CAMBparams.set_rayleigh)")
-        weights = self._rayleigh_weights(frequencies, n, difference)
         if lensed:
             self._check_lensed_scalars()
         lmax = self._lmax_setting(lmax, unlensed=not lensed)
-        res = np.empty((n + 1) ** 2 * (lmax + 1) * 4)
-        if lensed:
-            CAMB_SetRayleighLensedCls(byref(self), byref(c_int(lmax)), byref(c_int(n)), res)
-            config.check_global_error("get_rayleigh_cls")
-        else:
-            CAMB_SetRayleighCls(byref(self), byref(c_int(lmax)), byref(c_int(n)), res)
-        cls = self._scale_rayleigh_cls(res, n, lmax, CMB_unit, raw_cl)
+        cls = self._rayleigh_node_cls(1 if lensed else 0, lmax, CMB_unit, raw_cl)
+        weights = self._rayleigh_weights(frequencies, len(cls) - 1, difference)
         return np.einsum("ip,jq,pqlk->ijlk", weights, weights, cls, optimize=True)
 
     @staticmethod
@@ -1502,6 +1495,11 @@ class CAMBdata(F2003Class):
         for i, frequency in enumerate(frequencies):
             bandpass = not np.isscalar(frequency)
             if bandpass:
+                if len(frequency) != 2:
+                    raise CAMBValueError(
+                        "Rayleigh frequencies must be a list, each a number or a (frequencies, weights) bandpass pair "
+                        "(use [bandpass] for a single bandpass)"
+                    )
                 nu, window = (np.asarray(x, dtype=np.float64) for x in frequency)
                 if nu.ndim != 1 or nu.shape != window.shape or nu.size < 2:
                     raise CAMBValueError("Rayleigh bandpass must be a pair of 1D arrays (frequencies, weights)")
@@ -1515,7 +1513,7 @@ class CAMBdata(F2003Class):
             max_nu = max(max_nu, used_nu.max())
             w = np.empty(nu.size * n)
             nu = np.ascontiguousarray(nu)
-            CAMB_RayleighWeights(byref(c_int(n)), byref(c_int(nu.size)), nu, np.empty(n), w)
+            CAMB_RayleighWeights(byref(c_int(n)), byref(c_int(nu.size)), nu, w)
             w = w.reshape((-1, n)).T
             weights[i, 1:] = trapezoid(w * window, nu) / trapezoid(window, nu) if bandpass else w[:, 0]
             if not difference or (not bandpass and frequency == 0):
@@ -2332,21 +2330,8 @@ CAMB_SetUnlensedScalarArray.argtypes = [
 
 del _set_cl_args
 
-CAMB_GetRayleighNodes = camblib.__handles_MOD_camb_getrayleighnodes
-CAMB_GetRayleighNodes.argtypes = [POINTER(CAMBdata)]
-CAMB_GetRayleighNodes.restype = c_int
-
-CAMB_SetRayleighCls = camblib.__handles_MOD_camb_setrayleighcls
-CAMB_SetRayleighCls.argtypes = [POINTER(CAMBdata), int_arg, int_arg, numpy_1d]
-CAMB_SetRayleighLensedCls = camblib.__handles_MOD_camb_setrayleighlensedcls
-CAMB_SetRayleighLensedCls.argtypes = [POINTER(CAMBdata), int_arg, int_arg, numpy_1d]
-
-CAMB_GetRayleighTensorNodes = camblib.__handles_MOD_camb_getrayleightensornodes
-CAMB_GetRayleighTensorNodes.argtypes = [POINTER(CAMBdata)]
-CAMB_GetRayleighTensorNodes.restype = c_int
-
-CAMB_SetRayleighTensorCls = camblib.__handles_MOD_camb_setrayleightensorcls
-CAMB_SetRayleighTensorCls.argtypes = [POINTER(CAMBdata), int_arg, int_arg, numpy_1d]
+CAMB_GetRayleighCls = camblib.__handles_MOD_camb_getrayleighcls
+CAMB_GetRayleighCls.argtypes = [POINTER(CAMBdata), int_arg, int_arg, int_arg, numpy_1d]
 
 CAMB_GetRayleighTransfers = camblib.__handles_MOD_camb_getrayleightransfers
 CAMB_GetRayleighTransfers.argtypes = [POINTER(CAMBdata), int_arg, numpy_1d]
@@ -2355,7 +2340,7 @@ CAMB_GetRayleighThermo = camblib.__handles_MOD_camb_getrayleighthermo
 CAMB_GetRayleighThermo.argtypes = [POINTER(CAMBdata), int_arg, int_arg] + [numpy_1d] * 5
 
 CAMB_RayleighWeights = camblib.__handles_MOD_camb_rayleighweights
-CAMB_RayleighWeights.argtypes = [int_arg, int_arg, numpy_1d, numpy_1d, numpy_1d]
+CAMB_RayleighWeights.argtypes = [int_arg, int_arg, numpy_1d, numpy_1d]
 
 CAMBdata_TestRayleighMomentum = camblib.__handles_MOD_cambdata_testrayleighmomentum
 CAMBdata_TestRayleighMomentum.argtypes = [POINTER(CAMBdata), d_arg, d_arg, d_arg]

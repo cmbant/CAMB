@@ -55,17 +55,17 @@ Conventions
   :math:`10^{-4}` in the small-scale CMB spectra).
 * The drag epoch :math:`z_{\rm drag}` and sound horizon :math:`r_{\rm drag}` include Rayleigh scattering if
   ``baryon_coupling`` is set. The last-scattering quantities (:math:`z_*`, :math:`r_*`, :math:`\theta_*`) are
-  defined with Thomson scattering only.
+  defined with Thomson scattering only, so they are the
+  low-frequency limit.
 * Rayleigh scattering after reionization starts is neglected (the neutral fraction is then small).
-* Lensed spectra are calculated on the first request, using the full curved-sky method whatever the
-  ``lensing_method``. The lensing potential is the usual one.
+* Lensed spectra are calculated using the full curved-sky method whatever the ``lensing_method``. The lensing potential is the usual one.
 
 Accuracy and limitations
 ------------------------
 
-Interpolation in frequency with the default ``num_nodes=3`` gives errors of about :math:`10^{-4}` of the Rayleigh
-signal up to 800 GHz, and less than :math:`10^{-3}` up to 900 GHz. ``num_nodes=4`` can be used up to 1000 GHz, and
-``num_nodes=2`` is faster and accurate to 1% of the signal up to 800 GHz. A warning is logged for higher frequencies than
+Interpolation in frequency with the default ``num_nodes=3`` gives errors of at most about :math:`2\times 10^{-4}`
+of the Rayleigh signal up to 800 GHz, increasing to :math:`2\times 10^{-3}` at 900 GHz. ``num_nodes=4`` can be used up to 1000 GHz, and
+``num_nodes=2`` is faster and accurate to 2% of the signal up to 800 GHz. A warning is logged for higher frequencies than
 are accurate, and frequencies above 1200 GHz are not allowed.
 
 A bandpass is usually well approximated by a single effective frequency :math:`\langle\nu^4\rangle^{1/4}`, but not by its

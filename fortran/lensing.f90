@@ -93,7 +93,7 @@
 
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
-        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, LensRayleighCls, &
+        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
         GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetFullSkyCGrads, GetFullSkyCGradsWithSpectrum, &
         GetFlatSkyCGradGrads, GetFlatSkyCGradGradsWithSpectrum, GetFullSkyCGradGrads, GetFullSkyCGradGradsWithSpectrum
 
@@ -134,6 +134,7 @@
     else
         error stop 'Unknown lensing method'
     end if
+    if (allocated(State%CLdata%Cl_rayleigh) .and. global_error_flag == 0) call LensRayleighCls(State)
 
     end subroutine lens_Cls
 
@@ -1162,6 +1163,7 @@
         call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, lmax, &
             lmax_phi, lmax_out, transforms)
 
+        if (allocated(CL%Cl_rayleigh_lensed)) deallocate(CL%Cl_rayleigh_lensed)
         allocate(CL%Cl_rayleigh_lensed(lmin:lmax_out, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
         do q = 0, n
             do p = 0, n

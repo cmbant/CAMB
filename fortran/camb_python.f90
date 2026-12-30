@@ -685,83 +685,43 @@
 
     end subroutine CAMB_SetUnlensedScalCls
 
-    function CAMB_GetRayleighNodes(Data) result(n)
-    ! Number of Rayleigh node frequencies in the calculated spectra, zero if there are none
+    subroutine CAMB_GetRayleighCls(Data, spectra, lmax, n, cls)
+    ! Get spectra of the Rayleigh scattering signal at each node, cls(TT:TE, l, p, q), see TCLdata: unlensed if
+    ! spectra = 0, lensed if 1, or tensor if 2. If n is zero on input, instead just set it to the number of nodes
+    ! (zero if not calculated). Uses the stored array sizes, as Data%CP may have changed since the calculation.
     type(CAMBdata) :: Data
-    integer n
-
-    n = 0
-    if (allocated(Data%CLdata%Cl_rayleigh)) n = ubound(Data%CLdata%Cl_rayleigh, 3)
-
-    end function CAMB_GetRayleighNodes
-
-    subroutine CAMB_SetRayleighCls(Data, lmax, n, cls)
-    ! Spectra of the Rayleigh scattering signal at each node, cls(TT:TE, l, p, q), see TCLdata (n from CAMB_GetRayleighNodes)
-    type(CAMBdata) :: Data
-    integer, intent(in) :: lmax, n
+    integer, intent(in) :: spectra, lmax
+    integer, intent(inout) :: n
     real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
-    integer l, p, q, lmx
 
+    associate(CL => Data%CLdata)
+        if (spectra == 0 .and. allocated(CL%Cl_rayleigh)) call GetCls(CL%Cl_rayleigh)
+        if (spectra == 1 .and. allocated(CL%Cl_rayleigh_lensed)) call GetCls(CL%Cl_rayleigh_lensed)
+        if (spectra == 2 .and. allocated(CL%Cl_rayleigh_tensor)) call GetCls(CL%Cl_rayleigh_tensor)
+    end associate
+
+    contains
+
+    subroutine GetCls(arr)
+    real(dl), allocatable, intent(in) :: arr(:, :, :, :)
+    integer l, p, q
+
+    if (n == 0) then
+        n = ubound(arr, 3)
+        return
+    end if
     cls = 0
-    lmx = min(Data%CP%Max_l, lmax)
     do q = 0, n
         do p = 0, n
-            do l = Data%CP%Min_l, lmx
-                cls(:, l, p, q) = Data%CLdata%Cl_rayleigh(l, :, p, q)
+            do l = lbound(arr, 1), min(ubound(arr, 1), lmax)
+                cls(:, l, p, q) = arr(l, :, p, q)
             end do
         end do
     end do
 
-    end subroutine CAMB_SetRayleighCls
+    end subroutine GetCls
 
-    subroutine CAMB_SetRayleighLensedCls(Data, lmax, n, cls)
-    ! As CAMB_SetRayleighCls for the lensed spectra, calculating them if that has not been done already
-    type(CAMBdata) :: Data
-    integer, intent(in) :: lmax, n
-    real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
-    integer l, p, q, lmx
-
-    cls = 0
-    if (.not. allocated(Data%CLdata%Cl_rayleigh_lensed)) call LensRayleighCls(Data)
-    if (.not. allocated(Data%CLdata%Cl_rayleigh_lensed)) return
-    lmx = min(Data%CLdata%lmax_lensed, lmax)
-    do q = 0, n
-        do p = 0, n
-            do l = Data%CP%Min_l, lmx
-                cls(:, l, p, q) = Data%CLdata%Cl_rayleigh_lensed(l, :, p, q)
-            end do
-        end do
-    end do
-
-    end subroutine CAMB_SetRayleighLensedCls
-
-    function CAMB_GetRayleighTensorNodes(Data) result(n)
-    type(CAMBdata) :: Data
-    integer n
-
-    n = 0
-    if (allocated(Data%CLdata%Cl_rayleigh_tensor)) n = ubound(Data%CLdata%Cl_rayleigh_tensor, 3)
-
-    end function CAMB_GetRayleighTensorNodes
-
-    subroutine CAMB_SetRayleighTensorCls(Data, lmax, n, cls)
-    ! As CAMB_SetRayleighCls for tensors
-    type(CAMBdata) :: Data
-    integer, intent(in) :: lmax, n
-    real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
-    integer l, p, q, lmx
-
-    cls = 0
-    lmx = min(Data%CP%Max_l_tensor, lmax)
-    do q = 0, n
-        do p = 0, n
-            do l = Data%CP%Min_l, lmx
-                cls(:, l, p, q) = Data%CLdata%Cl_rayleigh_tensor(l, :, p, q)
-            end do
-        end do
-    end do
-
-    end subroutine CAMB_SetRayleighTensorCls
+    end subroutine CAMB_GetRayleighCls
 
     subroutine CAMB_GetRayleighTransfers(Data, n, delta)
     ! Testing: transfer functions of the signal at each node, on the q and l of the scalar CMB transfer functions
@@ -774,15 +734,14 @@
 
     end subroutine CAMB_GetRayleighTransfers
 
-    subroutine CAMB_RayleighWeights(n, num, nu, nodes, weights)
+    subroutine CAMB_RayleighWeights(n, num, nu, weights)
     ! Interpolation weights of the n node frequencies for the change due to Rayleigh scattering at each nu (GHz)
     use RayleighScattering
     integer, intent(in) :: n, num
     real(dl), intent(in) :: nu(num)
-    real(dl), intent(out) :: nodes(n), weights(n, num)
+    real(dl), intent(out) :: weights(n, num)
     integer i
 
-    nodes = RayleighNodes(n)
     do i = 1, num
         weights(:, i) = RayleighWeights(n, nu(i))
     end do
