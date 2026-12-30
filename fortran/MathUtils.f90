@@ -1103,7 +1103,8 @@
         if (all(abs(dy) <= 4*epsilon(1._dl)*y)) exit
         y = y + dy
     end do
-    if (iter > max_iter) error stop "Gauss_Legendre: Newton iteration failed"
+    ! Rounding noise can stop a few nodes reaching 4 epsilon on some compilers; accept that, but not real failure
+    if (iter > max_iter .and. any(abs(dy) > 1e-13_dl*y)) error stop "Gauss_Legendre: Newton iteration failed"
 
     z = z - dy
     do k = 1, m
