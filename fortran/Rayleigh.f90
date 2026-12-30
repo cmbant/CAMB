@@ -32,6 +32,12 @@
     real(dl), parameter :: max_x = 0.7_dl
     real(dl), parameter :: interpolation_z = 1090._dl ! redshift of the cross-section used for interpolation
 
+    ! FOR TESTS ONLY (frequency in GHz if non-zero, used when the thermal history is calculated). Treat all photons as
+    ! having this frequency in the effect on the baryons and metric. If also num_nodes = 0, instead add the Rayleigh
+    ! opacity at this frequency to the Thomson one everywhere, so that the standard calculation gives the spectra at this
+    ! frequency (not with Evolve_baryon_cs, which gets x_e from the opacity)
+    real(dl), public :: rayleigh_test_frequency = 0
+
     public RayleighCrossSection, RayleighNodes, RayleighWeights, RayleighSpectrumWeights
 
     contains

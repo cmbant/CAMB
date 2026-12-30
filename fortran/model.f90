@@ -110,11 +110,6 @@
         logical :: baryon_coupling = .true.
         ! Ratio of the neutral helium and neutral hydrogen Rayleigh cross-sections
         real(dl) :: helium_ratio = 0.1_dl
-        ! FOR TESTS ONLY (frequency in GHz if non-zero). Treat all photons as having this frequency in the effect on
-        ! the baryons and metric. If also num_nodes = 0, instead add the Rayleigh opacity at this frequency to the
-        ! Thomson one everywhere, so that the standard calculation gives the spectra at this frequency (not with
-        ! Evolve_baryon_cs, which gets x_e from the opacity)
-        real(dl) :: test_frequency = 0
     end type TRayleighParams
 
     ! Non-linear corrections, either just P(k), or just CMB lensing/sources, or both

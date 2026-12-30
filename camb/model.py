@@ -312,14 +312,6 @@ class RayleighParams(CAMB_Structure):
         ),
         ("baryon_coupling", c_bool, "include the effect of Rayleigh scattering on the baryons and metric"),
         ("helium_ratio", c_double, "Rayleigh cross section of neutral helium divided by that of neutral hydrogen"),
-        (
-            "test_frequency",
-            c_double,
-            (
-                "for tests only (GHz): include the effect on the baryons as if all photons had this frequency, "
-                "or if num_nodes is 0, add the Rayleigh opacity at this frequency to the Thomson opacity"
-            ),
-        ),
     )
 
 
@@ -572,7 +564,6 @@ class CAMBparams(F2003Class):
         self.Rayleigh.num_nodes = num_nodes
         self.Rayleigh.baryon_coupling = baryon_coupling
         self.Rayleigh.helium_ratio = helium_ratio
-        self.Rayleigh.test_frequency = 0
         return self
 
     def set_initial_power_function(

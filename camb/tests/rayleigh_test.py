@@ -5,6 +5,7 @@ import os
 import pickle
 import tempfile
 import unittest
+from contextlib import contextmanager
 from fractions import Fraction
 from math import factorial
 
@@ -97,11 +98,22 @@ class RayleighTest(unittest.TestCase):
         camb.config.batched_k_evolution = self.batched
 
     @staticmethod
-    def _params(num_nodes=3, lmax=1000, coupling=True, test_frequency=0.0, lensing=True, **kwargs):
+    def _params(num_nodes=3, lmax=1000, coupling=True, lensing=True, **kwargs):
         pars = camb.set_params(lmax=lmax, DoLensing=lensing, **(_pars | kwargs))
         pars.set_rayleigh(num_nodes, baryon_coupling=coupling)
-        pars.Rayleigh.test_frequency = test_frequency
         return pars
+
+    @contextmanager
+    def _single_frequency(self, nu):
+        """
+        Calculate results as if all photons had frequency nu: only for the baryons and metric with Rayleigh scattering
+        on, or with num_nodes=0 by adding the Rayleigh opacity at nu to the Thomson opacity
+        """
+        camb.config._rayleigh_test_frequency = nu
+        try:
+            yield
+        finally:
+            camb.config._rayleigh_test_frequency = 0
 
     def test_thermodynamics(self):
         coefficients = cross_section_coefficients()
@@ -253,9 +265,10 @@ class RayleighTest(unittest.TestCase):
             (3, 750, 2e-4),
             (4, 900, 5e-4),
         ):
-            reference = camb.get_results(self._params(0, lmax, test_frequency=nu, lensing=False, lSampleBoost=3))
+            with self._single_frequency(nu):
+                reference = camb.get_results(self._params(0, lmax, lensing=False, lSampleBoost=3))
+                data = camb.get_results(self._params(num_nodes, lmax, lensing=False, lSampleBoost=3))
             expected = reference.get_unlensed_scalar_cls(lmax)[2:]
-            data = camb.get_results(self._params(num_nodes, lmax, test_frequency=nu, lensing=False, lSampleBoost=3))
             actual = data.get_rayleigh_cls(nu, lensed=False, lmax=lmax)[0, 0, 2:]
             np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=tolerance)
             np.testing.assert_allclose(actual[:, 1], expected[:, 1], rtol=tolerance)
@@ -410,10 +423,9 @@ class RayleighTest(unittest.TestCase):
 
         # lensed spectra of a run with all photons at one frequency
         for i, nu, tolerance in ((1, 353, 1e-4), (2, 545, 5e-4)):
-            pars = self._params(lmax=lmax, test_frequency=nu)
-            actual = camb.get_results(pars).get_rayleigh_cls(nu, lmax=lmax)[0, 0, 2:]
-            pars.Rayleigh.num_nodes = 0
-            expected = camb.get_results(pars).get_lensed_scalar_cls(lmax)[2:]
+            with self._single_frequency(nu):
+                actual = camb.get_results(self._params(lmax=lmax)).get_rayleigh_cls(nu, lmax=lmax)[0, 0, 2:]
+                expected = camb.get_results(self._params(0, lmax)).get_lensed_scalar_cls(lmax)[2:]
             np.testing.assert_allclose(actual[:, :3], expected[:, :3], rtol=tolerance)
             scale = np.sqrt(expected[:, 0] * expected[:, 1])
             self.assertLess(np.max(np.abs(actual[:, 3] - expected[:, 3]) / scale), tolerance)
@@ -471,10 +483,9 @@ class RayleighTest(unittest.TestCase):
         np.testing.assert_allclose(ratio, (353 / 217) ** 4, rtol=0.03)
 
         # all photons at one frequency
-        pars = self._params(test_frequency=545, **kwargs)
-        actual = camb.get_results(pars).get_rayleigh_tensor_cls(545)[0, 0, 2:]
-        pars.Rayleigh.num_nodes = 0
-        expected = camb.get_results(pars).get_tensor_cls()[2:]
+        with self._single_frequency(545):
+            actual = camb.get_results(self._params(**kwargs)).get_rayleigh_tensor_cls(545)[0, 0, 2:]
+            expected = camb.get_results(self._params(0, **kwargs)).get_tensor_cls()[2:]
         for i, tolerance in ((0, 2.5e-4), (1, 1e-3), (2, 1.5e-5)):
             np.testing.assert_allclose(actual[:, i], expected[:, i], rtol=tolerance)
         scale = np.sqrt(expected[:, 0] * expected[:, 1])
@@ -500,9 +511,6 @@ class RayleighTest(unittest.TestCase):
             pars.set_rayleigh(0)
             camb.write_ini(pars, ini)
             self.assertEqual(camb.read_ini(ini).Rayleigh.num_nodes, 0)
-            pars.Rayleigh.test_frequency = 353
-            with self.assertRaisesRegex(CAMBValueError, "test_frequency"):
-                camb.write_ini(pars, ini)
 
     def test_errors(self):
         for kwargs, message in (({"omk": 0.01}, "same thetastar"), ({"WantVectors": True, "mnu": 0}, "vector modes")):
@@ -512,9 +520,8 @@ class RayleighTest(unittest.TestCase):
             camb.CAMBparams().set_rayleigh(5)
         with self.assertRaises(CAMBValueError):
             camb.CAMBparams().set_rayleigh(helium_ratio=-1)
-        self.assertEqual(self._params(test_frequency=353).set_rayleigh(0).Rayleigh.test_frequency, 0)
-        with self.assertRaisesRegex(CAMBError, "test_frequency"):
-            camb.get_results(self._params(test_frequency=-5))
+        with self._single_frequency(-5), self.assertRaisesRegex(CAMBError, "test_frequency"):
+            camb.get_results(self._params())
         pars = self._params()
         pars.Rayleigh.num_nodes = 7
         with self.assertRaisesRegex(CAMBError, "num_nodes"):

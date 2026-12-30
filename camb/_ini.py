@@ -173,7 +173,6 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
     _update_source_terms_ini(params, state)
 
     if params.Rayleigh.num_nodes:
-        # (test_frequency is only for tests, and not saved)
         state.write_fields(
             params.Rayleigh,
             names=("num_nodes", "baryon_coupling", "helium_ratio"),
