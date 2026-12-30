@@ -2496,6 +2496,9 @@
     real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, BessIntBoostL, tail_lmax, tau, fac
     logical :: scalar_lens, lens_cmb, narrow_window, used, any_cmb
+    ! Late time steps from n_skip + 1 to n_resume - 1 are not needed for T and E (if n_resume > 0)
+    integer :: n_skip, n_resume((max_bessels_l_index - 1)/bessel_block + 1, nq)
+    real(dl) :: k_radial, sums_late(bessel_block, 2)
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
     nsource = ThisSources%SourceNum
@@ -2556,6 +2559,12 @@
     end do
     if (full_bessel_integration) x_end = 1e30_dl
 
+    ! The late-time sources vary slowly, so where j_l oscillates with a large radial wavenumber
+    ! sqrt(k**2 - (l/chi)**2) the integral cancels. At high k only integrate T and E from recombination to the end of
+    ! the early ISW, and then near the peak of j_l at chi ~ l/k (for the correlation of the ISW with lensing).
+    k_radial = 0.1_dl*max(1._dl, BessIntBoost)
+    n_skip = State%TimeSteps%IndexOf(max(1000._dl, 1.5_dl*State%taurend))
+
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
     allocate(src(State%TimeSteps%npoints, 4:nsource, nq), J_all(bessel_block, State%TimeSteps%npoints))
@@ -2591,8 +2600,15 @@
                     call IntegrateBlock3(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src3(1, n1, i), sums(1, 1), sums(1, 2), sums(1, 3), J_all(1, n1))
                 else
+                    if (n_resume(jb, i) > 0) n = n_skip - n1 + 1
                     call IntegrateBlock2(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
                         src3(1, n1, i), sums(1, 1), sums(1, 2))
+                    if (n_resume(jb, i) > 0) then
+                        n1 = n_resume(jb, i)
+                        call IntegrateBlock2(n_end(jb, i) - n1 + 1, bessel_horner(1, 1, 1, jb), bes_index(n1, i), &
+                            left_weight(n1, i), src3(1, n1, i), sums_late(1, 1), sums_late(1, 2))
+                        sums(:, 1:2) = sums(:, 1:2) + sums_late
+                    end if
                 end if
             else
                 sums(:, :min(nsource, 3)) = 0
@@ -2708,6 +2724,15 @@
         n_start_win(jb, i) = max(n_start(jb, i), nwin)
         if (any(do_win(j1:j2, i) .and. .not. do_int(j1:j2))) n_start_win(jb, i) = nwin
         n_end(jb, i) = min(IV%SourceSteps, State%TimeSteps%IndexOf(State%tau0 - x_start(j1)/IV%q))
+        n_resume(jb, i) = 0
+        if (CP%WantScalars .and. nsource <= 3 .and. IV%q > k_radial .and. &
+            n_start(jb, i) <= n_skip .and. n_end(jb, i) > n_skip) then
+            if (nsource == 2 .or. all(limber_phi(j1:j2, i))) then
+                ! (the last multipole of the block peaks at the earliest time)
+                tmin = State%tau0 - (ls(j2) + 0.5_dl)/sqrt(IV%q**2 - k_radial**2)
+                if (tmin > State%TimeSteps%points(n_skip + 1)) n_resume(jb, i) = State%TimeSteps%IndexOf(tmin)
+            end if
+        end if
         n1 = min(n1, n_start(jb, i), n_start_win(jb, i))
         n2 = max(n2, n_end(jb, i))
     end do
