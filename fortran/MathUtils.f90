@@ -8,6 +8,8 @@
     integer, parameter, private :: MATHUTILS_OMP_GAUSS_THRESHOLD = 1024
     integer, parameter, private :: MATHUTILS_OMP_LEGENDRE_THRESHOLD = 8
 
+    private :: Gauss_Legendre_Newton, LegendreStep
+
     interface
     function obj_function(obj, x)
     ! Callback taking an arbitrary class instance; the callback does select type on obj.
@@ -940,8 +942,7 @@
     end function Newton_Raphson2
 
     subroutine Gauss_Legendre(x, w, n)
-    ! Get n-point Gauss-Legendre nodes x (in increasing order) and weights w on [-1, 1]. Errors are close to machine
-    ! precision, except for relative errors of weights of about 1e-13 for n < n_expand.
+    ! Get n-point Gauss-Legendre nodes x (in increasing order) and weights w on [-1, 1].
     ! (called directly from python, so keep this interface)
     !
     ! For n >= n_expand this uses a uniform expansion at fixed cost per node, as first done by
@@ -1062,45 +1063,53 @@
 
     end subroutine Gauss_Legendre
 
+    elemental subroutine LegendreStep(x, sin2, l, p, dp)
+    ! Advance P and P' from l-1 to l using sin2 = 1-x^2, without dividing by sin2 near the endpoints.
+    real(dl), intent(in) :: x, sin2
+    integer, intent(in) :: l
+    real(dl), intent(inout) :: p, dp
+    real(dl) :: prev
+
+    prev = p
+    p = x*prev - (sin2/l)*dp
+    dp = x*dp + l*prev
+
+    end subroutine LegendreStep
+
     subroutine Gauss_Legendre_Newton(x, w, n)
-    ! All n-point Gauss-Legendre nodes x and weights w on [-1, 1] by Newton iteration, evaluating P_n by its three-term
-    ! recurrence. This costs O(n) per node, so is only for small n. All the nodes are iterated together to vectorize.
+    ! Newton iteration for small n costs O(n) per node. Iterate all nodes together to vectorize.
     use constants, only: dl, const_pi
     integer, intent(in) :: n
     real(dl), intent(out) :: x(n), w(n)
-    real(dl), parameter :: tol = 1.0e-15_dl
     integer, parameter :: max_iter = 50
-    real(dl), dimension((n + 1)/2) :: p1, p2, p3, pp, z, dz
-    logical :: done((n + 1)/2)
+    real(dl), dimension((n + 1)/2) :: p, pp, z, y, dy, sin2
     integer :: j, k, m, iter
 
     m = (n + 1)/2
     do k = 1, m
-        z(k) = cos(const_pi*(k - 0.25_dl)/(n + 0.5_dl))
+        y(k) = 1 - cos(const_pi*(k - 0.25_dl)/(n + 0.5_dl))
     end do
-    done = .false.
 
+    ! Iterate in y = 1 - z so that 1 - z^2 retains relative accuracy for the outermost weights.
     do iter = 1, max_iter
-        p1 = 1._dl
-        p2 = 0._dl
+        z = 1 - y
+        sin2 = y*(2 - y)
+        p = 1
+        pp = 0
         do j = 1, n
-            p3 = p2
-            p2 = p1
-            p1 = (real(2*j - 1, dl)/j)*z*p2 - (real(j - 1, dl)/j)*p3
+            call LegendreStep(z, sin2, j, p, pp)
         end do
-        pp = n*(z*p1 - p2)/(z*z - 1._dl)
-        dz = p1/pp
-        where (.not. done) z = z - dz
-        where (abs(dz) <= tol) done = .true.
-        if (all(done)) exit
+        dy = p/pp
+        if (all(abs(dy) <= 4*epsilon(1._dl)*y)) exit
+        y = y + dy
     end do
     if (iter > max_iter) error stop "Gauss_Legendre: Newton iteration failed"
 
+    z = z - dy
     do k = 1, m
         x(k) = -z(k)
         x(n + 1 - k) = z(k)
-        ! pp is P_n' at the node, or within tol of it
-        w(k) = 2._dl/((1._dl - z(k)*z(k))*pp(k)*pp(k))
+        w(k) = 2._dl/(sin2(k)*pp(k)**2)
         w(n + 1 - k) = w(k)
     end do
     if (mod(n, 2) == 1) x(m) = 0
@@ -1109,7 +1118,7 @@
 
     subroutine Legendre_Table(x, P, dP, lmax, npoints)
     ! Legendre polynomials P_l(x_i) and derivatives dP_l(x_i)/dx for all 0 <= l <= lmax
-    ! at each of the npoints x values, requiring |x| < 1.
+    ! at each of the npoints x values, including x = +/-1.
     ! P and dP are (0:lmax, npoints) arrays (C-ordered (npoints, lmax+1) from python).
 
     use constants, only: dl
@@ -1119,7 +1128,7 @@
     real(dl), intent(in) :: x(npoints)
     real(dl), intent(out) :: P(0:lmax, npoints), dP(0:lmax, npoints)
     integer :: i, l
-    real(dl) :: rec_a(lmax), rec_b(lmax), xi, pmm, pmmp1, pl, rsin2
+    real(dl) :: rec_a(lmax), rec_b(lmax), xi, pmm, pmmp1, pl, dpl, sin2, rsin2
 
     ! P_l(x) = rec_a(l) x P_{l-1}(x) - rec_b(l) P_{l-2}(x), avoiding divisions in the recursion
     do l = 1, lmax
@@ -1128,7 +1137,7 @@
     end do
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(npoints >= MATHUTILS_OMP_LEGENDRE_THRESHOLD) &
-    !$OMP PRIVATE(i, l, xi, pmm, pmmp1, pl, rsin2)
+    !$OMP PRIVATE(i, l, xi, pmm, pmmp1, pl, dpl, sin2, rsin2)
     do i = 1, npoints
         xi = x(i)
         P(0, i) = 1._dl
@@ -1136,6 +1145,19 @@
         if (lmax < 1) cycle
         P(1, i) = xi
         dP(1, i) = 1._dl
+        ! Near the endpoints P(l-1) - x P(l) suffers cancellation. Advance P and P' together
+        ! there, using (1-x^2) P'(l-1) = l (x P(l-1) - P(l)).
+        if (abs(xi) > 0.99_dl) then
+            sin2 = (1._dl - xi)*(1._dl + xi)
+            pl = xi
+            dpl = 1._dl
+            do l = 2, lmax
+                call LegendreStep(xi, sin2, l, pl, dpl)
+                P(l, i) = pl
+                dP(l, i) = dpl
+            end do
+            cycle
+        end if
         rsin2 = 1._dl/(1._dl - xi*xi)
         pmm = 1._dl
         pmmp1 = xi
@@ -1429,7 +1451,7 @@
 
     function GetChiSquared(c_inv, Y, n) result(chi2)
     ! get dot_product(matmul(C_inv,Y), Y) efficiently assuming c_inv symmetric
-    ! Only uses elements below the diagonal, doing nblock columns together to make better use of memory bandwidth.
+    ! Only uses the lower triangle, doing nblock columns together to make better use of memory bandwidth.
     integer, intent(in) :: n
     real(dl), intent(in) :: Y(n)
     real(dl), intent(in) :: c_inv(n, n)
@@ -1445,9 +1467,9 @@
         ! triangle at the diagonal
         diag = 0
         do k = j, last
-            diag = diag + c_inv(k, k)*Y(k)**2
+            diag = diag + (c_inv(k, k)*Y(k))*Y(k)
             do i = k + 1, last
-                diag = diag + 2*c_inv(i, k)*Y(i)*Y(k)
+                diag = diag + 2*(c_inv(i, k)*Y(i))*Y(k)
             end do
         end do
         ! rows below (none if this is an incomplete block)
@@ -1490,55 +1512,57 @@
 
     nout = merge(4, n, dopol)
 
-    ! columns to start from, ending with l2 = 2 (as spin 2 is zero for l2 < 2). Spin zero is stable
-    ! so only starts from the last: the sums for more columns would take longer than the rest of the calculation.
+    ! Spin 2 restarts at a few columns, ending with l2 = 2. Spin zero starts just once at l2 = 0.
     nstart = 1
-    l2_start(1) = merge(lmax/restart_ratio, 2, dopol)
-    do while (l2_start(nstart) > 2)
-        l2_start(nstart + 1) = l2_start(nstart)/restart_ratio
-        nstart = nstart + 1
-    end do
-    l2_start(nstart) = 2
+    if (dopol) then
+        l2_start(1) = lmax/restart_ratio
+        do while (l2_start(nstart) > 2)
+            l2_start(nstart + 1) = l2_start(nstart)/restart_ratio
+            nstart = nstart + 1
+        end do
+        l2_start(nstart) = 2
+        M(:, 0:min(1, lmax), 2:4) = 0
+    end if
     allocate(start(0:2*lmax + 3, 0:1, nout, nstart))
 
     ! TT, TE and the coupled EE and EB can be done independently
     ngroup = merge(3, n, dopol)
 
-    M(:, 0:min(1, lmax), :) = 0
-
     !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(l1, l2, i, j, ix, col, l2_end)
-    !$OMP DO SCHEDULE(DYNAMIC, 8), COLLAPSE(2)
-    do i = 1, nstart
-        do l1 = 0, 2*lmax + 3
-            start(l1, :, :, i) = 0
-            do col = 0, 1
-                l2 = l2_start(i) - 1 + col
-                if (l1 >= l2 .and. l1 <= min(2*lmax - l2, l2 + lmax_w)) call direct_sum(l1, l2, start(l1, col, :, i))
+    if (dopol) then
+        !$OMP DO SCHEDULE(DYNAMIC, 8), COLLAPSE(2)
+        do i = 1, nstart
+            do l1 = 0, 2*lmax + 3
+                start(l1, :, 2:4, i) = 0
+                do col = 0, 1
+                    l2 = l2_start(i) - 1 + col
+                    if (l2 < 2 .or. l1 < l2 .or. l1 > min(2*lmax - l2, l2 + lmax_w)) cycle
+                    call direct_sum(l1, l2, start(l1, col, 2:4, i))
+                end do
             end do
         end do
-    end do
-    !$OMP END DO
+        !$OMP END DO
+    end if
 
     !$OMP DO SCHEDULE(DYNAMIC, 1), COLLAPSE(2)
     do i = 1, nstart
         do j = ngroup, 1, -1
-            l2_end = lmax
-            if (dopol .and. j > 1) then
-                if (i > 1) l2_end = l2_start(i - 1) - 1
-            else
-                ! spin zero
-                if (i < nstart) cycle
-                ! (l1 0 l1; 0 0 0)^2 = 1/(2*l1+1)
-                do l1 = 0, min(lmax, lmax_w)
-                    M(l1, 0, j) = W(l1, j)/(2*l1 + 1)
+            if (.not. dopol .or. j == 1) then
+                if (i > 1) cycle
+                ! (l1 0 l1; 0 0 0)^2 = 1/(2*l1+1). The l2 = -1 column has zero coefficient.
+                start(:, :, j, i) = 0
+                do l1 = 0, min(2*lmax, lmax_w)
+                    start(l1, 1, j, i) = W(l1, j)/(2*l1 + 1)
                 end do
-                if (lmax >= 1) M(1:lmax, 1, j) = start(1:lmax, 0, j, i)
-            end if
-            if (dopol .and. j == 3) then
-                call recurse_EE_EB(start(0, 0, 3, i), start(0, 0, 4, i), l2_start(i), l2_end)
+                call recurse_spin_zero(start(0, 0, j, i), 0, lmax, 0, M(0, 0, j))
             else
-                call recurse_spin_zero(start(0, 0, j, i), l2_start(i), l2_end, merge(2, 0, dopol .and. j == 2), &
-                    M(0, 0, j))
+                l2_end = lmax
+                if (i > 1) l2_end = l2_start(i - 1) - 1
+                if (j == 3) then
+                    call recurse_EE_EB(start(0, 0, 3, i), start(0, 0, 4, i), l2_start(i), l2_end)
+                else
+                    call recurse_spin_zero(start(0, 0, j, i), l2_start(i), l2_end, 2, M(0, 0, j))
+                end if
             end if
         end do
     end do
@@ -1563,28 +1587,21 @@
     contains
 
     subroutine direct_sum(l1, l2, res)
-    ! Couplings for l1 >= l2 by summing 3j symbols
+    ! Spin-2 couplings for l1 >= l2 >= 2 by summing 3j symbols
     integer, intent(in) :: l1, l2
-    real(dl), intent(out) :: res(nout)
+    real(dl), intent(out) :: res(2:)
     real(dl) :: threejj0(2*l2 + 1), threejj2(2*l2 + 1)
-    integer :: ix, lminus, nl
+    integer :: lminus, nl
 
     lminus = l1 - l2
     nl = min(lmax_w, l1 + l2) - lminus + 1
-    res = 0
     ! the m=0 3j vanishes unless l1+l2+l is even, and lminus has the parity of
     ! l1+l2, so only every other entry from lminus is non-zero
     call GetThreeJs(threejj0, l1, l2, 0, 0)
-    do ix = 1, ngroup
-        if (dopol .and. ix > 1) exit
-        res(ix) = sum(W(lminus:lminus + nl - 1:2, ix)*threejj0(1:nl:2)**2)
-    end do
-    if (dopol .and. l2 >= 2) then
-        call GetThreeJs(threejj2, l1, l2, -2, 2)
-        res(2) = sum(W(lminus:lminus + nl - 1:2, 2)*threejj0(1:nl:2)*threejj2(1:nl:2)) ! TE
-        res(3) = sum(W(lminus:lminus + nl - 1:2, 3)*threejj2(1:nl:2)**2) ! EE
-        res(4) = sum(W(lminus + 1:lminus + nl - 1:2, 3)*threejj2(2:nl:2)**2) ! EB
-    end if
+    call GetThreeJs(threejj2, l1, l2, -2, 2)
+    res(2) = sum(W(lminus:lminus + nl - 1:2, 2)*threejj0(1:nl:2)*threejj2(1:nl:2)) ! TE
+    res(3) = sum(W(lminus:lminus + nl - 1:2, 3)*threejj2(1:nl:2)**2) ! EE
+    res(4) = sum(W(lminus + 1:lminus + nl - 1:2, 3)*threejj2(2:nl:2)**2) ! EB
 
     end subroutine direct_sum
 

@@ -8,7 +8,7 @@ from fractions import Fraction
 
 import numpy as np
 from scipy.optimize import brentq
-from scipy.special import airy, eval_legendre, spherical_jn
+from scipy.special import airy, eval_jacobi, eval_legendre, spherical_jn
 
 try:
     import camb
@@ -176,20 +176,6 @@ class MathutilsTest(unittest.TestCase):
         np.testing.assert_allclose(ai_scalar, airy(0.0)[0], atol=8e-8, rtol=0)
         np.testing.assert_allclose(aip_scalar, airy(0.0)[1], atol=8e-8, rtol=0)
         self.assertAlmostEqual(airy_ai_fast(0.0), ai_scalar)
-
-        cinv = np.linalg.inv(np.array([[1.2, 3], [3, 18.2]]))
-        vec = np.array([0.5, 5.0])
-        self.assertAlmostEqual(chi_squared(cinv, vec), cinv.dot(vec).dot(vec))
-        self.assertAlmostEqual(chi_squared(np.asfortranarray(cinv), list(vec)), cinv.dot(vec).dot(vec))
-
-        # with and without incomplete blocks of columns, up to large enough to use multiple threads
-        rng = np.random.default_rng(1)
-        for n in (0, 1, 7, 8, 9, 16, 31, 600, 603):
-            cinv = rng.normal(size=(n, n))
-            cinv = cinv + cinv.T + 4 * np.sqrt(n) * np.eye(n)
-            vec = rng.normal(size=n)
-            for matrix in (cinv, np.asfortranarray(cinv)):
-                np.testing.assert_allclose(chi_squared(matrix, vec), cinv.dot(vec).dot(vec), rtol=1e-12)
 
         # out-of-range m must not reach the Fortran routine (which stops the process)
         self.assertEqual(threej_pt(3, 2, 3, 0, 3, -3), 0)
@@ -413,6 +399,27 @@ class MathutilsTest(unittest.TestCase):
             M = pcl_coupling_matrix(P, lmax)
             np.testing.assert_allclose(M, np.eye(lmax + 1))
 
+    def test_chi_squared(self):
+        cinv = np.linalg.inv(np.array([[1.2, 3], [3, 18.2]]))
+        vec = np.array([0.5, 5.0])
+        self.assertAlmostEqual(chi_squared(cinv, vec), cinv.dot(vec).dot(vec))
+        self.assertAlmostEqual(chi_squared(np.asfortranarray(cinv), list(vec)), cinv.dot(vec).dot(vec))
+
+        # with and without incomplete blocks of columns, up to large enough to use multiple threads
+        rng = np.random.default_rng(1)
+        for n in (0, 1, 7, 8, 9, 16, 31, 600, 603):
+            cinv = rng.normal(size=(n, n))
+            cinv = cinv + cinv.T + 4 * np.sqrt(n) * np.eye(n)
+            vec = rng.normal(size=n)
+            for matrix in (cinv, np.asfortranarray(cinv)):
+                np.testing.assert_allclose(chi_squared(matrix, vec), cinv.dot(vec).dot(vec), rtol=1e-12)
+
+        # Squaring x first can underflow or overflow even when both matrix products are finite.
+        for value in (1e-200, 1e200):
+            np.testing.assert_allclose(chi_squared([[1 / value]], [value]), value, rtol=1e-15)
+        with self.assertRaises(ValueError):
+            chi_squared(np.eye(2), np.ones((2, 2)))
+
     def test_gauss_legendre(self):
         def nodes(n):
             x, w = np.empty(n), np.empty(n)
@@ -420,7 +427,7 @@ class MathutilsTest(unittest.TestCase):
             return x, w
 
         # both sides of the switch from Newton iteration to the expansion, and odd and even n
-        for n in (1, 2, 3, 30, 31, 32, 33, 100, 1001):
+        for n in (*range(1, 34), 100, 1001):
             x, w = nodes(n)
             self.assertTrue(np.all(np.diff(x) > 0))
             np.testing.assert_array_equal(x, -x[::-1])
@@ -429,6 +436,8 @@ class MathutilsTest(unittest.TestCase):
                 np.testing.assert_allclose(np.dot(w, x**power), 2 / (power + 1), rtol=1e-12)
         # high-precision values for nodes k from the end, including both sides of the last tabulated Bessel zero
         for n, k, x_expected, w_expected in [
+            (30, 1, 0.9968934840746495, 0.007968192496166605),
+            (31, 1, 0.997087481819477, 0.0074708315792487755),
             (32, 1, 0.9972638618494816, 0.007018610009470096),
             (32, 10, 0.5877157572407623, 0.07819389578707031),
             (32, 11, 0.5068999089322294, 0.08331192422694675),
@@ -442,7 +451,16 @@ class MathutilsTest(unittest.TestCase):
         ]:
             x, w = nodes(n)
             np.testing.assert_allclose(x[-k], x_expected, rtol=0, atol=1e-15)
-            np.testing.assert_allclose(w[-k], w_expected, rtol=2e-15)
+            np.testing.assert_allclose(w[-k], w_expected, rtol=1e-14 if n < 32 else 2e-15)
+
+    def test_gauss_legendre_outputs(self):
+        x, w = np.empty(4), np.empty(4)
+        for nodes, weights, n in [(x, w, 0), (x[:2], w, 4), (x, w[:2], 4), (x, x, 4)]:
+            with self.assertRaises(ValueError):
+                gauss_legendre(nodes, weights, n)
+        x.flags.writeable = False
+        with self.assertRaises(ValueError):
+            gauss_legendre(x, w, 4)
 
     def test_legendre_polynomials(self):
         x = np.array([-0.9999, -0.3, 0.0, 0.2, 0.77, 0.95, 0.999, 0.9999, 0.5])
@@ -450,13 +468,25 @@ class MathutilsTest(unittest.TestCase):
         P, dP = legendre_polynomials(x, 300)
         expected = eval_legendre(ls, x[:, np.newaxis])
         np.testing.assert_allclose(P, expected, atol=1e-13)
-        lower = np.hstack((np.zeros((x.size, 1)), expected[:, :-1]))
-        scale = ls / (1 - x[:, np.newaxis] ** 2)
-        np.testing.assert_allclose(dP, scale * (lower - x[:, np.newaxis] * expected), atol=1e-9)
+        # Use Jacobi polynomials to avoid cancellation in the reference derivative near |x| = 1.
+        expected_dp = (ls[1:] + 1) / 2 * eval_jacobi(ls[1:] - 1, 1, 1, x[:, np.newaxis])
+        np.testing.assert_array_equal(dP[:, 0], 0)
+        np.testing.assert_allclose(dP[:, 1:], expected_dp, atol=1e-9)
         for lmax in (0, 1, 2):
             np.testing.assert_allclose(
                 legendre_polynomials(0.2, lmax), (P[3, : lmax + 1], dP[3, : lmax + 1]), rtol=1e-14
             )
+
+    def test_legendre_endpoints(self):
+        ls = np.arange(4097)
+        for sign in (-1, 1):
+            P, dP = legendre_polynomials(sign, ls[-1])
+            np.testing.assert_array_equal(P, sign**ls)
+            np.testing.assert_array_equal(dP, sign ** (ls + 1) * ls * (ls + 1) / 2)
+            x = np.nextafter(float(sign), 0.0)
+            P, dP = legendre_polynomials(x, 3)
+            np.testing.assert_allclose(P[3], (5 * x**3 - 3 * x) / 2, rtol=1e-15)
+            np.testing.assert_allclose(dP[3], (15 * x**2 - 3) / 2, rtol=1e-15)
 
     def test_threej_zero_m(self):
         for l2, l3 in [(0, 0), (3, 0), (0, 4), (1, 1), (1, 2), (7, 7), (12, 5), (60, 83)]:
@@ -500,8 +530,12 @@ class MathutilsTest(unittest.TestCase):
                 pairs = [(l1, l2) for l1 in range(lmax + 1) for l2 in range(lmax + 1)]
             else:
                 pairs = [(int(l1), int(l2)) for l1, l2 in rng.integers(0, lmax + 1, (300, 2))]
-                # including both sides of the columns the spin-2 recursion restarts from, at lmax/8 and lmax/64
-                restarts = [lmax // ratio + i for ratio in (64, 8) for i in (-1, 0, 1)]
+                # Include both sides of every spin-2 restart.
+                restarts = []
+                column = lmax // 8
+                while column > 2:
+                    restarts.extend((column - 1, column, column + 1))
+                    column //= 8
                 pairs += [(lmax, l2) for l2 in (0, 1, 2, 3, *restarts, lmax - 1, lmax)]
             large = lmax > 400  # check less, for speed
             if large:
@@ -511,14 +545,17 @@ class MathutilsTest(unittest.TestCase):
             for weights in weight_sets:
                 weights = list(weights)
                 expected, scale = np.array([direct_sum(weights, *pair) for pair in pairs]).transpose(1, 2, 0)
+                if large:
+                    # Release the scalar matrix before allocating the four polarization outputs.
+                    scalar_sample = threej_coupling(weights[0], lmax)[sample].copy()
                 result = threej_coupling(weights, lmax, pol=True)
                 for matrix, expect, error_scale in zip(result, expected, scale):
                     np.testing.assert_array_equal(matrix[sample], matrix.T[sample])
                     self.assertTrue(np.all(np.abs(matrix[index] - expect) <= 5e-12 * error_scale))
-                masks = threej_coupling(weights[:1] if large else weights, lmax)
                 if large:
-                    np.testing.assert_allclose(masks[sample], result[0][sample], rtol=1e-14)
+                    np.testing.assert_allclose(scalar_sample, result[0][sample], rtol=1e-14)
                     continue
+                masks = threej_coupling(weights, lmax)
                 np.testing.assert_allclose(masks[0], result[0], rtol=1e-14)
                 for matrix, weight in zip(masks, weights):
                     np.testing.assert_allclose(threej_coupling(weight, lmax), matrix, rtol=1e-14)
