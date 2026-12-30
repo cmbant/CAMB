@@ -558,8 +558,8 @@ class CAMBparams(F2003Class):
 
         :param num_nodes: number of node frequencies at which the photon perturbations are calculated, from which those
                           at other frequencies are interpolated, or 0 to turn Rayleigh scattering off. The
-                          interpolation error of the default 3 is about 2e-4 of the Rayleigh signal up to 800 GHz
-                          (and 2e-3 at 900 GHz); 4 can be used up to 1000 GHz, and 2 is faster, with up to 3%
+                          interpolation error of the default 3 is at most about 4e-4 of the Rayleigh signal up to 800 GHz
+                          (and 2e-3 at 900 GHz); 4 can be used up to 1000 GHz, and 2 is faster, with up to 2%
                           error to 800 GHz. For other errors see :ref:`rayleigh`.
         :param baryon_coupling: include the effect of Rayleigh scattering on the baryons and metric
         :param helium_ratio: Rayleigh cross section of neutral helium divided by that of neutral hydrogen (0 to 1)

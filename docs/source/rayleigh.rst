@@ -63,9 +63,9 @@ Conventions
 Accuracy and limitations
 ------------------------
 
-Interpolation in frequency with the default ``num_nodes=3`` gives errors of at most about :math:`2\times 10^{-4}` of the
+Interpolation in frequency with the default ``num_nodes=3`` gives errors of at most about :math:`4\times 10^{-4}` (rms) of the
 Rayleigh signal up to 800 GHz, increasing to :math:`2\times 10^{-3}` at 900 GHz. ``num_nodes=4`` can be used up to 1000
-GHz, and ``num_nodes=2`` is faster, with errors up to 3% of the signal to 800 GHz. A warning is logged for higher
+GHz, and ``num_nodes=2`` is faster, with errors up to 2% of the signal to 800 GHz. A warning is logged for higher
 frequencies than are accurate, and frequencies above 1200 GHz are not allowed.
 
 At default accuracy the total error is larger, mostly from interpolation in :math:`\ell`: about 1% (rms) of the EE
