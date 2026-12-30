@@ -23,10 +23,13 @@ def chi_squared(covinv, x):
     :param x: vector
     :return: covinv.dot(x).dot(x), but parallelized and using symmetry
     """
-    covinv = np.ascontiguousarray(covinv, dtype=np.float64)
+    covinv = np.asarray(covinv, dtype=np.float64)
     x = np.ascontiguousarray(x, dtype=np.float64)
-    if covinv.ndim != 2 or len(x) != covinv.shape[0] or covinv.shape[0] != covinv.shape[1]:
+    if x.ndim != 1 or covinv.shape != (x.size, x.size):
         raise ValueError("Wrong shape in chi_squared")
+    if not covinv.flags.c_contiguous:
+        # Transposing a symmetric Fortran-order matrix gives a C-contiguous view.
+        covinv = covinv.T if covinv.flags.f_contiguous else np.ascontiguousarray(covinv)
     return _chi2(covinv, x, c_int(len(x)))
 
 
@@ -388,26 +391,41 @@ def pcl_coupling_matrix(P, lmax, pol=False):
 
 _gauss_legendre = camblib.__mathutils_MOD_gauss_legendre
 _gauss_legendre.argtypes = [numpy_1d, numpy_1d, int_arg]
+_gauss_legendre.restype = None
 
 
 def gauss_legendre(xvals, weights, npoints):
+    """
+    Fill two separate, writable, contiguous float64 arrays with the first ``npoints`` entries
+    giving the Gauss-Legendre nodes in increasing order and their weights on [-1, 1].
+    """
+    if npoints < 1:
+        raise ValueError("npoints must be positive")
+    for output in (xvals, weights):
+        if output.ndim != 1 or output.size < npoints or not output.flags.writeable:
+            raise ValueError("Gauss-Legendre outputs must be writable vectors of length at least npoints")
+    if np.shares_memory(xvals, weights):
+        raise ValueError("Gauss-Legendre outputs must not overlap")
     _gauss_legendre(xvals, weights, c_int(npoints))
 
 
 _legendre_table = camblib.__mathutils_MOD_legendre_table
 _legendre_table.argtypes = [numpy_1d, numpy_2d, numpy_2d, int_arg, int_arg]
+_legendre_table.restype = None
 
 
 def legendre_polynomials(x, lmax):
     """
     Legendre polynomials :math:`P_\\ell(x)` and derivatives :math:`dP_\\ell/dx` for all
-    :math:`0\\le \\ell \\le` lmax (requires :math:`|x| < 1`).
+    :math:`0\\le \\ell \\le` lmax, including the endpoints :math:`x = \\pm 1`.
 
     :param x: scalar or 1D array of x values
     :param lmax: maximum :math:`\\ell`
     :return: P, dP arrays; shape (lmax+1,) for scalar x, else (len(x), lmax+1)
     """
     xarr = np.ascontiguousarray(np.atleast_1d(x), dtype=np.float64)
+    if xarr.ndim != 1 or lmax < 0:
+        raise ValueError("x must be a scalar or 1D array and lmax must be non-negative")
     P = np.empty((len(xarr), lmax + 1))
     dP = np.empty((len(xarr), lmax + 1))
     _legendre_table(xarr, P, dP, c_int(lmax), c_int(len(xarr)))

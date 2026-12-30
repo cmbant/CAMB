@@ -44,7 +44,7 @@
     use precision
     use results
     use constants, only: const_pi, const_twopi, const_fourpi
-    use MathUtils, only: Gauss_Legendre_Outer
+    use MathUtils, only: Gauss_Legendre
     !$ use omp_lib, only: omp_get_thread_num, omp_get_max_threads
     implicit none
     integer, parameter :: lensing_method_curv_corr = 1, lensing_method_flat_corr = 2, &
@@ -86,10 +86,6 @@
     ! Harmonic method stores
     integer :: lmax_donelnfa = 0
     real(dl), dimension(:), allocatable :: lnfa
-
-    integer :: gauss_legendre_cache_npoints = 0
-    real(dl) :: gauss_legendre_cache_xmin = 0._dl
-    real(dl), dimension(:), allocatable, target :: gauss_legendre_cache_xvals, gauss_legendre_cache_weights
 
     public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
@@ -247,29 +243,6 @@
         // 'See https://cosmocoffee.info/viewtopic.php?t=94')
 
     end subroutine AmplitudeError
-
-    subroutine GetCachedGaussLegendre(npoints, xmin, xvals, weights)
-    ! Gauss-Legendre nodes and weights, valid at least for x >= xmin (only these are calculated
-    ! if xmin > 0, since the root finding costs O(npoints) per node; the others are zero).
-    ! Note the module-level cache means this is not safe for concurrent use from
-    ! different threads/States (the returned pointers are invalidated by a call
-    ! with a different npoints or lower xmin)
-    integer, intent(in) :: npoints
-    real(dl), intent(in) :: xmin
-    real(dl), pointer :: xvals(:), weights(:)
-
-    if (.not. allocated(gauss_legendre_cache_xvals) .or. gauss_legendre_cache_npoints /= npoints &
-        .or. xmin < gauss_legendre_cache_xmin) then
-        if (allocated(gauss_legendre_cache_xvals)) deallocate(gauss_legendre_cache_xvals, gauss_legendre_cache_weights)
-        allocate(gauss_legendre_cache_xvals(npoints), gauss_legendre_cache_weights(npoints))
-        call Gauss_Legendre_Outer(gauss_legendre_cache_xvals, gauss_legendre_cache_weights, npoints, xmin)
-        gauss_legendre_cache_npoints = npoints
-        gauss_legendre_cache_xmin = merge(xmin, -1._dl, xmin > 0._dl)
-    end if
-    xvals => gauss_legendre_cache_xvals
-    weights => gauss_legendre_cache_weights
-
-    end subroutine GetCachedGaussLegendre
 
     subroutine InitLensedClArrays(State, CLout, lmin)
     ! Set CLout%lmax_lensed from the l sampling and allocate the lensed output array
@@ -1523,7 +1496,7 @@
     real(dl) :: LensAccuracyBoost, sampling_factor, range_fac, theta_max, xmin, xtaper_start, apodize_theta_width
     real(dl) :: theta, taper, fac, sigma2_highl
     real(dl), dimension(nblock) :: x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2
-    real(dl), pointer :: xvals(:), weights(:)
+    real(dl), allocatable :: xvals(:), weights(:)
     real(dl), allocatable :: lfacs(:), pair_norm(:), rec_x(:, :), rec_c(:, :), rec_b(:, :), d(:, :, :), chi(:, :)
     real(dl), allocatable :: defl_x(:), defl_c(:), defl_b(:)
     real(dl), dimension(nblock, 0:1) :: d11, dm11
@@ -1535,12 +1508,13 @@
         LensAccuracyBoost = max(0.8_dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost)
         sampling_factor = 1.4_dl*LensAccuracyBoost
         npoints = int(sampling_factor*lmax_sum) + 1
+        allocate(xvals(npoints), weights(npoints))
+        call Gauss_Legendre(xvals, weights, npoints)
         if (.not. CP%Accuracy%AccurateBB) then
             range_fac = max(1._dl, 32._dl/LensAccuracyBoost)
             theta_max = const_pi/range_fac
             xmin = cos(theta_max)
-            call GetCachedGaussLegendre(npoints, xmin, xvals, weights)
-            ! nodes increase with index; those below xmin may not have been calculated
+            ! only use nodes above xmin
             imin = npoints + 1
             do while (imin > 1)
                 if (xvals(imin - 1) < xmin) exit
@@ -1552,7 +1526,6 @@
             apodize_theta_width = min(theta_max/4, 48._dl*const_pi/lmax_sum)
             xtaper_start = cos(theta_max - apodize_theta_width)
         else
-            call GetCachedGaussLegendre(npoints, -1._dl, xvals, weights)
             imin = 1
             theta_max = const_pi
             apodize_theta_width = 0._dl

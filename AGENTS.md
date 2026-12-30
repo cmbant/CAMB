@@ -62,12 +62,13 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
 
 # Physics & Numerical Guidance
 - When plotting fractional differences for cross-spectra, use e.g. $\Delta TE / \sqrt{TT \cdot EE}$.
-- The default `lens_potential_accuracy=None` sets it automatically from lmax, which is normally accurate enough. Set it to
-  8 or so for high-accuracy lensing spectra at high ell (this mainly increases `kmax`).
+- If `lmax` is given, the default `lens_potential_accuracy=None` sets it automatically, which is normally accurate enough.
+  Set it to 8 or so for high-accuracy lensing spectra at high ell (this mainly increases `kmax`).
 - Changes to the scalar equations must work for both single modes and batches of modes, see
   `/docs/source/modifying_code.rst`.
 - Approximations used for the perturbations are described in
   `/docs/changelog/perturbation_approximations.tex`.
 - Do not add a `CHANGELOG.md` entry or `/docs/changelog` note by default: see "Change log" in `CONTRIBUTING.md`.
 - Use `python -m camb.check_accuracy` to assess numerical stability by comparing a default run to a high-accuracy run.
+- Test the accuracy and speed of changes up to at least `lmax` of 4000-6000.
 - When testing timing, always discard first camb call (which precompute Bessels etc.)
