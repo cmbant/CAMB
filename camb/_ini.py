@@ -172,6 +172,17 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
     params.Recomb.write_ini(state)
     _update_source_terms_ini(params, state)
 
+    if params.Rayleigh.num_nodes:
+        state.write_fields(
+            params.Rayleigh,
+            names=("num_nodes", "baryon_coupling", "helium_ratio"),
+            rename={
+                "num_nodes": "rayleigh_num_nodes",
+                "baryon_coupling": "rayleigh_baryon_coupling",
+                "helium_ratio": "rayleigh_helium_ratio",
+            },
+        )
+
     if params.WantTransfer or (params.DoLensing and params.NonLinear in (model.NonLinear_lens, model.NonLinear_both)):
         state.set("transfer_high_precision", params.Transfer.high_precision)
     if params.WantTransfer:
@@ -209,6 +220,11 @@ def _roundtrip_expected_params(params: model.CAMBparams) -> model.CAMBparams:
         expected.max_l = defaults.max_l
         expected.max_eta_k = defaults.max_eta_k
         expected.lens_output_margin = defaults.lens_output_margin
+    if not expected.Rayleigh.num_nodes:
+        # the other parameters are only read when Rayleigh scattering is on
+        defaults = model.CAMBparams().Rayleigh
+        expected.Rayleigh.baryon_coupling = defaults.baryon_coupling
+        expected.Rayleigh.helium_ratio = defaults.helium_ratio
     if not expected.Reion.Reionization:
         # other reionization parameters are only read when Reionization is True
         expected.Reion = type(expected.Reion)()

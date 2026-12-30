@@ -89,6 +89,7 @@ Other modules:
 
    transfer_variables
    check_accuracy
+   rayleigh
    modifying_code
    variables_guide
    fortran_compilers

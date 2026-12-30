@@ -254,6 +254,8 @@
                     if (.not. EV%TightCoupling) same = same .and. EV2%polind == EV%polind
                 end if
                 if (same .and. .not. EV%no_nu_multpoles) same = EV2%r_ix == EV%r_ix
+                same = same .and. EV2%n_ray == EV%n_ray
+                if (same .and. EV%n_ray > 0) same = EV2%ray_ix == EV%ray_ix
                 same = same .and. EV2%w_ix == EV%w_ix
                 if (same .and. EV%evolve_baryon_cs) then
                     ! Matter temperature, ionization fraction, spin temperature and 21cm multipoles
@@ -544,6 +546,7 @@
     end subroutine derivs_modes
 
     include "equations_scalar_nu.f90"
+    include "equations_scalar_rayleigh.f90"
 
     end subroutine derivs_batch
 
@@ -565,8 +568,8 @@
     type(TRungeKutta75) :: rk
     real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:), yprime_full(:), &
         yprime_view(:)
-    real(dl) tau, src_lane(3)
-    real(dl), target :: src(batch_width, 3)
+    real(dl) tau, src_lane(3 + 2*CP%Rayleigh%num_nodes)
+    real(dl), target :: src(batch_width, 3 + 2*CP%Rayleigh%num_nodes)
     type(EvolutionVars), pointer :: EV
     integer m, it, ind, neq
 
@@ -587,6 +590,7 @@
         yprime = 0
         src = 0
         B%OutputSources => src
+        B%lane(1)%OutputStep = 1
         call derivs_batch(B, batch_width*neq, tau, y, yprime)
         nullify(B%OutputSources)
         if (.not. B%uniform) call OutputBatch(B, y, 1, tau, src, 0)

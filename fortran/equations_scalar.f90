@@ -45,6 +45,12 @@
     block
         integer nu_i, m
         real(dl) opacity
+        ! Rayleigh scattering (equations_scalar_rayleigh.f90): number of node frequencies, whether it acts on
+        ! the baryons and metric, the opacity at each node, and the average total opacity
+        integer n_ray
+        logical ray_coupled
+        real(dl) ray_opacity(max_rayleigh_nodes), drag_opacity
+        real(dl), dimension(W) :: ray_sum, ray_force
         real(dl) photbar, cs2, pb43, grho, adotdota, gpres
         real(dl) q, aq, v
         real(dl) wnu_arr(max_nu)
@@ -55,7 +61,7 @@
         real(dl) adotoa
         real(dl) a, a2
         real(dl) dopacity
-        integer l, i, ind, ind2, off_ix, ix
+        integer l, i, ind, ind2, off_ix, ix, nsource
         real(dl) grho_matter, gpres_nu
         ! non-flat vars
         real(dl) cothxor ! 1/tau in flat case
@@ -115,6 +121,16 @@
             call EV%ThermoData%Values(tau, a, cs2, opacity)
         end if
         a2 = a*a
+
+        n_ray = State%CP%Rayleigh%num_nodes
+        ray_coupled = n_ray > 0 .and. State%CP%Rayleigh%baryon_coupling
+        drag_opacity = opacity
+        if (n_ray > 0) then
+            call EV%ThermoData%RayleighOpacities(tau, ray_opacity)
+            ! Averaged over the CMB spectrum
+            if (ray_coupled) drag_opacity = opacity + &
+                sum(EV%ThermoData%Rayleigh%weights(1:n_ray)*ray_opacity(1:n_ray))
+        end if
 
         etak = ay(:, ix_etak)
 
@@ -188,10 +204,10 @@
             if (.not. EV%no_nu_multpoles) then
                 z = (0.5_dl*dgrho/k + etak)/adotoa
                 dz = -adotoa*z - 0.5_dl*dgrho/k
-                clxg = -4*dz/k - 4/k*opacity*(vb + z)
+                clxg = -4*dz/k - 4/k*drag_opacity*(vb + z)
                 qg = -4._dl/3*z
             else
-                clxg = clxr - 4/k*opacity*(vb + z)
+                clxg = clxr - 4/k*drag_opacity*(vb + z)
                 qg = qr
             end if
         else
@@ -206,6 +222,14 @@
 
         ! 8*pi*a*a*SUM[(rho_i+p_i)*v_i]
         dgq = dgq + grhog_t*qg + grhor_t*qr
+
+        if (ray_coupled .and. EV%n_ray > 0) then
+            ! Photon density and momentum averaged over the CMB spectrum
+            call RayleighAverage(EV, ay, 0, EV%ThermoData%Rayleigh%weights, ray_sum)
+            dgrho = dgrho + grhog_t*ray_sum
+            call RayleighAverage(EV, ay, 1, EV%ThermoData%Rayleigh%weights, ray_sum)
+            dgq = dgq + grhog_t*ray_sum
+        end if
 
         ! Photon mass density over baryon mass density
         photbar = grhog_t/grhob_t
@@ -306,7 +330,7 @@
         ! Baryon velocity equation
         if (EV%no_phot_multpoles) then
             ! The velocity relative to the photons relaxes to its terminal value at the drag rate (limited if very fast)
-            drag = pb43*opacity + adotoa
+            drag = pb43*drag_opacity + adotoa
             vbdot = -dz - min(drag, baryon_drag_max_rate_boosted*adotoa)* &
                 (vb - 0.75_dl*qg - (dz - 0.75_dl*adotoa*qg + k*delta_p_b)/drag)
         else
@@ -444,6 +468,25 @@
                     do ix = EV%polind + 2, EV%polind + EV%lmaxgpol
                         ayprime(:, ix) = merge(0._dl, ayprime(:, ix), tight)
                     end do
+                end if
+            end if
+
+            if (EV%n_ray > 0) then
+                call RayleighDerivs(EV, ay, ayprime, k, denlk, denlk2, polfack, Kf, opacity, ray_opacity, &
+                    (qg), (vb), (pig), (E2))
+                if (mixed) then
+                    ! (not evolved for tightly coupled modes)
+                    do ix = EV%ray_ix, EV%ray_ix + EV%n_ray*(EV%lmaxg + EV%lmaxgpol) - 1
+                        ayprime(:, ix) = merge(0._dl, ayprime(:, ix), tight)
+                    end do
+                end if
+                if (ray_coupled) then
+                    ! Rayleigh drag on the baryons. qgdot above is from momentum conservation without it.
+                    call RayleighBaryonForce(EV, ay, opacity, ray_opacity, EV%ThermoData%Rayleigh%weights, &
+                        (qg), (vb), ray_force)
+                    if (mixed) ray_force = merge(0._dl, ray_force, tight)
+                    vbdot = vbdot - photbar*ray_force
+                    ayprime(:, ix_vb) = vbdot
                 end if
             end if
         end if
@@ -772,6 +815,12 @@
             dgpi = grhor_t*pir + grhog_t*pig
             dgpi_diff = 0 ! sum (3*p_nu -rho_nu)*pi_nu
             pidot_sum = grhog_t*pigdot + grhor_t*pirdot
+            if (ray_coupled .and. EV%n_ray > 0) then
+                call RayleighAverage(EV, ay, 2, EV%ThermoData%Rayleigh%weights, ray_sum)
+                dgpi = dgpi + grhog_t*ray_sum
+                call RayleighAverage(EV, ayprime, 2, EV%ThermoData%Rayleigh%weights, ray_sum)
+                pidot_sum = pidot_sum + grhog_t*ray_sum
+            end if
             clxnu = 0
             if (State%CP%Num_Nu_massive /= 0) then
                 ! clxnu only needed for transfer, window and custom source outputs
@@ -858,14 +907,8 @@
                     *k*Kf(:, 2)*Edot(:, 3) + (-1.0d0/10.0d0*pig + (7.0d0/10.0d0)* &
                     polter - 3.0d0/5.0d0*E(:, 2))*dopacity + (-1.0d0/10.0d0*pigdot &
                     + (7.0d0/10.0d0)*polterdot - 3.0d0/5.0d0*Edot(:, 2))*opacity
-                ! Temperature source terms, after integrating by parts in conformal time
-
-                ! 2phi' term (\phi' + \psi' in Newtonian gauge), phi is the Weyl potential
-                ISW = 2*phidot*exptau
-                monopole_source = (-etak/(k*Kf(:, 1)) + 2*phi + clxg/4)*visibility
-                doppler = ((sigma + vb)*dvisibility + (sigmadot + vbdot)*visibility)/k
-                quadrupole_source = (5.0d0/8.0d0)*(3*polter*ddvisibility + 6*polterdot*dvisibility &
-                    + (k**2*polter + 3*polterddot)*visibility)/k**2
+                ! Temperature source terms ISW, monopole_source, doppler and quadrupole_source
+                include "equations_scalar_sources.f90"
 
                 OutputSources(:, 1) = ISW + doppler + monopole_source + quadrupole_source
                 if (flat) then
@@ -879,7 +922,16 @@
                     ! factor of four because no 1/16 later
                 end if
 
-                if (size(OutputSources, 2) > 2) then
+                nsource = size(OutputSources, 2)
+                if (n_ray > 0 .and. EV%OutputStep > 0) then
+                    ! Rayleigh scattering sources are after all the others (not used for the time evolution output)
+                    nsource = nsource - 2*n_ray
+                    call GetRayleighSources(EV, OutputSources(:, nsource + 1:), ay, ayprime, tau, k, denlk, denlk2, &
+                        Kf, opacity, dopacity, ddopacity, exptau, phidot, etak, phi, sigma, vb, sigmadot, vbdot, clxg, &
+                        pig, pigdot, E(:, 2), Edot(:, 2), polter, polterdot, polterddot)
+                end if
+
+                if (nsource > 2) then
                     ! Get lensing sources
                     if (tau > State%tau_maxvis .and. tau0 - tau > 0.1_dl) then
                         if (flat) then
@@ -891,7 +943,7 @@
                         ! We include the lensing factor of two here
                     end if
                 end if
-                if (windows .and. size(OutputSources, 2) > 3) then
+                if (windows .and. nsource > 3) then
                     ! Window sources need room in OutputSources and EV%OutputStep on the TimeSteps grid; the time
                     ! evolution (GetOutputEvolutionFork) passes only the 3 CMB sources, with OutputStep = 0
                     ! (mode by mode: the window terms are not written for W modes)

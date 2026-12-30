@@ -101,6 +101,17 @@
         integer, allocatable :: custom_source_ell_scales(:)
     end type TCustomSourceParams
 
+    ! Rayleigh scattering of the CMB by neutral hydrogen and helium (arXiv:1307.8148)
+    type TRayleighParams
+        ! Number of frequencies at which the photon perturbations are calculated, from which those at any frequency are
+        ! interpolated (2, 3 or 4, see Rayleigh.f90), or 0 for no Rayleigh scattering
+        integer :: num_nodes = 0
+        ! Include the effect on the baryons and metric, and on the drag epoch
+        logical :: baryon_coupling = .true.
+        ! Ratio of the neutral helium and neutral hydrogen Rayleigh cross-sections
+        real(dl) :: helium_ratio = 0.1_dl
+    end type TRayleighParams
+
     ! Non-linear corrections, either just P(k), or just CMB lensing/sources, or both
     integer, parameter :: NonLinear_none = 0, NonLinear_Pk = 1, NonLinear_Lens = 2
     integer, parameter :: NonLinear_both = 3
@@ -196,6 +207,8 @@
         type(TSourceWindowHolder), allocatable :: SourceWindows(:)
 
         type(TCustomSourceParams) :: CustomSources
+
+        type(TRayleighParams) :: Rayleigh
     contains
     procedure, nopass :: PythonClass => CAMBparams_PythonClass
     procedure, nopass :: SelfPointer => CAMBparams_SelfPointer

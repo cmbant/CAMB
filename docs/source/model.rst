@@ -16,4 +16,7 @@ Input parameter model
 .. autoclass:: camb.model.SourceTermParams
    :members:
 
+.. autoclass:: camb.model.RayleighParams
+   :members:
+
 .. autoclass:: camb.model.CustomSources

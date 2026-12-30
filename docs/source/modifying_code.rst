@@ -104,7 +104,11 @@ of four adjacent modes are by default evolved together this way so that the equa
 written for `W` modes, where the including routine defines `W` (1 or the batch width):
 quantities that depend on `k` are arrays over the modes, with the mode index first (e.g. `ay(:, ix_clxc)`, `k(:)`), and
 quantities that depend only on time are scalars. A change to the equations made there applies to both, following this
-convention. Calls to model routines that take scalar arguments are made in loops over the modes. The `dDeltaxe_dtau`
+convention. The extra terms for Rayleigh scattering (see :doc:`rayleigh`) are in
+``equations_scalar_rayleigh.f90``, included in the same way, and for tensors in ``equations_tensor_rayleigh.f90``.
+The CMB temperature source is in ``equations_scalar_sources.f90``, used for both the primary and Rayleigh signal, but changes to the
+photon hierarchy collision terms must also be made in the Rayleigh files.
+Calls to model routines that take scalar arguments are made in loops over the modes. The `dDeltaxe_dtau`
 method of recombination classes takes arrays over the modes, so that the background rates are only calculated once.
 Dark energy perturbations of a single mode are evaluated by the `PerturbedStressEnergy` and `PerturbationEvolve` methods
 of the dark energy class. Modes are only batched with dark energy classes whose `SupportsBatchedEvolution` method returns

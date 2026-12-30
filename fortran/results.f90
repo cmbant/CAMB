@@ -32,6 +32,8 @@
     use MathUtils
     use config
     use model
+    use RayleighScattering, only: max_rayleigh_nodes, RayleighCrossSection, RayleighNodes, RayleighWeights, &
+        RayleighSpectrumWeights, rayleigh_test_frequency
     use Interpolation
     !$ use omp_lib, only: omp_get_max_threads
     implicit none
@@ -88,6 +90,22 @@
         real(dl) :: cs2b(4), opacity(4), a(4), dopacity(4)
     end type TThermoHorner
 
+    ! Above this redshift hydrogen and helium are taken to have no neutral fraction for Rayleigh scattering: 1 - x_e is
+    ! only round-off there
+    real(dl), parameter :: rayleigh_max_z = 3000._dl
+
+    type TRayleighThermo
+        ! Rayleigh scattering at the node frequencies (see Rayleigh.f90)
+        integer :: n = 0 ! number of nodes
+        logical :: drag = .false. ! include in the drag on the baryons (and so in the drag epoch)
+        real(dl) :: nu(max_rayleigh_nodes) = 0 ! observed frequency of each node in GHz
+        ! The average over the CMB photons of any perturbation is the sum over nodes with these weights
+        real(dl) :: weights(max_rayleigh_nodes) = 0
+        ! For each node, the opacity and its first three derivatives with respect to the table index (second index), and
+        ! the optical depth to today with its derivative. Last index is the table index
+        real(dl), dimension(:, :, :), allocatable :: kappa, depth
+    end type TRayleighThermo
+
     type TThermoData
         logical :: HasThermoData = .false. ! Has it been computed yet for current parameters?
         ! Background thermal history, interpolated from precomputed tables
@@ -112,6 +130,7 @@
         real(dl) :: tau_start_redshiftwindows, tau_end_redshiftwindows
         logical :: has_lensing_windows = .false.
         real(dl) recombination_Tgas_tau
+        type(TRayleighThermo), allocatable :: Rayleigh ! only allocated with Rayleigh scattering
         type(TCubicSpline) :: ScaleFactorAtTime
         ! Mapping between redshift and time
         real(dl), private, dimension(:), allocatable :: redshift_time, dredshift_time
@@ -123,6 +142,9 @@
     procedure :: Values => Thermo_values
     procedure :: ExpansionValues => Thermo_expansion_values
     procedure :: IonizationFunctionsAtTime
+    procedure :: RayleighOpacities => Thermo_RayleighOpacities
+    procedure :: RayleighVisibility => Thermo_RayleighVisibility
+    procedure, private :: InitRayleigh => Thermo_InitRayleigh
     procedure, private :: DoWindowSpline
     procedure, private :: SetTimeSteps
     procedure, private :: SetTimeStepWindows
@@ -164,6 +186,10 @@
         ! The maximum L needed for non-Limber
         integer max_index_nonlimber
 
+        ! Flat transfer functions of the changes at each Rayleigh scattering node frequency, (2*nodes, l, q) with T, E for
+        ! each node, or (3*nodes, l, q) with T, E, B for tensors
+        real(dl), dimension(:, :, :), allocatable :: Delta_rayleigh
+
     end type ClTransferData
 
     type TCLdata
@@ -181,6 +207,14 @@
         integer :: lmax_lensed = 0 ! Only accurate to rather less than this
         real(dl), dimension(:, :), allocatable :: Cl_lensed
         ! Cl_lensed(l, Cl_type) are the interpolated Cls
+
+        ! Spectra of the Rayleigh scattering signal, (l, CT_Temp:CT_Cross, p, q) for field 1 of p and field 2 of q, where 0 is
+        ! the primary (low-frequency limit) and p > 0 is the change from this at node frequency p
+        real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh
+        ! The same for the lensed spectra (see lensing LensRayleighCls)
+        real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh_lensed
+        ! and for tensors, including BB
+        real(dl), dimension(:, :, :, :), allocatable :: Cl_rayleigh_tensor
     contains
     procedure :: InitCls => TCLdata_InitCls
     procedure :: FreeCls => TCLdata_FreeCls
@@ -197,6 +231,8 @@
         ! LinearSrc indices  ( k_index, source_index, time_step_index )
         integer SourceNum, NonCustomSourceNum
         ! SourceNum is total number sources (2 or 3 for scalars, 3 for tensors).
+        ! Number of sources of the changes at each Rayleigh node frequency, stored at the end of LinearSrc
+        integer :: RayleighNum = 0
     end type TTimeSources
 
     type, extends(TCAMBdata) :: CAMBdata
@@ -777,6 +813,23 @@
         if ((num_windows > 0 .or. P%Do21cm) .and. .not. single_21cm) &
             call GlobalError('line_reionization requires a single source window, of type 21cm', &
             error_unsupported_params)
+    end if
+    if (.not. any(P%Rayleigh%num_nodes == [0, 2, 3, 4])) &
+        call GlobalError('Rayleigh num_nodes must be 0, 2, 3 or 4', error_unsupported_params)
+    if (P%Rayleigh%num_nodes /= 0 .or. rayleigh_test_frequency /= 0) then
+        if (P%Rayleigh%num_nodes /= 0 .and. abs(P%omk) > OmegaKFlat) &
+            call GlobalError('Rayleigh scattering is only supported in flat models. For small curvature, use the ' // &
+            'fractional change in a flat model with the same thetastar (see Non-flat models in the Rayleigh docs)', &
+            error_unsupported_params)
+        if (P%WantCls .and. P%WantVectors) &
+            call GlobalError('Rayleigh scattering is not supported for vector modes', error_unsupported_params)
+        if (P%SourceTerms%line_reionization) &
+            call GlobalError('Rayleigh scattering is not supported with 21cm line_reionization', &
+            error_unsupported_params)
+        if (.not. (P%Rayleigh%helium_ratio >= 0 .and. P%Rayleigh%helium_ratio <= 1)) &
+            call GlobalError('Rayleigh helium_ratio must be between 0 and 1', error_unsupported_params)
+        if (.not. rayleigh_test_frequency >= 0) &
+            call GlobalError('rayleigh_test_frequency must not be negative', error_unsupported_params)
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)
@@ -1610,6 +1663,114 @@
 
     end function noreion_optdepth
 
+    real(dl) function Rayleigh_B(State, a, xe) result(B)
+    ! akthom/a^2 times the neutral fraction: the Rayleigh opacity is this times RayleighCrossSection(nu/a)
+    class(CAMBdata) :: State
+    real(dl), intent(in) :: a, xe
+    real(dl) x_HI, x_HeI
+
+    B = 0
+    if (a*(1 + rayleigh_max_z) < 1) return
+    call State%CP%Recomb%neutral_fractions(a, xe, State%fHe, x_HI, x_HeI)
+    B = State%akthom/a**2*(x_HI + State%CP%Rayleigh%helium_ratio*State%fHe*x_HeI)
+
+    end function Rayleigh_B
+
+    subroutine Thermo_InitRayleigh(this, State)
+    ! Set up for Rayleigh scattering (the tables are filled in by Thermo_Init)
+    class(TThermoData) :: this
+    class(CAMBdata) :: State
+
+    if (allocated(this%Rayleigh)) deallocate(this%Rayleigh)
+    associate(Params => State%CP%Rayleigh, n => State%CP%Rayleigh%num_nodes)
+        if (n == 0 .and. rayleigh_test_frequency == 0) return
+        allocate(this%Rayleigh)
+        associate(R => this%Rayleigh)
+            if (n == 0) then
+                ! test hook: a single frequency for everything
+                R%n = 1
+                R%drag = .true.
+                R%nu(1) = rayleigh_test_frequency
+                R%weights(1) = 1
+            else
+                R%n = n
+                R%drag = Params%baryon_coupling
+                R%nu(1:n) = RayleighNodes(n)
+                if (rayleigh_test_frequency /= 0) then
+                    R%weights(1:n) = RayleighWeights(n, rayleigh_test_frequency)
+                else
+                    R%weights(1:n) = RayleighSpectrumWeights(n, State%CP%TCMB)
+                end if
+            end if
+            allocate(R%kappa(R%n, 0:3, this%nthermo), R%depth(R%n, 0:1, this%nthermo))
+        end associate
+    end associate
+
+    end subroutine Thermo_InitRayleigh
+
+    pure function RayleighInterpolate(n, y1, y2, d) result(y)
+    ! Cubic interpolation from the values and derivatives y1(:, 1:2) and y2(:, 1:2) at neighbouring table points
+    integer, intent(in) :: n
+    real(dl), intent(in) :: y1(n, 2), y2(n, 2), d
+    real(dl) y(n)
+
+    y = y1(:, 1) + d*(y1(:, 2) + d*(3*(y2(:, 1) - y1(:, 1)) - 2*y1(:, 2) - y2(:, 2) &
+        + d*(y1(:, 2) + y2(:, 2) + 2*(y1(:, 1) - y2(:, 1)))))
+
+    end function RayleighInterpolate
+
+    subroutine Thermo_RayleighOpacities(this, tau, kappa)
+    ! Rayleigh opacity at each node frequency
+    class(TThermoData), intent(in) :: this
+    real(dl), intent(in) :: tau
+    real(dl), intent(out) :: kappa(max_rayleigh_nodes)
+    real(dl) d
+    integer i
+
+    kappa = 0
+    call Thermo_table_index(this, tau, i, d)
+    associate(R => this%Rayleigh)
+        if (i < this%nthermo) kappa(1:R%n) = RayleighInterpolate(R%n, R%kappa(:, 0:1, i), R%kappa(:, 0:1, i + 1), d)
+    end associate
+
+    end subroutine Thermo_RayleighOpacities
+
+    subroutine Thermo_RayleighVisibility(this, tau, opacity, dopacity, ddopacity, exptau, kappa, dkappa, e, g, dg, ddg)
+    ! At output times, the Rayleigh opacity and derivative for each node frequency, and exp(-optical depth), the
+    ! visibility and its two time derivatives at each frequency. Index 0 is for Thomson scattering only (given).
+    class(TThermoData), intent(in) :: this
+    real(dl), intent(in) :: tau, opacity, dopacity, ddopacity, exptau
+    real(dl), intent(out), dimension(max_rayleigh_nodes) :: kappa, dkappa
+    real(dl), intent(out), dimension(0:max_rayleigh_nodes) :: e, g, dg, ddg
+    real(dl), dimension(max_rayleigh_nodes) :: ddkappa, depth
+    real(dl), dimension(0:max_rayleigh_nodes) :: K, dK, ddK
+    real(dl) d, scale
+    integer i
+
+    call this%RayleighOpacities(tau, kappa)
+    dkappa = 0
+    ddkappa = 0
+    depth = 0
+    call Thermo_table_index(this, tau, i, d)
+    associate(R => this%Rayleigh, n => this%Rayleigh%n)
+        if (i < this%nthermo) then
+            scale = 1/(tau*this%dlntau)
+            dkappa(1:n) = RayleighInterpolate(n, R%kappa(:, 1:2, i), R%kappa(:, 1:2, i + 1), d)*scale
+            ddkappa(1:n) = (RayleighInterpolate(n, R%kappa(:, 2:3, i), R%kappa(:, 2:3, i + 1), d) &
+                - this%dlntau**2*tau*dkappa(1:n))*scale**2
+            depth(1:n) = RayleighInterpolate(n, R%depth(:, :, i), R%depth(:, :, i + 1), d)
+        end if
+    end associate
+    K = opacity + [0._dl, kappa]
+    dK = dopacity + [0._dl, dkappa]
+    ddK = ddopacity + [0._dl, ddkappa]
+    e = exptau*[1._dl, exp(-depth)]
+    g = K*e
+    dg = (K**2 + dK)*e
+    ddg = (K**3 + 3*K*dK + ddK)*e
+
+    end subroutine Thermo_RayleighVisibility
+
     function ddragoptdepth_dz(obj, z)
     class(*) :: obj
     real(dl) :: ddragoptdepth_dz
@@ -1621,6 +1782,16 @@
     select type (this => obj)
     class is (CAMBdata)
         ddragoptdepth_dz = noreion_doptdepth_dz(this, z)/this%ThermoData%r_drag0/a
+        if (allocated(this%ThermoData%Rayleigh)) then
+            associate(R => this%ThermoData%Rayleigh)
+                if (R%drag) then
+                    ! Rayleigh opacity averaged over the photon momentum distribution
+                    ddragoptdepth_dz = ddragoptdepth_dz + Rayleigh_B(this, a, this%CP%Recomb%x_e(a)) &
+                        *sum(R%weights(1:R%n)*RayleighCrossSection(R%nu(1:R%n)/a)) &
+                        *dtauda(this, a)*a**2/this%ThermoData%r_drag0/a
+                end if
+            end associate
+        end if
     class default
         error stop 'ddragoptdepth_dz: expected CAMBdata'
     end select
@@ -2379,6 +2550,7 @@
     end do
     this%nthermo = nthermo
     this%dlntau_inv = 1/this%dlntau
+    call this%InitRayleigh(State)
     allocate(spline_data(nthermo), sdotmu(nthermo), dcs2(nthermo))
 
     if (allocated(this%tb)) then
@@ -2693,6 +2865,17 @@
         ! Calculation of the visibility function
         this%dotmu(i) = this%xe(i)*State%akthom/a2
 
+        if (allocated(this%Rayleigh)) then
+            ! Rayleigh scattering is neglected after reionization starts
+            associate(R => this%Rayleigh)
+                R%kappa(:, 0, i) = 0
+                if (tau < State%reion_tau_start) R%kappa(:, 0, i) = &
+                    Rayleigh_B(State, a, xe_a(i))*RayleighCrossSection(R%nu(1:R%n)/a)
+                ! (test hook: opacity at one frequency added to the Thomson opacity)
+                if (CP%Rayleigh%num_nodes == 0) this%dotmu(i) = this%dotmu(i) + R%kappa(1, 0, i)
+            end associate
+        end if
+
         ! Latest end of tight coupling: limit on 1/(tau*opacity), which matters at low k
         if (this%tight_tau == 0 .and. 1/(tau*this%dotmu(i)) > 0.005_dl/max(CP%Accuracy%AccuracyBoost, 1._dl)) &
             this%tight_tau = tau
@@ -2719,6 +2902,20 @@
     allocate(opts(nthermo))
     call dotmuSp%IntegralArray(opts)
     sdotmu = opts(nthermo:1:-1)
+    if (allocated(this%Rayleigh)) then
+        associate(R => this%Rayleigh)
+            do j1 = 1, R%n
+                call dotmuSp%Init(taus(nthermo:1:-1), R%kappa(j1, 0, nthermo:1:-1))
+                call dotmuSp%IntegralArray(opts)
+                R%depth(j1, 0, :) = -opts(nthermo:1:-1)
+                R%depth(j1, 1, :) = -R%kappa(j1, 0, :)*taus*this%dlntau
+                do i = 1, 3
+                    call unit_grid_pade_derivative(R%kappa(j1, i - 1, :), opts, nthermo, spline_data)
+                    R%kappa(j1, i, :) = opts
+                end do
+            end do
+        end associate
+    end if
     do j1 = 1, nthermo
         if (sdotmu(j1) < -69) then
             this%emmu(j1) = 1.d-30
@@ -3612,6 +3809,7 @@
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
+    if (allocated(CTrans%Delta_rayleigh)) deallocate(CTrans%Delta_rayleigh)
     call CTrans%q%GetArray(.true.)
 
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
@@ -3644,6 +3842,7 @@
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
+    if (allocated(CTrans%Delta_rayleigh)) deallocate(CTrans%Delta_rayleigh)
     if (allocated(CTrans%ls%l)) deallocate(CTrans%ls%l)
     if (allocated(CTrans%ls%cmb_ix)) deallocate(CTrans%ls%cmb_ix)
     call CTrans%q%Free()
@@ -3711,6 +3910,9 @@
     if (allocated(this%Cl_vector)) deallocate(this%Cl_vector)
     if (allocated(this%Cl_Scalar_Array)) deallocate(this%Cl_Scalar_Array)
     if (allocated(this%Cl_lensed)) deallocate(this%Cl_lensed)
+    if (allocated(this%Cl_rayleigh)) deallocate(this%Cl_rayleigh)
+    if (allocated(this%Cl_rayleigh_lensed)) deallocate(this%Cl_rayleigh_lensed)
+    if (allocated(this%Cl_rayleigh_tensor)) deallocate(this%Cl_rayleigh_tensor)
     this%lmax_lensed = 0
 
     end subroutine TCLdata_FreeCls
@@ -3722,6 +3924,8 @@
     associate(CP => State%CP)
         call CheckLoadedHighLTemplate
         if (CP%WantScalars) then
+            if (allocated(this%Cl_rayleigh)) deallocate(this%Cl_rayleigh)
+            if (allocated(this%Cl_rayleigh_lensed)) deallocate(this%Cl_rayleigh_lensed)
             if (allocated(this%Cl_scalar)) deallocate(this%Cl_scalar)
             allocate(this%Cl_scalar(CP%Min_l:CP%Max_l, C_Temp:State%Scalar_C_last), source=0._dl)
             if (CP%Want_cl_2D_Array) then
@@ -3739,6 +3943,7 @@
         end if
 
         if (CP%WantTensors) then
+            if (allocated(this%Cl_rayleigh_tensor)) deallocate(this%Cl_rayleigh_tensor)
             if (allocated(this%Cl_tensor)) deallocate(this%Cl_tensor)
             allocate(this%Cl_tensor(CP%Max_l_tensor, CT_Temp:CT_Cross), source=0._dl)
         end if
@@ -3951,6 +4156,7 @@
     if (CP%WantScalars) then
         Norm = 1/this%Cl_scalar(lnorm, C_Temp)
         this%Cl_scalar(CP%Min_l:CP%Max_l, C_Temp:C_Cross) = this%Cl_scalar(CP%Min_l:CP%Max_l, C_Temp:C_Cross)*Norm
+        if (allocated(this%Cl_rayleigh)) this%Cl_rayleigh = this%Cl_rayleigh*Norm
     end if
 
     if (CP%WantTensors) then
@@ -3958,6 +4164,7 @@
         ! Otherwise Norm already set correctly
         this%Cl_tensor(CP%Min_l:CP%Max_l_tensor, CT_Temp:CT_Cross) = &
             this%Cl_tensor(CP%Min_l:CP%Max_l_tensor, CT_Temp:CT_Cross)*Norm
+        if (allocated(this%Cl_rayleigh_tensor)) this%Cl_rayleigh_tensor = this%Cl_rayleigh_tensor*Norm
     end if
 
     end subroutine TCLdata_NormalizeClsAtL

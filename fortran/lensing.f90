@@ -134,6 +134,7 @@
     else
         error stop 'Unknown lensing method'
     end if
+    if (allocated(State%CLdata%Cl_rayleigh) .and. global_error_flag == 0) call LensRayleighCls(State)
 
     end subroutine lens_Cls
 
@@ -1078,6 +1079,164 @@
     end do
 
     end subroutine CorrFuncFullSky
+
+    subroutine LensRayleighCls(State)
+    ! Lensed spectra of the Rayleigh scattering signal at each node frequency, CLdata%Cl_rayleigh_lensed, from their unlensed spectra
+    ! (which must have been calculated, along with the lensed primary spectra). Lensing is linear in the unlensed
+    ! C_l, so all pairs are lensed by the same potential in one call of the correlation function kernel.
+    ! This is the full curved-sky method of CorrFuncFullSky for any lensing_method, so that the (0,0) element is the
+    ! same as Cl_lensed for the default method.
+    class(CAMBdata), target :: State
+    integer, parameter :: ratio_window = 300
+    integer :: n, p, q, l, c, lmin, lmax, lmax_phi, lmax_out, lcut, nchannels
+    integer, allocatable :: iTT(:, :), iEE(:, :), iTE(:, :), channel_u(:), channel_v(:)
+    real(dl) :: fac
+    real(dl) :: CPP(0:State%CP%Max_l)
+    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:), source(:, :), transforms(:, :)
+
+    associate(CP => State%CP, CL => State%CLdata)
+        n = ubound(CL%Cl_rayleigh, 3)
+        lmin = CP%Min_l
+        lcut = CP%Max_l
+        lmax = LensingExtrapLmax(State)
+        lmax_phi = LensingPhiLmax(lmax)
+        lmax_out = CL%lmax_lensed
+        allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax))
+        call SetLensingPotentialSpectrum(State, CPP)
+        call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, .not. CP%Accuracy%AccurateBB, .false., &
+            CPP, Cphil3, CTT, CEE, CTE)
+        if (global_error_flag /= 0) return
+
+        ! Channels of the correlation functions: TT and the two polarization functions for each pair p <= q of
+        ! nodes (0 the primary), then TE (T from p, E from q) for all p and q
+        allocate(iTT(0:n, 0:n), iEE(0:n, 0:n), iTE(0:n, 0:n))
+        nchannels = 0
+        do q = 0, n
+            do p = 0, q
+                iTT(p, q) = nchannels + 1
+                iEE(p, q) = nchannels + 2 ! spins (2, 2), followed by (2, -2)
+                nchannels = nchannels + 3
+            end do
+        end do
+        do q = 0, n
+            do p = 0, n
+                nchannels = nchannels + 1
+                iTE(p, q) = nchannels
+            end do
+        end do
+        allocate(channel_u(nchannels), channel_v(nchannels), source(nchannels, 0:lmax))
+        source = 0
+        do q = 0, n
+            do p = 0, n
+                channel_u(iTE(p, q)) = 2
+                channel_v(iTE(p, q)) = 0
+                do l = max(2, lmin), lcut
+                    source(iTE(p, q), l) = CL%Cl_rayleigh(l, CT_Cross, p, q)*LensingClWeight(l, .false.)
+                end do
+                if (p > q) cycle
+                c = iTT(p, q)
+                channel_u(c:c + 2) = [0, 2, 2]
+                channel_v(c:c + 2) = [0, 2, -2]
+                do l = lmin, lcut
+                    source(c, l) = CL%Cl_rayleigh(l, CT_Temp, p, q)*LensingClWeight(l, .false.)
+                end do
+                do l = max(2, lmin), lcut
+                    fac = LensingClWeight(l, .false.)
+                    if (.not. CP%Accuracy%AccurateBB) fac = fac*LowLEELensingTaper(l)
+                    source(iEE(p, q), l) = CL%Cl_rayleigh(l, CT_E, p, q)*fac
+                end do
+            end do
+        end do
+        ! Above Max_l use the primary tail, multiplied by the average ratio to the primary just below Max_l
+        ! (above the low-L taper, where C^EE can be zero)
+        l = max(min(nint(low_l_ee_lensing_taper_lmax), lcut), lcut - ratio_window + 1)
+        do q = 0, n
+            do p = 0, n
+                c = iTE(p, q)
+                ! (weighted by 1/(C^TT C^EE), as TE goes through zero)
+                fac = sum(source(c, l:lcut)*CTE(l:lcut)/(CTT(l:lcut)*CEE(l:lcut))) &
+                    /sum(CTE(l:lcut)**2/(CTT(l:lcut)*CEE(l:lcut)))
+                source(c, lcut + 1:) = fac*CTE(lcut + 1:)
+                if (p > q) cycle
+                c = iTT(p, q)
+                source(c, lcut + 1:) = sum(source(c, l:lcut)/CTT(l:lcut))/(lcut - l + 1)*CTT(lcut + 1:)
+                source(c + 1, lcut + 1:) = sum(source(c + 1, l:lcut)/CEE(l:lcut))/(lcut - l + 1)*CEE(lcut + 1:)
+            end do
+        end do
+        ! The primary exactly as for the usual lensed spectra
+        source(iTT(0, 0), lmin:) = CTT
+        do l = max(2, lmin), lmax
+            source(iEE(0, 0), l) = CEE(l)
+            source(iTE(0, 0), l) = CTE(l)
+        end do
+        do q = 0, n
+            do p = 0, q
+                source(iEE(p, q) + 1, :) = source(iEE(p, q), :)
+            end do
+        end do
+
+        allocate(transforms(0:lmax_out, nchannels))
+        call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, lmax, &
+            lmax_phi, lmax_out, transforms)
+
+        if (allocated(CL%Cl_rayleigh_lensed)) deallocate(CL%Cl_rayleigh_lensed)
+        allocate(CL%Cl_rayleigh_lensed(lmin:lmax_out, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
+        do q = 0, n
+            do p = 0, n
+                c = iTT(min(p, q), max(p, q))
+                if (lmin <= 1 .and. lmax_out >= 1) then
+                    CL%Cl_rayleigh_lensed(1, :, p, q) = CL%Cl_rayleigh(1, :, p, q)
+                    CL%Cl_rayleigh_lensed(1, CT_Temp, p, q) = transforms(1, c)*2._dl*const_twopi/OutputDenominator &
+                        + CL%Cl_rayleigh(1, CT_Temp, p, q)
+                    CL%Cl_rayleigh_lensed(1, CT_B, p, q) = 0._dl
+                end if
+                do l = max(2, lmin), lmax_out
+                    fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
+                    CL%Cl_rayleigh_lensed(l, CT_Temp, p, q) = transforms(l, c)*fac + CL%Cl_rayleigh(l, CT_Temp, p, q)
+                    CL%Cl_rayleigh_lensed(l, CT_E, p, q) = (transforms(l, c + 1) + transforms(l, c + 2))/2*fac &
+                        + CL%Cl_rayleigh(l, CT_E, p, q)
+                    CL%Cl_rayleigh_lensed(l, CT_B, p, q) = (transforms(l, c + 1) - transforms(l, c + 2))/2*fac
+                    CL%Cl_rayleigh_lensed(l, CT_Cross, p, q) = transforms(l, iTE(p, q))*fac &
+                        + CL%Cl_rayleigh(l, CT_Cross, p, q)
+                end do
+            end do
+        end do
+    end associate
+
+    end subroutine LensRayleighCls
+
+    subroutine ExtrapolateRatio(l0, lcut, lmax, basis, norm, spectrum, tail)
+    ! Extrapolate spectrum(l0:lcut) above lcut as a combination of the functions basis(l0:lmax, :), by least squares
+    ! fit of spectrum/norm over l0:lcut. basis is divided by norm for l <= lcut (but not above). The residual at lcut
+    ! decays over blend_l multipoles so that the result is continuous.
+    integer, intent(in) :: l0, lcut, lmax
+    real(dl), intent(in) :: basis(l0:, :), norm(l0:lmax), spectrum(l0:lcut)
+    real(dl), intent(out) :: tail(lcut + 1:lmax)
+    real(dl), parameter :: blend_l = 150._dl
+    real(dl) :: Q(l0:lmax, size(basis, 2)), y(l0:lcut), coef(size(basis, 2)), length, jump
+    integer :: i, m, l
+
+    ! modified Gram-Schmidt on the fit range, applying the same combinations to the functions above it
+    Q = basis
+    do m = 1, size(basis, 2)
+        do i = 1, m - 1
+            Q(:, m) = Q(:, m) - dot_product(Q(l0:lcut, i), Q(l0:lcut, m))*Q(:, i)
+        end do
+        length = norm2(Q(l0:lcut, m))
+        if (length > 1e-7_dl*norm2(basis(l0:lcut, m))) then
+            Q(:, m) = Q(:, m)/length
+        else
+            Q(:, m) = 0 ! degenerate with the previous functions
+        end if
+    end do
+    y = spectrum/norm(l0:lcut)
+    coef = matmul(y, Q(l0:lcut, :))
+    jump = y(lcut) - dot_product(Q(lcut, :), coef)
+    do l = lcut + 1, lmax
+        tail(l) = dot_product(Q(l, :), coef) + jump*exp(-(l - lcut)/blend_l)*norm(l)
+    end do
+
+    end subroutine ExtrapolateRatio
 
     subroutine CorrFuncFlatSky(State)
     ! Do flat sky approx partially non-perturbative lensing, lensing_method=2

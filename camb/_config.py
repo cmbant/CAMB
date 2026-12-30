@@ -43,6 +43,9 @@ class _config:
     # non-zero for magnetic vector modes (vector_mode=1 in ini files); read-only, also needs vec_sig0 set
     _magnetic = import_property(c_double, "gaugeinterface", "magnetic")
 
+    # for tests only, see Rayleigh.f90: treat all photons as having this observed frequency (GHz) if non-zero
+    _rayleigh_test_frequency = import_property(c_double, "rayleighscattering", "rayleigh_test_frequency")
+
     DebugParam = import_property(c_double, "config", "debugparam")
 
     lensing_method = import_property(c_int, "lensing", "lensing_method")

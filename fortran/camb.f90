@@ -545,6 +545,12 @@
     P%Evolve_delta_xe = Ini%Read_Logical('evolve_delta_xe', .false.)
     P%Evolve_delta_Ts = Ini%Read_Logical('evolve_delta_ts', .false.)
 
+    P%Rayleigh%num_nodes = Ini%Read_Int('rayleigh_num_nodes', 0)
+    if (P%Rayleigh%num_nodes /= 0) then
+        call Ini%Read('rayleigh_baryon_coupling', P%Rayleigh%baryon_coupling)
+        call Ini%Read('rayleigh_helium_ratio', P%Rayleigh%helium_ratio)
+    end if
+
     P%DoLensing = .false.
     P%Min_l = Ini%Read_Int('l_min', 2)
     if (P%WantCls) then

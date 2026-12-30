@@ -136,6 +136,12 @@
         integer r_ix ! Index of the massless neutrino hierarchy
         integer g_ix ! Index of the photon neutrino hierarchy
 
+        ! Rayleigh scattering: number of node frequencies evolved now (0 in tight coupling and after photons are dropped) and
+        ! index of the first (see equations_scalar_rayleigh.f90)
+        integer :: n_ray = 0, ray_ix
+        ! The same for tensors (see equations_tensor_rayleigh.f90)
+        integer :: n_ray_tens = 0, ray_tens_ix
+
         integer q_ix ! index into q_evolve array that gives the value q
         logical TransferOnly
         ! True if output is wanted before the end of recombination, so the radiation is evolved until then on all scales
@@ -891,7 +897,7 @@
     ! Set the numer of equations in each hierarchy, and get total number of equations for this k
     class(TEvolutionLayout) EV
     integer, intent(out), optional :: max_num_eqns
-    integer neq, maxeq, nu_i
+    integer neq, maxeq, nu_i, n_ray
     real(dl) nu_l_accuracy_boost
     integer accurate_nu_factor ! more neutrino multipoles for accurate_massive_neutrinos
 
@@ -1007,6 +1013,18 @@
         EV%has_nu_relativistic = .false.
     end if
 
+    ! Rayleigh scattering node frequencies, at the end so that other indices do not depend on them
+    EV%n_ray = 0
+    n_ray = CP%Rayleigh%num_nodes
+    if (n_ray > 0) then
+        if (.not. (EV%no_phot_multpoles .or. EV%TightCoupling)) then
+            EV%n_ray = n_ray
+            EV%ray_ix = neq + 1
+            neq = neq + n_ray*(EV%lmaxg + EV%lmaxgpol)
+        end if
+        maxeq = maxeq + n_ray*(EV%lmaxg + EV%lmaxgpol)
+    end if
+
     EV%ScalEqsToPropagate = neq
     if (present(max_num_eqns)) then
         max_num_eqns = maxeq
@@ -1042,6 +1060,12 @@
             lmax = min(EV%lmaxgpol, EVOut%lmaxgpol)
             yout(EVOut%polind + 2:EVOut%polind + lmax) = y(EV%polind + 2:EV%polind + lmax)
         end if
+    end if
+
+    ! Changes from Rayleigh scattering start as zero. Flat models only, so their hierarchy lengths do not change.
+    if (EV%n_ray > 0 .and. EVOut%n_ray > 0) then
+        lmax = EV%n_ray*(EV%lmaxg + EV%lmaxgpol) - 1
+        yout(EVOut%ray_ix:EVOut%ray_ix + lmax) = y(EV%ray_ix:EV%ray_ix + lmax)
     end if
 
     if (.not. EV%no_nu_multpoles .and. .not. EVOut%no_nu_multpoles) then
@@ -1114,7 +1138,7 @@
 
     subroutine SetupTensorArrayIndices(EV, maxeq)
     type(EvolutionVars) EV
-    integer nu_i, neq
+    integer nu_i, neq, n_ray, ray_size
     integer, intent(out), optional :: maxeq
     neq = 2
     EV%g_ix = neq - 1 ! EV%g_ix+2 is quadrupole
@@ -1141,6 +1165,19 @@
                 end if
             end do
         end if
+    end if
+
+    ! Rayleigh scattering node frequencies, at the end so that other indices do not depend on them
+    EV%n_ray_tens = 0
+    n_ray = CP%Rayleigh%num_nodes
+    if (n_ray > 0) then
+        ray_size = n_ray*(EV%lmaxt - 1 + 2*(EV%lmaxpolt - 1))
+        if (.not. EV%TensTightCoupling) then
+            EV%n_ray_tens = n_ray
+            EV%ray_tens_ix = neq + 1
+            neq = neq + ray_size
+        end if
+        if (present(maxeq)) maxeq = maxeq + ray_size
     end if
 
     EV%TensEqsToPropagate = neq
@@ -1713,12 +1750,13 @@
 
     end subroutine output
 
-    subroutine outputt(EV, yt, n, tau, dt, dte, dtb)
+    subroutine outputt(EV, yt, n, tau, dt, dte, dtb, rayleigh_sources)
     ! calculate the tensor sources for open and closed case
     implicit none
     integer n
     type(EvolutionVars) :: EV
     real(dl), target :: yt(n), ytprime(n)
+    real(dl), intent(out) :: rayleigh_sources(:) ! of the changes at each Rayleigh node (size 0 if none)
     real(dl) tau, dt, dte, dtb, x, polterdot, polterddot, prefac
     real(dl) pig, pigdot, octg, aux, polter, shear, a
     real(dl) sinhxr, cothxor
@@ -1764,22 +1802,42 @@
             dopacity*(pig - polter) - opacity*(pigdot - polterdot))
         if (EV%lmaxpolt > 2) polterddot = polterddot - k*Eprime(3)*EV%Kft(2)/9._dl
 
-        dt = (shear*exptau + (15._dl/8._dl)*polter*visibility/k)*State%curvature_radius/sinhxr**2/prefac
-
-        dte = State%curvature_radius*15._dl/8._dl/k/prefac* &
-            ((ddvisibility*polter + 2._dl*dvisibility*polterdot + visibility*polterddot) &
-            + 4._dl*cothxor*(dvisibility*polter + visibility*polterdot) - &
-            visibility*polter*(k2 - 6*cothxor**2))
-
-        dtb = 15._dl/4._dl*EV%q*State%curvature_radius/k/prefac &
-            *(visibility*(2._dl*cothxor*polter + polterdot) + dvisibility*polter)
+        call TensorSources(EV, shear, polter, polterdot, polterddot, exptau, visibility, dvisibility, ddvisibility, &
+            sinhxr, cothxor, prefac, dt, dte, dtb)
+        if (size(rayleigh_sources) > 0) call GetRayleighTensorSources(EV, rayleigh_sources, yt, ytprime, tau, opacity, &
+            dopacity, ddopacity, exptau, shear, sinhxr, cothxor, prefac, polter, polterdot, polterddot)
     else
         dt = 0._dl
         dte = 0._dl
         dtb = 0._dl
+        rayleigh_sources = 0
     end if
 
     end subroutine outputt
+
+    subroutine TensorSources(EV, shear, polter, polterdot, polterddot, exptau, visibility, dvisibility, ddvisibility, &
+        sinhxr, cothxor, prefac, dt, dte, dtb)
+    ! Tensor line of sight sources, for the primary and the total at each Rayleigh scattering node frequency
+    type(EvolutionVars), intent(in) :: EV
+    real(dl), intent(in) :: shear, polter, polterdot, polterddot, exptau, visibility, dvisibility, ddvisibility
+    real(dl), intent(in) :: sinhxr, cothxor, prefac
+    real(dl), intent(out) :: dt, dte, dtb
+    real(dl) k, k2
+
+    k2 = EV%k2_buf
+    k = EV%k_buf
+
+    dt = (shear*exptau + (15._dl/8._dl)*polter*visibility/k)*State%curvature_radius/sinhxr**2/prefac
+
+    dte = State%curvature_radius*15._dl/8._dl/k/prefac* &
+        ((ddvisibility*polter + 2._dl*dvisibility*polterdot + visibility*polterddot) &
+        + 4._dl*cothxor*(dvisibility*polter + visibility*polterdot) - &
+        visibility*polter*(k2 - 6*cothxor**2))
+
+    dtb = 15._dl/4._dl*EV%q*State%curvature_radius/k/prefac &
+        *(visibility*(2._dl*cothxor*polter + polterdot) + dvisibility*polter)
+
+    end subroutine TensorSources
 
     subroutine outputv(EV, yv, n, tau, dt, dte, dtb)
     ! calculate the vector sources
@@ -2263,6 +2321,7 @@
     end subroutine derivs_modes
 
     include "equations_scalar_nu.f90"
+    include "equations_scalar_rayleigh.f90"
 
     end subroutine derivs
 
@@ -2598,6 +2657,15 @@
 
     aytprime(ixt_H) = -k*shear
 
+    if (EV%n_ray_tens > 0) then
+        call RayleighTensorDerivs(EV, ayt, aytprime, tau, opacity)
+        ! Photon anisotropic stress averaged over the CMB spectrum
+        if (State%CP%Rayleigh%baryon_coupling) aytprime(ixt_shear) = aytprime(ixt_shear) &
+            - grhog_t*RayleighTensorAverageStress(EV, ayt)/k
+    end if
+
     end subroutine derivst
+
+    include "equations_tensor_rayleigh.f90"
 
     end module GaugeInterface

@@ -111,7 +111,7 @@ To reproduce legacy results, see these tags/branches:
  - *1.6.6* is the last Planck-era precision version, as used by Planck analysis
  - *CAMB_sources* is the old public `CAMB Sources <https://camb.info/sources/>`_ code.
  - *CAMB_v0* is the old Fortran-oriented (gfortran 4.8-compatible) version as used by the Planck 2018 analysis.
- - *rayleigh* includes frequency-dependent Rayleigh scattering
+ - *rayleigh* is an old version with frequency-dependent Rayleigh scattering, which is now included in CAMB (see `the documentation <https://camb.readthedocs.io/en/latest/rayleigh.html>`_)
  - *python2* is the last Python 2 compatible version
 
 ===================

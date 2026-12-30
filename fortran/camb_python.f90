@@ -685,6 +685,91 @@
 
     end subroutine CAMB_SetUnlensedScalCls
 
+    subroutine CAMB_GetRayleighCls(Data, spectra, lmax, n, cls)
+    ! Get spectra of the Rayleigh scattering signal at each node, cls(TT:TE, l, p, q), see TCLdata: unlensed if
+    ! spectra = 0, lensed if 1, or tensor if 2. If n is zero on input, instead just set it to the number of nodes
+    ! (zero if not calculated). Uses the stored array sizes, as Data%CP may have changed since the calculation.
+    type(CAMBdata) :: Data
+    integer, intent(in) :: spectra, lmax
+    integer, intent(inout) :: n
+    real(dl), intent(out) :: cls(4, 0:lmax, 0:n, 0:n)
+
+    associate(CL => Data%CLdata)
+        if (spectra == 0 .and. allocated(CL%Cl_rayleigh)) call GetCls(CL%Cl_rayleigh)
+        if (spectra == 1 .and. allocated(CL%Cl_rayleigh_lensed)) call GetCls(CL%Cl_rayleigh_lensed)
+        if (spectra == 2 .and. allocated(CL%Cl_rayleigh_tensor)) call GetCls(CL%Cl_rayleigh_tensor)
+    end associate
+
+    contains
+
+    subroutine GetCls(arr)
+    real(dl), allocatable, intent(in) :: arr(:, :, :, :)
+    integer l, p, q
+
+    if (n == 0) then
+        n = ubound(arr, 3)
+        return
+    end if
+    cls = 0
+    do q = 0, n
+        do p = 0, n
+            do l = lbound(arr, 1), min(ubound(arr, 1), lmax)
+                cls(:, l, p, q) = arr(l, :, p, q)
+            end do
+        end do
+    end do
+
+    end subroutine GetCls
+
+    end subroutine CAMB_GetRayleighCls
+
+    subroutine CAMB_GetRayleighTransfers(Data, n, delta)
+    ! Testing: transfer functions of the signal at each node, on the q and l of the scalar CMB transfer functions
+    type(CAMBdata) :: Data
+    integer, intent(in) :: n
+    real(dl), intent(out) :: delta(2*n, size(Data%CLdata%CTransScal%Delta_rayleigh, 2), &
+        size(Data%CLdata%CTransScal%Delta_rayleigh, 3))
+
+    delta = Data%CLdata%CTransScal%Delta_rayleigh
+
+    end subroutine CAMB_GetRayleighTransfers
+
+    subroutine CAMB_RayleighWeights(n, num, nu, weights)
+    ! Interpolation weights of the n node frequencies for the change due to Rayleigh scattering at each nu (GHz)
+    use RayleighScattering
+    integer, intent(in) :: n, num
+    real(dl), intent(in) :: nu(num)
+    real(dl), intent(out) :: weights(n, num)
+    integer i
+
+    do i = 1, num
+        weights(:, i) = RayleighWeights(n, nu(i))
+    end do
+
+    end subroutine CAMB_RayleighWeights
+
+    subroutine CAMB_GetRayleighThermo(Data, n, ntau, taus, kappa, dkappa, depth, weights)
+    ! Testing: interpolated Rayleigh opacity, its derivative and optical depth to today for the n node frequencies at times
+    ! taus, and the weights of each for averages over the CMB spectrum
+    type(CAMBdata) :: Data
+    integer, intent(in) :: n, ntau
+    real(dl), intent(in) :: taus(ntau)
+    real(dl), intent(out), dimension(n, ntau) :: kappa, dkappa, depth
+    real(dl), intent(out) :: weights(n)
+    real(dl), dimension(max_rayleigh_nodes) :: rates, drates
+    real(dl), dimension(0:max_rayleigh_nodes) :: e, g, dg, ddg
+    integer it
+
+    do it = 1, ntau
+        call Data%ThermoData%RayleighVisibility(taus(it), 0._dl, 0._dl, 0._dl, 1._dl, rates, drates, e, g, dg, ddg)
+        kappa(:, it) = rates(1:n)
+        dkappa(:, it) = drates(1:n)
+        depth(:, it) = -log(e(1:n))
+    end do
+    weights = Data%ThermoData%Rayleigh%weights(1:n)
+
+    end subroutine CAMB_GetRayleighThermo
+
     subroutine CAMB_SetlensedScalCls(Data, lmax, lensed_Cls)
     type(CAMBdata) Data
     integer, intent(in) :: lmax
@@ -867,8 +952,9 @@
     real(dl), intent(in) :: q(nq), times(ntimes)
     real(dl), intent(out) :: outputs(noutputs, ntimes, nq)
     type(C_FUNPTR), intent(in) :: c_source_func
-    integer err, q_ix
+    integer err, q_ix, n_rayleigh
     real(dl) taustart
+    logical have_tables
     type(EvolutionVars) :: EV
     type(TCustomSourceParams) :: Old
     logical :: want_tensors, want_vectors
@@ -882,6 +968,18 @@
     if (global_error_flag /= 0 .or. .not. RequireThermoData(this, 'CAMB_TimeEvolution')) then
         err = global_error_flag
         return
+    end if
+    n_rayleigh = this%CP%Rayleigh%num_nodes
+    if (n_rayleigh > 0) then
+        ! The equations use the Rayleigh tables of the thermal history, so num_nodes cannot be changed afterwards
+        have_tables = allocated(this%ThermoData%Rayleigh)
+        if (have_tables) have_tables = this%ThermoData%Rayleigh%n == n_rayleigh
+        if (.not. have_tables) then
+            call GlobalError('CAMB_TimeEvolution: Rayleigh num_nodes changed after the thermal history was ' // &
+                'calculated', error_unsupported_params)
+            err = global_error_flag
+            return
+        end if
     end if
     call SetActiveState(this)
     if (ncustomsources > 0) then

@@ -298,6 +298,23 @@ class CustomSources(CAMB_Structure):
     )
 
 
+class RayleighParams(CAMB_Structure):
+    """
+    Parameters for Rayleigh scattering of the CMB by neutral hydrogen and helium (arXiv:1307.8148).
+    Set using :meth:`.model.CAMBparams.set_rayleigh`. Flat models only.
+    """
+
+    _fields_ = (
+        (
+            "num_nodes",
+            c_int,
+            "number of frequencies at which photon perturbations are evolved: 0 (no Rayleigh scattering), 2, 3 or 4",
+        ),
+        ("baryon_coupling", c_bool, "include the effect of Rayleigh scattering on the baryons and metric"),
+        ("helium_ratio", c_double, "Rayleigh cross section of neutral helium divided by that of neutral hydrogen"),
+    )
+
+
 @fortran_class
 class CAMBparams(F2003Class):
     """
@@ -453,6 +470,7 @@ class CAMBparams(F2003Class):
         ("min_l_logl_sampling", c_int, "Minimum L to use log sampling for L"),
         ("SourceWindows", AllocatableObjectArray(SourceWindow)),
         ("CustomSources", CustomSources),
+        ("Rayleigh", RayleighParams),
     )
 
     H0: float
@@ -518,6 +536,34 @@ class CAMBparams(F2003Class):
         self.DoLateRadTruncation = DoLateRadTruncation
         if min_l_logl_sampling:
             self.min_l_logl_sampling = min_l_logl_sampling
+        return self
+
+    def set_rayleigh(self, num_nodes=3, baryon_coupling=True, helium_ratio=0.1):
+        """
+        Set up calculation of Rayleigh scattering of the CMB by neutral hydrogen and helium (arXiv:1307.8148).
+        The frequency-dependent power spectra are then obtained for any observed frequencies using
+        :meth:`.results.CAMBdata.get_rayleigh_cls` and :meth:`.results.CAMBdata.get_rayleigh_tensor_cls`.
+        Flat models only; see :ref:`rayleigh`, including how to approximate the result for small curvature.
+
+        The usual outputs are the low-frequency limit (Thomson scattering), but including the small effect
+        of Rayleigh scattering on the baryons if baryon_coupling is True.
+
+        :param num_nodes: number of node frequencies at which the photon perturbations are calculated, from which those
+                          at other frequencies are interpolated, or 0 to turn Rayleigh scattering off. The
+                          interpolation error of the default 3 is at most about 4e-4 of the Rayleigh signal up to 800 GHz
+                          (and 2e-3 at 900 GHz); 4 can be used up to 1000 GHz, and 2 is faster, with up to 2%
+                          error to 800 GHz. For other errors see :ref:`rayleigh`.
+        :param baryon_coupling: include the effect of Rayleigh scattering on the baryons and metric
+        :param helium_ratio: Rayleigh cross section of neutral helium divided by that of neutral hydrogen (0 to 1)
+        :return: self
+        """
+        if num_nodes not in (0, 2, 3, 4):
+            raise CAMBValueError("Rayleigh num_nodes must be 0, 2, 3 or 4")
+        if not 0 <= helium_ratio <= 1:
+            raise CAMBValueError("Rayleigh helium_ratio must be between 0 and 1")
+        self.Rayleigh.num_nodes = num_nodes
+        self.Rayleigh.baryon_coupling = baryon_coupling
+        self.Rayleigh.helium_ratio = helium_ratio
         return self
 
     def set_initial_power_function(
