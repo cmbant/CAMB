@@ -122,7 +122,7 @@
     ! Lowest L to use the Limber approximation for the correlations of the CMB with redshift windows (also times
     ! LimberBoost). In tests this changes them by < 4e-4 of sqrt(C_TT C_WW).
     integer, parameter :: limber_cmb_window_lmin = 103
-    ! Largest aH W''/k^2 relative to the window W for the redshift distortions of number counts to be used in the Limber
+    ! Largest W''/k^2 relative to the window W for the redshift distortions of number counts to be used in the Limber
     ! approximation (0.02 or less for smooth windows, see SetDensityOnly)
     real(dl), parameter :: limber_max_sharpness = 0.1_dl
 
@@ -667,7 +667,7 @@
         end if
     end do
 
-    if (AccuracyTarget > 0 .and. CP%CustomSources%num_custom_sources == 0) then
+    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%CustomSources%num_custom_sources == 0) then
         ! (not for windows overlapping recombination, where the CMB sources are not smooth)
         if (all(State%Redshift_W(1:State%num_redshiftwindows)%tau_start > State%taurend)) call SetLimberCMB
     end if
@@ -677,7 +677,7 @@
 
     subroutine SetDensityOnly(W, s_dens, n1, n2, l_min)
     ! The redshift distortion and velocity terms of number counts have time derivatives of the window, from integrating
-    ! by parts: aH W''/k^2 relative to the W of the density term. In the Limber approximation they only make sense if
+    ! by parts: W''/k^2 relative to the W of the density term. In the Limber approximation they only make sense if
     ! small, as for smooth windows. Where the window is not smooth (e.g. a W(z) table that ends before W falls to zero)
     ! they are only limited by the time step, and squaring them would give large spurious power. The real contribution
     ! is small, so set density_only at time steps where they are large at the lowest multipole l_min using Limber.
@@ -836,6 +836,7 @@
 
     qmax_window = WindowKmaxForSteps(W, CP, ell)
     if (W%kind == window_counts) qmax_window = max(qmax_window, 8*CP%Accuracy%AccuracyBoost/W%sigma_tau)
+    if (W%at_observer) qmax_window = max(qmax_window, WindowKmaxAtObserver(W, CP, ell))
 
     end function WindowKmaxResolved
 
@@ -1926,7 +1927,7 @@
     ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed). In closed models nu = q*R are
     ! integers, for curvature radius R: SetClosedkValuesFromArr rounds steps down, so uses every nu if dk*R < 2.
     dk0 = 1.8_dl/max(State%tau0, State%DMt0)/LowQIntBoost
-    if (State%closed) then
+    if (State%closed .or. State%num_redshiftwindows > 0 .and. AccuracyTarget <= 0) then
         dk = 1.875_dl/max(State%tau0, State%DMt0)/IntSampleBoost
     else
         ! The C_l integrand has period at least pi/tau0. The integral is accurate for any smaller step (aliasing starts
@@ -2545,8 +2546,8 @@
     if (nsource > 3) first_custom = ThisSources%NonCustomSourceNum + 1
     nl_max = max_bessels_l_index
     ls = ThisCT%ls%l(1:nl_max)
-    ! Windows are needed below j_win_cmb for their correlation with the CMB
-    j_win_cmb = nl_max + 1
+    ! Windows are needed below j_win_cmb for their correlation with the CMB or custom sources
+    j_win_cmb = merge(nl_max + 1, 1, CP%Want_CMB .or. CP%CustomSources%num_custom_sources > 0)
     nwin = State%TimeSteps%npoints + 1
     if (first_custom > 4) then
         if (ThisCT%Limber_l_min(1) /= 0) j_win_cmb = ThisCT%Limber_l_min(1)

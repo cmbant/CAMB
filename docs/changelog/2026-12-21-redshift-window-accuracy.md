@@ -121,19 +121,21 @@ narrow windows to 1.5 times faster with lensing windows).
   error against a high-accuracy reference is unchanged) and window spectra by under 5e-6.
 - **High-`k` steps.** Above `max_k_dk` window runs used the CMB's `dk`. The `C_l` integrand of a
   narrow window at distance `chi0` oscillates in `k` with period `pi/chi0` (`j_l(k chi0)^2`), and
-  the trapezoid sum aliases it to a constant when the step is a multiple of the period; `dk` is at
-  most 0.6 of the period for any `chi0 < tau0`. Up to the `k` of the number count and 21cm
-  windows the step is now up to twice `dk`, at most 0.6 of the period for the most distant of
-  them (so twice `dk` for `z` below about 3.7, falling to `dk` near `chi0 = tau0`; with custom
-  sources `dk`). Twice `dk` changes window `C_l` at `z <= 1.5` by under 3e-4 of `sqrt(C_ii C_jj)`
-  without changing their accuracy. Above that only lensing windows, magnification and smooth CMB
-  sources remain, with twice `dk`, and above the `k` of the CMB and of the number count windows
-  only lensing windows and magnification, whose transfer functions are smooth in `k`: the step
-  there is four times larger again (changes below 1e-6; 40 times larger changes 1e-4). (A fixed
-  twice `dk` aliased for 21cm windows at `z` 35-50, where `2 chi0 dk` is close to `2 pi`: 4-8%
-  errors at `z` 37.6 and 40 with a `z = 0.5` lensing window at `lmax = 1000`, against 3e-4 now.)
-  The distance is now that of the most distant part of any window, as the most distant of several
-  peaks need not be the highest, and the steps for lensing kernels alone are logarithmic (0.01).
+  the trapezoid sum aliases it to a constant when the step is a multiple of the period; for flat
+  models `dk` is about 0.84 of the CMB period (`2.625/tau0`, or `1.875/tau0` with
+  `AccuracyTarget = 0`). Up to the `k` of the number count and 21cm windows the step is now up to
+  twice `dk`, keeping the same fraction of the shortest period for the most distant part of any
+  window (and for its correlation with the CMB, period `2 pi/(tau0 + chi)`; with custom sources
+  `dk`). Twice `dk` changes window `C_l` at `z <= 1.5` by under 3e-4 of `sqrt(C_ii C_jj)` without
+  changing their accuracy. Above that only lensing windows, magnification and smooth CMB sources
+  remain, with twice `dk`, and above the `k` of the CMB and of the number count windows only
+  lensing windows and magnification, whose transfer functions are smooth in `log(k)`, with
+  logarithmic steps of `0.01/IntSampleBoost`. (A fixed twice `dk` aliased for 21cm windows at `z`
+  35-50, where `2 chi0 dk` is close to `2 pi`: 4-8% errors at `z` 37.6 and 40 with a `z = 0.5`
+  lensing window at `lmax = 1000`, against 3e-4 now.)
+- **Number counts that are not small at `z = 0`** (e.g. a Gaussian at `z = 0.02` with `sigma_z = 0.05`)
+  get power from high `k` near the observer, and were 5-15% wrong. They now use the `k` range of
+  a lensing window. This makes them slower, but does not affect realistic `n(z)` going to zero at `z = 0`.
 - **Windows sampled locally.** The start, end and lensing kernel of each window are found with a
   finer sampling of the window alone (`SampleWindow`), not of the whole thermal history, which also
   changed the CMB slightly.
@@ -183,8 +185,11 @@ alone and 180 s with the speed changes.
 
 ## Checks
 
-- `AccuracyTarget = 0` results are identical to those before the accuracy changes, and runs
-  without redshift windows (lensed, unlensed, tensor, non-flat, matter power) are bit-identical.
+- `AccuracyTarget = 0` results were identical to those before the first accuracy changes, and runs
+  without redshift windows (lensed, unlensed, tensor, non-flat, matter power) bit-identical. The later
+  fixes for window derivatives, several peaks and lensing kernels near the observer also apply for
+  `AccuracyTarget = 0`: smooth windows change by about 1e-3, and without windows the lensing
+  potential power by 4e-4 at `L = 2`.
 - `camb.tests.camb_test` and `camb.tests.batched_evolution_test` pass.
 - `params_counts_1bin` matches its long-test reference (unlensed TT within 1e-5).
 - Unit tests: lensed array sizes, CMB samples and CMB transfer functions with an added window

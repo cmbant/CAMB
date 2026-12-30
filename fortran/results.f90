@@ -394,7 +394,7 @@
     real(dl) nu_massless_degeneracy, neff_i, eta_k, h2, nu_perturb_accuracy, max_nu_mass
     real(dl), parameter :: massive_nu_transfer_q_boost_mass = 600._dl
     real(dl), parameter :: massive_nu_transfer_q_5point_mass = 4300._dl
-    real(dl) zpeak, sigma_z, zpeakstart, zpeakend
+    real(dl) zpeak, sigma_z, zpeakstart, zpeakend, amp
     type(TRedWin), pointer :: Win
     logical back_only
     ! Constants in SI units
@@ -622,7 +622,7 @@
         eta_k = this%CP%Max_eta_k
         if (allocated(this%Redshift_W)) deallocate(this%Redshift_W)
         allocate(this%Redshift_W(this%num_redshiftwindows))
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(zpeak, sigma_z, zpeakstart, zpeakend, nu_i, Win)
+        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), PRIVATE(zpeak, sigma_z, zpeakstart, zpeakend, amp, nu_i, Win)
         do nu_i = 1, this%num_redshiftwindows
             Win => this%Redshift_W(nu_i)
             Win%Window => this%CP%SourceWindows(nu_i)%Window
@@ -640,6 +640,8 @@
             ! Allow three widths for the tail of a single peak.
             if (Win%kind == window_counts) zpeak = max(zpeak, zpeakstart - 3*sigma_z)
             Win%sigma_tau = sigma_z*dtauda(this, 1/(1 + zpeak))/(1 + zpeak)**2
+            if (Win%kind == window_counts) Win%at_observer = Win%Window%count_obs_window_z(0._dl, amp) > &
+                0.1_dl*Win%Window%count_obs_window_z(Win%Redshift, amp)
             ! (at least the window width, as it sets k ranges ~ l/chi0: zero for a window with its maximum at z=0)
             Win%chi0 = max(this%tau0 - Win%tau, Win%sigma_tau)
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
@@ -655,7 +657,9 @@
                 this%Redshift_W(nu_i)%mag_index = this%num_extra_redshiftwindows
             end if
             ! (also used alone where windows are not smooth, see SetDensityOnly in cmbmain)
-            if (this%Redshift_W(nu_i)%kind == window_counts .and. this%CP%SourceTerms%limber_windows) then
+            if (this%Redshift_W(nu_i)%kind == window_counts .and. this%CP%SourceTerms%limber_windows .and. &
+                (Win_NextOrderLimber(this%Redshift_W(nu_i), this%CP) .or. this%CP%SourceTerms%counts_redshift .or. &
+                this%CP%SourceTerms%counts_velocity .or. this%CP%SourceTerms%counts_radial)) then
                 this%num_limber_dens_sources = this%num_limber_dens_sources + 1
                 this%Redshift_W(nu_i)%limber_dens_index = this%num_limber_dens_sources
             end if
@@ -1749,6 +1753,16 @@
     res = res*CP%Accuracy%KmaxBoost
 
     end function WindowKmaxForSteps
+
+    real(dl) function WindowKmaxAtObserver(W, CP, ell)
+    ! Number counts that are not small near the observer get power from small chi where k ~ l/chi, as for lensing
+    type(TRedWin), intent(in) :: W
+    class(CAMBParams), intent(in) :: CP
+    integer, intent(in) :: ell
+
+    WindowKmaxAtObserver = CP%Accuracy%AccuracyBoost*CP%Accuracy%KmaxBoost*18*ell/W%chi0
+
+    end function WindowKmaxAtObserver
 
     function WindowKmaxForL(W, CP, ell) result(res)
     ! Full range for the sources at lmax, and for the Bessel integrals at the Limber switch.
@@ -3221,6 +3235,8 @@
                 ! (lensing windows are integrated to higher k, WindowKmaxForL, but sampling for that k
                 ! does not change their C_l)
                 keff = WindowKmaxForSteps(win, State%CP, L_limb)
+                if (win%at_observer .and. AccuracyTarget > 0) &
+                    keff = min(max(keff, WindowKmaxAtObserver(win, State%CP, L_limb)), State%CP%Max_eta_k/State%tau0)
 
                 ! For a smooth lensing kernel, the sum aliases the oscillations of j_l(k chi) to a constant
                 ! at k*delta_chi = 2*pi. Leave a margin as for LensingResolvedq. Counts and 21cm have sharp
@@ -3486,15 +3502,18 @@
                     population(j) = win%Window%counts_background_z(z)*(1 + z)
                 end associate
             end do
+            call cubic_spline_derivatives(t(jstart:), population(jstart:), ninterp, win%winF(jstart:), tmp2(jstart:))
             do j = n1, n - 1
-                if (population(j) /= 0) then
-                    dpop = (population(j + 1) - population(j - 1))/(2*dt(j))
-                    v(j) = 10*s*g(j) - w(j)*dpop/population(j)
-                else
-                    v(j) = -win%dwing2(j)
-                end if
+                win%comoving_density_ev(j) = tmp(j) + win%dwing2(j)
+                v(j) = -win%dwing2(j)
+                if (population(j) == 0) cycle
+                dpop = (population(j + 1) - population(j - 1))/(2*dt(j))
+                v(j) = 10*s*g(j) - w(j)*dpop/population(j)
+                ! The density term is not integrated by parts, but must be smooth where the time step changes
+                if (population(j - 1) /= 0 .and. population(j + 1) /= 0) dpop = tmp2(j)
+                win%comoving_density_ev(j) = tmp(j) - 10*s*g(j) + w(j)*dpop/population(j)
             end do
-            win%comoving_density_ev(jstart:n) = hubble_tmp(jstart:n)*(tmp(jstart:n) - v(jstart:n))
+            win%comoving_density_ev(jstart:n) = hubble_tmp(jstart:n)*win%comoving_density_ev(jstart:n)
             ! Use w'' directly for the main term, which then cancels in the redshift distortions
             tmp = v + win%dwing2
         end if
