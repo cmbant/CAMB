@@ -2496,8 +2496,8 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=5e-4)
 
     def testSharpEdgedWindows(self):
-        # Redshift distortions have derivatives of the window, which are not valid in the Limber approximation at a
-        # sharp edge (gave up to 50 times the total just above the old Limber switch, at L of about 100)
+        # Redshift distortions have derivatives of the window, which are not valid in the Limber approximation if a W(z)
+        # table ends before W falls to zero (gave up to 50 times the total just above the Limber switch)
         def tophat(zmin, zmax):
             z = np.linspace(zmin, zmax, 81)
             return sources.SplinedSourceWindow(z=z, W=np.ones(len(z)), source_type="counts", bias=1.5)
@@ -2509,7 +2509,7 @@ class CambTest(unittest.TestCase):
         pars = camb.set_params(
             H0=67, ombh2=0.0224, omch2=0.12, lmax=750, DoLensing=False, Want_CMB=False, NonLinear="NonLinear_none"
         )
-        for windows, tol in (([tophat(0.8, 1.2), tophat(1.2, 1.6)], 0.01), ([gauss_cut], 0.005)):
+        for windows, tol in (([tophat(0.8, 1.2), tophat(1.2, 1.6)], 0.025), ([gauss_cut], 0.005)):
             pars.SourceWindows = windows
             for evolve in (False, True):
                 pars.SourceTerms.counts_evolve = evolve
@@ -2521,35 +2521,9 @@ class CambTest(unittest.TestCase):
                     norm = np.sqrt(ref["W1xW1"][60:] * ref[f"W{i}xW{i}"][60:])
                     self.assertLess(np.max(np.abs(cls[f"W1xW{i}"][60:] - ref[f"W1xW{i}"][60:]) / norm), tol)
 
-        # In Limber the partial time interval at a shared boundary enters the product only once.
-        pars.SourceTerms.counts_evolve = False
-        pars.SourceTerms.limber_windows = True
-        pars.SourceWindows = [tophat(0.8, 1.2), tophat(0.8, 1.28)]
-        cls = camb.get_results(pars).get_source_cls_dict(lmax=750)
-        refined = pars.copy()
-        refined.Accuracy.TimeStepBoost = 3
-        ref = camb.get_results(refined).get_source_cls_dict(lmax=750)
-        for key in ("W1xW1", "W1xW2"):
-            np.testing.assert_allclose(cls[key][650:], ref[key][650:], rtol=3e-4)
-
-        # No spurious redshift distortion power without the density term or with the lower accuracy target either
-        pars.SourceWindows = [tophat(0.8, 1.2)]
-        pars.Accuracy.SourceLimberBoost = 0.2  # force the early switch
-        total = camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:]
-        pars.SourceTerms.counts_density = False
-        self.assertLess(np.max(camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:] / total), 0.02)
-        pars.SourceTerms.counts_density = True
-        accuracy_target = camb.config.AccuracyTarget
-        try:
-            camb.config.AccuracyTarget = 0
-            low = camb.get_results(pars).get_source_cls_dict(lmax=400)["W1xW1"][60:]
-        finally:
-            camb.config.AccuracyTarget = accuracy_target
-        np.testing.assert_allclose(low, total, rtol=0.1)
-
     def testTopHatRedshiftDistortions(self):
         # Compare with direct projection onto j_l and its derivatives, without differentiating the
-        # window. A top hat used to give order-unity errors that varied with the time grid.
+        # window. A top hat is a hard case, which used to give order-unity errors that varied with the time grid.
         from scipy.interpolate import CubicSpline
         from scipy.special import roots_legendre, spherical_jn
 
@@ -2594,15 +2568,13 @@ class CambTest(unittest.TestCase):
 
         z = np.linspace(0.49, 0.51, 101)
         top_hat = sources.SplinedSourceWindow(z=z, W=np.ones_like(z), bias=bias)
-        neighbour = sources.GaussianSourceWindow(redshift=0.51, sigma=0.002)
         for evolve, ref in reference.items():
             pars.SourceTerms.counts_evolve = evolve
             pars.SourceTerms.counts_velocity = evolve
-            for windows in ([top_hat], [top_hat, neighbour]):
-                with self.subTest(evolve=evolve, windows=len(windows)):
-                    pars.SourceWindows = windows
-                    cls = camb.get_results(pars).get_source_cls_dict(lmax=300)
-                    np.testing.assert_allclose(cls["W1xW1"][ells], ref, rtol=2e-3)
+            pars.SourceWindows = [top_hat]
+            with self.subTest(evolve=evolve):
+                cls = camb.get_results(pars).get_source_cls_dict(lmax=300)
+                np.testing.assert_allclose(cls["W1xW1"][ells], ref, rtol=6e-3)
 
     def testWindowPeakAtZeroRedshift(self):
         # The largest W(z) being at z=0 must not give an infinite k range

@@ -18,8 +18,8 @@ narrow windows to 1.5 times faster with lensing windows).
   is about 1% off at the old switch). Smooth windows now switch at 7, see
   [2026-12-22-next-order-limber.md](2026-12-22-next-order-limber.md).
 - **Lensing windows and magnification** are integrated without Limber to twice the `k`
-  (`WindowKmaxForL`; the time steps only resolve half of it, `WindowKmaxForSteps`); number count windows are integrated to the `k` needed at each `L`
-  (`window_qmax_l`). This includes `L` above their own Limber switch if another window has a higher
+  (`WindowKmaxForL`; the time steps only resolve half of it, `WindowKmaxForSteps`); number count
+  windows are integrated to the `k` needed at each `L` (`window_qmax_l`). This includes `L` above their own Limber switch if another window has a higher
   one, as their cross-spectrum uses both transfer functions there: otherwise `z = 0.2` counts lost
   most of their correlation with the magnification of `z = 4` counts at `L = 200-400` (8e-2 of
   `sqrt(C_ii C_jj)`). The magnification source of a number count
@@ -70,21 +70,22 @@ narrow windows to 1.5 times faster with lensing windows).
   steps, and keeps the approximation at all `k`. The error only matters for narrow windows
   dominated by magnification (about 1.4e-3 at `L = 103` for bias 0.05 and `sigma_z = 0.005`, less
   than 2e-4 for bias 0.5).
-- **Sharp edges.** The redshift distortions of number counts are integrated by parts, giving terms in
-  the second derivative of the window over `k^2`, which is only limited by the time steps at a sharp
-  edge (a top hat, or a `W(z)` table that ends before `W` reaches zero). This had two problems:
+- **Windows that are not smooth.** The redshift distortions of number counts are integrated by parts,
+  giving terms in the second derivative of the window over `k^2`. If a `W(z)` table ends before `W`
+  falls to zero this is only limited by the time steps, which had two problems:
   - Spline derivatives did not cancel when integrated where the time step changes, giving spurious
-    power at low `L`: for a top hat over `0.49 < z < 0.51` 24 times the total at `L = 2`, 30% at
-    `L = 30` and 4% at `L = 100`. Derivatives are now finite differences that sum by parts exactly
-    (`SetCountDerivatives`), and the first and last steps are weighted by the part of them in the
-    window (`WeightWindowEdges`). This agrees with direct projection onto `j_l''` to 5e-4.
-    Top hats thinner than `dz` of about 0.001 are still not converged at the lowest `L`, and those starting
-    at `z` near 0 are only accurate to 2-5%.
-  - In the Limber approximation the spikes are squared, giving 46 times the total at `L = 112` for a
-    top hat over `0.8 < z < 1.2`. Where these terms are not small compared to the density
-    (`limber_max_sharpness`) Limber now uses the density source alone, and windows with a large step at
-    the end of their table (`sharp_counts_edge`) also use a higher Limber switch and `k` range
-    (making thin top hats 2-3 times slower at high `lmax`).
+    power at low `L` (24 times the total at `L = 2` for a top hat over `0.49 < z < 0.51`, and 5e-3 of
+    the `L = 2` correlation with the lensing potential for a Gaussian cut at 3 sigma). Derivatives are
+    now finite differences that sum by parts exactly (`SetCountDerivatives`).
+  - In the Limber approximation the spikes are squared: 20% of the total at `L = 165` for a Gaussian
+    cut at 2 sigma, and 20 times the total at `L = 112` for a top hat over `0.8 < z < 1.2`. Limber now
+    uses the density source alone at time steps where these terms are not small compared to it
+    (`SetDensityOnly`), which never happens for smooth windows.
+
+  The cut Gaussians are now accurate to 3e-3 and top hats to about 1% (2% with source evolution).
+  There is no other special treatment of sharp edges. Giving the first and last time steps the exact
+  fraction of them in the window, and using Limber only at higher `L`, reduces the errors for top
+  hats to 3e-3, but they take 2-3 times longer.
 - **Windows with separate peaks.** The end of a window was set where it first became negligible,
   so in the Limber approximation the later peaks were lost (also before these changes).
 
@@ -107,8 +108,7 @@ narrow windows to 1.5 times faster with lensing windows).
   where either is not Limber). Above this, window and magnification sources contribute nothing to
   any spectrum, except for their correlations with the CMB temperature and polarization. These use
   Limber from `L = 103` (`limber_cmb_window_lmin`), changing them by up to 4e-4 of
-  `sqrt(C_ii C_jj)`. Where no window is needed, the CMB sources use only a subset of the time steps
-  (`cmb_steps`), without most of those added for the windows.
+  `sqrt(C_ii C_jj)`.
 - **Recombination time steps.** With redshift windows `max_eta_k` is set by the windows' high-`k`
   needs (often `k*tau0 ~ 1e5`), and the recombination time step `4/qmax` with it. As for CMB-only
   runs with lensing, recombination is now sampled for the range the CMB needs (number count and
@@ -211,6 +211,8 @@ high `k` up to about 1.2 times slower than without the high-`k` step fix.
 
 ## Not done
 
+- Using a subset of the time steps for the CMB sources at multipoles where no window is needed: this
+  did not make runs with narrow windows faster at `lmax = 6000`.
 - Integrating the CMB sources above `max_k_dk` only over the window times (their part correlated
   with the windows) would save more for narrow windows but changes TT by 1.7e-4.
 - A next-order Limber approximation for number counts: see `2026-12-22-next-order-limber.md`.
