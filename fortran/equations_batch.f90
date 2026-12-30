@@ -70,7 +70,6 @@
         ! If associated, derivs_batch also calculates the CMB sources (mode index first)
         real(dl), pointer :: OutputSources(:, :) => null()
         real(dl), pointer :: CustomSources(:, :) => null()
-        real(dl), pointer :: RayleighSources(:, :) => null()
         ! Workspace for derivatives when calculating sources
         real(dl), allocatable :: yprime(:)
         ! Workspace for LaneView (rather than a local variable, which would be initialized on each call even if not used)
@@ -449,20 +448,19 @@
 
     end subroutine derivs_lanes
 
-    subroutine OutputBatch(B, y, j, tau, sources, num_custom_sources, rayleigh_sources)
+    subroutine OutputBatch(B, y, j, tau, sources, num_custom_sources)
     ! Sources for the line of sight integration at time step j for each mode, sources(mode, source index)
     type(TEvolutionBatch), target :: B
     real(dl) y(batch_width, B%lane(1)%nvar)
     integer, intent(in) :: j, num_custom_sources
     real(dl), intent(in) :: tau
     real(dl), target :: sources(:, :)
-    real(dl), target :: rayleigh_sources(:, :) ! (no columns without Rayleigh scattering)
     real(dl), allocatable :: ylane(:)
     type(EvolutionVars), pointer :: EV
     integer m
 
     if (B%nmodes == 1) then
-        call output(B%lane(1), y, j, tau, sources(1, :), num_custom_sources, rayleigh_sources(1, :))
+        call output(B%lane(1), y, j, tau, sources(1, :), num_custom_sources)
     else if (B%uniform) then
         if (.not. allocated(B%yprime)) allocate(B%yprime(batch_width*B%lane(1)%nvar))
         B%lane(1)%OutputStep = j
@@ -470,15 +468,14 @@
         if (num_custom_sources > 0) &
             B%CustomSources => sources(:, State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
             State%CLdata%CTransScal%NumSources)
-        if (size(rayleigh_sources) > 0) B%RayleighSources => rayleigh_sources
         call derivs_batch(B, batch_width*B%lane(1)%ScalEqsToPropagate, tau, y, B%yprime)
-        nullify(B%OutputSources, B%CustomSources, B%RayleighSources)
+        nullify(B%OutputSources, B%CustomSources)
     else
         ! Modes with different variables
         allocate(ylane(B%lane(1)%nvar))
         do m = 1, B%nmodes
             call LaneView(B, y, m, EV, ylane)
-            call output(EV, ylane, j, tau, sources(m, :), num_custom_sources, rayleigh_sources(m, :))
+            call output(EV, ylane, j, tau, sources(m, :), num_custom_sources)
         end do
     end if
 
@@ -523,12 +520,12 @@
         return
     end if
     call derivs_modes(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
-        B%tight, B%pig, B%pigdot, B%OutputSources, B%CustomSources, null(), B%RayleighSources)
+        B%tight, B%pig, B%pigdot, B%OutputSources, B%CustomSources, null())
 
     contains
 
     subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
-        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer, RaySources)
+        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! The arguments supply the names used by the equations (see equations_scalar.f90), as for derivs in equations.f90.
     ! (They are arguments rather than associate names as gfortran 13.2 on Windows crashes compiling those.)
     type(EvolutionVars), intent(in) :: EV
@@ -540,7 +537,7 @@
     real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
     logical, intent(in) :: tight(W)
     real(dl), intent(inout) :: pig_tc(W), pigdot_tc(W)
-    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :), RaySources(:, :)
+    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)
     real, pointer, intent(in) :: OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
 
@@ -571,10 +568,8 @@
     type(TRungeKutta75) :: rk
     real(dl), allocatable :: y(:, :), w(:, :), yprime(:, :), ylane(:), yprime_lane(:), yprime_full(:), &
         yprime_view(:)
-    real(dl) tau, src_lane(3)
-    real(dl), target :: src(batch_width, 3)
-    real(dl), dimension(2*CP%Rayleigh%num_nodes) :: ray_lane
-    real(dl), target :: ray(batch_width, 2*CP%Rayleigh%num_nodes)
+    real(dl) tau, src_lane(3 + 2*CP%Rayleigh%num_nodes)
+    real(dl), target :: src(batch_width, 3 + 2*CP%Rayleigh%num_nodes)
     type(EvolutionVars), pointer :: EV
     integer m, it, ind, neq
 
@@ -594,12 +589,11 @@
         neq = maxval(B%lane(:)%ScalEqsToPropagate)
         yprime = 0
         src = 0
-        ray = 0
         B%OutputSources => src
-        if (size(ray) > 0) B%RayleighSources => ray
+        B%lane(1)%OutputStep = 1
         call derivs_batch(B, batch_width*neq, tau, y, yprime)
-        nullify(B%OutputSources, B%RayleighSources)
-        if (.not. B%uniform) call OutputBatch(B, y, 1, tau, src, 0, ray)
+        nullify(B%OutputSources)
+        if (.not. B%uniform) call OutputBatch(B, y, 1, tau, src, 0)
         err_derivs(it) = 0
         err_sources(it) = 0
         do m = 1, batch_width
@@ -612,11 +606,9 @@
             call CopyScalarVariableArray(yprime_full, yprime_view, B%lane(m), EV)
             err_derivs(it) = max(err_derivs(it), maxval(abs(yprime_view(1:neq) - yprime_lane(1:neq))) &
                 /max(maxval(abs(yprime_lane(1:neq))), tiny(1._dl)))
-            call output(EV, ylane, 1, tau, src_lane, 0, ray_lane)
+            call output(EV, ylane, 1, tau, src_lane, 0)
             err_sources(it) = max(err_sources(it), maxval(abs(src(m, :) - src_lane)) &
                 /max(maxval(abs(src_lane)), tiny(1._dl)))
-            if (size(ray_lane) > 0) err_sources(it) = max(err_sources(it), maxval(abs(ray(m, :) - ray_lane)) &
-                /max(maxval(abs(ray_lane)), tiny(1._dl)))
         end do
         associate(EV1 => B%lane(1))
             regimes(:, it) = merge(1, 0, [B%uniform, any(B%tight), any(B%tight) .and. .not. EV1%TightCoupling, &

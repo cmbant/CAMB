@@ -231,8 +231,8 @@
         ! LinearSrc indices  ( k_index, source_index, time_step_index )
         integer SourceNum, NonCustomSourceNum
         ! SourceNum is total number sources (2 or 3 for scalars, 3 for tensors).
-        ! Sources of the changes at each Rayleigh node frequency, (k_index, 2 or 3*nodes, time_step_index)
-        real(dl), dimension(:, :, :), allocatable :: RayleighSrc
+        ! Number of sources of the changes at each Rayleigh node frequency, stored at the end of LinearSrc
+        integer :: RayleighNum = 0
     end type TTimeSources
 
     type, extends(TCAMBdata) :: CAMBdata

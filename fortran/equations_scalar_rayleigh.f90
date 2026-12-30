@@ -96,62 +96,73 @@
 
     end subroutine RayleighBaryonForce
 
-    subroutine GetRayleighSources(EV, num, sources, ay, ayprime, k, k2, denlk, denlk2, Kf, opacity, dopacity, &
-        kappa, dkappa, e, g, dg, ddg, phidot, etak, phi, sigma, vb, sigmadot, vbdot, clxg, pig, pigdot, E2, E2dot, &
-        polter, polterdot, polterddot, E_fac)
+    subroutine GetRayleighSources(EV, sources, ay, ayprime, tau, k, denlk, denlk2, Kf, opacity, dopacity, ddopacity, &
+        exptau_0, phidot, etak, phi, sigma, vb, sigmadot, vbdot, clxg_0, pig, pigdot, E2, E2dot, polter_0, &
+        polterdot_0, polterddot_0)
     !GCC$ ATTRIBUTES NOINLINE :: GetRayleighSources
     ! Line of sight sources of the change at each node frequency, sources(m, 2i-1) for temperature and sources(m, 2i) for
-    ! E. These are the primary source expressions using the photon perturbations and visibility at that frequency, minus
-    ! the primary sources.
+    ! E: the sources with the photon perturbations and visibility at that frequency, minus the primary sources
     type(EvolutionVars), intent(in) :: EV
-    integer, intent(in) :: num ! number of nodes (which are only evolved after tight coupling)
-    real(dl), intent(out) :: sources(W, 2*num)
+    real(dl), intent(out) :: sources(W, *)
     real(dl), intent(in) :: ay(W, *), ayprime(W, *)
-    real(dl), intent(in), dimension(W) :: k, k2
+    real(dl), intent(in) :: tau, k(W)
     real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, Kf
-    real(dl), intent(in) :: opacity, dopacity, kappa(*), dkappa(*)
-    ! exp(-optical depth), visibility and its derivatives, index 0 for Thomson scattering only
-    real(dl), intent(in), dimension(0:num) :: e, g, dg, ddg
-    ! Primary quantities: metric and baryon terms, photons and polarization source
-    real(dl), intent(in), dimension(W) :: phidot, etak, phi, sigma, vb, sigmadot, vbdot, clxg, pig, pigdot, E2, &
-        E2dot, polter, polterdot, polterddot
-    real(dl), intent(in) :: E_fac(W) ! factor multiplying visibility*polter for the E source
-    ! Changes of the monopole source and of the polarization source and its derivatives
-    real(dl), dimension(W) :: mono, pol, poldot, polddot, piddot, E2ddot
+    real(dl), intent(in) :: opacity, dopacity, ddopacity, exptau_0
+    ! Metric and baryon terms, and the photon perturbations of the primary
+    real(dl), intent(in), dimension(W) :: phidot, etak, phi, sigma, vb, sigmadot, vbdot
+    real(dl), intent(in), dimension(W) :: clxg_0, pig, pigdot, E2, E2dot, polter_0, polterdot_0, polterddot_0
+    ! Photon perturbations and visibility at each frequency, and the source terms from equations_scalar_sources.f90
+    real(dl), dimension(W) :: clxg, polter, polterdot, polterddot
+    real(dl) exptau, visibility, dvisibility, ddvisibility
+    real(dl), dimension(W) :: ISW, quadrupole_source, doppler, monopole_source
+    real(dl), dimension(W) :: primary_T, primary_E, E_fac, pol, poldot, piddot, E2ddot
+    real(dl), dimension(max_rayleigh_nodes) :: kappa, dkappa
+    real(dl), dimension(0:max_rayleigh_nodes) :: e, g, dg, ddg ! see RayleighVisibility
     real(dl) total, dtotal
     integer i, ix, ie
 
-    mono = 0
-    pol = 0
-    poldot = 0
-    polddot = 0
-    do i = 1, num
-        if (EV%n_ray > 0) then
+    call EV%ThermoData%RayleighVisibility(tau, opacity, dopacity, ddopacity, exptau_0, kappa, dkappa, e, g, dg, ddg)
+    E_fac = 0
+    if (tau < State%tau0) E_fac = (15._dl/8._dl)/((State%tau0 - tau)*k)**2
+
+    do i = 0, State%CP%Rayleigh%num_nodes ! 0 is the primary
+        clxg = clxg_0
+        polter = polter_0
+        polterdot = polterdot_0
+        polterddot = polterddot_0
+        if (i > 0 .and. EV%n_ray > 0) then
+            ! Add the changes (which are only evolved after tight coupling)
             ix = EV%ray_ix + (i - 1)*(EV%lmaxg + EV%lmaxgpol)
             ie = ix + EV%lmaxg - 1
             total = opacity + kappa(i)
             dtotal = dopacity + dkappa(i)
-            mono = ay(:, ix)/4
             pol = ay(:, ix + 2)/10 + 9._dl/15*ay(:, ie + 2)
             poldot = ayprime(:, ix + 2)/10 + 9._dl/15*ayprime(:, ie + 2)
             ! Second derivatives from the time derivatives of the equations for D_i
             piddot = denlk(:, 2)*ayprime(:, ix + 1) - denlk2(:, 2)*ayprime(:, ix + 3) &
                 - dtotal*(ay(:, ix + 2) - pol) - total*(ayprime(:, ix + 2) - poldot) &
-                - dkappa(i)*(pig - polter) - kappa(i)*(pigdot - polterdot)
+                - dkappa(i)*(pig - polter_0) - kappa(i)*(pigdot - polterdot_0)
             E2ddot = -k/3._dl*Kf(:, 2)*ayprime(:, ie + 3) &
                 - dtotal*(ay(:, ie + 2) - pol) - total*(ayprime(:, ie + 2) - poldot) &
-                - dkappa(i)*(E2 - polter) - kappa(i)*(E2dot - polterdot)
-            polddot = piddot/10 + 9._dl/15*E2ddot
+                - dkappa(i)*(E2 - polter_0) - kappa(i)*(E2dot - polterdot_0)
+            clxg = clxg + ay(:, ix)
+            polter = polter + pol
+            polterdot = polterdot + poldot
+            polterddot = polterddot + piddot/10 + 9._dl/15*E2ddot
         end if
+        exptau = e(i)
+        visibility = g(i)
+        dvisibility = dg(i)
+        ddvisibility = ddg(i)
+        include "equations_scalar_sources.f90"
 
-        ! Changes in visibility multiply the primary perturbations; Kf(:, 1) = 1 as flat
-        sources(:, 2*i - 1) = 2*phidot*(e(i) - e(0)) &
-            + (g(i) - g(0))*(clxg/4 - etak/k + 2*phi) + g(i)*mono &
-            + ((sigma + vb)*(dg(i) - dg(0)) + (sigmadot + vbdot)*(g(i) - g(0)))/k &
-            + (5._dl/8)*(3*((ddg(i) - ddg(0))*polter + ddg(i)*pol) &
-            + 6*((dg(i) - dg(0))*polterdot + dg(i)*poldot) &
-            + (g(i) - g(0))*(k2*polter + 3*polterddot) + g(i)*(k2*pol + 3*polddot))/k2
-        sources(:, 2*i) = ((g(i) - g(0))*polter + g(i)*pol)*E_fac
+        if (i == 0) then
+            primary_T = ISW + doppler + monopole_source + quadrupole_source
+            primary_E = visibility*polter*E_fac
+        else
+            sources(:, 2*i - 1) = ISW + doppler + monopole_source + quadrupole_source - primary_T
+            sources(:, 2*i) = visibility*polter*E_fac - primary_E
+        end if
     end do
 
     end subroutine GetRayleighSources

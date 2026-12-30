@@ -50,9 +50,7 @@
         integer n_ray
         logical ray_coupled
         real(dl) ray_opacity(max_rayleigh_nodes), drag_opacity
-        real(dl), dimension(max_rayleigh_nodes) :: ray_dopacity
-        real(dl), dimension(0:max_rayleigh_nodes) :: ray_e, ray_g, ray_dg, ray_ddg
-        real(dl), dimension(W) :: ray_sum, ray_force, E_fac
+        real(dl), dimension(W) :: ray_sum, ray_force
         real(dl) photbar, cs2, pb43, grho, adotdota, gpres
         real(dl) q, aq, v
         real(dl) wnu_arr(max_nu)
@@ -63,7 +61,7 @@
         real(dl) adotoa
         real(dl) a, a2
         real(dl) dopacity
-        integer l, i, ind, ind2, off_ix, ix
+        integer l, i, ind, ind2, off_ix, ix, nsource
         real(dl) grho_matter, gpres_nu
         ! non-flat vars
         real(dl) cothxor ! 1/tau in flat case
@@ -909,14 +907,8 @@
                     *k*Kf(:, 2)*Edot(:, 3) + (-1.0d0/10.0d0*pig + (7.0d0/10.0d0)* &
                     polter - 3.0d0/5.0d0*E(:, 2))*dopacity + (-1.0d0/10.0d0*pigdot &
                     + (7.0d0/10.0d0)*polterdot - 3.0d0/5.0d0*Edot(:, 2))*opacity
-                ! Temperature source terms, after integrating by parts in conformal time
-
-                ! 2phi' term (\phi' + \psi' in Newtonian gauge), phi is the Weyl potential
-                ISW = 2*phidot*exptau
-                monopole_source = (-etak/(k*Kf(:, 1)) + 2*phi + clxg/4)*visibility
-                doppler = ((sigma + vb)*dvisibility + (sigmadot + vbdot)*visibility)/k
-                quadrupole_source = (5.0d0/8.0d0)*(3*polter*ddvisibility + 6*polterdot*dvisibility &
-                    + (k**2*polter + 3*polterddot)*visibility)/k**2
+                ! Temperature source terms ISW, monopole_source, doppler and quadrupole_source
+                include "equations_scalar_sources.f90"
 
                 OutputSources(:, 1) = ISW + doppler + monopole_source + quadrupole_source
                 if (flat) then
@@ -930,18 +922,16 @@
                     ! factor of four because no 1/16 later
                 end if
 
-                if (associated(RaySources)) then
-                    call EV%ThermoData%RayleighVisibility(tau, opacity, dopacity, ddopacity, exptau, ray_opacity, &
-                        ray_dopacity, ray_e, ray_g, ray_dg, ray_ddg)
-                    E_fac = 0
-                    if (tau < tau0) E_fac = (15._dl/8._dl)/(ang_dist**2*k2)
-                    call GetRayleighSources(EV, n_ray, RaySources, ay, ayprime, k, k2, denlk, denlk2, Kf, opacity, &
-                        dopacity, ray_opacity, ray_dopacity, ray_e(0:n_ray), ray_g(0:n_ray), ray_dg(0:n_ray), &
-                        ray_ddg(0:n_ray), phidot, etak, phi, sigma, vb, sigmadot, vbdot, clxg, pig, pigdot, &
-                        E(:, 2), Edot(:, 2), polter, polterdot, polterddot, E_fac)
+                nsource = size(OutputSources, 2)
+                if (n_ray > 0 .and. EV%OutputStep > 0) then
+                    ! Rayleigh scattering sources are after all the others (not used for the time evolution output)
+                    nsource = nsource - 2*n_ray
+                    call GetRayleighSources(EV, OutputSources(:, nsource + 1:), ay, ayprime, tau, k, denlk, denlk2, &
+                        Kf, opacity, dopacity, ddopacity, exptau, phidot, etak, phi, sigma, vb, sigmadot, vbdot, clxg, &
+                        pig, pigdot, E(:, 2), Edot(:, 2), polter, polterdot, polterddot)
                 end if
 
-                if (size(OutputSources, 2) > 2) then
+                if (nsource > 2) then
                     ! Get lensing sources
                     if (tau > State%tau_maxvis .and. tau0 - tau > 0.1_dl) then
                         if (flat) then
@@ -953,7 +943,7 @@
                         ! We include the lensing factor of two here
                     end if
                 end if
-                if (windows .and. size(OutputSources, 2) > 3) then
+                if (windows .and. nsource > 3) then
                     ! Window sources need room in OutputSources and EV%OutputStep on the TimeSteps grid; the time
                     ! evolution (GetOutputEvolutionFork) passes only the 3 CMB sources, with OutputStep = 0
                     ! (mode by mode: the window terms are not written for W modes)

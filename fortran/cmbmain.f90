@@ -134,8 +134,6 @@
     ! large, these are kept for the next calculation, so may be larger than needed (allocating new memory each time is
     ! slow, especially with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
-    ! The same for the sources of the Rayleigh scattering signal (to which there are no non-linear corrections)
-    real(dl), dimension(:, :, :), allocatable :: RaySrcT, ddRaySrcT
 
     ! Near-flat non-flat integration: chi = (tau0 - tau_n)/curvature_radius at the time steps, and the time
     ! integration weights dtau_n*chi/S_K(chi); the same for all k, so made once in TimeSourcesToCl
@@ -335,9 +333,7 @@
     end if
 
     if (global_error_flag == 0) then
-        call InitSourceInterpolation(ScaledSrc, ThisSources%SourceNum, ScaledSrcT, ddScaledSrcT)
-        if (allocated(ThisSources%RayleighSrc)) call InitSourceInterpolation( &
-            ThisSources%RayleighSrc, size(ThisSources%RayleighSrc, 2), RaySrcT, ddRaySrcT)
+        call InitSourceInterpolation
 
         max_bessels_l_index = ThisCT%ls%nl
         max_bessels_etak = maximum_qeta
@@ -419,9 +415,6 @@
     ! Do not keep very large arrays, as with many source windows
     if (allocated(ScaledSrcT)) then
         if (size(ScaledSrcT, kind=int64) > 5000000) deallocate(ScaledSrcT, ddScaledSrcT)
-    end if
-    if (allocated(RaySrcT)) then
-        if (size(RaySrcT, kind=int64) > 5000000) deallocate(RaySrcT, ddRaySrcT)
     end if
 
     ! Final calculations for CMB output unless want the Cl transfer functions only.
@@ -601,7 +594,7 @@
         else
             W => State%Redshift_W(i)
             s_dens = ThisSources%SourceNum + W%limber_dens_index
-            next_order = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2)
+            next_order = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2) - ThisSources%RayleighNum
             if (next_order) next_order = DensitySmoothForLimber(W, s_ix, s_dens, nd1, nd2, low_switch)
             ell_limb = Win_Limber_ell(W, CP, ThisCT%ls%l(ThisCT%ls%nl), low_switch)
         end if
@@ -872,7 +865,7 @@
     IV%q = ThisCT%q%points(q_ix)
     IV%dq = ThisCT%q%dpoints(q_ix)
 
-    call InterpolateSources(IV, ScaledSrcT, ddScaledSrcT)
+    call InterpolateSources(IV)
     call DoSourceIntegration(IV, ThisCT)
 
     deallocate(IV%Source_q, IV%phi_vals)
@@ -1116,7 +1109,7 @@
     end subroutine DoSourcek
 
     subroutine GetSourceMem
-    integer :: err, nlimb, i, n_rayleigh, n_components
+    integer :: err, nlimb, i
 
     nlimb = 0
     if (CP%WantScalars) then
@@ -1138,10 +1131,13 @@
         ThisSources%NonCustomSourceNum = ThisSources%SourceNum
     end if
 
+    ! Rayleigh scattering sources are stored last: T and E for each node frequency for scalars, T, E and B for tensors
+    ThisSources%RayleighNum = CP%Rayleigh%num_nodes*merge(2, 3, CP%WantScalars)
+
     if (allocated(ThisSources%LinearSrc)) &
         deallocate(ThisSources%LinearSrc)
     allocate(ThisSources%LinearSrc(ThisSources%Evolve_q%npoints, &
-        ThisSources%SourceNum + nlimb, State%TimeSteps%npoints), stat=err)
+        ThisSources%SourceNum + nlimb + ThisSources%RayleighNum, State%TimeSteps%npoints), stat=err)
     if (err /= 0) then
         call GlobalError('Sources requires too much memory to allocate', error_unsupported_params)
         return
@@ -1152,16 +1148,6 @@
         ThisSources%LinearSrc(:, :, i) = 0
     end do
     !$OMP END PARALLEL DO
-
-    if (allocated(ThisSources%RayleighSrc)) deallocate(ThisSources%RayleighSrc)
-    n_rayleigh = CP%Rayleigh%num_nodes
-    if (n_rayleigh > 0) then
-        ! T and E sources at each node frequency for scalars, T, E and B for tensors
-        n_components = merge(2, 3, CP%WantScalars)
-        allocate(ThisSources%RayleighSrc(ThisSources%Evolve_q%npoints, n_components*n_rayleigh, &
-            State%TimeSteps%npoints), source=0._dl, stat=err)
-        if (err /= 0) call GlobalError('Sources requires too much memory to allocate', error_unsupported_params)
-    end if
 
     end subroutine GetSourceMem
 
@@ -1414,14 +1400,9 @@
         call GaugeInterface_EvolveTens(EV, tau, yt, tauend, tol, ind, rk, wt)
         if (global_error_flag /= 0) return
 
-        if (allocated(ThisSources%RayleighSrc)) then
-            call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
-                ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j), &
-                ThisSources%RayleighSrc(EV%q_ix, :, j))
-        else
-            call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
-                ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j))
-        end if
+        call outputt(EV, yt, EV%nvart, tau, ThisSources%LinearSrc(EV%q_ix, CT_Temp, j), &
+            ThisSources%LinearSrc(EV%q_ix, CT_E, j), ThisSources%LinearSrc(EV%q_ix, CT_B, j), &
+            ThisSources%LinearSrc(EV%q_ix, ThisSources%SourceNum + 1:, j))
     end do
 
     end subroutine CalcTensorSources
@@ -1572,7 +1553,6 @@
     type(TRungeKutta75) :: rk
     real(dl), allocatable :: w(:, :), y(:)
     real(dl) sources(batch_width, size(ThisSources%LinearSrc, 2))
-    real(dl) ray_sources(batch_width, 2*CP%Rayleigh%num_nodes)
     logical skip(batch_width)
 
     allocate(B)
@@ -1612,18 +1592,13 @@
             do m = 1, B%nmodes
                 ThisSources%LinearSrc(B%lane(m)%q_ix, :, j) = 0
             end do
-            if (allocated(ThisSources%RayleighSrc)) then
-                do m = 1, B%nmodes
-                    ThisSources%RayleighSrc(B%lane(m)%q_ix, :, j) = 0
-                end do
-            end if
         else
             ! Integrate over time, calculate end point derivs and calc output
             ! (modes with skip set are evolved with the others, but get zero sources as when evolved alone)
             call GaugeInterface_EvolveScalBatch(B, tau, y, tauend, tol1, ind, rk, w)
             if (global_error_flag /= 0) return
 
-            call OutputBatch(B, y, j, tau, sources, CP%CustomSources%num_custom_sources, ray_sources)
+            call OutputBatch(B, y, j, tau, sources, CP%CustomSources%num_custom_sources)
             do m = 1, B%nmodes
                 if (skip(m)) then
                     ThisSources%LinearSrc(B%lane(m)%q_ix, :, j) = 0
@@ -1631,11 +1606,6 @@
                     ThisSources%LinearSrc(B%lane(m)%q_ix, :, j) = sources(m, :)
                 end if
             end do
-            if (allocated(ThisSources%RayleighSrc)) then
-                do m = 1, B%nmodes
-                    ThisSources%RayleighSrc(B%lane(m)%q_ix, :, j) = merge(0._dl, ray_sources(m, :), skip(m))
-                end do
-            end if
 
             ! Calculation of transfer functions.
             if (CP%WantTransfer .and. itf <= State%num_transfer_redshifts) then
@@ -1712,6 +1682,7 @@
     ! Scale lensing and any other source terms by non-linear scaling at each redshift and wavenumber
     use NonLinear
     integer i, ik, first_step, iz_21cm
+    real(dl), pointer :: LateSrc(:, :, :)
     real (dl) tau
     real(dl) scaling(State%num_transfer_redshifts), ddScaling(State%num_transfer_redshifts)
     real(dl) ho, a0, b0, ascale
@@ -1763,11 +1734,13 @@
         ScaledSrc => ThisSources%LinearSrc
     end if
 
+    ! There are no non-linear corrections to the Rayleigh scattering sources, which are last
+    LateSrc => ScaledSrc(:, :size(ScaledSrc, 2) - ThisSources%RayleighNum, :)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), &
     !$OMP PRIVATE(i, scaling, ddScaling, tf_lo, tf_hi, tau, ho, a0, b0, ascale)
     do ik = 1, ThisSources%Evolve_q%npoints
         if (CP%Do21cm) then
-            ScaledSrc(ik, 4:, :) = ScaledSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, iz_21cm)
+            LateSrc(ik, 4:, :) = LateSrc(ik, 4:, :)*State%CAMB_PK%nonlin_ratio(ik, iz_21cm)
         else if (ThisSources%Evolve_q%points(ik)/(CP%H0/100) > CP%NonLinearModel%Min_kh_nonlinear) then
             ! Interpolate non-linear scaling in conformal time
             ! Do not use an associate for scaling. It does not work.
@@ -1795,7 +1768,7 @@
                     ((a0**3 - a0)*ddScaling(tf_lo) &
                     + (b0**3 - b0)*ddScaling(tf_hi))*ho**2/6
 
-                ScaledSrc(ik, 3:, i) = ScaledSrc(ik, 3:, i)*ascale
+                LateSrc(ik, 3:, i) = LateSrc(ik, 3:, i)*ascale
             end do
         end if
     end do
@@ -1803,42 +1776,41 @@
 
     end subroutine MakeNonlinearSources
 
-    subroutine InitSourceInterpolation(Src, nsrc, SrcT, ddSrcT)
+    subroutine InitSourceInterpolation
     ! Get the second derivatives of the sources needed to interpolate them to other k-values.
-    ! Src(k, source, time) is copied to SrcT(time, source, k), for the first nsrc sources.
     ! With points separated by h, interpolating splines are on average low by S''''*h^4/720. The C_l are integrals over
     ! many points, so most of their error is removed by adding this to S (with S'''' from differences of S'').
     ! Closed models only use integer q*curvature_radius, for which the average is smaller by 1 - 1/h**4 in these units.
     use MathUtils, only: cubic_spline_second_derivs_rows
-    real(dl), intent(in) :: Src(:, :, :)
-    integer, intent(in) :: nsrc
-    real(dl), allocatable, intent(inout) :: SrcT(:, :, :), ddSrcT(:, :, :)
     integer, parameter :: time_block = 64
-    integer i, i1, i2, j, k, nq, ntime
+    integer i, i1, i2, j, js, k, nq, nsrc, ntime
     real(dl) hm, hp, fac, wm, wp
 
     nq = ThisSources%Evolve_q%npoints
+    nsrc = ThisSources%SourceNum + ThisSources%RayleighNum
     ntime = State%TimeSteps%npoints
 
-    if (allocated(SrcT)) then
-        if (any(shape(SrcT) < [ntime, nsrc, nq])) deallocate(SrcT, ddSrcT)
+    if (allocated(ScaledSrcT)) then
+        if (any(shape(ScaledSrcT) < [ntime, nsrc, nq])) deallocate(ScaledSrcT, ddScaledSrcT)
     end if
     ! (some margin, as the sampling changes slightly with parameters)
-    if (.not. allocated(SrcT)) allocate(SrcT(ntime + ntime/8, nsrc, nq + nq/8), &
-        ddSrcT(ntime + ntime/8, nsrc, nq + nq/8))
+    if (.not. allocated(ScaledSrcT)) allocate(ScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8), &
+        ddScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8))
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, hm, hp, fac, wm, wp)
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, js, k, hm, hp, fac, wm, wp)
     do j = 1, nsrc
         do i1 = 1, ntime, time_block
             i2 = min(i1 + time_block - 1, ntime)
+            js = j
+            if (j > ThisSources%SourceNum) js = j - nsrc + size(ScaledSrc, 2) ! Rayleigh scattering sources are last
             do k = 1, nq
                 do i = i1, i2
-                    SrcT(i, j, k) = Src(k, j, i)
+                    ScaledSrcT(i, j, k) = ScaledSrc(k, js, i)
                 end do
             end do
             call cubic_spline_second_derivs_rows(ThisSources%Evolve_q%points, nq, &
-                size(SrcT, 1)*size(SrcT, 2), i2 - i1 + 1, &
-                SrcT(i1, j, 1), ddSrcT(i1, j, 1))
+                size(ScaledSrcT, 1)*size(ScaledSrcT, 2), i2 - i1 + 1, &
+                ScaledSrcT(i1, j, 1), ddScaledSrcT(i1, j, 1))
             do k = 2, nq - 1
                 hm = ThisSources%Evolve_q%points(k) - ThisSources%Evolve_q%points(k - 1)
                 hp = ThisSources%Evolve_q%points(k + 1) - ThisSources%Evolve_q%points(k)
@@ -1848,8 +1820,8 @@
                 wm = fac/hm
                 wp = fac/hp
                 do i = i1, i2
-                    SrcT(i, j, k) = SrcT(i, j, k) + &
-                        wm*ddSrcT(i, j, k - 1) - (wm + wp)*ddSrcT(i, j, k) + wp*ddSrcT(i, j, k + 1)
+                    ScaledSrcT(i, j, k) = ScaledSrcT(i, j, k) + &
+                        wm*ddScaledSrcT(i, j, k - 1) - (wm + wp)*ddScaledSrcT(i, j, k) + wp*ddScaledSrcT(i, j, k + 1)
                 end do
             end do
         end do
@@ -1980,8 +1952,8 @@
     end if
 
     call Init_ClTransfer(ThisCT)
-    if (allocated(ThisSources%RayleighSrc)) &
-        allocate(ThisCT%Delta_rayleigh(size(ThisSources%RayleighSrc, 2), size(ThisCT%Delta_p_l_k, 2), &
+    if (ThisSources%RayleighNum > 0) &
+        allocate(ThisCT%Delta_rayleigh(ThisSources%RayleighNum, size(ThisCT%Delta_p_l_k, 2), &
         ThisCT%q%npoints), source=0._dl)
 
     if (State%closed) then
@@ -2063,12 +2035,10 @@
 
     end function LensingOnlyWindowsMinq
 
-    subroutine InterpolateSources(IV, SrcT, ddSrcT)
+    subroutine InterpolateSources(IV)
     implicit none
 
     type(IntegrationVars), intent(inout) :: IV
-    ! From InitSourceInterpolation
-    real(dl), intent(in), contiguous :: SrcT(:, :, :), ddSrcT(:, :, :)
 
     integer :: i, j
     integer :: klo, khi, lo, hi, mid
@@ -2183,8 +2153,8 @@
 
     do j = 1, nsrc
         do i = 2, last
-            IV%Source_q(i, j) = a0*SrcT(i, j, klo) + b0*SrcT(i, j, khi) + &
-                (a03*ddSrcT(i, j, klo) + b03*ddSrcT(i, j, khi))*ho2o6
+            IV%Source_q(i, j) = a0*ScaledSrcT(i, j, klo) + b0*ScaledSrcT(i, j, khi) + &
+                (a03*ddScaledSrcT(i, j, klo) + b03*ddScaledSrcT(i, j, khi))*ho2o6
         end do
     end do
 
@@ -2547,11 +2517,8 @@
     real(dl) :: sums(bessel_block, ThisSources%SourceNum), x(State%TimeSteps%npoints)
     real(dl) :: BessIntBoost, BessIntBoostL, tail_lmax, tau, fac
     logical :: scalar_lens, lens_cmb, narrow_window, used, any_cmb
-    ! Rayleigh scattering: number of sources (T, E and for tensors B for each node frequency), their
-    ! interpolated values, and those times the time step
-    integer :: n_rayleigh_src
-    type(IntegrationVars) :: IVray
-    real(dl), allocatable :: src_rayleigh(:, :, :)
+    integer :: n_rayleigh
+    real(dl), allocatable :: src_rayleigh(:, :, :) ! Rayleigh scattering sources
     logical :: have_J ! whether J_all is set for the time steps of the CMB sources
 
     BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
@@ -2614,14 +2581,10 @@
     if (full_bessel_integration) x_end = 1e30_dl
 
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
-    allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
+    n_rayleigh = ThisSources%RayleighNum
+    allocate(IV%Source_q(State%TimeSteps%npoints, nsource + n_rayleigh), src3(3, State%TimeSteps%npoints, nq))
     allocate(src(State%TimeSteps%npoints, 4:nsource, nq), J_all(bessel_block, State%TimeSteps%npoints))
-    n_rayleigh_src = 0
-    if (allocated(ThisCT%Delta_rayleigh)) then
-        n_rayleigh_src = size(ThisCT%Delta_rayleigh, 1)
-        allocate(IVray%Source_q(State%TimeSteps%npoints, n_rayleigh_src), source=0._dl)
-        allocate(src_rayleigh(State%TimeSteps%npoints, n_rayleigh_src, nq))
-    end if
+    if (n_rayleigh > 0) allocate(src_rayleigh(State%TimeSteps%npoints, n_rayleigh, nq))
 
     do i = 1, nq
         call SetSources(i)
@@ -2633,10 +2596,11 @@
         do s_ix = 4, nsource
             src(:, s_ix, i) = IV%Source_q(:, s_ix)*State%TimeSteps%dpoints
         end do
-        if (n_rayleigh_src > 0) call SetRayleighSources(i)
+        do s_ix = 1, n_rayleigh
+            src_rayleigh(:, s_ix, i) = IV%Source_q(:, nsource + s_ix)*State%TimeSteps%dpoints
+        end do
     end do
     deallocate(IV%Source_q)
-    if (n_rayleigh_src > 0) deallocate(IVray%Source_q)
 
     ! Use the integral at lower l for correlations with the CMB, even if using Limber for windows
     if (lens_cmb) ThisCT%Delta_lens_cmb(:, q_first:q_first + nq - 1) = &
@@ -2665,7 +2629,7 @@
                 sums(:, :min(nsource, 3)) = 0
             end if
             if (nsource > 3) call IntegrateOtherSources(i)
-            if (n_rayleigh_src > 0 .and. any_cmb .and. n > 0) call IntegrateRayleighSources(i)
+            if (n_rayleigh > 0 .and. any_cmb .and. n > 0) call IntegrateRayleighSources(i)
 
             associate(Delta => ThisCT%Delta_p_l_k(:, :, q_first + i - 1))
                 do j = j1, j2
@@ -2708,7 +2672,7 @@
     call IntegrationVars_Init(IV)
     IV%q_ix = q_first + i - 1
     IV%q = ThisCT%q%points(IV%q_ix)
-    call InterpolateSources(IV, ScaledSrcT, ddScaledSrcT)
+    call InterpolateSources(IV)
     if (nsource <= 3) return
 
     if (allocated(window_qmax)) then
@@ -2739,19 +2703,6 @@
 
     end subroutine SetSources
 
-    subroutine SetRayleighSources(i)
-    ! Get the Rayleigh scattering sources for wavenumber i of the batch (after SetSources)
-    integer, intent(in) :: i
-    integer :: s_ix
-
-    IVray%q = IV%q
-    call InterpolateSources(IVray, RaySrcT, ddRaySrcT)
-    do s_ix = 1, n_rayleigh_src
-        src_rayleigh(:, s_ix, i) = IVray%Source_q(:, s_ix)*State%TimeSteps%dpoints
-    end do
-
-    end subroutine SetRayleighSources
-
     subroutine IntegrateRayleighSources(i)
     ! Transfer functions of each Rayleigh scattering source, for the multipoles and time steps of the primary ones
     integer, intent(in) :: i
@@ -2760,7 +2711,7 @@
 
     if (.not. have_J) call BesselBlock(n, bessel_horner(1, 1, 1, jb), bes_index(n1, i), left_weight(n1, i), &
         J_all(1, n1))
-    do s_ix = 1, n_rayleigh_src
+    do s_ix = 1, n_rayleigh
         total = IntegrateBlock(n, J_all(1, n1), src_rayleigh(n1, s_ix, i))
         do j = j1, j2
             if (do_cmb(j, i) .and. l_sample_cmb(j)) &
@@ -4882,7 +4833,6 @@
     if (allocated(iCl_rayleigh_tens)) deallocate(iCl_rayleigh_tens)
     if (allocated(TempSources)) deallocate(TempSources)
     if (allocated(ScaledSrcT)) deallocate(ScaledSrcT, ddScaledSrcT)
-    if (allocated(RaySrcT)) deallocate(RaySrcT, ddRaySrcT)
     if (allocated(window_qmax)) deallocate(window_qmax)
     if (allocated(window_qmax_l)) deallocate(window_qmax_l)
     if (allocated(window_q_resolved)) deallocate(window_q_resolved)

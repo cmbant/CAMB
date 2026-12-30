@@ -106,6 +106,8 @@ quantities that depend on `k` are arrays over the modes, with the mode index fir
 quantities that depend only on time are scalars. A change to the equations made there applies to both, following this
 convention. The extra terms for Rayleigh scattering (see :doc:`rayleigh`) are in
 ``equations_scalar_rayleigh.f90``, included in the same way, and for tensors in ``equations_tensor_rayleigh.f90``.
+The CMB temperature source is in ``equations_scalar_sources.f90``, used for both the primary and Rayleigh signal, but changes to the
+photon hierarchy collision terms must also be made in the Rayleigh files.
 Calls to model routines that take scalar arguments are made in loops over the modes. The `dDeltaxe_dtau`
 method of recombination classes takes arrays over the modes, so that the background rates are only calculated once.
 Dark energy perturbations of a single mode are evaluated by the `PerturbedStressEnergy` and `PerturbationEvolve` methods

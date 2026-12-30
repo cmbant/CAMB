@@ -87,22 +87,23 @@
     subroutine GetRayleighTensorSources(EV, sources, y, yprime, tau, opacity, dopacity, ddopacity, exptau, shear, &
         sinhxr, cothxor, prefac, polter, polterdot, polterddot)
     !GCC$ ATTRIBUTES NOINLINE :: GetRayleighTensorSources
-    ! Line of sight sources of the change at each node frequency, sources(3i-2:3i) for T, E and B. These are the primary
-    ! source expressions with the visibility and polarization source at that frequency, minus the primary sources.
+    ! Line of sight sources of the change at each node frequency, sources(3i-2:3i) for T, E and B:
+    ! the sources with the visibility and polarization source at that frequency, minus the primary sources
     type(EvolutionVars), intent(in) :: EV
     real(dl), intent(out) :: sources(:)
     real(dl), intent(in) :: y(*), yprime(*)
     real(dl), intent(in) :: tau, opacity, dopacity, ddopacity, exptau, shear, sinhxr, cothxor, prefac
     real(dl), intent(in) :: polter, polterdot, polterddot ! of the primary
-    real(dl) CR, k, total, dtotal
+    real(dl) total, dtotal, primary(3)
     real(dl), dimension(max_rayleigh_nodes) :: kappa, dkappa
     real(dl), dimension(0:max_rayleigh_nodes) :: e, g, dg, ddg
-    real(dl) pol, poldot, polddot, piddot, E2ddot, gpol, dgpol, ddgpol ! changes from the primary
+    real(dl) pol, poldot, polddot, piddot, E2ddot ! changes from the primary
     integer i, it, ie, ib
 
-    k = EV%k_buf
-    CR = State%curvature_radius
     call EV%ThermoData%RayleighVisibility(tau, opacity, dopacity, ddopacity, exptau, kappa, dkappa, e, g, dg, ddg)
+
+    call TensorSources(EV, shear, polter, polterdot, polterddot, e(0), g(0), dg(0), ddg(0), sinhxr, cothxor, prefac, &
+        primary(1), primary(2), primary(3))
 
     do i = 1, EV%n_ray_tens
         call RayleighTensorOffsets(EV, i, it, ie, ib)
@@ -118,14 +119,9 @@
             - dkappa(i)*(y(EV%E_ix + 2) - polter) - kappa(i)*(yprime(EV%E_ix + 2) - polterdot)
         polddot = 0.1_dl*piddot + 9._dl/15._dl*E2ddot
 
-        ! Visibility times polarization source, and its time derivatives
-        gpol = (g(i) - g(0))*polter + g(i)*pol
-        dgpol = (dg(i) - dg(0))*polter + dg(i)*pol + (g(i) - g(0))*polterdot + g(i)*poldot
-        ddgpol = (ddg(i) - ddg(0))*polter + ddg(i)*pol + 2*((dg(i) - dg(0))*polterdot + dg(i)*poldot) &
-            + (g(i) - g(0))*polterddot + g(i)*polddot
-        sources(3*i - 2) = (shear*(e(i) - e(0)) + (15._dl/8._dl)*gpol/k)*CR/sinhxr**2/prefac
-        sources(3*i - 1) = CR*15._dl/8._dl/k/prefac*(ddgpol + 4*cothxor*dgpol - gpol*(EV%k2_buf - 6*cothxor**2))
-        sources(3*i) = 15._dl/4._dl*EV%q*CR/k/prefac*(2._dl*cothxor*gpol + dgpol)
+        call TensorSources(EV, shear, polter + pol, polterdot + poldot, polterddot + polddot, e(i), g(i), dg(i), &
+            ddg(i), sinhxr, cothxor, prefac, sources(3*i - 2), sources(3*i - 1), sources(3*i))
+        sources(3*i - 2:3*i) = sources(3*i - 2:3*i) - primary
     end do
 
     end subroutine GetRayleighTensorSources

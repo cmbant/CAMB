@@ -207,7 +207,6 @@
         real, pointer :: OutputTransfer(:) => null()
         real(dl), pointer :: OutputSources(:) => null()
         real(dl), pointer :: CustomSources(:) => null()
-        real(dl), pointer :: RayleighSources(:) => null()
         integer :: OutputStep = 0
 
     end type TEvolutionLayout
@@ -1732,14 +1731,13 @@
 
     end subroutine output_window_sources
 
-    subroutine output(EV, y, j, tau, sources, num_custom_sources, rayleigh_sources)
+    subroutine output(EV, y, j, tau, sources, num_custom_sources)
     type(EvolutionVars) EV
     real(dl) y(EV%nvar), yprime(EV%nvar)
     integer, intent(in) :: j
     real(dl) tau
     real(dl), target :: sources(:)
     integer, intent(in) :: num_custom_sources
-    real(dl), target, optional :: rayleigh_sources(:)
 
     yprime = 0
     EV%OutputSources => sources
@@ -1747,11 +1745,8 @@
     if (num_custom_sources > 0) &
         EV%CustomSources => sources(State%CLdata%CTransScal%NumSources - num_custom_sources + 1: &
         State%CLdata%CTransScal%NumSources)
-    if (present(rayleigh_sources)) then
-        if (size(rayleigh_sources) > 0) EV%RayleighSources => rayleigh_sources
-    end if
     call derivs(EV, EV%ScalEqsToPropagate, tau, y, yprime)
-    nullify(EV%OutputSources, EV%CustomSources, EV%RayleighSources)
+    nullify(EV%OutputSources, EV%CustomSources)
 
     end subroutine output
 
@@ -1761,7 +1756,7 @@
     integer n
     type(EvolutionVars) :: EV
     real(dl), target :: yt(n), ytprime(n)
-    real(dl), intent(out), optional :: rayleigh_sources(:) ! of the changes at each Rayleigh node
+    real(dl), intent(out) :: rayleigh_sources(:) ! of the changes at each Rayleigh node (size 0 if none)
     real(dl) tau, dt, dte, dtb, x, polterdot, polterddot, prefac
     real(dl) pig, pigdot, octg, aux, polter, shear, a
     real(dl) sinhxr, cothxor
@@ -1807,26 +1802,42 @@
             dopacity*(pig - polter) - opacity*(pigdot - polterdot))
         if (EV%lmaxpolt > 2) polterddot = polterddot - k*Eprime(3)*EV%Kft(2)/9._dl
 
-        dt = (shear*exptau + (15._dl/8._dl)*polter*visibility/k)*State%curvature_radius/sinhxr**2/prefac
-
-        dte = State%curvature_radius*15._dl/8._dl/k/prefac* &
-            ((ddvisibility*polter + 2._dl*dvisibility*polterdot + visibility*polterddot) &
-            + 4._dl*cothxor*(dvisibility*polter + visibility*polterdot) - &
-            visibility*polter*(k2 - 6*cothxor**2))
-
-        dtb = 15._dl/4._dl*EV%q*State%curvature_radius/k/prefac &
-            *(visibility*(2._dl*cothxor*polter + polterdot) + dvisibility*polter)
-
-        if (present(rayleigh_sources)) call GetRayleighTensorSources(EV, rayleigh_sources, yt, ytprime, tau, opacity, &
+        call TensorSources(EV, shear, polter, polterdot, polterddot, exptau, visibility, dvisibility, ddvisibility, &
+            sinhxr, cothxor, prefac, dt, dte, dtb)
+        if (size(rayleigh_sources) > 0) call GetRayleighTensorSources(EV, rayleigh_sources, yt, ytprime, tau, opacity, &
             dopacity, ddopacity, exptau, shear, sinhxr, cothxor, prefac, polter, polterdot, polterddot)
     else
         dt = 0._dl
         dte = 0._dl
         dtb = 0._dl
-        if (present(rayleigh_sources)) rayleigh_sources = 0
+        rayleigh_sources = 0
     end if
 
     end subroutine outputt
+
+    subroutine TensorSources(EV, shear, polter, polterdot, polterddot, exptau, visibility, dvisibility, ddvisibility, &
+        sinhxr, cothxor, prefac, dt, dte, dtb)
+    ! Tensor line of sight sources, for the primary and the total at each Rayleigh scattering node frequency
+    type(EvolutionVars), intent(in) :: EV
+    real(dl), intent(in) :: shear, polter, polterdot, polterddot, exptau, visibility, dvisibility, ddvisibility
+    real(dl), intent(in) :: sinhxr, cothxor, prefac
+    real(dl), intent(out) :: dt, dte, dtb
+    real(dl) k, k2
+
+    k2 = EV%k2_buf
+    k = EV%k_buf
+
+    dt = (shear*exptau + (15._dl/8._dl)*polter*visibility/k)*State%curvature_radius/sinhxr**2/prefac
+
+    dte = State%curvature_radius*15._dl/8._dl/k/prefac* &
+        ((ddvisibility*polter + 2._dl*dvisibility*polterdot + visibility*polterddot) &
+        + 4._dl*cothxor*(dvisibility*polter + visibility*polterdot) - &
+        visibility*polter*(k2 - 6*cothxor**2))
+
+    dtb = 15._dl/4._dl*EV%q*State%curvature_radius/k/prefac &
+        *(visibility*(2._dl*cothxor*polter + polterdot) + dvisibility*polter)
+
+    end subroutine TensorSources
 
     subroutine outputv(EV, yv, n, tau, dt, dte, dtb)
     ! calculate the vector sources
@@ -1895,7 +1906,6 @@
     nullify(EV%OutputTransfer) ! Should not be needed, but avoids issues in ifort 14
     nullify(EV%OutputSources)
     nullify(EV%CustomSources)
-    nullify(EV%RayleighSources)
 
     EV%is_cosmological_constant = State%CP%DarkEnergy%is_cosmological_constant
 
@@ -2266,16 +2276,15 @@
     real(dl) tau
     integer, parameter :: W = 1
     real(dl) pig(W), pigdot(W)
-    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :), RaySources(:, :)
+    real(dl), pointer :: OutputSources(:, :), CustomSources(:, :)
     real, pointer :: OutputTransfer(:, :)
 
-    nullify(OutputSources, CustomSources, OutputTransfer, RaySources)
-    if (associated(EV%RayleighSources)) RaySources(1:1, 1:size(EV%RayleighSources)) => EV%RayleighSources
+    nullify(OutputSources, CustomSources, OutputTransfer)
     if (associated(EV%OutputSources)) OutputSources(1:1, 1:size(EV%OutputSources)) => EV%OutputSources
     if (associated(EV%CustomSources)) CustomSources(1:1, 1:size(EV%CustomSources)) => EV%CustomSources
     if (associated(EV%OutputTransfer)) OutputTransfer(1:1, 1:size(EV%OutputTransfer)) => EV%OutputTransfer
     call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
-        [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer, RaySources)
+        [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
     if (EV%TightCoupling) then
         EV%pig = pig(1)
         EV%pigdot = pigdot(1)
@@ -2284,7 +2293,7 @@
     contains
 
     subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
-        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer, RaySources)
+        pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
     ! The arguments supply the names used by the equations (see equations_scalar.f90).
@@ -2303,7 +2312,7 @@
     logical, intent(in) :: tight(W)
     ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
     real(dl), intent(out) :: pig_tc(W), pigdot_tc(W)
-    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :), RaySources(:, :)
+    real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)
     real, pointer, intent(in) :: OutputTransfer(:, :)
     procedure(TSource_func), pointer :: custom_sources_func
 
