@@ -667,7 +667,7 @@
         end if
     end do
 
-    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%CustomSources%num_custom_sources == 0) then
+    if (AccuracyTarget > 0 .and. CP%CustomSources%num_custom_sources == 0) then
         ! (not for windows overlapping recombination, where the CMB sources are not smooth)
         if (all(State%Redshift_W(1:State%num_redshiftwindows)%tau_start > State%taurend)) call SetLimberCMB
     end if
@@ -2545,8 +2545,8 @@
     if (nsource > 3) first_custom = ThisSources%NonCustomSourceNum + 1
     nl_max = max_bessels_l_index
     ls = ThisCT%ls%l(1:nl_max)
-    ! Windows are needed below j_win_cmb for their correlation with the CMB or custom sources
-    j_win_cmb = merge(nl_max + 1, 1, CP%Want_CMB .or. CP%CustomSources%num_custom_sources > 0)
+    ! Windows are needed below j_win_cmb for their correlation with the CMB (also returned if not Want_CMB)
+    j_win_cmb = nl_max + 1
     nwin = State%TimeSteps%npoints + 1
     if (first_custom > 4) then
         if (ThisCT%Limber_l_min(1) /= 0) j_win_cmb = ThisCT%Limber_l_min(1)

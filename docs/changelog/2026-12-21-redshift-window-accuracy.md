@@ -5,8 +5,7 @@
 At default settings (`AccuracyTarget > 0`) redshift-window spectra were up to about 1% of
 `sqrt(C_ii C_jj)` off for number count, magnification and lensing windows. Three changes bring
 the largest errors at `L >= 30` in the test cases to 0.1-0.4%; further changes then remove most
-of the extra cost, so window runs are about as fast as before (from 1.15 times slower with
-narrow windows to 1.5 times faster with lensing windows).
+of the extra cost, so window runs are faster than before (see Speed).
 
 ## Accuracy changes
 
@@ -134,7 +133,7 @@ narrow windows to 1.5 times faster with lensing windows).
   35-50, where `2 chi0 dk` is close to `2 pi`: 4-8% errors at `z` 37.6 and 40 with a `z = 0.5`
   lensing window at `lmax = 1000`, against 3e-4 now.)
 - **Windows are assumed to be small at `z = 0`**, where there is no volume. For number counts with
-  `W(0)` under 10% of the maximum `C_l` are within about 0.6%; for larger values errors around the
+  `W(0)` under 10% of the maximum `C_l` are within about 1%; for larger values errors around the
   Limber switch are several percent, as before.
 - **Windows sampled locally.** The start, end and lensing kernel of each window are found with a
   finer sampling of the window alone (`SampleWindow`), not of the whole thermal history, which also

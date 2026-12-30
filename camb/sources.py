@@ -79,7 +79,7 @@ class SplinedSourceWindow(SourceWindow):
         Set arrays of z and W(z) for cubic spline interpolation. Note that W(z) is the total count distribution
         observed, not a fractional selection function on an underlying distribution.
 
-        W(z) should go smoothly to zero at both ends of the table (except at z=0). A table for number counts that ends
+        W(z) should go smoothly to zero at both ends of the table. A table for number counts that ends
         before that is treated as a sharp edge, which is less accurate (up to about 1% for a top hat).
 
         :param z: array of redshift values (monotonically increasing)
