@@ -576,7 +576,7 @@
     integer ell_switch(State%num_redshiftwindows)
     type(LimberRec), pointer :: LimbRec
     integer nd1, nd2, s_dens
-    logical next_order, low_switch, need_bessels, has_dens
+    logical next_order, low_switch, need_bessels, has_dens, check_sharp
     real(dl), allocatable :: ddDens(:, :), LCorr(:, :), ddLCorr(:, :)
     ! For each time step, see SetWindowSharpness
     real(dl), allocatable :: sharpness(:), dd_sharp(:, :)
@@ -614,12 +614,16 @@
         next_order = .false.
         low_switch = .false.
         has_dens = .false.
+        check_sharp = .false.
         if (i == 0) then
             ell_limb = CP%SourceTerms%limber_phi_lmin
         else
             W => State%Redshift_W(i)
             s_dens = ThisSources%SourceNum + W%limber_dens_index
             has_dens = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2)
+            ! Only the terms with derivatives of the window are a problem
+            check_sharp = has_dens .and. (CP%SourceTerms%counts_redshift .or. CP%SourceTerms%counts_velocity .or. &
+                CP%SourceTerms%counts_radial)
             next_order = has_dens .and. Win_NextOrderLimber(W, CP)
             if (next_order) next_order = DensitySmoothForLimber(W, s_ix, s_dens, nd1, nd2, low_switch)
             ell_limb = Win_Limber_ell(W, CP, ThisCT%ls%l(ThisCT%ls%nl), low_switch)
@@ -664,7 +668,7 @@
                     s_ix_lens = 3 + W%mag_index + State%num_redshiftwindows
                 end if
             end if
-            if (has_dens) call SetWindowSharpness(W, s_dens, n1, n2, ThisCT%ls%l(ThisCT%Limber_l_min(s_ix)))
+            if (check_sharp) call SetWindowSharpness(W, s_dens, n1, n2, ThisCT%ls%l(ThisCT%Limber_l_min(s_ix)))
             if (next_order) then
                 allocate(LCorr(ThisSources%Evolve_q%npoints, nd1:nd2))
                 allocate(ddLCorr, ddDens, mold=LCorr)
@@ -678,7 +682,7 @@
                 LimbRec%n1 = n1
                 LimbRec%n2 = n2
                 reall = ThisCT%ls%l(ell)
-                call SetLimberSource(LimbRec, reall, s_ix, s_ix_lens, merge(s_dens, 0, has_dens))
+                call SetLimberSource(LimbRec, reall, s_ix, s_ix_lens, merge(s_dens, 0, check_sharp))
                 if (next_order) then
                     allocate(LimbRec%Dens(nd1:nd2), LimbRec%DensCorr(nd1:nd2), source=0._dl)
                     do n = nd1, nd2
@@ -708,7 +712,10 @@
     end do
 
     if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%SourceTerms%limber_windows .and. &
-        State%num_redshiftwindows > 0 .and. CP%CustomSources%num_custom_sources == 0) call SetLimberCMB
+        State%num_redshiftwindows > 0 .and. CP%CustomSources%num_custom_sources == 0) then
+        ! (not for windows overlapping recombination, where the CMB sources are not smooth)
+        if (all(State%Redshift_W(1:State%num_redshiftwindows)%tau_start > State%taurend)) call SetLimberCMB
+    end if
     call SetWindowqmax(ThisCT, ell_switch)
 
     contains
@@ -818,7 +825,7 @@
     type(ClTransferData), intent(in) :: ThisCT
     integer, intent(in) :: ell_switch(State%num_redshiftwindows)
     real(dl) q_lens, q_cmb
-    integer i, ell, l, l_window, nl
+    integer i, ell, l, l_window, l_max_switch, nl
 
     if (AccuracyTarget <= 0 .or. State%num_redshiftwindows == 0) return
 
@@ -840,6 +847,7 @@
     ! power, as the time steps over the window only resolve the k needed up to its own switch.
     ! (the same multipoles as Delta_p_l_k, see Init_ClTransfer)
     nl = min(max_bessels_l_index, ThisCT%ls%nl)
+    l_max_switch = maxval(ell_switch)
     allocate(window_qmax_l(4:ThisSources%NonCustomSourceNum, nl), source=q_lens)
     ! Windows are needed at all multipoles for correlations with the CMB or custom sources if not using Limber
     q_cmb = 0
@@ -851,7 +859,7 @@
             l = ThisCT%ls%l(ell)
             ! (not used above the largest switch except for q_cmb. At low L the k range decreases more slowly than L, as
             ! sources extend to distances much less than chi0)
-            l_window = min(l, maxval(ell_switch))
+            l_window = min(l, l_max_switch)
             if (l < ell_switch(i)) l_window = nint(sqrt(real(l, dl)*ell_switch(i)))
             window_qmax_l(3 + i, ell) = max(WindowKmaxResolved(State%Redshift_W(i), l_window), &
                 min(q_cmb, WindowKmaxResolved(State%Redshift_W(i), max(l, ell_switch(i)))))

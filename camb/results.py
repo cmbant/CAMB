@@ -159,7 +159,9 @@ class ClTransferData:
 
     With redshift windows and limber_windows=True, the lensing potential transfer function uses the Limber approximation
     from L = limber_phi_lmin. This is not accurate for the correlations with the CMB at L < 400, which are
-    calculated separately, so cannot be reproduced from these transfer functions.
+    calculated separately, so cannot be reproduced from these transfer functions. The transfer functions of the windows
+    are zero at any L where all of their spectra use the Limber approximation (from L of about 100 for broad windows);
+    set limber_windows=False to calculate them at all L.
 
     :ivar NumSources:  number of sources calculated (size of p index)
     :ivar q: array of q values calculated (=k in flat universe)

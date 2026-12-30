@@ -2612,11 +2612,12 @@ class CambTest(unittest.TestCase):
                 finally:
                     config.enable_olver_map_integration = True
                     config.enable_olver_source_integration = False
-                cls.append([f(350)[2:] for f in (results.get_unlensed_scalar_cls, results.get_tensor_cls)])
-                cls[-1].append(results.get_lens_potential_cls(350)[2:, :1])
+                cls.append([f(350) for f in (results.get_unlensed_scalar_cls, results.get_tensor_cls)])
+                cls[-1].append(results.get_lens_potential_cls(350)[:, :1])
             for (cl, ref), rtol in zip(zip(*cls), (5e-4, 3e-3, 5e-4)):
                 n = min(3, cl.shape[1])
-                np.testing.assert_allclose(cl[2:, :n], ref[2:, :n], rtol=rtol, atol=1e-30)
+                np.testing.assert_allclose(cl[2:4, :n], ref[2:4, :n], rtol=3e-3, atol=1e-30)
+                np.testing.assert_allclose(cl[4:, :n], ref[4:, :n], rtol=rtol, atol=1e-30)
 
     def testLimberWindowCrossSpectra(self):
         # Limber is also used for the correlation of the CMB with windows, if not at low L
@@ -2632,6 +2633,17 @@ class CambTest(unittest.TestCase):
             norm = np.sqrt(cls[1]["x".join([key[0]] * 2)] * cls[1]["x".join([key[1]] * 2)])[2:]
             delta = (cls[0]["x".join(key)] - cls[1]["x".join(key)])[2:] / norm
             self.assertLess(np.max(np.abs(delta)), 1e-3, key)
+
+        # but not for lensing windows at recombination
+        pars.SourceTerms.limber_windows = True
+        pars.SourceWindows = [sources.GaussianSourceWindow(redshift=1089, source_type="lensing", sigma=30)]
+        cl = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=350)
+        ls = np.arange(2, 351)
+        for x in "TE":
+            scale = np.sqrt(cl["W1xW1"][ls] / cl["PxP"][ls])
+            norm = np.sqrt(cl[f"{x}x{x}"][ls] * cl["W1xW1"][ls])
+            delta = np.abs(np.abs(cl[f"{x}xW1"][ls]) - np.abs(cl[f"{x}xP"][ls]) * scale) / norm
+            self.assertLess(np.max(delta), 1e-3)
 
         # Cross-spectra use the higher of the two Limber switches, so need higher k for the other window: for lensing or
         # magnification with a narrow window, and for a nearby window with the magnification of a distant one

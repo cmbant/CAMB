@@ -371,8 +371,15 @@ def make_library(cluster=False):
                 'E.g. on ubuntu install with "sudo apt install make" (or use build-essential package).'
             )
         fpath = get_forutils()
-        remove_stale_dependency_files(os.path.join(file_dir, "fortran", "Releaselib"), fpath)
-        remove_stale_dependency_files(os.path.join(file_dir, "fortran", "Debuglib"), fpath)
+        # (as for OUTPUT_DIR in fortran/Makefile_main)
+        build_root = os.getenv("CAMB_BUILD_DIR")
+        if build_root:
+            fpath = os.path.join(build_root, "forutils")
+            build_root = os.path.join(build_root, "camb")
+        else:
+            build_root = os.path.join(file_dir, "fortran")
+        for lib_dir in ("Releaselib", "Debuglib"):
+            remove_stale_dependency_files(os.path.join(build_root, lib_dir), fpath)
         if os.path.exists(lib_file) and not os.access(lib_file, os.W_OK):
             os.remove(lib_file)
         print("Compiling source...")
