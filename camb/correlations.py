@@ -1357,9 +1357,13 @@ def lensed_cl_derivative_unlensed(
 
     The difference in power in the lensed spectrum is given by dCL[ix, :, :].dot(cl),
     where cl is the appropriate :math:`\ell(\ell+1)C^{\rm unlens}_\ell/2\pi`.
+    Derivatives of EE and BB with respect to unlensed BB are dCL[2] and dCL[1].
 
     Uses the non-perturbative curved-sky results from Eqs 9.12 and 9.16-9.18 of
     `astro-ph/0601594 <https://arxiv.org/abs/astro-ph/0601594>`_, to second order in :math:`C_{{\rm gl},2}`
+
+    With theta_max set, the result is only accurate when summed over L with spectra that are smooth in L. Use
+    theta_max=None for the derivatives for individual L or bins of L (e.g. for lensing covariances).
 
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
     :param lmax: optional maximum L to use from the clpp array
@@ -1476,6 +1480,9 @@ def lensed_gradient_cl_derivative_unlensed(
     dCL[ix, :, :].dot(cl), where cl is the unlensed spectrum j[ix] below, plus the unlensed TT, EE, TE, TT, TT for
     ix=0,1,4,6,7. Derivatives of :math:`E\nabla E`, :math:`B\nabla B` and :math:`PP_\perp` with respect to unlensed BB
     are dCL[2], dCL[1] and -dCL[3].
+
+    With theta_max set, the result is only accurate when summed over L with spectra that are smooth in L. Use
+    theta_max=None for the derivatives for individual L or bins of L (e.g. for lensing covariances).
 
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
     :param lmax: optional maximum L to use from the clpp array
