@@ -176,6 +176,10 @@ def set_params(cp=None, verbose=False, **params):
     * :meth:`.initialpower.InitialPowerLaw.set_params`  (or equivalent if a different initial power model class used)
     * :meth:`.nonlinear.Halofit.set_params` (or equivalent if a different non-linear model class used)
 
+    Give ``lmax`` if you want accurate CMB or lensing power spectra: :meth:`.model.CAMBparams.set_for_lmax` is only
+    called if it is set. Otherwise the :math:`\\ell` and :math:`k` ranges are left as they were in ``cp``, or for a new
+    CAMBparams at low-accuracy defaults. Setting ``max_l`` directly does not change the :math:`k` range (``max_eta_k``).
+
     :param params: the values of the parameters
     :param cp: use this CAMBparams instead of creating a new one
     :param verbose: print out the equivalent set of commands
@@ -214,9 +218,11 @@ def set_params(cp=None, verbose=False, **params):
         # set_for_lmax depends on whether lensing is wanted
         cp.DoLensing = params["DoLensing"]
         used_params.add("DoLensing")
-    if params.keys() & _get_setter_spec(cp.set_for_lmax).keys() != {"nonlinear"}:
-        # (nonlinear is also an argument of set_matter_power, so can be used without lmax)
+    if "lmax" in params:
         do_set(cp.set_for_lmax)
+    # (nonlinear is also an argument of set_matter_power, so can be used without lmax)
+    elif needs_lmax := params.keys() & _get_setter_spec(cp.set_for_lmax).keys() - {"nonlinear"}:
+        raise CAMBValueError(f"lmax must also be set when using {', '.join(sorted(needs_lmax))}")
     do_set(cp.InitPower.set_params)
     do_set(cp.NonLinearModel.set_params)
 

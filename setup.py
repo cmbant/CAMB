@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -97,6 +98,10 @@ def clean_dir(path, rmdir=False):
 
 
 def remove_stale_dependency_files(build_dir, expected_forutils_path):
+    """Remove dependency files for another forutils path, and all object files that then have none.
+
+    Objects without a dependency file must be rebuilt, as make does not know if the modules they use have changed.
+    """
     if not os.path.isdir(build_dir):
         return
 
@@ -109,12 +114,20 @@ def remove_stale_dependency_files(build_dir, expected_forutils_path):
         dep_path = os.path.join(build_dir, name)
         try:
             with open(dep_path, encoding="utf-8") as dep_file:
-                dep_contents = dep_file.read().replace("\\", "/")
+                dep_contents = dep_file.read()
         except OSError:
             continue
 
+        # (spaces are escaped, and paths can be relative to the fortran directory)
+        dep_contents = dep_contents.replace("\\ ", " ").replace("\\", "/").replace("/fortran/../", "/")
+        dep_contents = re.sub("/+", "/", dep_contents)  # e.g. CAMB_BUILD_DIR ending in a slash
         if "/forutils/" in dep_contents and normalized_forutils_path not in dep_contents:
             os.remove(dep_path)
+
+    for name in os.listdir(build_dir):
+        base, ext = os.path.splitext(name)
+        if ext == ".o" and not os.path.exists(os.path.join(build_dir, base + ".d")):
+            os.remove(os.path.join(build_dir, name))
 
 
 def make_library(cluster=False):
@@ -360,8 +373,15 @@ def make_library(cluster=False):
                 'E.g. on ubuntu install with "sudo apt install make" (or use build-essential package).'
             )
         fpath = get_forutils()
-        remove_stale_dependency_files(os.path.join(file_dir, "fortran", "Releaselib"), fpath)
-        remove_stale_dependency_files(os.path.join(file_dir, "fortran", "Debuglib"), fpath)
+        # (as for OUTPUT_DIR in fortran/Makefile_main)
+        build_root = os.getenv("CAMB_BUILD_DIR")
+        if build_root:
+            fpath = os.path.join(build_root, "forutils")
+            build_root = os.path.join(build_root, "camb")
+        else:
+            build_root = os.path.join(file_dir, "fortran")
+        for lib_dir in ("Releaselib", "Debuglib"):
+            remove_stale_dependency_files(os.path.join(build_root, lib_dir), fpath)
         if os.path.exists(lib_file) and not os.access(lib_file, os.W_OK):
             os.remove(lib_file)
         print("Compiling source...")
