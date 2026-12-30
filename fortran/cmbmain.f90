@@ -318,7 +318,6 @@
     type(ClTransferData) :: ThisCT
     integer q_ix, nq
     real(dl) :: spline_bessels_etak
-    logical :: use_bessel_table
     type(TTimer) :: Timer
 
     if (CP%WantScalars) ThisSources => State%ScalarTimeSources
@@ -357,36 +356,28 @@
         allocate(l_sample_cmb(ThisCT%ls%nl), source=.not. allocated(ThisCT%ls%cmb_ix))
         if (allocated(ThisCT%ls%cmb_ix)) l_sample_cmb(ThisCT%ls%cmb_ix) = .true.
 
-        spline_bessels_etak = max_bessels_etak
-        if (State%flat .and. CP%WantScalars) then
-            if (ThisSources%SourceNum == 3) then
-                ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
-                spline_bessels_etak = min(spline_bessels_etak, &
-                    CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
-            else if (allocated(window_qmax)) then
-                ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
-                spline_bessels_etak = min(spline_bessels_etak, &
-                    max(LensingOnlyWindowsMinq(0._dl), maxval(window_q_resolved))*State%tau0 + 1)
+        if (.not. State%flat) call SetCurvedIntegration(ThisCT%ls%l(1:max_bessels_l_index))
+        ! The flat table can be very large for closed models near the antipode, where the map is not used.
+        if (State%flat .or. UseOlverMap()) then
+            spline_bessels_etak = max_bessels_etak
+            if (CP%WantScalars) then
+                if (ThisSources%SourceNum == 3) then
+                    ! Above the CMB range only the lensing potential contributes, via Limber
+                    spline_bessels_etak = min(spline_bessels_etak, &
+                        CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
+                else if (allocated(window_qmax)) then
+                    ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
+                    spline_bessels_etak = min(spline_bessels_etak, &
+                        max(LensingOnlyWindowsMinq(0._dl), maxval(window_q_resolved))*State%tau0 + 1)
+                end if
             end if
-        end if
-        use_bessel_table = State%flat
-        if (.not. State%flat) then
-            call SetCurvedIntegration(ThisCT%ls%l(1:max_bessels_l_index))
-            ! The table can be very large in closed models with tau0 near pi*curvature_radius, where it is not used
-            use_bessel_table = enable_olver_map_integration .and. OlverMap%chi_max > 0
-            if (CP%WantScalars .and. ThisSources%SourceNum == 3) spline_bessels_etak = min(spline_bessels_etak, &
-                CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
-            ! In closed models the argument of the flat Bessel functions is less than nu*chi
-            if (.not. State%closed) spline_bessels_etak = &
+            ! Only open models need extra range. In closed models the argument is less than nu*chi.
+            if (.not. State%flat .and. .not. State%closed) spline_bessels_etak = &
                 OpenBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), spline_bessels_etak)
-        end if
-        if (use_bessel_table) then
             call InitSpherBessels(ThisCT%ls, CP, max_bessels_l_index, spline_bessels_etak)
             ! Non-flat integration evaluates the table along x at fixed l
             if (.not. State%flat) call MakeBesselHornerByL
         end if
-        ! This is only slow if not called before with same (or higher) Max_l, Max_eta_k
-        ! Preferably stick to Max_l being a multiple of 50
 
         call SetkValuesForInt(ThisCT)
 
@@ -2190,6 +2181,12 @@
 
     end subroutine SetCurvedIntegration
 
+    pure logical function UseOlverMap()
+    ! Keep table allocation and the choice of integrator in sync. Direct Olver evaluation takes priority for scalars.
+    UseOlverMap = enable_olver_map_integration .and. OlverMap%chi_max > 0 .and. ThisSources%SourceNum <= 3 &
+        .and. .not. (CP%WantScalars .and. enable_olver_source_integration)
+    end function UseOlverMap
+
     subroutine DoSourceIntegration(IV, ThisCT) ! for particular wave number q
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
@@ -2218,7 +2215,7 @@
         if (ll > llmax) exit
         if (CP%WantScalars .and. enable_olver_source_integration .and. ThisSources%SourceNum <= 3) then
             call DoCurvedOlverIntegration(IV, ThisCT, j, ll, nu)
-        else if (enable_olver_map_integration .and. OlverMap%ValidFor(ll, nu) .and. ThisSources%SourceNum <= 3) then
+        else if (UseOlverMap() .and. OlverMap%ValidFor(ll, nu)) then
             call DoOlverMapIntegration(IV, ThisCT, j, ll, nu)
         else if (.not. CP%WantScalars) then
             call IntegrateTensorSourcesBessels(IV, ThisCT, j, ll, nu)
@@ -3026,7 +3023,8 @@
                     IV%phi_vals(i - n1 + 1) = IV%phi_vals(i - n1 + 1)*(1 - u*u*(3 - 2*u))
                 end do
             end if
-            ! With two sources, or if the lensing potential uses Limber, the third sum is not used
+            ! Always accumulate three sums to keep the SIMD loop branch-free. For two sources, repeat the second
+            ! and discard the last sum. With Limber, replace the last sum below.
             call OlverMapSums(n, curved_chi(n1), x_coeff, w_coeff, j, IV%x_vals, IV%phi_vals, IV%Source_q(n1, 1), &
                 IV%Source_q(n1, 2), IV%Source_q(n1, ThisSources%SourceNum), sums)
         end if

@@ -1635,8 +1635,8 @@ class CambTest(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
 
     def testNonFlatBesselTableReuse(self):
-        # near-flat non-flat models use the flat Bessel table (and an l-last copy of it), which is reused,
-        # regenerated or extended between runs: results must not depend on what was run before
+        # Scalar and tensor Olver maps use an l-last copy of the flat Bessel table. Results must be independent
+        # of earlier runs that regenerated, extended or skipped the table.
         def get_cls(omk, lmax=100, **kwargs):
             pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=omk, lmax=lmax, **kwargs)
             results = camb.get_results(pars)
@@ -1644,13 +1644,13 @@ class CambTest(unittest.TestCase):
                 return results.get_tensor_cls(lmax, raw_cl=True)[2:]
             return np.hstack([results.get_total_cls(lmax, raw_cl=True)[2:], results.get_lens_potential_cls(lmax)[2:]])
 
-        # (near-flat; flat with a regenerated table; near-flat with the other sign; extended table;
-        # non-flat tensors, which do not use the table; near-flat reusing the larger table)
         runs = [
             (0.001, {"lens_potential_accuracy": 0}),
             (0, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
             (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
             (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 1}),
+            (-0.3, {"lens_potential_accuracy": 0}),  # Beyond the Olver map limit, skip the table
+            (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
             (0.001, {"WantScalars": False, "WantTensors": True, "r": 0.1}),
             (0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
         ]
