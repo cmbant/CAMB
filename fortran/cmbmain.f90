@@ -631,8 +631,6 @@
                 ell_needed*25._dl*CP%Accuracy%AccuracyBoost))
         else
             ell_switch(i) = ell_needed
-            if (AccuracyTarget <= 0) &
-                max_bessels_etak = max(max_bessels_etak, WindowKmaxForSteps(W, CP, ell_needed)*State%tau0)
         end if
 
         if (ThisCT%Limber_l_min(s_ix) /= 0) then
@@ -667,7 +665,7 @@
         end if
     end do
 
-    if (AccuracyTarget > 0 .and. CP%CustomSources%num_custom_sources == 0) then
+    if (CP%CustomSources%num_custom_sources == 0) then
         ! (not for windows overlapping recombination, where the CMB sources are not smooth)
         if (all(State%Redshift_W(1:State%num_redshiftwindows)%tau_start > State%taurend)) call SetLimberCMB
     end if
@@ -780,8 +778,6 @@
     integer, intent(in) :: ell_switch(State%num_redshiftwindows)
     real(dl) q_lens, q_cmb
     integer i, ell, l, l_window, l_max_switch, nl
-
-    if (AccuracyTarget <= 0) return
 
     ! Lensing windows and magnification all use the largest of their WindowKmaxForL, and at least the range of the
     ! other windows: a cross-spectrum needs the full range of both below the higher of the two switches.
@@ -1225,7 +1221,6 @@
     !     where taurst is the time when recombination starts - see Thermo_Init
 
     coarse_rec = CP%WantCls .and. CP%WantScalars .and. WantLateTime .and. CP%CustomSources%num_custom_sources == 0
-    if (State%num_redshiftwindows > 0) coarse_rec = coarse_rec .and. AccuracyTarget > 0
     if (coarse_rec) then
         ! Max_eta_k is much larger than needed for the CMB temperature and polarization in order to get CMB lensing
         ! (or redshift window spectra) accurately. The lensing sources are smooth in time, and redshift
@@ -1305,8 +1300,8 @@
     !     use a logarithmic spacing. closed case dealt with by SetClosedkValues
 
     SourceAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%SourcekAccuracyBoost
-    highPrecisionTransferSources = AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%WantScalars .and. CP%WantTransfer &
-        .and. CP%Transfer%high_precision
+    highPrecisionTransferSources = CP%Want_CMB .and. CP%WantScalars .and. CP%WantTransfer .and. &
+        CP%Transfer%high_precision
     if (CP%WantScalars .and. CP%Reion%Reionization .and. CP%Accuracy%AccuratePolarization) then
         dlnk0 = 2._dl/10/SourceAccuracyBoost
         ! Need this to get accurate low l polarization
@@ -1317,7 +1312,7 @@
 
     if (CP%Accuracy%AccurateReionization) dlnk0 = dlnk0/2
     ! Low-l reionization polarization benefits from a modest cap on the low-k logarithmic source grid.
-    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%WantScalars .and. CP%Reion%Reionization .and. &
+    if (CP%Want_CMB .and. CP%WantScalars .and. CP%Reion%Reionization .and. &
         CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization) dlnk0 = min(dlnk0, 0.075_dl)
     if (highPrecisionTransferSources) then
         ! High-precision transfer output reuses this CMB source q grid up to q_cmb.
@@ -1908,7 +1903,7 @@
     ! is at low l), as do tensors at low l. Only the log block (lognum) and the first linear block step (dk0)
     ! are scaled here.
     LowQIntBoost = IntSampleBoost
-    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. &
+    if (CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. &
         CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization) then
         LowQIntBoost = LowQIntBoost*1.8_dl
         if (State%closed) then
@@ -1926,7 +1921,7 @@
     ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed). In closed models nu = q*R are
     ! integers, for curvature radius R: SetClosedkValuesFromArr rounds steps down, so uses every nu if dk*R < 2.
     dk0 = 1.8_dl/max(State%tau0, State%DMt0)/LowQIntBoost
-    if (State%closed .or. State%num_redshiftwindows > 0 .and. AccuracyTarget <= 0) then
+    if (State%closed) then
         dk = 1.875_dl/max(State%tau0, State%DMt0)/IntSampleBoost
     else
         ! The C_l integrand has period at least pi/tau0. The integral is accurate for any smaller step (aliasing starts
@@ -1944,27 +1939,23 @@
         ! distance chi0 oscillates in k with period pi/chi0 (j_l(k chi0)^2), and is aliased to a constant
         ! when the step is a multiple of the period. Use the same fraction of the shortest period as
         ! for the CMB, up to twice dk. Above q_win there are only smooth lensing and damped CMB sources.
-        dk2 = dk
-        dk_lens = dk
-        if (AccuracyTarget > 0) then
-            dk_lens = 2*dk
-            chi_max = 0
-            if (CP%CustomSources%num_custom_sources > 0) chi_max = State%tau0
-            ! The most distant peak of a multi-peaked window need not be the tallest.
+        dk_lens = 2*dk
+        chi_max = 0
+        if (CP%CustomSources%num_custom_sources > 0) chi_max = State%tau0
+        ! The most distant peak of a multi-peaked window need not be the tallest.
+        do w_ix = 1, State%num_redshiftwindows
+            if (State%Redshift_W(w_ix)%kind /= window_lensing) &
+                chi_max = max(chi_max, State%tau0 - State%Redshift_W(w_ix)%tau_start)
+        end do
+        dk2 = min(dk_lens, dk*State%tau0/max(chi_max, 1._dl))
+        ! The correlation of the CMB with a window has period 2*pi/(tau0 + chi)
+        if (CP%Want_CMB) dk2 = min(dk2, dk*2*State%tau0/(State%tau0 + chi_max))
+        if (allocated(window_qmax) .and. CP%CustomSources%num_custom_sources == 0) then
+            q_win = 0
             do w_ix = 1, State%num_redshiftwindows
                 if (State%Redshift_W(w_ix)%kind /= window_lensing) &
-                    chi_max = max(chi_max, State%tau0 - State%Redshift_W(w_ix)%tau_start)
+                    q_win = max(q_win, window_qmax(3 + w_ix))
             end do
-            dk2 = min(dk_lens, dk*State%tau0/max(chi_max, 1._dl))
-            ! The correlation of the CMB with a window has period 2*pi/(tau0 + chi)
-            if (CP%Want_CMB) dk2 = min(dk2, dk*2*State%tau0/(State%tau0 + chi_max))
-            if (allocated(window_qmax) .and. CP%CustomSources%num_custom_sources == 0) then
-                q_win = 0
-                do w_ix = 1, State%num_redshiftwindows
-                    if (State%Redshift_W(w_ix)%kind /= window_lensing) &
-                        q_win = max(q_win, window_qmax(3 + w_ix))
-                end do
-            end if
         end if
     end if
 
@@ -3753,12 +3744,8 @@
     else if (scalel < 50._dl) then
         num2 = 0.8_dl*num1
     else
-        num2 = 1.5_dl*num1
-
-        if (AccuracyTarget > 0) then
-            num2 = 1.2_dl*num2
-            if (scalel >= 700._dl .and. scalel < 1200._dl) num2 = 1.3_dl*num2
-        end if
+        num2 = 1.8_dl*num1
+        if (scalel >= 700._dl .and. scalel < 1200._dl) num2 = 1.3_dl*num2
     end if
 
     RangeIntSkipped = num2*max(1._dl, IntAccuracyBoost) < dchisource .and. (.not. WantLateTime .or. UseLimber(l))
@@ -3785,11 +3772,8 @@
     if (scalel < 25._dl .or. &
         (nu < 1000._dl .and. alpha_rebootstrap > 2._dl)) then
 
-        rebootstrap_interval = numerov_low_l_rebootstrap_steps
-
-        if (AccuracyTarget > 0 .and. scalel < 25._dl) then
-            rebootstrap_interval = numerov_very_low_l_rebootstrap_steps
-        end if
+        rebootstrap_interval = merge(numerov_very_low_l_rebootstrap_steps, numerov_low_l_rebootstrap_steps, &
+            scalel < 25._dl)
     end if
 
     rebootstrap_interval = max(1, nint(rebootstrap_interval/IntAccuracyBoost))

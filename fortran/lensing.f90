@@ -176,14 +176,10 @@
 
     output_lmax = State%CP%Max_l - State%CP%lens_output_margin
     LensAccuracyBoost = State%CP%Accuracy%AccuracyBoost*State%CP%Accuracy%LensingBoost
-    extrap_margin = default_lensing_extrap_lmax_margin
-    if (AccuracyTarget > 0) then
-        extrap_margin = max(extrap_margin, ceiling((0.45_dl*output_lmax + 400._dl)*LensAccuracyBoost))
-    end if
+    extrap_margin = max(default_lensing_extrap_lmax_margin, ceiling((0.45_dl*output_lmax + 400._dl)*LensAccuracyBoost))
 
-    lmax = output_lmax + lens_convolution_gap + extrap_margin
     ! B modes at all L are generated from the peak of the E-mode power, even if output_lmax is small
-    if (AccuracyTarget > 0) lmax = max(lmax, lensing_extrap_lmax_min)
+    lmax = max(output_lmax + lens_convolution_gap + extrap_margin, lensing_extrap_lmax_min)
     lmax = min(lmax_extrap_lensing, lmax)
     lmax = max(lmax, State%CP%Max_l)
 
@@ -206,8 +202,7 @@
     ! LensedSpinCorrelationTransforms only uses the total variance from the highest L.
     integer, intent(in) :: lmax_sum
 
-    lmax_phi = lmax_sum
-    if (AccuracyTarget > 0) lmax_phi = max(lmax_sum, lmax_extrap_lensing)
+    lmax_phi = max(lmax_sum, lmax_extrap_lensing)
 
     end function LensingPhiLmax
 
@@ -702,13 +697,7 @@
         high_l_ramp = high_l_ramp**2*(3._dl - 2._dl*high_l_ramp)
         LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
         LensRangeBoost = LensAccuracyBoost
-        ThetaSampleBoost = LensAccuracyBoost
-
-        if (AccuracyTarget > 0) then
-            ThetaSampleBoost = ThetaSampleBoost*(1.6_dl + 0.6_dl*high_l_ramp)
-        else if (CP%Max_l > 3500) then
-            ThetaSampleBoost = ThetaSampleBoost*1.3_dl
-        end if
+        ThetaSampleBoost = LensAccuracyBoost*(1.6_dl + 0.6_dl*high_l_ramp)
         call InitLensedClArrays(State, CLout, lmin)
 
         npoints = LensingSampleLmax(State)*2*ThetaSampleBoost

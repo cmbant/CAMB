@@ -572,15 +572,13 @@
                     + this%CP%omnuh2/h2*this%CP%Nu_mass_fractions(nu_i)*this%grhocrit
             end do
             nu_perturb_accuracy = P%Accuracy%AccuracyBoost*P%Accuracy%neutrino_q_boost
-            if (AccuracyTarget > 0) then
-                ! Use 4 q points once massive neutrinos are nonrelativistic through the transfer range.
-                ! The heaviest transfer cases need the 5-point rule.
-                max_nu_mass = maxval(this%nu_masses(1:this%CP%Nu_mass_eigenstates))
-                if (max_nu_mass > massive_nu_transfer_q_5point_mass) then
-                    nu_perturb_accuracy = max(nu_perturb_accuracy, 2.001_dl)
-                else if (max_nu_mass > massive_nu_transfer_q_boost_mass) then
-                    nu_perturb_accuracy = max(nu_perturb_accuracy, 1.001_dl)
-                end if
+            ! Use 4 q points once massive neutrinos are nonrelativistic through the transfer range.
+            ! The heaviest transfer cases need the 5-point rule.
+            max_nu_mass = maxval(this%nu_masses(1:this%CP%Nu_mass_eigenstates))
+            if (max_nu_mass > massive_nu_transfer_q_5point_mass) then
+                nu_perturb_accuracy = max(nu_perturb_accuracy, 2.001_dl)
+            else if (max_nu_mass > massive_nu_transfer_q_boost_mass) then
+                nu_perturb_accuracy = max(nu_perturb_accuracy, 1.001_dl)
             end if
             call this%NuPerturbations%Init(nu_perturb_accuracy)
         else
@@ -1744,8 +1742,7 @@
         res = max(0.05_dl, 2.5*ell/W%chimin)
         ! Even at low l, narrow bins get power from radial modes. A Gaussian window suppresses the power
         ! by exp(-(k_parallel*sigma_tau)**2), so cutting at 1/sigma_tau still loses several percent.
-        if (AccuracyTarget > 0) res = max(res, 2.5_dl/W%sigma_tau)
-        res = CP%Accuracy%AccuracyBoost*res
+        res = CP%Accuracy%AccuracyBoost*max(res, 2.5_dl/W%sigma_tau)
     end if
 
     res = res*CP%Accuracy%KmaxBoost
@@ -1762,12 +1759,10 @@
     real(dl) res
 
     res = WindowKmaxForSteps(W, CP, ell)
-    if (AccuracyTarget > 0) then
-        if (W%kind == window_lensing) then
-            res = 2*res
-        else if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
-            res = max(res, 2*CP%Accuracy%AccuracyBoost*CP%Accuracy%KmaxBoost*18*ell/W%chi0)
-        end if
+    if (W%kind == window_lensing) then
+        res = 2*res
+    else if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
+        res = max(res, 2*CP%Accuracy%AccuracyBoost*CP%Accuracy%KmaxBoost*18*ell/W%chi0)
     end if
 
     end function WindowKmaxForL
@@ -1858,7 +1853,7 @@
             call AddRange(11, 14, 1)
             if (Accuracy%lSampleBoost > 1) then
                 call AddRange(15, 37, 1)
-            else if (AccuracyTarget > 0 .and. (State%CP%WantScalars .or. State%flat .and. State%CP%WantTensors)) then
+            else if (State%CP%WantScalars .or. State%flat .and. State%CP%WantTensors) then
                 ! (flat tensors use the same values as scalars so that they can share a Bessel function table)
                 call AddRange(15, 18, 1)
                 call AddRange(19, 37, 2)
@@ -1924,8 +1919,8 @@
                     ! step ~ 400 with 1.5x growth produces few, widely-spaced samples just above
                     ! lmin_log where the unlensed is not yet exponentially small, driving lensed
                     ! C_L interpolation errors. Use a smaller initial step and slower growth
-                    ! when AccuracyTarget is on for lensed scalar CMB.
-                    if (AccuracyTarget > 0 .and. State%CP%Want_CMB .and. State%CP%WantScalars) then
+                    ! for scalar CMB.
+                    if (State%CP%Want_CMB .and. State%CP%WantScalars) then
                         step = max(nint(100*AScale), 50)
                         growth = 1.1_dl
                     else
@@ -1967,7 +1962,7 @@
                 call AddRange(max_l, max_l, 1)
             end if
         end if
-        if (State%num_redshiftwindows > 0 .and. AccuracyTarget > 0) call ResolveWindowBAO
+        if (State%num_redshiftwindows > 0) call ResolveWindowBAO
     end associate
     this%nl = lind
     allocate(this%l, source=ls(1:lind))
@@ -3227,7 +3222,7 @@
                 ! For a smooth lensing kernel, the sum aliases the oscillations of j_l(k chi) to a constant
                 ! at k*delta_chi = 2*pi. Leave a margin as for LensingResolvedq. Counts and 21cm have sharp
                 ! features and need finer steps.
-                delta = merge(5.25_dl, 3._dl, win%kind == window_lensing .and. AccuracyTarget > 0)
+                delta = merge(5.25_dl, 3._dl, win%kind == window_lensing)
                 nwindow = max(nwindow, nint(TimeSampleBoost*(win_end - win%tau_start)*keff/delta))
                 if (win%kind /= window_lensing .and. win%sigma_tau < (win_end - win%tau_start)/nwindow*8) then
                     nwindow = nint(TimeSampleBoost*(win_end - win%tau_start)/win%sigma_tau*8)
@@ -3700,8 +3695,8 @@
     type(TRedWin), intent(in) :: W
     class(CAMBParams), intent(in) :: CP
 
-    Win_NextOrderLimber = AccuracyTarget > 0 .and. CP%SourceTerms%limber_windows .and. &
-        W%kind == window_counts .and. CP%SourceTerms%counts_density
+    Win_NextOrderLimber = CP%SourceTerms%limber_windows .and. W%kind == window_counts .and. &
+        CP%SourceTerms%counts_density
 
     end function Win_NextOrderLimber
 
@@ -3728,8 +3723,7 @@
                 ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
                     nint(LimBoost*limber_next_order_switch*chi/W%sigma_tau))
             else
-                ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
-                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*chi/W%sigma_tau))
+                ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(LimBoost*12*chi/W%sigma_tau))
             end if
         end if
     else

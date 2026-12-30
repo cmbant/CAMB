@@ -430,7 +430,7 @@
 
     boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
     ! High-precision transfer matter power is sensitive to late photon hierarchy truncation.
-    if (AccuracyTarget > 0 .and. CP%WantTransfer .and. CP%Transfer%high_precision) boost = max(boost, 2._dl)
+    if (CP%WantTransfer .and. CP%Transfer%high_precision) boost = max(boost, 2._dl)
 
     end function GetLatePhotSwitchBoost
 
@@ -792,7 +792,7 @@
     real(dl) boost
 
     boost = CP%Accuracy%lAccuracyBoost
-    if (AccuracyTarget > 0 .and. nu_mass > massive_nu_transfer_l_boost_mass &
+    if (nu_mass > massive_nu_transfer_l_boost_mass &
         .and. q*tau_nonrelativistic_physical < massive_nu_transfer_l_boost_ktau) then
         if (CP%WantTransfer .and. CP%Transfer%high_precision) then
             boost = boost*massive_nu_transfer_l_extra_boost
@@ -808,7 +808,7 @@
     real(dl) boost
 
     boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
-    if (AccuracyTarget > 0 .and. nu_mass > massive_nu_transfer_l_boost_mass &
+    if (nu_mass > massive_nu_transfer_l_boost_mass &
         .and. ((CP%WantTransfer .and. CP%Transfer%high_precision) .or. CP%WantCls)) &
         boost = boost*massive_nu_transfer_switch_extra_boost
 

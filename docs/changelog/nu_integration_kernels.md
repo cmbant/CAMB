@@ -20,7 +20,7 @@ findings, and usage notes.
 - `2 < Accuracy <= 3`: use the current 5-node optimized rule.
 - `Accuracy > 3`: use `nint(Accuracy * 10)` uniformly spaced midpoint samples.
 
-By default (`AccuracyTarget > 0`) at least 4 nodes are used if any eigenstate is heavier than about 0.1 eV, and at least
+At least 4 nodes are used if any eigenstate is heavier than about 0.1 eV, and at least
 5 above about 0.72 eV (`massive_nu_transfer_q_boost_mass` and `massive_nu_transfer_q_5point_mass` in
 `fortran/results.f90`).
 
