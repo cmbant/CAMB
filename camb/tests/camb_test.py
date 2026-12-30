@@ -1643,8 +1643,8 @@ class CambTest(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(cls)) and np.all(cls > 0))
 
     def testNonFlatBesselTableReuse(self):
-        # near-flat non-flat models use the flat Bessel table (and an l-last copy of it), which is reused,
-        # regenerated or extended between runs: results must not depend on what was run before
+        # Scalar and tensor Olver maps use an l-last copy of the flat Bessel table. Results must be independent
+        # of earlier runs that regenerated, extended or skipped the table.
         def get_cls(omk, lmax=100, **kwargs):
             pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, omk=omk, lmax=lmax, **kwargs)
             results = camb.get_results(pars)
@@ -1652,13 +1652,13 @@ class CambTest(unittest.TestCase):
                 return results.get_tensor_cls(lmax, raw_cl=True)[2:]
             return np.hstack([results.get_total_cls(lmax, raw_cl=True)[2:], results.get_lens_potential_cls(lmax)[2:]])
 
-        # (near-flat; flat with a regenerated table; near-flat with the other sign; extended table;
-        # non-flat tensors, which do not use the table; near-flat reusing the larger table)
         runs = [
             (0.001, {"lens_potential_accuracy": 0}),
             (0, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
             (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
             (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 1}),
+            (-0.3, {"lens_potential_accuracy": 0}),  # Beyond the Olver map limit, skip the table
+            (-0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
             (0.001, {"WantScalars": False, "WantTensors": True, "r": 0.1}),
             (0.001, {"AccuracyBoost": 1.2, "lens_potential_accuracy": 0}),
         ]
@@ -2813,26 +2813,28 @@ class CambTest(unittest.TestCase):
         from camb import symbolic
 
         # Runs with custom sources should give the same standard spectra (with different time steps)
+        # Compare the small correlation of T and lensing with shorter time steps, as it is more sensitive to them
         results = []
-        for custom in (False, True):
+        for custom, time_step_boost in ((False, 1), (True, 1), (True, 2)):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.12, lmax=2000)
+            pars.Accuracy.TimeStepBoost = time_step_boost
             # The default range of wavenumbers depends on whether there are custom sources
             pars.Accuracy.BessIntBoost = 2
             if custom:
                 pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
             data = camb.get_results(pars)
             results.append((data.get_unlensed_scalar_cls(1900), data.get_lens_potential_cls(1900)))
-        (cls, lens), (cls2, lens2) = results
+        (cls, lens), (cls2, lens2), (cls_ref, lens_ref) = results
         np.testing.assert_allclose(cls[2:, :2], cls2[2:, :2], rtol=1e-4)
         np.testing.assert_allclose(lens[40:, 0], lens2[40:, 0], rtol=1e-4)
         for ell_range in (slice(40, 300), slice(300, 900), slice(900, 1900)):
             self.assertLess(np.max(np.abs(cls[ell_range, 3] - cls2[ell_range, 3])), 1e-2 * np.std(cls2[ell_range, 3]))
-            diff = np.abs(lens[ell_range, 1] - lens2[ell_range, 1])
+            diff = np.abs(lens[ell_range, 1] - lens_ref[ell_range, 1])
             if ell_range.start < 900:
-                self.assertLess(np.max(diff), 1e-2 * np.std(lens2[ell_range, 1]))
+                self.assertLess(np.max(diff), 1e-2 * np.std(lens_ref[ell_range, 1]))
             else:
-                # The correlation is < 0.002, and not converged to 1% with either choice of time steps or range
-                self.assertLess(np.max(diff / np.sqrt(lens2[ell_range, 0] * cls2[ell_range, 0])), 1e-4)
+                # The correlation is < 0.002, and not converged to 1%
+                self.assertLess(np.max(diff / np.sqrt(lens_ref[ell_range, 0] * cls_ref[ell_range, 0])), 1e-4)
 
         # The range of time integrated is long enough for the lowest multipoles
         for omk in (0, 0.05, -0.05):
@@ -2842,6 +2844,33 @@ class CambTest(unittest.TestCase):
                 pars.Accuracy.BessIntBoost = boost
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(40)[2:, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-5, err_msg=f"omk = {omk}")
+
+    def testFlatHighKIntegration(self):
+        # Times where the temperature sources cancel are skipped at high k, but not with BessIntBoost=6 for this k range.
+        # Without lensing the sources can end before the peak of the Bessel functions.
+        for lensing in (False, True):
+            pars = camb.set_params(
+                H0=67.5,
+                ombh2=0.0223,
+                omch2=0.12,
+                tau=0.055,
+                lmax=4000,
+                max_eta_k=7500,
+                lens_potential_accuracy=0,
+                DoLensing=lensing,
+            )
+            data = camb.get_results(pars)
+            cls = data.get_unlensed_scalar_cls(4000)[1200:]
+            pars.Accuracy.BessIntBoost = 6
+            data_ref = camb.get_results(pars)
+            ref = data_ref.get_unlensed_scalar_cls(4000)[1200:]
+            np.testing.assert_allclose(cls[:, :2], ref[:, :2], rtol=1e-4)
+            self.assertLess(np.max(np.abs(cls[:, 3] - ref[:, 3]) / np.sqrt(ref[:, 0] * ref[:, 1])), 1e-4)
+            if lensing:
+                # The late ISW correlation comes from times near the peak (time steps are too long to compare at higher L)
+                lens, lens_ref = (d.get_lens_potential_cls(4000)[1200:2500] for d in (data, data_ref))
+                diff = np.abs(lens[:, 1] - lens_ref[:, 1]) / np.sqrt(lens_ref[:, 0] * ref[:1300, 0])
+                self.assertLess(np.max(diff), 3e-4)
 
     def testLensingIntegrationRange(self):
         # A longer range of Bessel integration, longer time steps, or a higher Limber switch should not include
