@@ -336,21 +336,15 @@ class CambSlowTest(unittest.TestCase):
         BB = emission_angle.get_emission_delay_BB(pars, lmax=1000)
         self.assertAlmostEqual(BB(80) * 2 * np.pi / 80 / 81.0, 1.1218e-10, delta=1e-13)  # type: ignore
 
-        Bom = postborn.get_field_rotation_BB(pars, lmax=1000)
-        self.assertAlmostEqual(Bom(100) * 2 * np.pi / 100 / 101.0, 1.6717e-11, delta=2e-14)  # type: ignore
+        # Should not depend on the output range, including if not on the default L sampling. Values are for larger lmax.
+        for lmax, expected in ((100, {85: 1.2273e-11, 100: 1.6716e-11}), (2900, {100: 1.6716e-11, 2900: 2.0504e-11})):
+            Bom = postborn.get_field_rotation_BB(pars, lmax=lmax)
+            for L, value in expected.items():
+                rtol = 5e-3 if L == 2900 else 1e-3
+                np.testing.assert_allclose(Bom(L) * 2 * np.pi / L / (L + 1), value, rtol=rtol)
 
-    def test_emission_and_rotation_options(self):
-        from camb import emission_angle, postborn
-
-        # rotation B modes do not depend on the output range
-        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.055)
-        BB = [postborn.get_field_rotation_BB(pars, lmax=lmax)(85) for lmax in (100, 1000)]
-        self.assertAlmostEqual(BB[0] / BB[1], 1, delta=1e-3)
-        # output range not on the default L sampling
-        BB = [postborn.get_field_rotation_BB(pars, lmax=lmax)(2900) for lmax in (2900, 5000)]
-        self.assertAlmostEqual(BB[0] / BB[1], 1, delta=5e-3)
         # no reionization
-        pars.set_cosmology(H0=67.5, ombh2=0.022, omch2=0.122, tau=0)
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0)
         BB = emission_angle.get_emission_delay_BB(pars, kmax=2, lmax=300, non_linear=False, lsamp=[10, 30, 80, 120])
         self.assertAlmostEqual(BB(80) / 1.2123e-7, 1, delta=1e-3)
 
