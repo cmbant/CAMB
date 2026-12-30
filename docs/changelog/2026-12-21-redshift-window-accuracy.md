@@ -40,8 +40,8 @@ narrow windows to 1.5 times faster with lensing windows).
   `L` (`window_qmax_l`). For counts at `z = 0.52` (`sigma_z` 0.03) with a `sigma_z = 0.005`
   neighbour the error falls from 1.6e-2 (3.9e-2 before all changes) to 3.4e-3; for 21cm at
   `z = 1.51` with a narrow counts window from 1.5e-2 (8e-3) to 3.5e-3.
-  The limit is at least `8/sigma_tau`, so that very narrow windows (e.g. 21cm with 0.01 MHz
-  width) keep their radial modes, and the `k` range covers `2.5/sigma_tau`: counts at
+  For counts the limit is at least `8/sigma_tau`, as splined windows can have sharper features than a
+  Gaussian, but no window goes beyond the `k` that one still below its Limber switch needs, and the `k` range covers `2.5/sigma_tau`: counts at
   `z = 1` with `sigma_z = 0.001` were 5-15% low at `lmax = 300`. With `1/sigma_tau` counts at `z = 3`
   with `sigma_z = 0.005` were still 5% low at `lmax = 400`, now 5e-4.
   The Bessel table only covers the `k` sampled (`Max_eta_k`), which can be much less than
@@ -87,7 +87,9 @@ narrow windows to 1.5 times faster with lensing windows).
   fraction of them in the window, and using Limber only at higher `L`, reduces the errors for top
   hats to 3e-3, but they take 2-3 times longer.
 - **Windows with separate peaks.** The end of a window was set where it first became negligible,
-  so in the Limber approximation the later peaks were lost (also before these changes).
+  so in the Limber approximation the later peaks were lost (also before these changes). The Limber
+  switch and time steps also allow for a lower peak further away than the tallest one: `C_l` for peaks
+  at `z` 0.8 and 2.5 was 1.4% wrong at `L = 152`, now within 5e-4.
 
 ## Speed changes
 
@@ -111,8 +113,10 @@ narrow windows to 1.5 times faster with lensing windows).
   `sqrt(C_ii C_jj)`.
 - **Recombination time steps.** With redshift windows `max_eta_k` is set by the windows' high-`k`
   needs (often `k*tau0 ~ 1e5`), and the recombination time step `4/qmax` with it. As for CMB-only
-  runs with lensing, recombination is now sampled for the range the CMB needs (number count and
-  lensing windows have their own time steps), except with 21cm windows or custom sources. The
+  runs with lensing, recombination is now sampled for the range the CMB needs (redshift windows
+  have their own time steps), except with custom sources. With 21cm windows this was only done
+  later: with a lensing window they then use about 7 times fewer steps, and take 0.3 s rather than
+  1.2 s at `lmax = 4000`. The other
   test cases have 1.4-2 times fewer time steps in total; CMB `C_l` change by up to 1e-4 (their
   error against a high-accuracy reference is unchanged) and window spectra by under 5e-6.
 - **High-`k` steps.** Above `max_k_dk` window runs used the CMB's `dk`. The `C_l` integrand of a

@@ -634,9 +634,12 @@
             end if
             Win%Redshift = zpeak
             Win%tau = this%TimeOfz(zpeak, tol=1e-4_dl)
-            Win%sigma_tau = sigma_z*dtauda(this, 1/(1 + zpeak))/(1 + zpeak)**2
             Win%tau_peakstart = this%TimeOfz(zpeakstart, tol=1e-4_dl)
             Win%tau_peakend = this%TimeOfz(max(0._dl, zpeakend), tol=1e-4_dl)
+            ! A second peak at higher redshift has a smaller conformal width for the same sigma_z.
+            ! Allow three widths for the tail of a single peak.
+            if (Win%kind == window_counts) zpeak = max(zpeak, zpeakstart - 3*sigma_z)
+            Win%sigma_tau = sigma_z*dtauda(this, 1/(1 + zpeak))/(1 + zpeak)**2
             ! (at least the window width, as it sets k ranges ~ l/chi0: zero for a window with its maximum at z=0)
             Win%chi0 = max(this%tau0 - Win%tau, Win%sigma_tau)
             Win%chimin = min(Win%chi0, this%tau0 - this%TimeOfz(max(0.05_dl, zpeakend), tol=1e-4_dl))
@@ -3214,7 +3217,7 @@
                 if (win%kind == window_21cm .and. (State%CP%SourceTerms%line_phot_dipole .or. &
                     State%CP%SourceTerms%line_phot_quadrupole)) nwindow = nwindow*3
 
-                L_limb = Win_Limber_ell(win, State%CP, State%CP%Max_l)
+                L_limb = min(State%CP%Max_l, Win_Limber_ell(win, State%CP, State%CP%Max_l))
                 ! (lensing windows are integrated to higher k, WindowKmaxForL, but sampling for that k
                 ! does not change their C_l)
                 keff = WindowKmaxForSteps(win, State%CP, L_limb)
@@ -3705,7 +3708,7 @@
     integer, intent(in) :: lmax
     logical, intent(in), optional :: next_order
     integer ell_limb
-    real(dl) LimBoost
+    real(dl) LimBoost, chi
 
     if (CP%SourceTerms%limber_windows) then
         LimBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%SourceLimberBoost
@@ -3713,13 +3716,15 @@
         if (W%kind == window_lensing) then
             ell_limb = max(CP%SourceTerms%limber_phi_lmin, nint(50*LimBoost))
         else
+            ! The most distant peak can need a higher switch than the tallest one.
+            chi = W%chi0 + max(0._dl, W%tau - W%tau_peakstart - 3*W%sigma_tau)
             ! First-order Limber is about 1% off at L = 6 chi/sigma_chi, ~1e-3 at twice that
             if (PresentDefault(.false., next_order) .and. Win_NextOrderLimber(W, CP)) then
                 ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
-                    nint(LimBoost*limber_next_order_switch*W%chi0/W%sigma_tau))
+                    nint(LimBoost*limber_next_order_switch*chi/W%sigma_tau))
             else
                 ell_limb = max(CP%SourceTerms%limber_phi_lmin, &
-                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*W%chi0/W%sigma_tau))
+                    nint(LimBoost*merge(12, 6, AccuracyTarget > 0)*chi/W%sigma_tau))
             end if
         end if
     else

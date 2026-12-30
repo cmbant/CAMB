@@ -490,7 +490,7 @@
     real(dl) Cl, reall, fac
     real(dl), allocatable :: power(:)
 
-    if (CTrans%NumSources < 3) return
+    if (.not. any(CTrans%Limber_l_min /= 0)) return
     !$OMP PARALLEL DEFAULT(SHARED), PRIVATE(Cl, ell, reall, fac, i, j, n, n1, n2, s_ix, s_ix2, power), &
     !$OMP PRIVATE(LimbRec, LimbRec2)
     allocate(power(State%TimeSteps%npoints))
@@ -568,30 +568,22 @@
     integer ell, ell_needed
     integer i, s_ix, s_ix_lens
     type(TRedWin), pointer :: W
-    integer n1, n2, n, ell_limb
-    real(dl) k, chi
-    integer klo, khi
-    real(dl) a0, b0, a03, b03, ho, reall
+    integer n1, n2, ell_limb
     integer ell_switch(State%num_redshiftwindows)
-    type(LimberRec), pointer :: LimbRec
-    integer nd1, nd2, s_dens
-    logical next_order, low_switch, need_bessels, has_dens
+    integer nd1, nd2, s_dens ! time steps used for next-order Limber and index of the density source, or 0
+    logical next_order, low_switch, need_bessels
     real(dl), allocatable :: ddDens(:, :), LCorr(:, :), ddLCorr(:, :)
-    ! Whether to only use the density source at each time step, and its second derivatives in k, see SetDensityOnly
-    logical, allocatable :: density_only(:)
-    real(dl), allocatable :: dd_density(:, :)
+    logical, allocatable :: density_only(:) ! at each time step, see SetDensityOnly
 
     call Init_Limber(ThisCT, State)
 
-    if (.not. CP%SourceTerms%limber_windows .or. State%num_redshiftwindows == 0 &
-        .and. CP%SourceTerms%limber_phi_lmin == 0) then
+    if (State%num_redshiftwindows == 0) return
+    if (.not. CP%SourceTerms%limber_windows) then
         ! The time steps of narrow windows only resolve a limited range of k also if no window is Limber
         ell_switch = ThisCT%ls%l(ThisCT%ls%nl)
         call SetWindowqmax(ThisCT, ell_switch)
         return
     end if
-
-    ! Only if there are extra source windows. Note only flat models supported for sources.
 
     ! (custom sources never use Limber)
     need_bessels = CP%Want_CMB .or. CP%CustomSources%num_custom_sources > 0
@@ -613,14 +605,13 @@
 
         next_order = .false.
         low_switch = .false.
-        has_dens = .false.
+        s_dens = 0
         if (i == 0) then
             ell_limb = CP%SourceTerms%limber_phi_lmin
         else
             W => State%Redshift_W(i)
-            s_dens = ThisSources%SourceNum + W%limber_dens_index
-            has_dens = W%limber_dens_index > 0 .and. s_dens <= size(ScaledSrc, 2)
-            next_order = has_dens .and. Win_NextOrderLimber(W, CP)
+            if (W%limber_dens_index > 0) s_dens = ThisSources%SourceNum + W%limber_dens_index
+            next_order = s_dens > 0 .and. Win_NextOrderLimber(W, CP)
             if (next_order) next_order = DensitySmoothForLimber(W, s_ix, s_dens, nd1, nd2, low_switch)
             ell_limb = Win_Limber_ell(W, CP, ThisCT%ls%l(ThisCT%ls%nl), low_switch)
         end if
@@ -654,61 +645,32 @@
                 n2 = State%TimeSteps%npoints - 1
             else
                 n1 = State%TimeSteps%IndexOf(W%tau_start)
-                if (W%kind == window_lensing .or. W%kind == window_counts &
-                    .and. CP%SourceTerms%counts_lensing) then
-                    n2 = State%TimeSteps%npoints - 1
-                else
-                    n2 = min(State%TimeSteps%npoints - 1, State%TimeSteps%IndexOf(W%tau_end))
-                end if
-                if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) then
-                    s_ix_lens = 3 + W%mag_index + State%num_redshiftwindows
-                end if
+                n2 = State%TimeSteps%npoints - 1
+                if (W%kind /= window_lensing .and. W%mag_index == 0) n2 = min(n2, State%TimeSteps%IndexOf(W%tau_end))
+                if (W%mag_index > 0) s_ix_lens = 3 + W%mag_index + State%num_redshiftwindows
             end if
-            if (has_dens) call SetDensityOnly(W, s_dens, n1, n2, ThisCT%ls%l(ThisCT%Limber_l_min(s_ix)))
             if (next_order) then
                 allocate(LCorr(ThisSources%Evolve_q%npoints, nd1:nd2))
                 allocate(ddLCorr, ddDens, mold=LCorr)
                 call GetLimberDensityCorrection(s_dens, nd1, nd2, ddDens, LCorr, ddLCorr)
+            else if (s_dens > 0) then
+                call SetDensityOnly(W, s_dens, n1, n2, ell_needed)
             end if
 
-            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), &
-            !$OMP PRIVATE(LimbRec, reall, n, chi, k, klo, khi, ho, a0, b0, a03, b03)
+            !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC)
             do ell = ThisCT%Limber_l_min(s_ix), ThisCT%ls%nl
-                LimbRec => ThisCT%Limber_windows(s_ix, ell)
-                LimbRec%n1 = n1
-                LimbRec%n2 = n2
-                reall = ThisCT%ls%l(ell)
-                call SetLimberSource(LimbRec, reall, s_ix, s_ix_lens, merge(s_dens, 0, has_dens))
-                if (next_order) then
-                    allocate(LimbRec%Dens(nd1:nd2), LimbRec%DensCorr(nd1:nd2), source=0._dl)
-                    do n = nd1, nd2
-                        chi = State%tau0 - State%TimeSteps%points(n)
-                        k = (reall + 0.5_dl)/chi
-                        if (k >= qmax) cycle
-                        klo = ThisSources%Evolve_q%IndexOf(k)
-                        khi = klo + 1
-                        ho = ThisSources%Evolve_q%points(khi) - ThisSources%Evolve_q%points(klo)
-                        a0 = (ThisSources%Evolve_q%points(khi) - k)/ho
-                        b0 = (k - ThisSources%Evolve_q%points(klo))/ho
-                        a03 = (a0**3 - a0)*ho**2/6
-                        b03 = (b0**3 - b0)*ho**2/6
-                        LimbRec%Dens(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
-                            (a0*ScaledSrc(klo, s_dens, n) + b0*ScaledSrc(khi, s_dens, n) + &
-                            a03*ddDens(klo, n) + b03*ddDens(khi, n))
-                        LimbRec%DensCorr(n) = sqrt(State%TimeSteps%dpoints(n))*chi/(reall + 0.5_dl)**2* &
-                            (a0*LCorr(klo, n) + b0*LCorr(khi, n) + a03*ddLCorr(klo, n) + b03*ddLCorr(khi, n))
-                    end do
-                end if
+                call SetLimberSource(ell, n1, n2, s_ix, s_ix_lens, s_dens)
             end do
             !$OMP END PARALLEL DO
-            if (next_order) deallocate(LCorr, ddLCorr, ddDens)
+            if (allocated(LCorr)) deallocate(LCorr, ddLCorr)
+            if (allocated(density_only)) deallocate(density_only)
+            if (allocated(ddDens)) deallocate(ddDens)
         else
             max_bessels_l_index = ThisCT%ls%nl
         end if
     end do
 
-    if (AccuracyTarget > 0 .and. CP%Want_CMB .and. CP%SourceTerms%limber_windows .and. &
-        State%num_redshiftwindows > 0 .and. CP%CustomSources%num_custom_sources == 0) then
+    if (AccuracyTarget > 0 .and. CP%CustomSources%num_custom_sources == 0) then
         ! (not for windows overlapping recombination, where the CMB sources are not smooth)
         if (all(State%Redshift_W(1:State%num_redshiftwindows)%tau_start > State%taurend)) call SetLimberCMB
     end if
@@ -728,63 +690,67 @@
     real(dl) wing2_peak
 
     nq = ThisSources%Evolve_q%npoints
-    if (allocated(density_only)) deallocate(density_only, dd_density)
-    allocate(density_only(n1:n2), dd_density(nq, n1:n2))
+    allocate(density_only(n1:n2))
     ! (relative to the peak, as W can be zero next to an edge)
     wing2_peak = maxval(W%wing2(n1:n2))
+    density_only = abs(W%ddwing2(n1:n2)) > limber_max_sharpness*wing2_peak* &
+        ((l_min + 0.5_dl)/(State%tau0 - State%TimeSteps%points(n1:n2)))**2
+    if (.not. any(density_only)) return
+    allocate(ddDens(nq, n1:n2))
     do n = n1, n2
-        density_only(n) = abs(W%ddwing2(n)) > limber_max_sharpness*wing2_peak* &
-            ((l_min + 0.5_dl)/(State%tau0 - State%TimeSteps%points(n)))**2
         if (density_only(n)) &
-            call cubic_spline_second_derivs(ThisSources%Evolve_q%points, ScaledSrc(:, s_dens, n), nq, dd_density(:, n))
+            call cubic_spline_second_derivs(ThisSources%Evolve_q%points, ScaledSrc(:, s_dens, n), nq, ddDens(:, n))
     end do
 
     end subroutine SetDensityOnly
 
-    subroutine SetLimberSource(LimbRec, reall, s_ix, s_ix_lens, s_ix_dens)
-    ! Set the source s_ix, plus any magnification source s_ix_lens, at k = (l + 1/2)/chi for each time step.
-    ! If s_ix_dens > 0 it is the density part of s_ix, used alone where the window is not smooth (see SetDensityOnly).
-    type(LimberRec), intent(inout) :: LimbRec
-    real(dl), intent(in) :: reall
-    integer, intent(in) :: s_ix, s_ix_lens, s_ix_dens
+    subroutine SetLimberSource(ell, n1, n2, s_ix, s_ix_lens, s_ix_dens)
+    ! Set the source s_ix, plus any magnification source s_ix_lens, at k = (l + 1/2)/chi for each time step n1 to n2.
+    ! If s_ix_dens > 0 it is the density part of s_ix, for next-order Limber or used alone (see SetDensityOnly).
+    integer, intent(in) :: ell, n1, n2, s_ix, s_ix_lens, s_ix_dens
+    type(LimberRec), pointer :: rec
     integer n, klo, khi
     logical dens
-    real(dl) k, chi, ho, a0, b0, a03, b03, ho2o6
+    real(dl) k, chi, ho, a0, b0, a03, b03, reall, weight, density
 
-    allocate(LimbRec%Source(LimbRec%n1:LimbRec%n2))
-    do n = LimbRec%n1, LimbRec%n2
-        chi = (State%tau0 - State%TimeSteps%points(n))
+    rec => ThisCT%Limber_windows(s_ix, ell)
+    rec%n1 = n1
+    rec%n2 = n2
+    reall = ThisCT%ls%l(ell)
+    allocate(rec%Source(n1:n2), source=0._dl)
+    if (allocated(LCorr)) allocate(rec%Dens(nd1:nd2), rec%DensCorr(nd1:nd2), source=0._dl)
+    do n = n1, n2
+        chi = State%tau0 - State%TimeSteps%points(n)
         k = (reall + 0.5_dl)/chi
-        if (k < qmax) then
-            klo = ThisSources%Evolve_q%IndexOf(k)
-            khi = klo + 1
-            ho = ThisSources%Evolve_q%points(khi) - ThisSources%Evolve_q%points(klo)
-            a0 = (ThisSources%Evolve_q%points(khi) - k)/ho
-            b0 = (k - ThisSources%Evolve_q%points(klo))/ho
-            ho2o6 = ho**2/6
-            a03 = (a0**3 - a0)
-            b03 = (b0**3 - b0)
+        if (k >= qmax) exit
+        klo = ThisSources%Evolve_q%IndexOf(k)
+        khi = klo + 1
+        ho = ThisSources%Evolve_q%points(khi) - ThisSources%Evolve_q%points(klo)
+        a0 = (ThisSources%Evolve_q%points(khi) - k)/ho
+        b0 = (k - ThisSources%Evolve_q%points(klo))/ho
+        a03 = (a0**3 - a0)*ho**2/6
+        b03 = (b0**3 - b0)*ho**2/6
+        weight = sqrt(chi*State%TimeSteps%dpoints(n))
 
-            dens = .false.
-            if (s_ix_dens > 0) dens = density_only(n)
-            if (dens) then
-                LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
-                    (a0*ScaledSrc(klo, s_ix_dens, n) + b0*ScaledSrc(khi, s_ix_dens, n) + &
-                    (a03*dd_density(klo, n) + b03*dd_density(khi, n))*ho2o6)
+        rec%Source(n) = weight*(a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
+            a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))
+        dens = .false.
+        if (allocated(LCorr)) dens = n <= nd2
+        if (allocated(density_only)) dens = density_only(n)
+        if (dens) then
+            density = weight*(a0*ScaledSrc(klo, s_ix_dens, n) + b0*ScaledSrc(khi, s_ix_dens, n) + &
+                a03*ddDens(klo, n) + b03*ddDens(khi, n))
+            if (allocated(LCorr)) then
+                rec%Dens(n) = density
+                rec%DensCorr(n) = sqrt(State%TimeSteps%dpoints(n))*chi/(reall + 0.5_dl)**2* &
+                    (a0*LCorr(klo, n) + b0*LCorr(khi, n) + a03*ddLCorr(klo, n) + b03*ddLCorr(khi, n))
             else
-                LimbRec%Source(n) = sqrt(chi*State%TimeSteps%dpoints(n))* &
-                    (a0*ScaledSrc(klo, s_ix, n) + b0*ScaledSrc(khi, s_ix, n) + &
-                    (a03*ddScaledSrcT(n, s_ix, klo) + b03*ddScaledSrcT(n, s_ix, khi))*ho2o6)
+                rec%Source(n) = density
             end if
-            if (s_ix_lens > 0) then
-                LimbRec%Source(n) = LimbRec%Source(n) + reall*(reall + 1)* &
-                    sqrt(chi*State%TimeSteps%dpoints(n))*(a0*ScaledSrc(klo, s_ix_lens, n) + &
-                    b0*ScaledSrc(khi, s_ix_lens, n) + (a03*ddScaledSrcT(n, s_ix_lens, klo) + &
-                    b03*ddScaledSrcT(n, s_ix_lens, khi))*ho2o6)
-            end if
-        else
-            LimbRec%Source(n) = 0
         end if
+        if (s_ix_lens > 0) rec%Source(n) = rec%Source(n) + reall*(reall + 1)*weight* &
+            (a0*ScaledSrc(klo, s_ix_lens, n) + b0*ScaledSrc(khi, s_ix_lens, n) + &
+            a03*ddScaledSrcT(n, s_ix_lens, klo) + b03*ddScaledSrcT(n, s_ix_lens, khi))
     end do
 
     end subroutine SetLimberSource
@@ -798,13 +764,11 @@
     end do
     if (ell > ThisCT%ls%nl) return
     ThisCT%Limber_l_min(1:2) = ell
-    n1 = State%TimeSteps%IndexOf(minval(State%Redshift_W(1:State%num_redshiftwindows)%tau_start))
+    n1 = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), PRIVATE(s_ix)
     do ell = ThisCT%Limber_l_min(1), ThisCT%ls%nl
         do s_ix = 1, 2
-            ThisCT%Limber_windows(s_ix, ell)%n1 = n1
-            ThisCT%Limber_windows(s_ix, ell)%n2 = State%TimeSteps%npoints - 1
-            call SetLimberSource(ThisCT%Limber_windows(s_ix, ell), real(ThisCT%ls%l(ell), dl), s_ix, 0, 0)
+            call SetLimberSource(ell, n1, State%TimeSteps%npoints - 1, s_ix, 0, 0)
         end do
     end do
     !$OMP END PARALLEL DO
@@ -820,7 +784,7 @@
     real(dl) q_lens, q_cmb
     integer i, ell, l, l_window, l_max_switch, nl
 
-    if (AccuracyTarget <= 0 .or. State%num_redshiftwindows == 0) return
+    if (AccuracyTarget <= 0) return
 
     ! Lensing windows and magnification all use the largest of their WindowKmaxForL, and at least the range of the
     ! other windows: a cross-spectrum needs the full range of both below the higher of the two switches.
@@ -850,15 +814,16 @@
         if (State%Redshift_W(i)%kind == window_lensing) cycle
         do ell = 1, nl
             l = ThisCT%ls%l(ell)
-            ! (not used above the largest switch except for q_cmb. At low L the k range decreases more slowly than L, as
-            ! sources extend to distances much less than chi0)
             l_window = min(l, l_max_switch)
-            if (l < ell_switch(i)) l_window = nint(sqrt(real(l, dl)*ell_switch(i)))
+            ! A window reaching the observer can get power from high k even at low l
+            if (State%Redshift_W(i)%tau_end >= State%tau0) l_window = max(l_window, ell_switch(i))
             window_qmax_l(3 + i, ell) = max(WindowKmaxResolved(State%Redshift_W(i), l_window), &
                 min(q_cmb, WindowKmaxResolved(State%Redshift_W(i), max(l, ell_switch(i)))))
         end do
     end do
-    window_qmax_l = min(window_qmax_l, CP%Max_eta_k/State%tau0)
+    ! Above its own switch a window is only used in cross-spectra. No partner still below its
+    ! switch needs k beyond q_lens (or q_cmb for CMB and custom sources).
+    window_qmax_l = min(window_qmax_l, max(q_lens, q_cmb), CP%Max_eta_k/State%tau0)
     allocate(window_qmax(4:ThisSources%SourceNum), source=huge(1._dl))
     window_qmax(4:ThisSources%NonCustomSourceNum) = maxval(window_qmax_l, dim=2)
     max_bessels_etak = max(max_bessels_etak, maxval(window_qmax_l)*State%tau0)
@@ -867,12 +832,13 @@
 
     real(dl) function WindowKmaxResolved(W, ell) result(qmax_window)
     ! k for which the time steps over a window (at most sigma_tau/8) are known to be fine enough with Limber from ell:
-    ! what they were set for (WindowKmaxForSteps), or 8/sigma_tau, above which the window has no radial modes
+    ! what they were set for (WindowKmaxForSteps), or for counts, which can have sharper features than a Gaussian,
+    ! 8/sigma_tau
     type(TRedWin), intent(in) :: W
     integer, intent(in) :: ell
 
     qmax_window = WindowKmaxForSteps(W, CP, ell)
-    if (W%kind /= window_lensing) qmax_window = max(qmax_window, 8*CP%Accuracy%AccuracyBoost/W%sigma_tau)
+    if (W%kind == window_counts) qmax_window = max(qmax_window, 8*CP%Accuracy%AccuracyBoost/W%sigma_tau)
 
     end function WindowKmaxResolved
 
@@ -1262,16 +1228,11 @@
     !     where taurst is the time when recombination starts - see Thermo_Init
 
     coarse_rec = CP%WantCls .and. CP%WantScalars .and. WantLateTime .and. CP%CustomSources%num_custom_sources == 0
-    if (coarse_rec .and. State%num_redshiftwindows > 0) then
-        coarse_rec = AccuracyTarget > 0
-        do itf = 1, State%num_redshiftwindows
-            if (State%Redshift_W(itf)%kind == window_21cm) coarse_rec = .false.
-        end do
-    end if
+    if (State%num_redshiftwindows > 0) coarse_rec = coarse_rec .and. AccuracyTarget > 0
     if (coarse_rec) then
         ! Max_eta_k is much larger than needed for the CMB temperature and polarization in order to get CMB lensing
-        ! (or redshift window spectra) accurately. The lensing sources are smooth in time, and number count and
-        ! lensing windows have their own time steps, so the time sampling of recombination only depends on the range
+        ! (or redshift window spectra) accurately. The lensing sources are smooth in time, and redshift
+        ! windows have their own time steps, so the time sampling of recombination only depends on the range
         ! needed for the CMB (with windows, changing CMB C_l by up to 1e-4). The step is at most 4 Mpc (if flat).
         rec_qeta = min(maximum_qeta, max(16000._dl, State%tau0, 3.5_dl*maximum_l))
     else if (CP%CustomSources%num_custom_sources > 0 .and. State%num_redshiftwindows > 0) then
@@ -2580,10 +2541,11 @@
     ls = ThisCT%ls%l(1:nl_max)
     ! Windows are needed below j_win_cmb for their correlation with the CMB
     j_win_cmb = nl_max + 1
-    if (first_custom > 4 .and. ThisCT%Limber_l_min(1) /= 0) j_win_cmb = ThisCT%Limber_l_min(1)
-
     nwin = State%TimeSteps%npoints + 1
-    if (first_custom > 4) nwin = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
+    if (first_custom > 4) then
+        if (ThisCT%Limber_l_min(1) /= 0) j_win_cmb = ThisCT%Limber_l_min(1)
+        nwin = State%TimeSteps%IndexOf(State%ThermoData%tau_start_redshiftwindows)
+    end if
 
     ! Range of x = k*(tau0 - tau) and largest wavenumber for each multipole
     do j = 1, nl_max
@@ -2709,13 +2671,11 @@
     ! the k their time steps are set for, as at low k the end of the kernel is not smooth for a narrow window at the
     ! same distance (counts windows have no such steps for their magnification, where this matters less)
     lens_win(:, i) = .false.
-    if (AccuracyTarget > 0) then
-        if (allocated(window_qmax)) then
-            do w_ix = 1, State%num_redshiftwindows
-                lens_win(3 + w_ix, i) = State%Redshift_W(w_ix)%kind == window_lensing .and. &
-                    IV%q > window_q_resolved(w_ix)*min(1._dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost)
-            end do
-        end if
+    if (allocated(window_qmax)) then
+        do w_ix = 1, State%num_redshiftwindows
+            lens_win(3 + w_ix, i) = State%Redshift_W(w_ix)%kind == window_lensing .and. &
+                IV%q > window_q_resolved(w_ix)*min(1._dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeStepBoost)
+        end do
         lens_win(State%num_redshiftwindows + 4:first_custom - 1, i) = .true.
     end if
 
@@ -2863,8 +2823,7 @@
         if (.not. active) then
             active = q <= window_qmax(s_ix)
             associate(W => State%Redshift_W(w_ix))
-                if (W%kind == window_counts .and. CP%SourceTerms%counts_lensing) &
-                    active = active .or. q <= window_qmax(3 + State%num_redshiftwindows + W%mag_index)
+                if (W%mag_index > 0) active = active .or. q <= window_qmax(3 + State%num_redshiftwindows + W%mag_index)
             end associate
         end if
         if (active) j_need = max(j_need, NonLimberIndex(s_ix))

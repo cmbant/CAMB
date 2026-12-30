@@ -2461,6 +2461,17 @@ class CambTest(unittest.TestCase):
         ref = camb.get_results(pars).get_source_cls_dict(lmax=100)
         np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=2e-3)
 
+        # The Limber switch and time steps must be accurate for a lower peak further away than the tallest one
+        z = np.linspace(0.3, 3.5, 800)
+        weights = np.exp(-0.5 * ((z - 0.8) / 0.08) ** 2) + 0.8 * np.exp(-0.5 * ((z - 2.5) / 0.08) ** 2)
+        pars.set_for_lmax(500)
+        pars.Accuracy.IntkAccuracyBoost = 1
+        pars.SourceWindows = [sources.SplinedSourceWindow(z=z, W=weights, source_type="counts", bias=1.5)]
+        cls = camb.get_results(pars).get_source_cls_dict(lmax=500)
+        pars.SourceTerms.limber_windows = False
+        ref = camb.get_results(pars).get_source_cls_dict(lmax=500)
+        np.testing.assert_allclose(cls["W1xW1"][2:], ref["W1xW1"][2:], rtol=2e-3)
+
     def testNarrowWindowRadialModes(self):
         # At low lmax the radial modes of narrow bins can need much higher k than the transverse modes.
         from camb.sources import GaussianSourceWindow
