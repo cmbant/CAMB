@@ -20,7 +20,11 @@ class _config:
     # enable targeted accuracy improvements if > 0, AccuracyTarget being SO-like.
     AccuracyTarget = import_property(c_int, "config", "AccuracyTarget")
 
-    enable_olver_map_integration = import_property(c_bool, "config", "enable_olver_map_integration")
+    enable_do_near_flat_integration = import_property(c_bool, "config", "enable_do_near_flat_integration")
+
+    enable_near_flat_smallchi_integration = import_property(c_bool, "config", "enable_near_flat_smallchi_integration")
+
+    enable_shifted_nu_scalar_approx = import_property(c_bool, "config", "enable_shifted_nu_scalar_approx")
 
     enable_olver_source_integration = import_property(c_bool, "config", "enable_olver_source_integration")
 
