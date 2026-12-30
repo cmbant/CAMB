@@ -4,6 +4,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 FORTRAN_DIR = os.path.abspath(os.path.join(TESTS_DIR, ".."))
@@ -26,7 +27,12 @@ def build_parser():
         help="reference CAMB_test_outputs directory, or its test_outputs subdirectory",
     )
     parser.add_argument("--skip_diff", "--skip-diff", action="store_true", help="skip comparing against references")
-    parser.add_argument("--keep_reference", "--keep-reference", action="store_true", help="keep a cloned reference")
+    parser.add_argument(
+        "--keep_reference",
+        "--keep-reference",
+        action="store_true",
+        help="keep the cloned reference in the system temporary directory, and use it again if already there",
+    )
     parser.add_argument("--clean", action="store_true", help="delete the output directory before running")
     parser.add_argument("--runner", choices=("module", "command"), default="module", help="test execution backend")
     parser.add_argument("--prog", default="./camb", help="legacy executable path when --runner=command")
@@ -140,7 +146,14 @@ def remove_tree(path):
 
 
 def clone_reference_outputs(parsed_args):
-    reference_root = os.path.join(parsed_args.work_dir, "CAMB_test_outputs")
+    if parsed_args.keep_reference:
+        name = f"CAMB_test_outputs_{parsed_args.reference_branch.replace('/', '_')}"
+        reference_root = os.path.join(tempfile.gettempdir(), name)
+        if os.path.exists(reference_root):
+            print(f"Using existing reference outputs in {reference_root}")
+            return reference_root
+    else:
+        reference_root = os.path.join(parsed_args.work_dir, "CAMB_test_outputs")
     if os.path.exists(reference_root):
         remove_tree(reference_root)
     clone_cmd = [
