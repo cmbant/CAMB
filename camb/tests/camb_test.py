@@ -1931,6 +1931,8 @@ class CambTest(unittest.TestCase):
         self.assertEqual(lensed.shape, (401, 8))
 
     def testLensedClDerivatives(self):
+        from scipy.sparse import csr_array
+
         # derivatives of the lensed and lensed gradient spectra against the functions giving the spectra
         lmax = 500
         template = correlations._lensing_template()[: lmax + 1]
@@ -1962,6 +1964,27 @@ class CambTest(unittest.TestCase):
                 diff = (up - down)[1:401].T / 2
                 scale = np.max(np.abs(diff), axis=1, keepdims=True)
                 self.assertLess(np.max(np.abs((dcl @ dlogphi)[:, 1:] - diff) / scale), 1e-4)
+
+                # bins, with lensing power above lmax (and above the number of integration points)
+                phi_args = {"lmax": 200, "lmax_phi": 400, "lmax_lensed": 150} | kwargs
+                bin_weights = np.zeros((3, 401))
+                for b in range(3):
+                    bin_weights[b, 100 * b + 2 : 100 * b + 200] = 1
+                dcl = derivatives(cls, clpp, **phi_args)
+                self.assertEqual(dcl.shape, (len(source), 151, 401))
+                with self.assertRaises(ValueError):
+                    derivatives(cls, clpp, bin_weights=bin_weights[0], **phi_args)
+                binned = derivatives(cls, clpp, bin_weights=bin_weights, **phi_args)
+                np.testing.assert_allclose(binned, dcl @ bin_weights.T, rtol=1e-8, atol=1e-13 * np.max(np.abs(dcl)))
+                up, down = (spectra(cls, clpp * np.exp(sign * dlogphi), **phi_args) for sign in (1, -1))
+                diff = (up - down)[1:151].T / 2
+                scale = np.max(np.abs(diff), axis=1, keepdims=True)
+                self.assertLess(np.max(np.abs((dcl @ dlogphi[:401])[:, 1:] - diff) / scale), 1e-4)
+                dcl = derivative_unlensed(clpp, **phi_args)
+                binned = derivative_unlensed(clpp, bin_weights=csr_array(bin_weights[:, :201]), **phi_args)
+                np.testing.assert_allclose(binned, dcl @ bin_weights[:, :201].T, rtol=1e-8, atol=1e-13)
+                diff = spectra(cls, clpp, **phi_args)[1:151, 0] - cls[1:151, 0]
+                np.testing.assert_allclose((dcl[0] @ cls[:201, 0])[1:], diff, rtol=0, atol=1e-7 * np.max(np.abs(diff)))
 
                 dcl = derivative_unlensed(clpp, **kwargs)
                 diff = spectra(cls, clpp, **kwargs)[1:].T

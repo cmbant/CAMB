@@ -1197,26 +1197,45 @@ def lensed_gradient_gradient_cls(
 
 
 def _lensed_channel_derivatives(
-    channels, combinations, clpp, lmax, lmax_lensed, theta_max, apodize_point_width, sampling_factor, cls=None
+    channels,
+    combinations,
+    clpp,
+    lmax,
+    theta_max,
+    apodize_point_width,
+    sampling_factor,
+    lmax_lensed,
+    lmax_phi,
+    bin_weights,
+    cls=None,
 ):
     r"""
     Derivatives of the combinations (rows) of the lensed spectra :math:`D_\ell` of the channels, as calculated by
     :func:`_lensed_channel_cls`. If cls is given these are with respect to :math:`\log(C^\phi_L)`, otherwise
     derivatives of lensed minus unlensed spectra with respect to the unlensed :math:`D_L` of each channel.
 
-    :return: array[combination, ell, L]
+    :return: array[combination, ell, L], or array[combination, ell, bin] if there are bin_weights[bin, L]
     """
     lmax_out = lmax if lmax_lensed is None else lmax_lensed
     if lmax_out > lmax:
         raise ValueError("lmax_lensed must be <= lmax")
-    if lmax >= len(clpp) or cls is not None and lmax >= len(cls):
-        raise ValueError("lmax is larger than the input arrays")
-    all_xvals, all_weights, _ = _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width)
-    ls = np.arange(lmax + 1, dtype=np.float64)
+    lmax_phi = lmax if lmax_phi is None else max(lmax, lmax_phi)
+    if lmax_phi >= len(clpp) or cls is not None and lmax >= len(cls):
+        raise ValueError("lmax or lmax_phi is larger than the input arrays")
+    n_out = lmax + 1 if cls is None else lmax_phi + 1
+    if bin_weights is not None:
+        if bin_weights.shape[1:] != (n_out,):
+            raise ValueError(f"bin_weights must be a 2D array [bin, L] for L = 0 to {n_out - 1}")
+        n_out = bin_weights.shape[0]
+    all_xvals, all_weights, npoints = _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width)
+    # only the total deflection variance is included for L > npoints, as in _deflection_correlations
+    lmax_defl = min(lmax_phi, npoints)
+    ls = np.arange(lmax_phi + 1, dtype=np.float64)
     lfacs = ls * (ls + 1)
-    facs = np.zeros(lmax + 1)
+    facs = np.zeros(lmax_phi + 1)
     facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
-    cphil3 = facs * clpp[: lmax + 1]  # (2*L+1)L(L+1)/4pi C_phi_phi
+    cphil3 = facs * np.asarray(clpp)[: lmax_phi + 1]  # (2*L+1)L(L+1)/4pi C_phi_phi
+    lfacs, facs = lfacs[: lmax + 1], facs[: lmax + 1]
 
     kappa = _channel_weights(channels, lfacs)
     source = kappa * facs
@@ -1228,11 +1247,8 @@ def _lensed_channel_derivatives(
     out_facs = np.divide(lfacs, kappa, out=np.zeros_like(kappa), where=kappa != 0)[:, : lmax_out + 1]
 
     pairs, ix, phase = _channel_wigner_pairs(channels)
-    for p in ((1, 1), (1, -1)):
-        if p not in pairs:
-            pairs.append(p)
     lfacs = lfacs[:, np.newaxis]
-    dcl = np.zeros((len(combinations), lmax_out + 1, lmax + 1))
+    dcl = np.zeros((len(combinations), lmax_out + 1, n_out))
     # blocks of points, to limit the memory needed for the full angular range
     block = 256
     for start in range(0, len(all_xvals), block):
@@ -1240,10 +1256,16 @@ def _lensed_channel_derivatives(
         d = np.empty((len(pairs), lmax + 1, len(xvals)))
         for l, row in enumerate(_wigner_d_rows(pairs, xvals, lmax)):
             d[:, l] = row
-        # derivatives of sigma^2 and C_gl,2 with respect to cphil3
-        dsigma2 = 1 - d[pairs.index((1, 1))]
-        dcg2 = d[pairs.index((1, -1))]
-        sigma2, cg2 = cphil3 @ dsigma2, cphil3 @ dcg2
+        # derivatives of sigma^2 and C_gl,2 with respect to log C^phi_L
+        dsigma2, dcg2 = np.ones((lmax_phi + 1, len(xvals))), np.zeros((lmax_phi + 1, len(xvals)))
+        for l, (d11, d1m1) in enumerate(_wigner_d_rows([(1, 1), (1, -1)], xvals, lmax_defl)):
+            dsigma2[l] -= d11
+            dcg2[l] = d1m1
+        dsigma2 *= cphil3[:, np.newaxis]
+        dcg2 *= cphil3[:, np.newaxis]
+        sigma2, cg2 = np.sum(dsigma2, axis=0), np.sum(dcg2, axis=0)
+        if cls is not None and bin_weights is not None:
+            dsigma2, dcg2 = bin_weights @ dsigma2, bin_weights @ dcg2
         facexp = np.exp(-lfacs * sigma2 / 2)
         aniso = lfacs * cg2 / 2
         for c in range(len(channels)):
@@ -1253,11 +1275,13 @@ def _lensed_channel_derivatives(
             )
             if cls is None:
                 dchi = source[c, :, np.newaxis] * kernel
+                if bin_weights is not None:
+                    dchi = bin_weights @ dchi
             else:
                 f = source[c] * lfacs[:, 0] / 2
                 dchi_dsigma2 = -f @ (kernel + d0)
                 dchi_dcg2 = f @ (facexp * (aniso / 2 * d0 + (dm1 + d1) / 2 + aniso / 4 * (dm2 + d2)))
-                dchi = cphil3[:, np.newaxis] * (dchi_dsigma2 * dsigma2 + dchi_dcg2 * dcg2)
+                dchi = dchi_dsigma2 * dsigma2 + dchi_dcg2 * dcg2
             deriv = (out_facs[c, :, np.newaxis] * d0[: lmax_out + 1] * weights) @ dchi.T
             for i in np.flatnonzero(combinations[:, c]):
                 dcl[i] += combinations[i, c] * deriv
@@ -1265,7 +1289,15 @@ def _lensed_channel_derivatives(
 
 
 def lensed_cl_derivatives(
-    cls, clpp, lmax=None, theta_max=np.pi / 32, apodize_point_width=10, sampling_factor=1.4, lmax_lensed=None
+    cls,
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
 ):
     r"""
     Get derivative dcl of lensed :math:`D_\ell\equiv \ell(\ell+1)C_\ell/2\pi` with respect to :math:`\log(C^{\phi}_L)`.
@@ -1284,6 +1316,12 @@ def lensed_cl_derivatives(
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the lensed spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`.
+        The derivatives are then for L up to lmax_phi.
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax (or lmax_phi if larger),
+        to return dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for
+        all L. With weights of one in each bin, these are derivatives for the log amplitude of
+        :math:`C^\phi_L` in the bin.
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are TT, EE, BB, TE and result
                is :math:`d[D^{\rm ix}_\ell]/ d (\log C^{\phi}_L)`
 
@@ -1293,16 +1331,25 @@ def lensed_cl_derivatives(
         _lensed_combinations,
         clpp,
         len(cls) - 1 if lmax is None else lmax,
-        lmax_lensed,
         theta_max,
         apodize_point_width,
         sampling_factor,
+        lmax_lensed,
+        lmax_phi,
+        bin_weights,
         cls,
     )
 
 
 def lensed_cl_derivative_unlensed(
-    clpp, lmax=None, theta_max=np.pi / 32, apodize_point_width=10, sampling_factor=1.4, lmax_lensed=None
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
 ):
     r"""
     Get derivative dcl of lensed minus unlensed power :math:`D_\ell \equiv \ell(\ell+1)\Delta C_\ell/2\pi` with respect
@@ -1321,6 +1368,10 @@ def lensed_cl_derivative_unlensed(
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the lensed spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`
+        (set lmax to use this, as the default is the length of clpp)
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax, to return
+        dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for all L
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are TT, EE, BB, TE and result is
          :math:`d\left(\Delta D^{\rm ix}_\ell\right) / d D^{{\rm unlens},j}_L` where j[ix] are TT, EE, EE, TE
 
@@ -1330,10 +1381,12 @@ def lensed_cl_derivative_unlensed(
         _lensed_combinations,
         clpp,
         len(clpp) - 1 if lmax is None else lmax,
-        lmax_lensed,
         theta_max,
         apodize_point_width,
         sampling_factor,
+        lmax_lensed,
+        lmax_phi,
+        bin_weights,
     )
 
 
@@ -1346,7 +1399,15 @@ def _set_gradient_derivatives_l2(dcl):
 
 
 def lensed_gradient_cl_derivatives(
-    cls, clpp, lmax=None, theta_max=np.pi / 32, apodize_point_width=10, sampling_factor=1.4, lmax_lensed=None
+    cls,
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
 ):
     r"""
     Get derivatives of the full-sky lensed gradient spectra :math:`D_\ell\equiv \ell(\ell+1)C_\ell/2\pi`, as
@@ -1354,11 +1415,9 @@ def lensed_gradient_cl_derivatives(
     non-perturbative response functions for CMB lensing, so this can be used for the dependence of the lensing
     responses on the lensing potential power. The equivalent of :func:`lensed_cl_derivatives` for the lensed spectra.
 
-    Only the lensing potential up to lmax is included, and there is no high-L template extension, so lmax should be
-    larger than the maximum :math:`\ell` needed.
-
-    The result has 8 (lmax_lensed+1)(lmax+1) elements (1 GB for 4000), so use lmax_lensed if only lower
-    :math:`\ell` are needed.
+    There is no high-L template extension, so lmax should be larger than the maximum :math:`\ell` needed.
+    The result has 8 (lmax_lensed+1) elements for each L (1 GB for lmax=4000), so use lmax_lensed if only lower
+    :math:`\ell` are needed, or bin_weights for bins of L.
 
     :param cls: 2D array of unlensed cls(L,ix), with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
         cls should include :math:`\ell(\ell+1)/2\pi` factors.
@@ -1370,6 +1429,12 @@ def lensed_gradient_cl_derivatives(
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the gradient spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`.
+        The derivatives are then for L up to lmax_phi.
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax (or lmax_phi if larger),
+        to return dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for
+        all L. With weights of one in each bin, these are derivatives for the log amplitude of
+        :math:`C^\phi_L` in the bin.
     :return: array dCL[ix, ell, L] of :math:`d[D^{\rm ix}_\ell]/ d (\log C^{\phi}_L)`, where ix=0..7 are
         :math:`T\nabla T`, :math:`E\nabla E`, :math:`B\nabla B`, :math:`PP_\perp`, :math:`T\nabla E`,
         :math:`TP_\perp`, :math:`(\nabla T)^2`, :math:`\nabla T\nabla T`
@@ -1380,17 +1445,26 @@ def lensed_gradient_cl_derivatives(
             _gradient_combinations,
             clpp,
             len(cls) - 1 if lmax is None else lmax,
-            lmax_lensed,
             theta_max,
             apodize_point_width,
             sampling_factor,
+            lmax_lensed,
+            lmax_phi,
+            bin_weights,
             cls,
         )
     )
 
 
 def lensed_gradient_cl_derivative_unlensed(
-    clpp, lmax=None, theta_max=np.pi / 32, apodize_point_width=10, sampling_factor=1.4, lmax_lensed=None
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
 ):
     r"""
     Get derivatives of the full-sky lensed gradient spectra minus the unlensed spectra,
@@ -1411,6 +1485,10 @@ def lensed_gradient_cl_derivative_unlensed(
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the gradient spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`
+        (set lmax to use this, as the default is the length of clpp)
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax, to return
+        dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for all L
     :return: array dCL[ix, ell, L] of :math:`d\left(\Delta D^{\rm ix}_\ell\right) / d D^{{\rm unlens},j}_L`, where
         ix=0..7 are the spectra of :func:`lensed_gradient_cl_derivatives` and j[ix] are TT, EE, EE, EE, TE, TE, TT, TT
     """
@@ -1420,9 +1498,11 @@ def lensed_gradient_cl_derivative_unlensed(
             _gradient_combinations,
             clpp,
             len(clpp) - 1 if lmax is None else lmax,
-            lmax_lensed,
             theta_max,
             apodize_point_width,
             sampling_factor,
+            lmax_lensed,
+            lmax_phi,
+            bin_weights,
         )
     )
