@@ -940,20 +940,9 @@
     end function Newton_Raphson2
 
     subroutine Gauss_Legendre(x, w, n)
-    ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! Get n-point Gauss-Legendre nodes x (in increasing order) and weights w on [-1, 1]. Errors are close to machine
+    ! precision, except for relative errors of weights of about 1e-13 for n < n_expand.
     ! (called directly from python, so keep this interface)
-    use constants, only: dl
-    integer, intent(in) :: n
-    real(dl), intent(out) :: x(n), w(n)
-
-    call Gauss_Legendre_Outer(x, w, n, -1._dl)
-
-    end subroutine Gauss_Legendre
-
-    subroutine Gauss_Legendre_Outer(x, w, n, xmin)
-    ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1], to nearly machine precision.
-    ! If xmin > 0, only the nodes with |x| >= xmin are calculated (with a margin of
-    ! a few nodes); the others are returned as x = w = 0.
     !
     ! For n >= n_expand this uses a uniform expansion at fixed cost per node, as first done by
     ! Bogaert 2014 (SIAM J. Sci. Comput. 36, A1008). With N = n + 1/2 and x = cos(theta), using a variable z with
@@ -968,7 +957,6 @@
 
     integer, intent(in) :: n
     real(dl), intent(out) :: x(n), w(n)
-    real(dl), intent(in) :: xmin
 
     integer, parameter :: n_expand = 32
     integer, parameter :: deg = 12, nzero = 10, nasym = 7
@@ -1009,7 +997,7 @@
     real(dl), parameter :: f5(0:5) = [ &
         -7.65616750512648052e-3_dl, -1.39423754133637781e-2_dl, 6.51786437060293276e-3_dl, -2.70713910525751145e-2_dl, &
         1.41646583162262019e-2_dl, -4.55395630711292537e-3_dl]
-    integer :: i, k, m, mcalc
+    integer :: i, k, m
     real(dl) :: c(0:deg), dc(0:deg), eps, beta, u, z, phase, theta, dtheta
 
     if (n < 1) error stop "Gauss_Legendre: n must be positive"
@@ -1020,13 +1008,6 @@
     end if
 
     m = (n + 1)/2
-    mcalc = m
-    if (xmin > 0._dl) then
-        ! root i is at angle close to pi*(i - 0.25)/(n + 0.5)
-        mcalc = min(m, int(acos(min(xmin, 1._dl))*(n + 0.5_dl)/const_pi + 0.25_dl) + 3)
-        x = 0._dl
-        w = 0._dl
-    end if
 
     ! for given n the sum over m is a single polynomial, theta = z(1 + sum_i c(i) z^(2i))
     eps = 1/(n + 0.5_dl)**2
@@ -1040,9 +1021,9 @@
         dc(i) = (2*i + 1)*c(i)
     end do
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(mcalc >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(m >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
     !$OMP PRIVATE(k, i, beta, u, z, phase, theta, dtheta)
-    do k = 1, mcalc
+    do k = 1, m
         ! z = j_k, and phase = pi j_k J_1(j_k)^2/2
         if (k <= nzero) then
             z = j0_zero(k)
@@ -1077,9 +1058,9 @@
         w(n + 1 - k) = w(k)
     end do
     !$OMP END PARALLEL DO
-    if (mcalc == m .and. mod(n, 2) == 1) x(m) = 0
+    if (mod(n, 2) == 1) x(m) = 0
 
-    end subroutine Gauss_Legendre_Outer
+    end subroutine Gauss_Legendre
 
     subroutine Gauss_Legendre_Newton(x, w, n)
     ! All n-point Gauss-Legendre nodes x and weights w on [-1, 1] by Newton iteration, evaluating P_n by its three-term
