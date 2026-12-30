@@ -250,7 +250,7 @@
 
     subroutine GetCachedGaussLegendre(npoints, xmin, xvals, weights)
     ! Gauss-Legendre nodes and weights, valid at least for x >= xmin (only these are calculated
-    ! if xmin > 0, since the root finding costs O(npoints) per node; the others are zero).
+    ! if xmin > 0; the others are zero).
     ! Note the module-level cache means this is not safe for concurrent use from
     ! different threads/States (the returned pointers are invalidated by a call
     ! with a different npoints or lower xmin)

@@ -8,7 +8,7 @@ from fractions import Fraction
 
 import numpy as np
 from scipy.optimize import brentq
-from scipy.special import airy, spherical_jn
+from scipy.special import airy, eval_legendre, spherical_jn
 
 try:
     import camb
@@ -20,6 +20,8 @@ from camb.mathutils import (
     airy_ai_fast,
     airy_fast,
     chi_squared,
+    gauss_legendre,
+    legendre_polynomials,
     pcl_coupling_matrix,
     phi_derivative,
     phi_first_peak_amplitude,
@@ -179,6 +181,12 @@ class MathutilsTest(unittest.TestCase):
         vec = np.array([0.5, 5.0])
         self.assertAlmostEqual(chi_squared(cinv, vec), cinv.dot(vec).dot(vec))
         self.assertAlmostEqual(chi_squared(np.asfortranarray(cinv), list(vec)), cinv.dot(vec).dot(vec))
+
+        # large enough to use multiple threads
+        cinv = np.random.default_rng(1).normal(size=(600, 600))
+        cinv += cinv.T
+        vec = np.arange(600.0)
+        np.testing.assert_allclose(chi_squared(cinv, vec), cinv.dot(vec).dot(vec), rtol=1e-11)
 
         # out-of-range m must not reach the Fortran routine (which stops the process)
         self.assertEqual(threej_pt(3, 2, 3, 0, 3, -3), 0)
@@ -401,6 +409,51 @@ class MathutilsTest(unittest.TestCase):
             np.testing.assert_allclose(M, np.eye(lmax + 1))
             M = pcl_coupling_matrix(P, lmax)
             np.testing.assert_allclose(M, np.eye(lmax + 1))
+
+    def test_gauss_legendre(self):
+        def nodes(n):
+            x, w = np.empty(n), np.empty(n)
+            gauss_legendre(x, w, n)
+            return x, w
+
+        # both sides of the switch from Newton iteration to the expansion, and odd and even n
+        for n in (1, 2, 3, 30, 31, 32, 33, 100, 1001):
+            x, w = nodes(n)
+            self.assertTrue(np.all(np.diff(x) > 0))
+            np.testing.assert_array_equal(x, -x[::-1])
+            np.testing.assert_array_equal(w, w[::-1])
+            for power in range(0, 2 * n, max(2, 2 * (n // 7))):
+                np.testing.assert_allclose(np.dot(w, x**power), 2 / (power + 1), rtol=1e-12)
+        # high-precision values for nodes k from the end, including both sides of the last tabulated Bessel zero
+        for n, k, x_expected, w_expected in [
+            (32, 1, 0.9972638618494816, 0.007018610009470096),
+            (32, 10, 0.5877157572407623, 0.07819389578707031),
+            (32, 11, 0.5068999089322294, 0.08331192422694675),
+            (101, 1, 0.9997193395297703, 0.0007202317064018636),
+            (101, 10, 0.9547977872711914, 0.009199305940921434),
+            (101, 11, 0.9451426364046485, 0.010109454179512086),
+            (4096, 1, 0.9999998276897039, 4.4220385139094866e-07),
+            (4096, 10, 0.9999720381004413, 5.734221491077195e-06),
+            (4096, 11, 0.9999660098225419, 6.3223337322650285e-06),
+            (4096, 2048, 0.00038344837705391125, 0.0007668967165215304),
+        ]:
+            x, w = nodes(n)
+            np.testing.assert_allclose(x[-k], x_expected, rtol=0, atol=1e-15)
+            np.testing.assert_allclose(w[-k], w_expected, rtol=2e-15)
+
+    def test_legendre_polynomials(self):
+        x = np.array([-0.9999, -0.3, 0.0, 0.2, 0.77, 0.95, 0.999, 0.9999, 0.5])
+        ls = np.arange(301)
+        P, dP = legendre_polynomials(x, 300)
+        expected = eval_legendre(ls, x[:, np.newaxis])
+        np.testing.assert_allclose(P, expected, atol=1e-13)
+        lower = np.hstack((np.zeros((x.size, 1)), expected[:, :-1]))
+        scale = ls / (1 - x[:, np.newaxis] ** 2)
+        np.testing.assert_allclose(dP, scale * (lower - x[:, np.newaxis] * expected), atol=1e-9)
+        for lmax in (0, 1, 2):
+            np.testing.assert_allclose(
+                legendre_polynomials(0.2, lmax), (P[3, : lmax + 1], dP[3, : lmax + 1]), rtol=1e-14
+            )
 
     def test_threej_zero_m(self):
         for l2, l3 in [(0, 0), (3, 0), (0, 4), (1, 1), (1, 2), (7, 7), (12, 5), (60, 83)]:

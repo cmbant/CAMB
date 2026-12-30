@@ -5,7 +5,7 @@
     ! Minimum work sizes below which OpenMP overhead outweighs the parallel speed-up.
     integer, parameter, private :: MATHUTILS_OMP_VECTOR_THRESHOLD = 256
     integer, parameter, private :: MATHUTILS_OMP_CHI2_THRESHOLD = 512
-    integer, parameter, private :: MATHUTILS_OMP_GAUSS_THRESHOLD = 128
+    integer, parameter, private :: MATHUTILS_OMP_GAUSS_THRESHOLD = 1024
     integer, parameter, private :: MATHUTILS_OMP_LEGENDRE_THRESHOLD = 8
 
     interface
@@ -951,11 +951,17 @@
     end subroutine Gauss_Legendre
 
     subroutine Gauss_Legendre_Outer(x, w, n, xmin)
-    ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1].
+    ! Get n-point Gauss-Legendre nodes x and weights w on [-1, 1], to nearly machine precision.
     ! If xmin > 0, only the nodes with |x| >= xmin are calculated (with a margin of
     ! a few nodes); the others are returned as x = w = 0.
-    ! Each node is found by Newton iteration, evaluating P_n by its three-term recurrence (O(n) per node).
-    ! Blocks of nblock nodes are iterated together, so the recurrences are independent and vectorize.
+    !
+    ! For n >= n_expand this uses a uniform expansion at fixed cost per node, as first done by
+    ! Bogaert 2014 (SIAM J. Sci. Comput. 36, A1008). With N = n + 1/2 and x = cos(theta), using a variable z with
+    !   1 + 1/(2Nz)^2 = theta'(z)^2 [1 + 1/(2N sin(theta))^2] + {theta, z}/(2N^2)
+    ! where {,} is the Schwarzian derivative, sqrt(sin(theta)) P_n(cos(theta)) = sqrt(z theta'(z)) J_0(N z).
+    ! So nodes are at z = j_k/N for zeros j_k of J_0, with w = 2 sin(theta) theta'(z)/(N j_k J_1(j_k)^2).
+    ! Solving order by order in 1/N^2, theta = z + sum_m z f_m(z^2)/N^(2m). The arrays f1-f5 are polynomial fits
+    ! to f_m for z <= pi/2, with total error below double precision for n >= n_expand.
 
     use constants, only: dl, const_pi
     implicit none
@@ -964,17 +970,54 @@
     real(dl), intent(out) :: x(n), w(n)
     real(dl), intent(in) :: xmin
 
-    real(dl), parameter :: tol = 1.0e-15_dl
-    integer, parameter :: max_iter = 50
-    integer, parameter :: nblock = 8
-
-    integer :: i, i0, j, k, m, mcalc, iter, nb
-    real(dl), dimension(nblock) :: p1, p2, p3, pp, z, dz
-    logical :: done(nblock)
-    real(dl), allocatable :: rec_a(:), rec_b(:)
-    logical :: failed
+    integer, parameter :: n_expand = 32
+    integer, parameter :: deg = 12, nzero = 10, nasym = 7
+    ! zeros j_k of J_0, and pi j_k J_1(j_k)^2/2, for k <= nzero
+    real(dl), parameter :: j0_zero(nzero) = [ &
+        2.40482555769577277e+0_dl, 5.52007811028631065e+0_dl, 8.65372791291101222e+0_dl, 1.17915344390142816e+1_dl, &
+        1.49309177084877859e+1_dl, 1.80710639679109225e+1_dl, 2.1211636629879259e+1_dl, 2.43524715307493027e+1_dl, &
+        2.74934791320402548e+1_dl, 3.06346064684319751e+1_dl]
+    real(dl), parameter :: j0_phase(nzero) = [ &
+        1.018087218694298e+0_dl, 1.00392013621674922e+0_dl, 1.00163655184356251e+0_dl, 1.00088927963493259e+0_dl, &
+        1.00055686868481917e+0_dl, 1.00038097180212304e+0_dl, 1.00027686525960504e+0_dl, 1.00021022693776474e+0_dl, &
+        1.00016502823272165e+0_dl, 1.00013297372137155e+0_dl]
+    ! for larger k, j_k = beta(1 + sum_i zero_asym(i)/beta^(2i)) (McMahon) where beta = pi(k - 1/4),
+    ! and pi j_k J_1(j_k)^2/2 = 1 + sum_i phase_asym(i)/j_k^(2i)
+    real(dl), parameter :: zero_asym(nasym) = [ &
+        1.25e-1_dl, -8.07291666666666667e-2_dl, 2.46028645833333333e-1_dl, -1.82443876720610119e+0_dl, &
+        2.5336414797343905e+1_dl, -5.67644412135183381e+2_dl, 1.86904765282320654e+4_dl]
+    real(dl), parameter :: phase_asym(nasym) = [ &
+        1.25e-1_dl, -1.953125e-1_dl, 1.0478515625e+0_dl, -1.1466461181640625e+1_dl, &
+        2.11276149749755859e+2_dl, -5.89204571461677551e+3_dl, 2.31884635956317186e+5_dl]
+    real(dl), parameter :: f1(0:deg) = [ &
+        -4.16666666666667349e-2_dl, -2.77777777776843686e-3_dl, -2.64550264761476034e-4_dl, &
+        -2.64550245847706214e-5_dl, -2.67223346677129619e-6_dl, -2.70527256639990562e-7_dl, &
+        -2.74477805836264362e-8_dl, -2.73032303274148001e-9_dl, -3.17643812867390203e-10_dl, &
+        -9.37260639435289895e-12_dl, -9.5135195457357246e-12_dl, 1.10954932581226417e-12_dl, &
+        -1.79873364816851067e-13_dl]
+    real(dl), parameter :: f2(0:11) = [ &
+        8.15972222219314756e-3_dl, 1.98963845136209277e-3_dl, 3.92967306963173158e-4_dl, 6.62382630664540578e-5_dl, &
+        1.00916479421894475e-5_dl, 1.44071230195951768e-6_dl, 1.88609461696062112e-7_dl, 3.10137220602723216e-8_dl, &
+        -1.61550334277986474e-10_dl, 1.71934855514093775e-9_dl, -2.58647900262670779e-10_dl, 4.13270509772822775e-11_dl]
+    real(dl), parameter :: f3(0:9) = [ &
+        -4.16012171873515556e-3_dl, -2.1802271221986293e-3_dl, -7.39265798421208195e-4_dl, -1.90472872856226109e-4_dl, &
+        -3.97829255878739523e-5_dl, -9.57331071226465609e-6_dl, 1.40404609790270128e-7_dl, -1.01795129826716657e-6_dl, &
+        2.01369486126312559e-7_dl, -3.87906815776800795e-8_dl]
+    real(dl), parameter :: f4(0:7) = [ &
+        4.32719440265525342e-3_dl, 3.92164878429902782e-3_dl, 1.97512295206640068e-3_dl, 9.27931798508364795e-4_dl, &
+        -6.53355000747231149e-5_dl, 2.76642664196962689e-4_dl, -8.06351818740948969e-5_dl, 1.93611867888265816e-5_dl]
+    real(dl), parameter :: f5(0:5) = [ &
+        -7.65616750512648052e-3_dl, -1.39423754133637781e-2_dl, 6.51786437060293276e-3_dl, -2.70713910525751145e-2_dl, &
+        1.41646583162262019e-2_dl, -4.55395630711292537e-3_dl]
+    integer :: i, k, m, mcalc
+    real(dl) :: c(0:deg), dc(0:deg), eps, beta, u, z, phase, theta, dtheta
 
     if (n < 1) error stop "Gauss_Legendre: n must be positive"
+
+    if (n < n_expand) then
+        call Gauss_Legendre_Newton(x, w, n)
+        return
+    end if
 
     m = (n + 1)/2
     mcalc = m
@@ -984,64 +1027,104 @@
         x = 0._dl
         w = 0._dl
     end if
-    failed = .false.
 
-    ! P_j(z) = rec_a(j) z P_{j-1}(z) - rec_b(j) P_{j-2}(z)
-    allocate(rec_a(n), rec_b(n))
-    do j = 1, n
-        rec_a(j) = real(2*j - 1, dl)/j
-        rec_b(j) = real(j - 1, dl)/j
+    ! for given n the sum over m is a single polynomial, theta = z(1 + sum_i c(i) z^(2i))
+    eps = 1/(n + 0.5_dl)**2
+    c = 0
+    c(0:5) = f5*eps
+    c(0:7) = (c(0:7) + f4)*eps
+    c(0:9) = (c(0:9) + f3)*eps
+    c(0:11) = (c(0:11) + f2)*eps
+    c = (c + f1)*eps
+    do i = 0, deg
+        dc(i) = (2*i + 1)*c(i)
     end do
 
-!$OMP PARALLEL DO DEFAULT(NONE), SCHEDULE(STATIC), IF(n >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
-!$OMP PRIVATE(i, i0, j, k, iter, nb, p1, p2, p3, pp, z, dz, done) &
-!$OMP SHARED(x, w, n, mcalc, failed, rec_a, rec_b)
-    do i0 = 1, mcalc, nblock
-        nb = min(nblock, mcalc - i0 + 1)
-        ! lanes beyond nb repeat the last node (results discarded)
-        do k = 1, nblock
-            z(k) = cos(const_pi*(real(i0 + min(k, nb) - 1, dl) - 0.25_dl)/(real(n, dl) + 0.5_dl))
-        end do
-        done = .false.
-
-        do iter = 1, max_iter
-            p1 = 1._dl
-            p2 = 0._dl
-            do j = 1, n
-                p3 = p2
-                p2 = p1
-                p1 = rec_a(j)*z*p2 - rec_b(j)*p3
+    !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(mcalc >= MATHUTILS_OMP_GAUSS_THRESHOLD) &
+    !$OMP PRIVATE(k, i, beta, u, z, phase, theta, dtheta)
+    do k = 1, mcalc
+        ! z = j_k, and phase = pi j_k J_1(j_k)^2/2
+        if (k <= nzero) then
+            z = j0_zero(k)
+            phase = j0_phase(k)
+        else
+            beta = const_pi*(k - 0.25_dl)
+            u = 1/beta**2
+            z = zero_asym(nasym)
+            do i = nasym - 1, 1, -1
+                z = z*u + zero_asym(i)
             end do
-
-            pp = real(n, dl)*(z*p1 - p2)/(z*z - 1._dl)
-            dz = p1/pp
-            ! each node stops at its own convergence, as when found on its own
-            where (.not. done) z = z - dz
-            where (abs(dz) <= tol) done = .true.
-            if (all(done)) exit
-        end do
-
-        ! cannot error stop inside the parallel region, so flag and stop after it
-        if (iter > max_iter) then
-!$OMP ATOMIC write
-            failed = .true.
+            z = beta + beta*(u*z)
+            u = 1/z**2
+            phase = phase_asym(nasym)
+            do i = nasym - 1, 1, -1
+                phase = phase*u + phase_asym(i)
+            end do
+            phase = 1 + u*phase
         end if
-
-        do k = 1, nb
-            i = i0 + k - 1
-            x(i) = -z(k)
-            x(n + 1 - i) = z(k)
-            ! pp is P_n' at the node, or within tol of it
-            w(i) = 2._dl/((1._dl - z(k)*z(k))*pp(k)*pp(k))
-            w(n + 1 - i) = w(i)
-            if (i == n + 1 - i) x(i) = 0._dl
+        z = z/(n + 0.5_dl)
+        u = z**2
+        theta = c(deg)
+        dtheta = dc(deg)
+        do i = deg - 1, 0, -1
+            theta = theta*u + c(i)
+            dtheta = dtheta*u + dc(i)
         end do
+        theta = z + z*theta
+        x(n + 1 - k) = cos(theta)
+        x(k) = -x(n + 1 - k)
+        w(k) = const_pi*sin(theta)*(1 + dtheta)/((n + 0.5_dl)*phase)
+        w(n + 1 - k) = w(k)
     end do
-!$OMP END PARALLEL DO
-
-    if (failed) error stop "Gauss_Legendre: Newton iteration failed"
+    !$OMP END PARALLEL DO
+    if (mcalc == m .and. mod(n, 2) == 1) x(m) = 0
 
     end subroutine Gauss_Legendre_Outer
+
+    subroutine Gauss_Legendre_Newton(x, w, n)
+    ! All n-point Gauss-Legendre nodes x and weights w on [-1, 1] by Newton iteration, evaluating P_n by its three-term
+    ! recurrence. This costs O(n) per node, so is only for small n. All the nodes are iterated together to vectorize.
+    use constants, only: dl, const_pi
+    integer, intent(in) :: n
+    real(dl), intent(out) :: x(n), w(n)
+    real(dl), parameter :: tol = 1.0e-15_dl
+    integer, parameter :: max_iter = 50
+    real(dl), dimension((n + 1)/2) :: p1, p2, p3, pp, z, dz
+    logical :: done((n + 1)/2)
+    integer :: j, k, m, iter
+
+    m = (n + 1)/2
+    do k = 1, m
+        z(k) = cos(const_pi*(k - 0.25_dl)/(n + 0.5_dl))
+    end do
+    done = .false.
+
+    do iter = 1, max_iter
+        p1 = 1._dl
+        p2 = 0._dl
+        do j = 1, n
+            p3 = p2
+            p2 = p1
+            p1 = (real(2*j - 1, dl)/j)*z*p2 - (real(j - 1, dl)/j)*p3
+        end do
+        pp = n*(z*p1 - p2)/(z*z - 1._dl)
+        dz = p1/pp
+        where (.not. done) z = z - dz
+        where (abs(dz) <= tol) done = .true.
+        if (all(done)) exit
+    end do
+    if (iter > max_iter) error stop "Gauss_Legendre: Newton iteration failed"
+
+    do k = 1, m
+        x(k) = -z(k)
+        x(n + 1 - k) = z(k)
+        ! pp is P_n' at the node, or within tol of it
+        w(k) = 2._dl/((1._dl - z(k)*z(k))*pp(k)*pp(k))
+        w(n + 1 - k) = w(k)
+    end do
+    if (mod(n, 2) == 1) x(m) = 0
+
+    end subroutine Gauss_Legendre_Newton
 
     subroutine Legendre_Table(x, P, dP, lmax, npoints)
     ! Legendre polynomials P_l(x_i) and derivatives dP_l(x_i)/dx for all 0 <= l <= lmax
@@ -1055,7 +1138,13 @@
     real(dl), intent(in) :: x(npoints)
     real(dl), intent(out) :: P(0:lmax, npoints), dP(0:lmax, npoints)
     integer :: i, l
-    real(dl) :: xi, pmm, pmmp1, pl, rsin2
+    real(dl) :: rec_a(lmax), rec_b(lmax), xi, pmm, pmmp1, pl, rsin2
+
+    ! P_l(x) = rec_a(l) x P_{l-1}(x) - rec_b(l) P_{l-2}(x), avoiding divisions in the recursion
+    do l = 1, lmax
+        rec_a(l) = real(2*l - 1, dl)/l
+        rec_b(l) = real(l - 1, dl)/l
+    end do
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), IF(npoints >= MATHUTILS_OMP_LEGENDRE_THRESHOLD) &
     !$OMP PRIVATE(i, l, xi, pmm, pmmp1, pl, rsin2)
@@ -1070,11 +1159,14 @@
         pmm = 1._dl
         pmmp1 = xi
         do l = 2, lmax
-            pl = ((2*l - 1)*xi*pmmp1 - (l - 1)*pmm)/l
+            pl = rec_a(l)*xi*pmmp1 - rec_b(l)*pmm
             P(l, i) = pl
-            dP(l, i) = l*(pmmp1 - xi*pl)*rsin2
             pmm = pmmp1
             pmmp1 = pl
+        end do
+        !$OMP SIMD
+        do l = 2, lmax
+            dP(l, i) = l*(P(l - 1, i) - xi*P(l, i))*rsin2
         end do
     end do
     !$OMP END PARALLEL DO
@@ -1359,14 +1451,18 @@
     integer, intent(in) :: n
     real(dl), intent(in) :: Y(n)
     real(dl), intent(in) :: c_inv(n, n)
-    integer j
+    integer i, j
     real(dl) ztemp, chi2
 
     chi2 = 0
-    !$OMP PARALLEL DO PRIVATE(j, ztemp), REDUCTION(+:chi2), SCHEDULE(STATIC, 16) &
+    !$OMP PARALLEL DO PRIVATE(i, j, ztemp), REDUCTION(+:chi2), SCHEDULE(STATIC, 16) &
     !$OMP IF(n >= MATHUTILS_OMP_CHI2_THRESHOLD)
     do j = 1, n
-        ztemp = dot_product(Y(j + 1:n), c_inv(j + 1:n, j))
+        ztemp = 0
+        !$OMP SIMD REDUCTION(+:ztemp)
+        do i = j + 1, n
+            ztemp = ztemp + Y(i)*c_inv(i, j)
+        end do
         chi2 = chi2 + (ztemp*2 + c_inv(j, j)*Y(j))*Y(j)
     end do
 
@@ -1396,9 +1492,10 @@
 
     nout = merge(4, n, dopol)
 
-    ! columns to start from, ending with l2 = 2 (as spin 2 is zero for l2 < 2)
+    ! columns to start from, ending with l2 = 2 (as spin 2 is zero for l2 < 2). Spin zero is stable
+    ! so only starts from the last: the sums for more columns would take longer than the rest of the calculation.
     nstart = 1
-    l2_start(1) = lmax/restart_ratio
+    l2_start(1) = merge(lmax/restart_ratio, 2, dopol)
     do while (l2_start(nstart) > 2)
         l2_start(nstart + 1) = l2_start(nstart)/restart_ratio
         nstart = nstart + 1
@@ -1428,8 +1525,11 @@
     do i = 1, nstart
         do j = ngroup, 1, -1
             l2_end = lmax
-            if (i > 1) l2_end = l2_start(i - 1) - 1
-            if (i == nstart .and. (j == 1 .or. .not. dopol)) then
+            if (dopol .and. j > 1) then
+                if (i > 1) l2_end = l2_start(i - 1) - 1
+            else
+                ! spin zero
+                if (i < nstart) cycle
                 ! (l1 0 l1; 0 0 0)^2 = 1/(2*l1+1)
                 do l1 = 0, min(lmax, lmax_w)
                     M(l1, 0, j) = W(l1, j)/(2*l1 + 1)
