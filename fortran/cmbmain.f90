@@ -836,7 +836,6 @@
 
     qmax_window = WindowKmaxForSteps(W, CP, ell)
     if (W%kind == window_counts) qmax_window = max(qmax_window, 8*CP%Accuracy%AccuracyBoost/W%sigma_tau)
-    if (W%at_observer) qmax_window = max(qmax_window, WindowKmaxAtObserver(W, CP, ell))
 
     end function WindowKmaxResolved
 

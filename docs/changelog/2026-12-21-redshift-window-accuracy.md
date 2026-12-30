@@ -133,9 +133,9 @@ narrow windows to 1.5 times faster with lensing windows).
   logarithmic steps of `0.01/IntSampleBoost`. (A fixed twice `dk` aliased for 21cm windows at `z`
   35-50, where `2 chi0 dk` is close to `2 pi`: 4-8% errors at `z` 37.6 and 40 with a `z = 0.5`
   lensing window at `lmax = 1000`, against 3e-4 now.)
-- **Number counts that are not small at `z = 0`** (e.g. a Gaussian at `z = 0.02` with `sigma_z = 0.05`)
-  get power from high `k` near the observer, and were 5-15% wrong. They now use the `k` range of
-  a lensing window. This makes them slower, but does not affect realistic `n(z)` going to zero at `z = 0`.
+- **Windows are assumed to be small at `z = 0`**, where there is no volume. For number counts with
+  `W(0)` under 10% of the maximum `C_l` are within about 0.6%; for larger values errors around the
+  Limber switch are several percent, as before.
 - **Windows sampled locally.** The start, end and lensing kernel of each window are found with a
   finer sampling of the window alone (`SampleWindow`), not of the whole thermal history, which also
   changed the CMB slightly.
@@ -188,7 +188,7 @@ alone and 180 s with the speed changes.
 - `AccuracyTarget = 0` results were identical to those before the first accuracy changes, and runs
   without redshift windows (lensed, unlensed, tensor, non-flat, matter power) bit-identical. The later
   fixes for window derivatives, several peaks and lensing kernels near the observer also apply for
-  `AccuracyTarget = 0`: smooth windows change by about 1e-3, and without windows the lensing
+  `AccuracyTarget = 0`: smooth windows with one peak change by about 1e-3, and without windows the lensing
   potential power by 4e-4 at `L = 2`.
 - `camb.tests.camb_test` and `camb.tests.batched_evolution_test` pass.
 - `params_counts_1bin` matches its long-test reference (unlensed TT within 1e-5).
