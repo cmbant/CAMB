@@ -68,5 +68,5 @@ This is the CAMB Python cosmology code, wrapping Fortran 2003 for numerics.
   `/docs/changelog/perturbation_approximations.tex`.
 - Do not add a `CHANGELOG.md` entry or `/docs/changelog` note by default: see "Change log" in `CONTRIBUTING.md`.
 - Use `python -m camb.check_accuracy` to assess numerical stability by comparing a default run to a high-accuracy run.
-- Test the accuracy and speed of changes up to at least `lmax` of 4000-6000, not just 2000-2500.
+- Test the accuracy and speed of changes up to at least `lmax` of 4000-6000.
 - When testing timing, always discard first camb call (which precompute Bessels etc.)
