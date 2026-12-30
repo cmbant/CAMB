@@ -4337,3 +4337,12 @@ class CambTest(unittest.TestCase):
                 n = min(3, cl.shape[1])
                 np.testing.assert_allclose(cl[2:4, :n], ref[2:4, :n], rtol=3e-3, atol=1e-30)
                 np.testing.assert_allclose(cl[4:, :n], ref[4:, :n], rtol=rtol, atol=1e-30)
+
+    def testNonFlatLateTimeSampling(self):
+        # Coarse steps after recombination can alias the ISW source into the damping tail.
+        # With the full weight on unresolved oscillations the error in unlensed TT reached 1.1%.
+        pars = camb.set_params(H0=67.5, ombh2=0.022, omch2=0.122, tau=0.06, omk=-0.1, lmax=6000, As=2e-9, ns=0.965)
+        tt = camb.get_results(pars).get_unlensed_scalar_cls(6000)[5000:, 0]
+        pars.Accuracy.TimeStepBoost = 4
+        ref = camb.get_results(pars).get_unlensed_scalar_cls(6000)[5000:, 0]
+        np.testing.assert_allclose(tt, ref, rtol=8e-4)

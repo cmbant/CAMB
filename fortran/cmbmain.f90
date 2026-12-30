@@ -136,6 +136,10 @@
     ! all k, so made once in TimeSourcesToCl.
     type(OlverMapTable) :: OlverMap
     real(dl), dimension(:), allocatable :: curved_chi, curved_time_weight
+    ! Factors of (dtau/pi)**2 and (dtau/(pi*D_M))**2 for the radial phase across a time step
+    real(dl), dimension(:), allocatable :: curved_step2, curved_angular_step2
+    real(dl) :: curved_max_step2
+    integer :: curved_late_start
     ! x for each multipole sample below which j_l(x) is negligible
     real(dl), dimension(:), allocatable :: nonflat_x_start
 
@@ -2151,17 +2155,25 @@
     subroutine SetCurvedIntegration(ls)
     integer, intent(in) :: ls(:)
     integer :: n
-    real(dl) :: chi
+    real(dl) :: chi, radius
 
-    if (allocated(curved_chi)) deallocate(curved_chi, curved_time_weight, nonflat_x_start)
+    if (allocated(curved_chi)) deallocate(curved_chi, curved_time_weight, nonflat_x_start, &
+        curved_step2, curved_angular_step2)
     allocate(curved_chi(State%TimeSteps%npoints), curved_time_weight(State%TimeSteps%npoints))
+    allocate(curved_step2, curved_angular_step2, mold=curved_chi)
+    curved_step2 = (State%TimeSteps%dpoints/const_pi)**2
+    curved_late_start = State%TimeSteps%IndexOf(State%taurend)
+    curved_max_step2 = maxval(curved_step2(curved_late_start:))
     do n = 1, State%TimeSteps%npoints
         chi = (State%tau0 - State%TimeSteps%points(n))/State%curvature_radius
         curved_chi(n) = chi
         if (abs(chi) < 1.e-8_dl) then
             curved_time_weight(n) = State%TimeSteps%dpoints(n)
+            curved_angular_step2(n) = 0
         else
-            curved_time_weight(n) = State%TimeSteps%dpoints(n)*chi/State%rofChi(chi)
+            radius = State%rofChi(chi)
+            curved_time_weight(n) = State%TimeSteps%dpoints(n)*chi/radius
+            curved_angular_step2(n) = curved_step2(n)/(State%curvature_radius*radius)**2
         end if
     end do
     ! Cut where the Bessel function before peak is <~1e-4 of its peak
@@ -2976,7 +2988,8 @@
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: j, l
     real(dl), intent(in) :: nu
-    integer :: n, n1, n2
+    integer :: n, n1, n2, i
+    real(dl) :: u, ell2, q2
     logical :: lensing, limber
     real(dl) :: x_coeff(olver_x_order), w_coeff(olver_w_order), x_max, qmax_int, sums(3)
 
@@ -2994,12 +3007,26 @@
         call OlverMap%Coefficients(l, nu, x_coeff, w_coeff)
         x_max = 80._dl*max(l, 32)*CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
         n1 = 2
-        if (.not. full_bessel_integration) n1 = LastStepAbove(x_max) + 1
+        if (.not. full_bessel_integration .and. OlverMapX(curved_chi(2), x_coeff) > x_max) &
+            n1 = LastStepAbove(x_max) + 1
         n2 = LastStepAbove(nonflat_x_start(j))
         n = n2 - n1 + 1
         if (n > 0) then
             call OlverMapBessels(n, curved_chi(n1), x_coeff, j, IV%x_vals, IV%phi_vals)
             call OlverMapWeights(n, curved_chi(n1), w_coeff, curved_time_weight(n1), IV%phi_vals)
+            ! A late-time step spanning a full radial oscillation can alias smooth ISW sources into high-l TT.
+            ! Use the radial wavenumber squared q**2 - l*(l+1)/D_M**2 from the hyperspherical Bessel equation.
+            ! Taper smoothly from the Nyquist limit (pi per step) to zero at 1.5*pi, before the first alias at 2*pi.
+            ! This preserves the turning point. Leave tensor and direct lensing integrals unchanged.
+            q2 = IV%q**2
+            if (CP%WantScalars .and. (limber .or. .not. lensing) .and. q2*curved_max_step2 > 1) then
+                ell2 = real(l, dl)*(l + 1)
+                !$OMP SIMD PRIVATE(u)
+                do i = max(n1, curved_late_start), n2
+                    u = min(1._dl, max(0._dl, (curved_step2(i)*q2 - curved_angular_step2(i)*ell2 - 1)/1.25_dl))
+                    IV%phi_vals(i - n1 + 1) = IV%phi_vals(i - n1 + 1)*(1 - u*u*(3 - 2*u))
+                end do
+            end if
             call SumSources(n, IV%phi_vals, IV%Source_q(n1, 1), IV%Source_q(n1, 2), sums(1), sums(2))
             if (ThisSources%SourceNum == 3 .and. .not. limber) &
                 sums(3) = SumSource(n, IV%phi_vals, IV%Source_q(n1, 3))
@@ -4327,7 +4354,8 @@
     if (allocated(window_qmax_l)) deallocate(window_qmax_l)
     if (allocated(window_q_resolved)) deallocate(window_q_resolved)
     if (allocated(l_sample_cmb)) deallocate(l_sample_cmb)
-    if (allocated(curved_chi)) deallocate(curved_chi, curved_time_weight, nonflat_x_start)
+    if (allocated(curved_chi)) deallocate(curved_chi, curved_time_weight, nonflat_x_start, &
+        curved_step2, curved_angular_step2)
 
     end subroutine CAMBMain_Free
 

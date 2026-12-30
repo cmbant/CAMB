@@ -905,7 +905,7 @@ to the earliest source, by interpolating between Chebyshev nodes. It has 7 power
 negligible time, once per model. For each mode, the sums over powers of the turning point
 variable give the coefficients of \(\chi^2\), and the loop over source times then has only
 two short polynomials and the interpolation of the flat table, which vectorize.
-\code{DoOlverMapIntegration} uses this for scalar, vector and tensor sources, for modes where
+\code{DoOlverMapIntegration} uses this for scalar and tensor sources, for modes where
 the leading map is accurate enough (\code{OlverMapTable_ValidFor}):
 \begin{itemize}
 \item \(\chi_{\max}<1.5\) in closed models, and \(\chi_{\max}<2.6\) in open models;
@@ -916,9 +916,11 @@ endpoint modes in Sec.~\ref{sec:closed-endpoint}, or an open mode with small \(\
 \(l^2\chi_{\max}^7/\nu<0.1\) is required, with \(\nu/l>2.5\), or \(\nu/l>1\) for
 \(l\ge50\), which is based on \eqref{eq:smallchi-error}.
 \end{itemize}
-Other modes use Numerov integration. Compared to evaluating
-the Olver approximation directly at each source time, the temperature power spectrum
-differs by less than \(3\times10^{-4}\) for \(|\Omega_K|\le0.1\).
+Other modes use Numerov integration. The test \code{testNonFlatLineOfSight}
+compares the scalar spectra with direct Olver evaluation at each source time
+and the tensor spectra with Numerov integration for \(\Omega_K=\pm0.05\)
+up to \(l=350\). At high \(l\) the time sampling needs a separate check
+(Sec.~\ref{sec:late-time-sampling}).
 
 \section{Stable recursive fallback: exact seeds, upward recurrence and Miller recurrence}
 
@@ -1137,6 +1139,41 @@ oscillatory region. Time ranges set the source spacing for the substeps.
 The scalar integrator \code{DoRangeInt} uses Numerov or direct evaluation
 on the source grid, and the tensor integrator \code{DoRangeIntTensor} uses
 Numerov.
+
+\subsection{Late-time sampling of the scalar sources}
+\label{sec:late-time-sampling}
+
+After recombination the integrated Sachs--Wolfe source varies slowly, but
+the radial function can oscillate rapidly. If its phase advances by nearly
+\(2\pi\) per time step, successive samples add coherently where the integral
+should largely cancel. This aliasing is most apparent in unlensed \(TT\)
+in the damping tail.
+
+For a source sample at \(\chi_i=(\tau_0-\tau_i)/R_K\), let
+\(D_{M,i}=R_K\SK(\chi_i)\) and let \(\Delta\tau_i\) be the trapezoidal
+weight \((\tau_{i+1}-\tau_{i-1})/2\). From \eqref{eq:oscillator-form},
+the squared local phase advance in units of \(\pi^2\) is approximately
+\[
+  s_i=\left(\frac{\Delta\tau_i}{\pi}\right)^2
+      \left(q^2-\frac{l(l+1)}{D_{M,i}^2}\right).
+\]
+Using the radial wavenumber keeps the full weight near the turning point,
+where \(s_i\) vanishes even for large \(q\Delta\tau_i\).
+\code{DoOlverMapIntegration} multiplies each late-time weight by
+\[
+  1-t_i^2(3-2t_i),\qquad
+  t_i=\min\!\left(1,\max\!\left(0,\frac{s_i-1}{(3/2)^2-1}\right)\right).
+\]
+The weight is unchanged up to the Nyquist limit of \(\pi\) per step and
+falls smoothly to zero at \(3\pi/2\), an empirical cutoff. The taper
+applies to scalar temperature and polarization when the lensing potential
+is absent or evaluated with Limber. Direct lensing integrals share the
+untapered weights with the other sources. Tensor weights are unchanged.
+
+For the \(\Omega_K=-0.1\) model in \code{testNonFlatLateTimeSampling},
+increasing \code{TimeStepBoost} from 1 to 4 changes unlensed \(TT\) over
+\(5000\le l\le6000\) by at most \(3.3\times10^{-4}\) with the taper,
+compared with \(1.1\times10^{-2}\) without it.
 
 \section{Nearby values by Numerov integration}
 \label{sec:numerov}
