@@ -2964,11 +2964,12 @@ class CambTest(unittest.TestCase):
         from camb import symbolic
         from camb.sources import GaussianSourceWindow
 
+        temperature_sources = symbolic.get_scalar_temperature_sources()
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=300, DoLensing=False)
+        pars.set_custom_scalar_sources([temperature_sources[1]], source_names=["ISW"])
+        pars.SourceWindows = [GaussianSourceWindow(redshift=0.3, source_type="counts", bias=1.5, sigma=0.03)]
         cls = []
         for want_cmb in (True, False):
-            pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=300, DoLensing=False)
-            pars.set_custom_scalar_sources([symbolic.get_scalar_temperature_sources()[1]], source_names=["ISW"])
-            pars.SourceWindows = [GaussianSourceWindow(redshift=0.3, source_type="counts", bias=1.5, sigma=0.03)]
             pars.Want_CMB = want_cmb
             pars.Want_CMB_lensing = want_cmb
             cls.append(camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=200)["ISWxISW"])
@@ -2977,7 +2978,7 @@ class CambTest(unittest.TestCase):
         # The total temperature source as a custom source is integrated separately, but should agree with TT (at the
         # sampled multipoles, as the interpolation is different)
         pars.Want_CMB = True
-        pars.set_custom_scalar_sources([sum(symbolic.get_scalar_temperature_sources())], source_names=["Temp"])
+        pars.set_custom_scalar_sources([sum(temperature_sources)], source_names=["Temp"])
         data = camb.get_results(pars)
         transfer = data.get_cmb_transfer_data()
         ls = transfer.L[transfer.cmb_ix]
@@ -3377,10 +3378,8 @@ class CambTest(unittest.TestCase):
         args = {"kmax": 10, "lmax": 300, "non_linear": False, "include_reionization": False}
         ls = np.array([10, 50, 100, 200, 260, 290])
         BB = emission_angle.get_emission_delay_BB(pars, lsamp=ls, **args)
-        # does not depend on which spectra are requested
+        # does not depend on the sampling, accuracy or which spectra are requested
         pars.WantScalars = False
-        np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, **args)(ls), rtol=0.02)
-        pars.WantScalars = True
         np.testing.assert_allclose(BB(ls), emission_angle.get_emission_delay_BB(pars, acc=1.5, **args)(ls), rtol=0.02)
 
     def testNonLinear21cmWindowRedshift(self):

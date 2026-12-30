@@ -73,20 +73,20 @@ Run the test suite to ensure your changes don't break anything:
 python -m unittest camb.tests.camb_test
 ```
 
-To run the full suite including the slower symbolic and emission-angle tests:
+The GitHub workflows run all the Python tests (skipping `camb_test_slow` if `CAMB_TEST_FAST` is set), and compare output
+files with reference results. To do the same locally:
 
 ```bash
-python -m unittest camb.tests.camb_test camb.tests.camb_test_slow
+# All Python tests (about 2 minutes with four cores)
+python -m unittest discover -s camb/tests -p "*_test*.py"
+
+# Regression test against reference results (about a minute)
+python fortran/tests/run_tests.py --clean --keep_reference
 ```
 
-The GitHub workflows include `camb.tests.camb_test_slow` by default, and skip it when `CAMB_TEST_FAST` is set.
-
-For HMcode tests (Linux only):
-
-```bash
-git clone https://github.com/alexander-mead/HMcode_test_outputs.git
-python -m unittest camb.tests.hmcode_test
-```
+The regression test can be skipped if numerical results cannot change. If a change is meant to alter the results, explain
+any mismatches in the pull request. With `--keep_reference` the reference results are only downloaded the first time, and
+kept in the system temporary directory.
 
 ## VS Code Setup
 

@@ -11,143 +11,163 @@ except ImportError:
     import camb
 from camb.recombination import recfast_planck
 
-
-def _planck_recfast_params(**kwargs):
-    pars = camb.CAMBparams(**kwargs)
-    pars.Recomb.set_params(recfast_approx_model=recfast_planck)
-    return pars
+# Dimensionless power k^3 P(k)/(2 pi^2) at z = 0 and z = 1 from Alexander Mead's HMcode, for the wavenumbers in KH.
+# This is a sample of https://github.com/alexander-mead/HMcode_test_outputs, with the parameters changed from DEFAULTS.
+KH = 10 ** (-3 + 5 * np.arange(49, 98, 12) / 127)  # 0.085 to 6.6 h/Mpc
+DEFAULTS = {"Om_m": 0.3, "Om_b": 0.05, "h": 0.7, "ns": 0.96, "w": -1, "wa": 0, "mnu": 0, "logT": 7.8}
+BENCHMARKS = [
+    (
+        {"As": 1.97269e-9},
+        {
+            "mead2015": [[0.21746, 1.3004, 10.038, 79.184, 321.74], [0.083901, 0.43197, 2.2167, 16.196, 74.2]],
+            "mead2016": [[0.2247, 1.3385, 10.24, 80.426, 326.19], [0.083305, 0.42899, 2.2103, 16.217, 74.338]],
+            "mead2020": [[0.2179, 1.3044, 10.132, 78.316, 319.15], [0.083404, 0.42659, 2.2362, 16.21, 75.094]],
+            "mead2020_feedback": [[0.21741, 1.29, 9.7213, 70.573, 265.32], [0.083283, 0.42312, 2.1274, 14.193, 62.766]],
+        },
+    ),
+    (
+        {"Om_m": 0.3158, "Om_b": 0.04939, "h": 0.6732, "ns": 0.96605, "As": 2.08924e-9, "mnu": 0.06},
+        {
+            "mead2015": [[0.22193, 1.3337, 10.474, 82.58, 334.87], [0.084699, 0.43841, 2.2953, 16.853, 77.228]],
+            "mead2016": [[0.23037, 1.3818, 10.78, 84.65, 342.59], [0.084166, 0.43624, 2.3032, 17.041, 78.115]],
+            "mead2020": [[0.22205, 1.3493, 10.62, 81.502, 331.08], [0.084146, 0.43545, 2.3283, 16.984, 78.205]],
+            "mead2020_feedback": [[0.2216, 1.3361, 10.241, 74.21, 280.55], [0.084032, 0.4322, 2.2269, 15.088, 66.703]],
+        },
+    ),
+    (
+        {"w": -0.7, "As": 2.46981e-9},
+        {
+            "mead2015": [[0.21746, 1.3007, 10.082, 81.327, 346.85], [0.090844, 0.47298, 2.5101, 19.027, 89.386]],
+            "mead2016": [[0.22469, 1.3389, 10.309, 83.673, 362.89], [0.090254, 0.47009, 2.5097, 19.246, 91.818]],
+            "mead2020": [[0.21811, 1.3105, 10.338, 84.303, 369.56], [0.090299, 0.46701, 2.5405, 19.164, 91.01]],
+            "mead2020_feedback": [
+                [0.21761, 1.296, 9.9228, 76.253, 307.54],
+                [0.090162, 0.46307, 2.4177, 16.873, 76.311],
+            ],
+        },
+    ),
+    (
+        {"w": -1.3, "As": 1.75070e-9},
+        {
+            "mead2015": [[0.21746, 1.3002, 10.013, 78.014, 308.02], [0.07867, 0.40145, 2.0077, 14.324, 65.153]],
+            "mead2016": [[0.2247, 1.3383, 10.203, 78.692, 307.05], [0.078085, 0.39857, 1.9996, 14.271, 64.47]],
+            "mead2020": [[0.21778, 1.3007, 9.996, 74.398, 289.21], [0.07822, 0.39689, 2.0249, 14.366, 66.632]],
+            "mead2020_feedback": [
+                [0.21729, 1.2863, 9.5873, 66.863, 240.52],
+                [0.078111, 0.39376, 1.9265, 12.531, 55.463],
+            ],
+        },
+    ),
+    (
+        {"mnu": 0.3, "As": 2.35868e-9},
+        {
+            "mead2015": [[0.22051, 1.3004, 10.046, 78.391, 315.24], [0.085738, 0.43466, 2.2217, 16.187, 73.582]],
+            "mead2016": [[0.22762, 1.352, 10.614, 83.18, 334.73], [0.085076, 0.43453, 2.2844, 17.009, 77.328]],
+            "mead2020": [[0.22051, 1.3085, 10.307, 78.895, 318.07], [0.085192, 0.43016, 2.2865, 16.683, 75.996]],
+            "mead2020_feedback": [
+                [0.22002, 1.2941, 9.8986, 71.211, 265.45],
+                [0.085066, 0.42654, 2.1734, 14.619, 63.823],
+            ],
+        },
+    ),
+    (
+        {"mnu": 0.9, "As": 3.43507e-9},
+        {
+            "mead2015": [[0.23442, 1.2973, 10.092, 75.266, 289.8], [0.09095, 0.42575, 2.1322, 15.325, 68.347]],
+            "mead2016": [[0.24011, 1.3473, 10.971, 84.71, 333.21], [0.089944, 0.42849, 2.2881, 17.397, 78.343]],
+            "mead2020": [[0.23248, 1.2876, 10.231, 76.141, 298.28], [0.090135, 0.41991, 2.2356, 16.364, 72.871]],
+            "mead2020_feedback": [
+                [0.23202, 1.2738, 9.8406, 68.87, 250.55],
+                [0.090009, 0.41627, 2.1221, 14.345, 61.679],
+            ],
+        },
+    ),
+    (
+        {"ns": 0.7, "As": 2.38515e-9},
+        {
+            "mead2015": [[0.26147, 1.3585, 10.208, 68.855, 228.74], [0.098721, 0.41499, 1.8903, 12.242, 48.945]],
+            "mead2016": [[0.26653, 1.3891, 10.446, 70.096, 232.39], [0.097348, 0.41252, 1.9027, 12.353, 49.278]],
+            "mead2020": [[0.26501, 1.3751, 10.175, 68.671, 231.47], [0.098297, 0.40854, 1.8743, 12.169, 51.077]],
+            "mead2020_feedback": [
+                [0.26458, 1.3614, 9.7991, 62.221, 196.48],
+                [0.09821, 0.40585, 1.7839, 10.657, 43.006],
+            ],
+        },
+    ),
+    (
+        {"ns": 1.3, "As": 1.47601e-9},
+        {
+            "mead2015": [[0.16899, 1.2825, 10.446, 96.523, 482.9], [0.066003, 0.45991, 2.828, 23.281, 127.8]],
+            "mead2016": [[0.17655, 1.3324, 10.633, 97.739, 488.23], [0.065962, 0.45755, 2.7987, 23.148, 127.5]],
+            "mead2020": [[0.1662, 1.2617, 10.697, 95.853, 480.38], [0.06529, 0.45179, 2.8871, 23.556, 126.14]],
+            "mead2020_feedback": [[0.16562, 1.2461, 10.25, 86.394, 398.06], [0.065112, 0.44706, 2.751, 20.762, 105.1]],
+        },
+    ),
+    (
+        {"Om_b": 0.01, "As": 1.20028e-9},
+        {
+            "mead2015": [[0.19454, 1.2971, 10.049, 83.23, 355.68], [0.075357, 0.44388, 2.3884, 17.806, 83.851]],
+            "mead2016": [[0.20225, 1.3426, 10.256, 84.515, 360.49], [0.075113, 0.44199, 2.3813, 17.815, 83.971]],
+            "mead2020": [[0.19568, 1.309, 10.21, 82.063, 351.13], [0.075184, 0.4436, 2.4255, 17.867, 83.966]],
+            "mead2020_feedback": [
+                [0.19563, 1.3075, 10.155, 80.383, 341.95],
+                [0.075184, 0.44359, 2.423, 17.604, 80.165],
+            ],
+        },
+    ),
+    (
+        {"Om_b": 0.1, "As": 3.88822e-9},
+        {
+            "mead2015": [[0.27663, 1.2031, 10.148, 73.538, 275.41], [0.10597, 0.36771, 1.9766, 13.955, 61.682]],
+            "mead2016": [[0.28194, 1.2249, 10.337, 74.678, 279.21], [0.10437, 0.36313, 1.9685, 13.978, 61.786]],
+            "mead2020": [[0.26763, 1.2943, 10.129, 73.202, 276.08], [0.10349, 0.38279, 1.9691, 13.903, 63.31]],
+            "mead2020_feedback": [[0.26673, 1.2664, 9.3692, 60.008, 187.6], [0.10326, 0.37596, 1.7534, 10.108, 39.69]],
+        },
+    ),
+    (
+        {"wa": 0.9, "As": 3.35538e-9},
+        {
+            "mead2015": [[0.21795, 1.2994, 10.101, 81.997, 352.42], [0.088296, 0.45611, 2.3955, 18.135, 86.625]],
+            "mead2016": [[0.22502, 1.3366, 10.332, 84.768, 373.14], [0.087659, 0.45303, 2.3944, 18.385, 89.716]],
+            "mead2020": [[0.21854, 1.3117, 10.342, 83.534, 366.27], [0.087767, 0.45161, 2.4405, 18.595, 91.595]],
+            "mead2020_feedback": [
+                [0.21805, 1.2972, 9.9263, 75.492, 305.19],
+                [0.087635, 0.44782, 2.3217, 16.351, 76.418],
+            ],
+        },
+    ),
+    (
+        {"As": 1.97269e-9, "logT": 7.6},
+        {
+            "mead2020_feedback": [
+                [0.21766, 1.2973, 9.927, 74.143, 285.36],
+                [0.083333, 0.42455, 2.1716, 14.949, 66.374],
+            ],
+        },
+    ),
+    (
+        {"As": 1.97269e-9, "logT": 8.0},
+        {
+            "mead2020_feedback": [[0.217, 1.2779, 9.396, 66.048, 247.69], [0.083229, 0.42159, 2.0812, 13.524, 60.153]],
+        },
+    ),
+]
 
 
 class HMcodeTest(unittest.TestCase):
     def testHMcode(self):
-        # Parameters
-        # TODO: Not clear that the neutrino setup here agrees exactly with my HMx setup
-        # TODO: Larger errors than I would like with high-massive-nu and high-baryon cosmologies
-        # TODO: Normalisation via As not agreeing exactly with sigma_8 values
-        kmax_calc = 2e2  # Maximum wavenumber for the CAMB calculation [h/Mpc]
-        pi = np.pi  # Lovely pi
-        twopi = 2.0 * pi  # Twice as lovely pi
-        neutrino_number = 94.14  # Neutrino closure mass [eV] TODO: VERY LAZY (should it be 93.14, 94.07eV?)
-        eps_k = 1e-6  # Fractional error tolerated in k
-        eps_a = 1e-6  # Fractional error tolerated in a
-        eps_Pk = 5e-3  # Fractional error tolerated in Pk # TODO: This should agree to 1e-3 as in HMx
-        # The benchmark uses the Eisenstein & Hu approximation for the ratio of cold to total matter transfer functions,
-        # rather than the calculated ratio, which gives larger differences for heavy neutrinos
-        eps_Pk_heavy_neutrinos = 1e-2
-        kmin_test = 1e-2  # Minimum wavenumber for test [h/Mpc]
-        kmax_test = 1e1  # Maximum wavenumber for test [h/Mpc]
-        amin_test = 0.333  # Minimum scale factor for test
-        amax_test = 1.000  # Maximum scale factor for test
-        Y_He = 0.24  # Helium fraction
-        T_CMB = 2.725  # CMB temperature
-        nnu = 3  # Number of massive neutrinos
-        neff = 3.046  # Effective number of radiative neutrinos
-        verbose = False  # Verbose tests
-        norm_sig8 = False  # Normalisation by sigma_8 or As?
-        a_in = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])  # Scale factors for tests
-
-        # Dictionary for HMcode versions
-        HMcode_version_ihm = {"mead": 51, "mead2016": 51, "mead2015": 66, "mead2020": 123, "mead2020_feedback": 124}
-
-        # Read in and sort Mead benchmark data
-        def read_Mead_benchmark(infile):
-            # Read data and split into k, a and Pk
-            data = np.loadtxt(infile)
-            k = data[:, 0]
-            a = a_in
-            D2 = data[:, 1:]
-            Pk = (D2.T / (4.0 * pi * (k / twopi) ** 3)).T  # Convert Delta^2(k) -> P(k)
-
-            # Return results
-            return k, a, Pk
-
-        def HMcode_test_cosmologies(icos):
-            # Common test parameters
-            Om_m = 0.30
-            Om_b = 0.05
-            h = 0.7
-            ns = 0.96
-            sig8 = 0.8
-            As = 1.97269e-9
-            w0 = -1.0
-            wa = 0.0
-            mnu = 0.0
-            logT = 7.8
-
-            # Uncommon test parameters
-            if icos == 56:
-                Om_m = 0.3158
-                Om_b = 0.04939
-                h = 0.6732
-                ns = 0.96605
-                sig8 = 0.8120
-                As = 2.08924e-9
-                w0 = -1.0
-                wa = 0.0
-                mnu = 0.06
-            elif icos == 241:
-                w0 = -0.7
-                As = 2.46981e-9
-            elif icos == 242:
-                w0 = -1.3
-                As = 1.75070e-9
-            elif icos == 243:
-                mnu = 0.3
-                As = 2.35868e-9
-            elif icos == 244:
-                mnu = 0.9
-                As = 3.43507e-9
-            elif icos == 245:
-                ns = 0.7
-                As = 2.38515e-9
-            elif icos == 246:
-                ns = 1.3
-                As = 1.47601e-9
-            elif icos == 247:
-                Om_b = 0.01
-                As = 1.20028e-9
-            elif icos == 248:
-                Om_b = 0.1
-                As = 3.88822e-9
-            elif icos == 249:
-                wa = 0.9
-                As = 3.35538e-9
-            elif icos == 250:
-                logT = 7.6
-            elif icos == 251:
-                logT = 8.0
-
-            # Return cosmological parameters
-            return Om_m, Om_b, h, ns, sig8, As, w0, wa, mnu, logT
-
-        # Set up a CAMB parameter set for a Mead cosmology
-        def setup_HMcode_test(a, icos):
-            # Get the cosmological parameters for the cosmology
-            Om_m, Om_b, h, ns, sig8, As, w0, wa, mnu, logT = HMcode_test_cosmologies(icos)
-
-            # Redshifts
-            z = -1.0 + 1.0 / a
-
-            # Derive and set CAMB parameters
-            H0 = 100.0 * h
-            wnu = mnu / neutrino_number
-            Om_nu = wnu / h**2
-            Om_c = Om_m - Om_b - Om_nu
-            Om_k = 0.0
-            wb = Om_b * h**2
-            wc = Om_c * h**2
-
-            # Set parameters using the traditional Fortran language
-            # TODO: Check carefully against my ini files
-            pars = _planck_recfast_params(
+        nnu, neff = 3, 3.046
+        for changes, benchmarks in BENCHMARKS:
+            p = DEFAULTS | changes
+            omnuh2 = p["mnu"] / 94.14
+            pars = camb.CAMBparams(
                 WantCls=False,
-                H0=H0,
-                ombh2=wb,
-                omch2=wc,
-                omnuh2=wnu,
-                omk=Om_k,
-                YHe=Y_He,
-                TCMB=T_CMB,
+                H0=100 * p["h"],
+                ombh2=p["Om_b"] * p["h"] ** 2,
+                omch2=(p["Om_m"] - p["Om_b"]) * p["h"] ** 2 - omnuh2,
+                omnuh2=omnuh2,
+                YHe=0.24,
+                TCMB=2.725,
                 num_nu_massive=nnu,
                 num_nu_massless=neff - nnu,
                 nu_mass_numbers=[nnu],
@@ -155,79 +175,23 @@ class HMcodeTest(unittest.TestCase):
                 nu_mass_fractions=[1.0],
                 share_delta_neff=True,
             )
-            pars.set_dark_energy(w=w0, wa=wa, dark_energy_model="ppf")
-            pars.InitPower.set_params(As=As, ns=ns)
-
-            # Set sigma_8 normalisation (wasteful)
-            if norm_sig8:
-                pars.set_matter_power(redshifts=[0.0], kmax=kmax_calc)
-                pars.NonLinear = camb.model.NonLinear_none
-                results = camb.get_results(pars)
-                sig8_init = results.get_sigma8()
-                As = As * (sig8 / sig8_init) ** 2
-                pars.InitPower.set_params(As=As, ns=ns)  # Reset As
-
-            # Main calculation step
-            pars.set_matter_power(redshifts=z, kmax=kmax_calc)
+            pars.Recomb.set_params(recfast_approx_model=recfast_planck)
+            pars.set_dark_energy(w=p["w"], wa=p["wa"], dark_energy_model="ppf")
+            pars.InitPower.set_params(As=p["As"], ns=p["ns"])
+            pars.set_matter_power(redshifts=[0, 1], kmax=200)
             pars.NonLinear = camb.model.NonLinear_both
             results = camb.get_results(pars)
-            if verbose:
-                print(pars)
+            for version, expected in benchmarks.items():
+                results.Params.NonLinearModel.set_params(halofit_version=version, HMCode_logT_AGN=p["logT"])
+                kh, _, power = results.get_matter_power_spectrum(minkh=KH[0], maxkh=KH[-1], npoints=len(KH))
+                # The benchmark uses the Eisenstein & Hu approximation for the ratio of cold to total matter transfer
+                # functions, rather than the calculated ratio, which gives larger differences for heavy neutrinos
+                rtol = 1e-2 if p["mnu"] > 0.5 and version != "mead2015" else 5e-3
+                np.testing.assert_allclose(kh, KH, rtol=1e-6)
+                np.testing.assert_allclose(
+                    power * kh**3 / (2 * np.pi**2), expected, rtol=rtol, err_msg=f"{version} {changes}"
+                )
 
-            # Return results and AGN temperature (ugly, but it needs to come out)
-            return results, logT
 
-        # Get the HMcode power from CAMB
-        def get_HMcode_power_from_CAMB(results, k_in, logT, HMcode_version):
-            # k and z ranges for results
-            kmin = k_in[0]
-            kmax = k_in[-1]
-            nk = len(k_in)
-
-            # Get non-linear spectra
-            results.Params.NonLinearModel.set_params(halofit_version=HMcode_version, HMCode_logT_AGN=logT)
-            k, z, Pk = results.get_matter_power_spectrum(minkh=kmin, maxkh=kmax, npoints=nk)
-            Pk = Pk.T[:, ::-1]
-            z = np.array(z)[::-1]
-            a = 1.0 / (1.0 + z)
-            if verbose:
-                print("sigma_8:", results.get_sigma8()[-1])
-
-            # Return non-linear power
-            return k, a, Pk
-
-        # Input file name
-        def HMcode_benchmark_file(icos, ihm):
-            return f"HMcode_test_outputs/HMcode_cos{icos}_hm{ihm}.txt"
-
-        # Whitespace
-        if verbose:
-            print()
-
-        # Loop over cosmologies
-        for icos in [26, 56, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251]:
-            # Init CAMB
-            results, logT = setup_HMcode_test(a_in, icos)
-
-            # Loop over HMcode versions
-            for HMcode_version in ["mead2015", "mead2016", "mead2020", "mead2020_feedback"]:
-                # Read benchmark data
-                ihm = HMcode_version_ihm[HMcode_version]
-                eps = eps_Pk_heavy_neutrinos if icos == 244 and HMcode_version != "mead2015" else eps_Pk
-                infile = HMcode_benchmark_file(icos, ihm)
-                if verbose:
-                    print("Infile:", infile)
-                k_in, a_in, Pk_in = read_Mead_benchmark(infile)
-
-                # Get power from CAMB
-                k_nl, a_nl, Pk_nl = get_HMcode_power_from_CAMB(results, k_in, logT, HMcode_version)
-
-                # Compare benchmark to calculation
-                for ik in range(len(k_in)):
-                    self.assertAlmostEqual(k_nl[ik] / k_in[ik], 1.0, delta=eps_k)
-                for ia in range(len(a_in)):
-                    self.assertAlmostEqual(a_nl[ia] / a_in[ia], 1.0, delta=eps_a)
-                for ia in range(len(a_in)):
-                    for ik in range(len(k_in)):
-                        if kmin_test <= k_in[ik] <= kmax_test and amin_test <= a_in[ia] <= amax_test:
-                            self.assertAlmostEqual(Pk_nl[ik, ia] / Pk_in[ik, ia], 1.0, delta=eps)
+if __name__ == "__main__":
+    unittest.main()
