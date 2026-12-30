@@ -56,7 +56,8 @@
     use Interpolation, only: cubic_spline_second_derivs
     use GaugeInterface
     use GaugeInterfaceBatch
-    use HypersphericalBesselOlver, only: u_olver, OlverMode, olver_mode, u_olver_mode, phi_olver_mode
+    use HypersphericalBesselOlver, only: u_olver, OlverMode, olver_mode, u_olver_mode, phi_olver_mode, &
+        OlverMapTable, olver_x_order, olver_w_order
     use SpherBessels
     use MassiveNu
     use InitialPower
@@ -75,11 +76,11 @@
     ! Variables for integrating the sources with the bessel functions for each wavenumber
     type IntegrationVars
         integer q_ix
-        real(dl) q, dq ! q value we are doing and delta q
+        real(dl) q ! q value we are doing
         ! Contribution to C_l integral from this k
-        real(dl), dimension(:, :), pointer :: Source_q => null()
+        real(dl), dimension(:, :), allocatable :: Source_q
         ! Interpolated sources for this k
-        real(dl), dimension(:), pointer, contiguous :: phi_vals => null() ! workspace for non-flat integrals
+        real(dl), dimension(:), allocatable :: phi_vals, x_vals ! workspace for non-flat integrals
         integer SourceSteps ! number of steps up to where source is zero
     end type IntegrationVars
 
@@ -90,8 +91,6 @@
     ! Full covariance at each L (alternative more general arrangement to above)
 
     real(dl), parameter :: qmin0 = 0.1_dl
-
-    real(dl), parameter :: NEARFLAT_TOL = 1e-3_dl ! determines whether near-flat approximations used
 
     ! qmax - CP%Max_eta_k/State%tau0, qmin = qmin0/State%tau0 for flat case
     real(dl) qmin, qmax
@@ -132,9 +131,17 @@
     ! slow, especially with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
 
-    ! Near-flat non-flat integration: chi = (tau0 - tau_n)/curvature_radius at the time steps, and the time
-    ! integration weights dtau_n*chi/S_K(chi); the same for all k, so made once in TimeSourcesToCl
-    real(dl), dimension(:), allocatable :: near_flat_chi, near_flat_time_weight
+    ! Non-flat integration using the flat Bessel functions: expansion of the map to them, chi = (tau0 - tau_n)/
+    ! curvature_radius at the time steps, and the time integration weights dtau_n*chi/S_K(chi). These are the same for
+    ! all k, so made once in TimeSourcesToCl.
+    type(OlverMapTable) :: OlverMap
+    real(dl), dimension(:), allocatable :: curved_chi, curved_time_weight
+    ! Factors of (dtau/pi)**2 and (dtau/(pi*D_M))**2 for the radial phase across a time step
+    real(dl), dimension(:), allocatable :: curved_step2, curved_angular_step2
+    real(dl) :: curved_max_step2
+    integer :: curved_late_start
+    ! x for each multipole sample below which j_l(x) is negligible
+    real(dl), dimension(:), allocatable :: nonflat_x_start
 
     integer n_source_points ! number of CL source wavenumbers (for use when calculated remaining non-CL transfers)
 
@@ -349,31 +356,28 @@
         allocate(l_sample_cmb(ThisCT%ls%nl), source=.not. allocated(ThisCT%ls%cmb_ix))
         if (allocated(ThisCT%ls%cmb_ix)) l_sample_cmb(ThisCT%ls%cmb_ix) = .true.
 
-        ! Non-flat models only use the table for near-flat scalar integration (not for tensors)
-        if (State%flat .or. CP%WantScalars) then
-            spline_bessels_etak = max_bessels_etak
-            if (State%flat .and. CP%WantScalars) then
-                if (ThisSources%SourceNum == 3) then
-                    ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
-                    spline_bessels_etak = min(spline_bessels_etak, &
-                        CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
-                else if (allocated(window_qmax)) then
-                    ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
-                    spline_bessels_etak = min(spline_bessels_etak, &
-                        max(LensingOnlyWindowsMinq(0._dl), maxval(window_q_resolved))*State%tau0 + 1)
-                end if
-            end if
-            if (.not. State%flat) then
-                if (ThisSources%SourceNum == 3) spline_bessels_etak = min(spline_bessels_etak, &
+        spline_bessels_etak = max_bessels_etak
+        if (State%flat .and. CP%WantScalars) then
+            if (ThisSources%SourceNum == 3) then
+                ! No Bessel integration is done above the range needed for the CMB (see FlatSourceTransfers)
+                spline_bessels_etak = min(spline_bessels_etak, &
                     CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
-                spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), spline_bessels_etak)
+            else if (allocated(window_qmax)) then
+                ! Above LensingOnlyWindowsMinq and window_q_resolved, only lensing kernels are active and use Limber
+                spline_bessels_etak = min(spline_bessels_etak, &
+                    max(LensingOnlyWindowsMinq(0._dl), maxval(window_q_resolved))*State%tau0 + 1)
             end if
-            call InitSpherBessels(ThisCT%ls, CP, max_bessels_l_index, spline_bessels_etak)
-            if (.not. State%flat) then
-                ! Near-flat non-flat integration evaluates the table along x at fixed l
-                call MakeBesselHornerByL
-                call SetNearFlatTimeWeights
-            end if
+        end if
+        if (.not. State%flat) then
+            if (CP%WantScalars .and. ThisSources%SourceNum == 3) spline_bessels_etak = min(spline_bessels_etak, &
+                CMBIntegralMaxq(ThisCT%ls%l(max_bessels_l_index))*State%tau0 + 1)
+            spline_bessels_etak = ShiftedNuBesselTableMaxEtak(ThisCT%ls%l(max_bessels_l_index), spline_bessels_etak)
+        end if
+        call InitSpherBessels(ThisCT%ls, CP, max_bessels_l_index, spline_bessels_etak)
+        if (.not. State%flat) then
+            ! Non-flat integration evaluates the table along x at fixed l
+            call MakeBesselHornerByL
+            call SetCurvedIntegration(ThisCT%ls%l(1:max_bessels_l_index))
         end if
         ! This is only slow if not called before with same (or higher) Max_l, Max_eta_k
         ! Preferably stick to Max_l being a multiple of 50
@@ -848,18 +852,16 @@
     integer q_ix
     type(IntegrationVars) :: IV
 
-    allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum), IV%phi_vals(State%TimeSteps%npoints))
+    allocate(IV%Source_q(State%TimeSteps%npoints, ThisSources%SourceNum))
+    allocate(IV%phi_vals(State%TimeSteps%npoints), IV%x_vals(State%TimeSteps%npoints))
 
     call IntegrationVars_Init(IV)
 
     IV%q_ix = q_ix
     IV%q = ThisCT%q%points(q_ix)
-    IV%dq = ThisCT%q%dpoints(q_ix)
 
     call InterpolateSources(IV)
     call DoSourceIntegration(IV, ThisCT)
-
-    deallocate(IV%Source_q, IV%phi_vals)
 
     end subroutine SourceToTransfers
 
@@ -2150,37 +2152,47 @@
 
     end subroutine IntegrationVars_Init
 
-    subroutine SetNearFlatTimeWeights
+    subroutine SetCurvedIntegration(ls)
+    integer, intent(in) :: ls(:)
     integer :: n
-    real(dl) :: chi
+    real(dl) :: chi, radius
 
-    if (allocated(near_flat_chi)) deallocate(near_flat_chi, near_flat_time_weight)
-    allocate(near_flat_chi(State%TimeSteps%npoints), near_flat_time_weight(State%TimeSteps%npoints))
+    if (allocated(curved_chi)) deallocate(curved_chi, curved_time_weight, nonflat_x_start, &
+        curved_step2, curved_angular_step2)
+    allocate(curved_chi(State%TimeSteps%npoints), curved_time_weight(State%TimeSteps%npoints))
+    allocate(curved_step2, curved_angular_step2, mold=curved_chi)
+    curved_step2 = (State%TimeSteps%dpoints/const_pi)**2
+    curved_late_start = State%TimeSteps%IndexOf(State%taurend)
+    curved_max_step2 = maxval(curved_step2(curved_late_start:))
     do n = 1, State%TimeSteps%npoints
         chi = (State%tau0 - State%TimeSteps%points(n))/State%curvature_radius
-        near_flat_chi(n) = chi
+        curved_chi(n) = chi
         if (abs(chi) < 1.e-8_dl) then
-            near_flat_time_weight(n) = State%TimeSteps%dpoints(n)
+            curved_time_weight(n) = State%TimeSteps%dpoints(n)
+            curved_angular_step2(n) = 0
         else
-            near_flat_time_weight(n) = State%TimeSteps%dpoints(n)*chi/State%rofChi(chi)
+            radius = State%rofChi(chi)
+            curved_time_weight(n) = State%TimeSteps%dpoints(n)*chi/radius
+            curved_angular_step2(n) = curved_step2(n)/(State%curvature_radius*radius)**2
         end if
     end do
+    ! Cut where the Bessel function before peak is <~1e-4 of its peak
+    allocate(nonflat_x_start(size(ls)))
+    nonflat_x_start = max(0._dl, ls - BJL_pre_peak_start_factor*real(ls, dl)**(1._dl/3))
 
-    end subroutine SetNearFlatTimeWeights
+    call OlverMap%Init(nint(State%Ksign), curved_chi(2))
+
+    end subroutine SetCurvedIntegration
 
     subroutine DoSourceIntegration(IV, ThisCT) ! for particular wave number q
     type(IntegrationVars) IV
     type(ClTransferData) :: ThisCT
     integer j, ll, llmax
-    real(dl) nu, chi_full_max
-    real(dl) :: near_flat_boost
+    real(dl) nu
     real(dl) :: sixpibynu
-    logical :: use_near_flat_gate, use_shifted_nu_near_flat
 
     nu = IV%q*State%curvature_radius
     sixpibynu = 6._dl*const_pi/nu
-    chi_full_max = (State%tau0 - State%TimeSteps%points(2))/State%curvature_radius
-    near_flat_boost = NearFlatIntegrationBoost()
 
     if (State%closed) then
         if (nu < 20 .or. State%tau0/State%curvature_radius + sixpibynu > const_pi/2) then
@@ -2198,78 +2210,18 @@
     do j = 1, ThisCT%ls%nl
         ll = ThisCT%ls%l(j)
         if (ll > llmax) exit
-        if (enable_olver_source_integration .and. CP%WantScalars .and. ThisSources%SourceNum <= 3) then
+        if (CP%WantScalars .and. enable_olver_source_integration .and. ThisSources%SourceNum <= 3) then
             call DoCurvedOlverIntegration(IV, ThisCT, j, ll, nu)
-            cycle
-        end if
-        use_shifted_nu_near_flat = .false.
-        use_near_flat_gate = CP%WantScalars .and. ThisSources%SourceNum <= 3 .and. &
-            enable_do_near_flat_integration .and. &
-            UseNearFlatSmallChiApprox(ll, nu, chi_full_max, near_flat_boost)
-        if (use_near_flat_gate) then
-            use_shifted_nu_near_flat = enable_shifted_nu_scalar_approx .and. &
-                UseShiftedNuNearFlatIntegration(ll, nu, chi_full_max, near_flat_boost)
-            use_near_flat_gate = use_shifted_nu_near_flat .or. enable_near_flat_smallchi_integration
-        end if
-
-        if (use_near_flat_gate) then
-            if (use_shifted_nu_near_flat) then
-                call DoNearFlatIntegration(IV, ThisCT, j, ll, nu, near_flat_time_weight(1:IV%SourceSteps))
-            else
-                call DoNearFlatSmallChiIntegration(IV, ThisCT, j, ll, nu, near_flat_time_weight(1:IV%SourceSteps), &
-                    near_flat_chi(1:IV%SourceSteps))
-            end if
-        else if (CP%WantScalars) then
-            call IntegrateScalarSourcesBessels(IV, ThisCT, j, ll, nu)
-        else
+        else if (enable_olver_map_integration .and. OlverMap%ValidFor(ll, nu) .and. ThisSources%SourceNum <= 3) then
+            call DoOlverMapIntegration(IV, ThisCT, j, ll, nu)
+        else if (.not. CP%WantScalars) then
             call IntegrateTensorSourcesBessels(IV, ThisCT, j, ll, nu)
+        else
+            call IntegrateScalarSourcesBessels(IV, ThisCT, j, ll, nu)
         end if
     end do ! j loop
 
     end subroutine DoSourceIntegration
-
-    real(dl) function NearFlatIntegrationBoost() result(boost_scale)
-
-    boost_scale = max(CP%Accuracy%NonFlatIntAccuracyBoost*CP%Accuracy%AccuracyBoost, 1._dl)
-
-    end function NearFlatIntegrationBoost
-
-    logical function UseShiftedNuNearFlatIntegration(l, nu, chi_max, boost_scale) result(use_shifted_nu)
-    integer, intent(in) :: l
-    real(dl), intent(in) :: nu, chi_max
-    real(dl), intent(in) :: boost_scale
-    integer ell2
-    real(dl) :: ell, alpha, tmax
-    real(dl) :: arg_err, amp_err, err_shift
-
-    ell2 = l*(l + 1)
-    ell = sqrt(real(ell2, dl))
-    alpha = nu/ell
-
-    tmax = alpha*chi_max
-
-    ! Residual after absorbing the constant Olver-map correction into F0.
-    arg_err = ell*tmax**3/(90._dl*alpha**4)
-    amp_err = tmax**2/(180._dl*alpha**4)
-    err_shift = 0.5_dl*arg_err + amp_err
-
-    use_shifted_nu = (err_shift < NEARFLAT_TOL/boost_scale)
-
-    end function UseShiftedNuNearFlatIntegration
-
-    logical function UseNearFlatSmallChiApprox(l, nu, chi_max, boost_scale) result(use_smallchi)
-    integer, intent(in) :: l
-    real(dl), intent(in) :: nu, chi_max
-    real(dl), intent(in) :: boost_scale
-
-    real(dl) :: alpha_gate, smallchi_metric
-
-    alpha_gate = nu/real(l, dl)
-    smallchi_metric = real(l, dl)**2*chi_max**7/nu
-    use_smallchi = (alpha_gate > 2.5_dl .or. (l >= 50 .and. alpha_gate > 1._dl)) .and. &
-        smallchi_metric < 0.1_dl/boost_scale
-
-    end function UseNearFlatSmallChiApprox
 
     function UseLimber(l)
     ! Calculate lensing potential power using Limber rather than j_l integration
@@ -2293,9 +2245,9 @@
     integer, intent(in) :: l
 
     ! note increasing non-limber is not necessarily more accurate unless AccuracyBoost much higher
-    ! use **0.5 to at least give some sensitivity to Limber effects
+    ! use the square root to at least give some sensitivity to Limber effects
     ! Could be lower but care with phi-T correlation at lower L
-    UseLimberCMB = l > 400*(CP%Accuracy%AccuracyBoost*CP%Accuracy%LimberBoost)**0.5
+    UseLimberCMB = l > 400*sqrt(CP%Accuracy%AccuracyBoost*CP%Accuracy%LimberBoost)
     ! Never if not UseLimber, as the Limber approximation is then only calculated at high q
     if (CP%SourceTerms%limber_windows) UseLimberCMB = UseLimberCMB .and. l >= CP%SourceTerms%limber_phi_lmin
 
@@ -2918,274 +2870,218 @@
 
     end subroutine BesselIndicesDescending
 
-    subroutine DoNearFlatIntegration(IV, ThisCT, j, l, nu, near_flat_time_weight)
-    use SpherBessels, only: bessel_horner_by_l
-    implicit none
-    type(IntegrationVars) IV
-    type(ClTransferData) :: ThisCT
-    integer, intent(in) :: j, l
-    real(dl), intent(in) :: nu
-    real(dl), intent(in) :: near_flat_time_weight(IV%SourceSteps)
+    pure real(dl) function OlverMapX(chi, x_coeff) result(x)
+    ! Argument of the flat Bessel function corresponding to chi (see OlverMapTable)
+    real(dl), intent(in) :: chi, x_coeff(olver_x_order)
+    real(dl) :: chi2
 
-    integer :: n, n_lo, n_hi, bes_ix, bes_index(IV%SourceSteps)
-    logical :: DoInt
-    real(dl) :: xlim, xlmax1, tmin, tmax
-    real(dl) :: a2, base, coeff1, coeff2, coeff3, J_l, weight, x_vals(IV%SourceSteps)
-    real(dl) :: nu_eff, nu_eff_tau, nu_amp
-    real(dl) :: qmax_int, sums(ThisSources%SourceNum), left_weight(IV%SourceSteps)
-    real(dl) :: BessIntBoost
-    real(dl) :: h, h2, F0
+    chi2 = chi**2
+    x = chi*(x_coeff(1) + chi2*(x_coeff(2) + chi2*(x_coeff(3) + chi2*(x_coeff(4) + &
+        chi2*(x_coeff(5) + chi2*(x_coeff(6) + chi2*x_coeff(7)))))))
 
-    BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
+    end function OlverMapX
 
-    ! nu_eff2 = nu**2 - State%Ksign * real(l * (l + 1), dl) / 3._dl
-    ! if (nu_eff2 <= 0._dl) return
-    ! nu_eff = sqrt(nu_eff2)
-    ! nu_amp = sqrt(nu_eff / nu)
+    subroutine OlverMapBessels(n, chi, x_coeff, j, x, J_l)
+    ! Bessel functions J_l = j_l(x) from the table for multipole index j, where x is the argument for each chi
+    ! (OlverMapX), monotonic in the time step. The loops over the steps in each range of the table vectorize.
+    use SpherBessels, only: BessRanges, bessel_horner_by_l
+    integer, intent(in) :: n, j
+    real(dl), intent(in) :: chi(n), x_coeff(olver_x_order)
+    real(dl), intent(out) :: x(n), J_l(n)
+    integer :: i, i1, i2, i_out, i_mid, reg
 
-    h = State%Ksign/(nu**2/(l*(l + 1)))
-    h2 = h*h
-    F0 = 1._dl - h/6._dl - h2*(13._dl/360._dl + 737._dl/45360._dl*h)
-    nu_eff = nu*F0
-    nu_amp = sqrt(F0)
+    do i = 1, n
+        x(i) = OlverMapX(chi(i), x_coeff)
+    end do
 
-    nu_eff_tau = nu_eff/State%curvature_radius
-    ! Cut where the near-flat hyperspherical Bessel before peak, approximated by
-    ! j_l(x_eff) with x_eff=nu_eff*chi, is <~1e-4 of its peak.
-    xlim = real(l, dl) - BJL_pre_peak_start_factor*real(l, dl)**(1._dl/3._dl)
-    xlim = max(0._dl, xlim)
-    tmax = State%tau0 - xlim/nu_eff_tau
-    if (tmax < State%TimeSteps%points(2)) return
-
-    if (full_bessel_integration) then
-        tmin = State%TimeSteps%points(2)
-    else
-        xlmax1 = 80._dl*max(l, 32)*BessIntBoost
-        tmin = State%tau0 - xlmax1/nu_eff_tau
-        tmin = max(State%TimeSteps%points(2), tmin)
-    end if
-    tmin = max(State%TimeSteps%points(2), tmin)
-
-    sums = 0._dl
-    DoInt = .true.
-    if (ThisSources%SourceNum /= 2) then
-        qmax_int = CMBIntegralMaxq(l)
-        DoInt = nu_eff_tau < qmax_int
-    end if
-
-    ! Source time steps integrated over
-    n_lo = State%TimeSteps%IndexOf(tmin)
-    n_hi = min(IV%SourceSteps, State%TimeSteps%IndexOf(tmax))
-
-    if (DoInt .and. n_hi >= n_lo) then
-        ! Avoid the per-l spline lookup setup entirely when this mode only contributes via Limber,
-        ! and only set it up for the integrated time steps.
-        associate(TimePoints => State%TimeSteps%points)
-            do n = n_lo, n_hi
-                x_vals(n) = abs(nu_eff_tau*(State%tau0 - TimePoints(n)))
+    i1 = 1
+    do while (i1 <= n)
+        reg = BessRanges%count
+        do while (reg > 1 .and. x(i1) < BessRanges%R(reg)%Low)
+            reg = reg - 1
+        end do
+        ! Last step in the same range of the table
+        i2 = n
+        if (.not. in_range(n)) then
+            i2 = i1
+            i_out = n
+            do while (i_out - i2 > 1)
+                i_mid = (i2 + i_out)/2
+                if (in_range(i_mid)) then
+                    i2 = i_mid
+                else
+                    i_out = i_mid
+                end if
             end do
+        end if
+        associate(R => BessRanges%R(reg))
+            call EvaluateTable(i2 - i1 + 1, x(i1), R%Low, R%delta, R%steps, bessel_horner_by_l(1, R%start_index, j), &
+                J_l(i1))
         end associate
-        call BesselIndicesDescending(x_vals(n_lo:n_hi), n_hi - n_lo + 1, bes_index(n_lo:n_hi), left_weight(n_lo:n_hi))
-    end if
-
-    if (ThisSources%SourceNum == 2) then
-        do n = n_lo, n_hi
-            a2 = left_weight(n)
-            bes_ix = bes_index(n)
-            base = bessel_horner_by_l(1, bes_ix, j)
-            coeff1 = bessel_horner_by_l(2, bes_ix, j)
-            coeff2 = bessel_horner_by_l(3, bes_ix, j)
-            coeff3 = bessel_horner_by_l(4, bes_ix, j)
-            J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
-
-            weight = near_flat_time_weight(n)*nu_amp*J_l
-            sums(1) = sums(1) + IV%Source_q(n, 1)*weight
-            sums(2) = sums(2) + IV%Source_q(n, 2)*weight
-        end do
-    else
-        if (DoInt) then
-            do n = n_lo, n_hi
-                a2 = left_weight(n)
-                bes_ix = bes_index(n)
-                base = bessel_horner_by_l(1, bes_ix, j)
-                coeff1 = bessel_horner_by_l(2, bes_ix, j)
-                coeff2 = bessel_horner_by_l(3, bes_ix, j)
-                coeff3 = bessel_horner_by_l(4, bes_ix, j)
-                J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
-
-                weight = near_flat_time_weight(n)*nu_amp*J_l
-                sums(1) = sums(1) + IV%Source_q(n, 1)*weight
-                sums(2) = sums(2) + IV%Source_q(n, 2)*weight
-                sums(3) = sums(3) + IV%Source_q(n, 3)*weight
-            end do
-        end if
-        if (nu_eff_tau >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
-            sums(3) = NonFlatLimberLensing(IV, l, nu)
-        end if
-    end if
-
-    ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums
-
-    end subroutine DoNearFlatIntegration
-
-    subroutine DoNearFlatSmallChiIntegration(IV, ThisCT, j, l, nu, near_flat_time_weight, near_flat_chi)
-    use SpherBessels, only: bessel_horner_by_l
-    implicit none
-    type(IntegrationVars) IV
-    type(ClTransferData) :: ThisCT
-    integer, intent(in) :: j, l
-    real(dl), intent(in) :: nu
-    ! near_flat_chi(n) = (tau0 - tau_n)/curvature_radius (see SetNearFlatTimeWeights)
-    real(dl), intent(in) :: near_flat_time_weight(IV%SourceSteps), near_flat_chi(IV%SourceSteps)
-
-    integer :: n, n_first, n_last, n_lo, n_hi, n_mid, n_steps, bes_ix, bes_index(IV%SourceSteps)
-    logical :: DoInt
-    real(dl) :: xlim, xlmax1, qmax_int, BessIntBoost
-    real(dl) :: a2, base, coeff1, coeff2, coeff3, J_l
-    real(dl) :: alpha2, chi, chi2, chi4, D, D0, D2, D4, ell2, F, F0, F2, F4, h, h2, h3
-    real(dl) :: x_vals(IV%SourceSteps), weights(IV%SourceSteps), left_weight(IV%SourceSteps)
-    real(dl) :: sums(ThisSources%SourceNum), weight
-
-    BessIntBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
-
-    ! phi small where chi <~  chi_t- \frac{5\eta^{1/3}}{\nu\left(1-K\eta^2/\nu^2\right)^{1/6}}
-    ! but here x is the j_l argument, so looks like flat formula.
-    xlim = max(0._dl, real(l, dl) - BJL_pre_peak_start_factor*real(l, dl)**(1._dl/3._dl))
-    if (full_bessel_integration) then
-        xlmax1 = huge(1._dl)
-    else
-        xlmax1 = 80._dl*max(l, 32)*BessIntBoost
-    end if
-
-    ! The small-chi map has z = chi*F and Jacobian amplitude D^(-1/2),
-    ! where F and D are even quartic polynomials in chi for fixed l and nu.
-    ! Precompute the curvature-dependent coefficients once per source integral.
-    ell2 = real(l*(l + 1), dl)
-    alpha2 = nu**2/ell2
-    h = State%Ksign/alpha2
-    h2 = h*h
-    h3 = h2*h
-
-    F0 = 1._dl - h/6._dl - 13._dl*h2/360._dl - 737._dl*h3/45360._dl
-    F2 = -4._dl*h2*alpha2/360._dl - 148._dl*h3*alpha2/45360._dl
-    F4 = -48._dl*h3*alpha2*alpha2/45360._dl
-
-    D0 = F0
-    D2 = -12._dl*h2*alpha2/360._dl - 444._dl*h3*alpha2/45360._dl
-    D4 = -240._dl*h3*alpha2*alpha2/45360._dl
-
-    ! The integrated range n_first:n_last has xlim <= x <= xlmax1. x = nu*chi*F decreases with n (time) in the
-    ! small-chi regime, so find the ends by bisection, then evaluate x only in the range.
-    n_steps = IV%SourceSteps
-    if (small_chi_x(n_steps) > xlmax1) return
-    if (small_chi_x(1) <= xlmax1) then
-        n_first = 1
-    else
-        n_lo = 1
-        n_hi = n_steps
-        do while (n_hi - n_lo > 1)
-            n_mid = (n_lo + n_hi)/2
-            if (small_chi_x(n_mid) <= xlmax1) then
-                n_hi = n_mid
-            else
-                n_lo = n_mid
-            end if
-        end do
-        n_first = n_hi
-    end if
-    if (small_chi_x(n_first) < xlim) return
-    if (small_chi_x(n_steps) >= xlim) then
-        n_last = n_steps
-    else
-        n_lo = n_first
-        n_hi = n_steps
-        do while (n_hi - n_lo > 1)
-            n_mid = (n_lo + n_hi)/2
-            if (small_chi_x(n_mid) >= xlim) then
-                n_lo = n_mid
-            else
-                n_hi = n_mid
-            end if
-        end do
-        n_last = n_lo
-    end if
-
-    sums = 0._dl
-    DoInt = .true.
-    if (ThisSources%SourceNum /= 2) then
-        qmax_int = CMBIntegralMaxq(l)
-        DoInt = nu/State%curvature_radius < qmax_int
-    end if
-
-    if (DoInt) then
-        do n = n_first, n_last
-            chi = near_flat_chi(n)
-            chi2 = chi*chi
-            chi4 = chi2*chi2
-            F = F0 + F2*chi2 + F4*chi4
-            D = D0 + D2*chi2 + D4*chi4
-            x_vals(n) = nu*chi*F
-            weights(n) = near_flat_time_weight(n)*F/sqrt(max(D, 1.e-30_dl))
-        end do
-        call BesselIndicesDescending(x_vals(n_first:n_last), n_last - n_first + 1, bes_index(n_first:n_last), &
-            left_weight(n_first:n_last))
-    end if
-
-    if (ThisSources%SourceNum == 2) then
-        do n = n_first, n_last
-            a2 = left_weight(n)
-            bes_ix = bes_index(n)
-            base = bessel_horner_by_l(1, bes_ix, j)
-            coeff1 = bessel_horner_by_l(2, bes_ix, j)
-            coeff2 = bessel_horner_by_l(3, bes_ix, j)
-            coeff3 = bessel_horner_by_l(4, bes_ix, j)
-            J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
-            weight = weights(n)*J_l
-
-            sums(1) = sums(1) + IV%Source_q(n, 1)*weight
-            sums(2) = sums(2) + IV%Source_q(n, 2)*weight
-        end do
-    else
-        if (DoInt) then
-            do n = n_first, n_last
-                a2 = left_weight(n)
-                bes_ix = bes_index(n)
-                base = bessel_horner_by_l(1, bes_ix, j)
-                coeff1 = bessel_horner_by_l(2, bes_ix, j)
-                coeff2 = bessel_horner_by_l(3, bes_ix, j)
-                coeff3 = bessel_horner_by_l(4, bes_ix, j)
-                J_l = base + a2*(coeff1 + a2*(coeff2 + a2*coeff3))
-                weight = weights(n)*J_l
-
-                sums(1) = sums(1) + IV%Source_q(n, 1)*weight
-                sums(2) = sums(2) + IV%Source_q(n, 2)*weight
-                sums(3) = sums(3) + IV%Source_q(n, 3)*weight
-            end do
-        end if
-        if (nu/State%curvature_radius >= min(qmax_int, LensingResolvedq()) .or. UseLimber(l)) then
-            sums(3) = NonFlatLimberLensing(IV, l, nu)
-        end if
-    end if
-
-    ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums
+        i1 = i2 + 1
+    end do
 
     contains
 
-    real(dl) function small_chi_x(n_x)
-    ! j_l argument nu*chi*F at time step n_x
-    integer, intent(in) :: n_x
-    ! (the same expression as in the integration loop, so the range ends are consistent)
-    real(dl) :: chi_x, chi2_x, chi4_x, F_x
+    logical function in_range(i)
+    integer, intent(in) :: i
 
-    chi_x = near_flat_chi(n_x)
-    chi2_x = chi_x*chi_x
-    chi4_x = chi2_x*chi2_x
-    F_x = F0 + F2*chi2_x + F4*chi4_x
-    small_chi_x = nu*chi_x*F_x
+    in_range = x(i) >= BessRanges%R(reg)%Low
+    if (reg < BessRanges%count) in_range = in_range .and. x(i) < BessRanges%R(reg)%High
 
-    end function small_chi_x
+    end function in_range
 
-    end subroutine DoNearFlatSmallChiIntegration
+    subroutine EvaluateTable(n, x, low, delta, steps, horner, J_l)
+    ! Values at x in one range of the table. The explicit array shapes, and indexing horner(4, 0:steps-1) as one
+    ! dimension with a 32-bit index, are needed for efficient vectorization.
+    integer, intent(in) :: n, steps
+    real(dl), intent(in) :: x(n), low, delta
+    real(bessel_kind), intent(in) :: horner(4*steps)
+    real(dl), intent(out) :: J_l(n)
+    real(dl) :: t, inv_delta
+    real(bessel_kind) :: w
+    integer :: i, ix
+
+    inv_delta = 1/delta
+    !$OMP SIMD PRIVATE(t, ix, w)
+    do i = 1, n
+        t = (x(i) - low)*inv_delta
+        ix = min(int(t), steps - 1)
+        w = real((ix + 1) - t, bessel_kind)
+        ix = 4*ix
+        J_l(i) = horner(ix + 1) + w*(horner(ix + 2) + w*(horner(ix + 3) + w*horner(ix + 4)))
+    end do
+
+    end subroutine EvaluateTable
+
+    end subroutine OlverMapBessels
+
+    subroutine SumSources(n, phi, src1, src2, sum1, sum2)
+    ! Sums of sources times phi (with explicit array shapes, so that these vectorize efficiently)
+    integer, intent(in) :: n
+    real(dl), intent(in) :: phi(n), src1(n), src2(n)
+    real(dl), intent(out) :: sum1, sum2
+    real(dl) :: t1, t2
+    integer :: i
+
+    t1 = 0
+    t2 = 0
+    !$OMP SIMD REDUCTION(+: t1, t2)
+    do i = 1, n
+        t1 = t1 + src1(i)*phi(i)
+        t2 = t2 + src2(i)*phi(i)
+    end do
+    sum1 = t1
+    sum2 = t2
+
+    end subroutine SumSources
+
+    real(dl) function SumSource(n, phi, src) result(total)
+    ! As SumSources for one source
+    integer, intent(in) :: n
+    real(dl), intent(in) :: phi(n), src(n)
+    integer :: i
+
+    total = 0
+    !$OMP SIMD REDUCTION(+: total)
+    do i = 1, n
+        total = total + src(i)*phi(i)
+    end do
+
+    end function SumSource
+
+    subroutine OlverMapWeights(n, chi, w_coeff, factor, phi)
+    ! Multiply phi by factor*W(chi), see OlverMapTable
+    integer, intent(in) :: n
+    real(dl), intent(in) :: chi(n), w_coeff(olver_w_order), factor(n)
+    real(dl), intent(inout) :: phi(n)
+    real(dl) :: chi2
+    integer :: i
+
+    !$OMP SIMD PRIVATE(chi2)
+    do i = 1, n
+        chi2 = chi(i)**2
+        phi(i) = phi(i)*factor(i)*(w_coeff(1) + chi2*(w_coeff(2) + chi2*(w_coeff(3) + &
+            chi2*(w_coeff(4) + chi2*w_coeff(5)))))
+    end do
+
+    end subroutine OlverMapWeights
+
+    subroutine DoOlverMapIntegration(IV, ThisCT, j, l, nu)
+    ! Non-flat line of sight integral with the hyperspherical Bessel functions from the table of flat ones (OlverMap)
+    type(IntegrationVars) :: IV
+    type(ClTransferData) :: ThisCT
+    integer, intent(in) :: j, l
+    real(dl), intent(in) :: nu
+    integer :: n, n1, n2, i
+    real(dl) :: u, ell2, q2
+    logical :: lensing, limber
+    real(dl) :: x_coeff(olver_x_order), w_coeff(olver_w_order), x_max, qmax_int, sums(3)
+
+    sums = 0
+    limber = .false.
+    qmax_int = huge(1._dl)
+    lensing = CP%WantScalars .and. ThisSources%SourceNum == 3
+    if (lensing) then
+        qmax_int = CMBIntegralMaxq(l)
+        limber = UseLimber(l) .or. IV%q >= min(qmax_int, LensingResolvedq())
+        if (limber) sums(3) = NonFlatLimberLensing(IV, l, nu)
+    end if
+
+    if (IV%q < qmax_int) then
+        call OlverMap%Coefficients(l, nu, x_coeff, w_coeff)
+        x_max = 80._dl*max(l, 32)*CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost
+        n1 = 2
+        if (.not. full_bessel_integration .and. OlverMapX(curved_chi(2), x_coeff) > x_max) &
+            n1 = LastStepAbove(x_max) + 1
+        n2 = LastStepAbove(nonflat_x_start(j))
+        n = n2 - n1 + 1
+        if (n > 0) then
+            call OlverMapBessels(n, curved_chi(n1), x_coeff, j, IV%x_vals, IV%phi_vals)
+            call OlverMapWeights(n, curved_chi(n1), w_coeff, curved_time_weight(n1), IV%phi_vals)
+            ! A late-time step spanning a full radial oscillation can alias smooth ISW sources into high-l TT.
+            ! Use the radial wavenumber squared q**2 - l*(l+1)/D_M**2 from the hyperspherical Bessel equation.
+            ! Taper smoothly from the Nyquist limit (pi per step) to zero at 1.5*pi, before the first alias at 2*pi.
+            ! This preserves the turning point. Leave tensor and direct lensing integrals unchanged.
+            q2 = IV%q**2
+            if (CP%WantScalars .and. (limber .or. .not. lensing) .and. q2*curved_max_step2 > 1) then
+                ell2 = real(l, dl)*(l + 1)
+                !$OMP SIMD PRIVATE(u)
+                do i = max(n1, curved_late_start), n2
+                    u = min(1._dl, max(0._dl, (curved_step2(i)*q2 - curved_angular_step2(i)*ell2 - 1)/1.25_dl))
+                    IV%phi_vals(i - n1 + 1) = IV%phi_vals(i - n1 + 1)*(1 - u*u*(3 - 2*u))
+                end do
+            end if
+            call SumSources(n, IV%phi_vals, IV%Source_q(n1, 1), IV%Source_q(n1, 2), sums(1), sums(2))
+            if (ThisSources%SourceNum == 3 .and. .not. limber) &
+                sums(3) = SumSource(n, IV%phi_vals, IV%Source_q(n1, 3))
+        end if
+    end if
+
+    n = ThisSources%SourceNum
+    ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums(1:n)
+
+    contains
+
+    integer function LastStepAbove(x_limit) result(n_lo)
+    ! Last time step (from 2) with x > x_limit, or 1 if none, where x decreases with time
+    real(dl), intent(in) :: x_limit
+    integer :: n_hi, n_mid
+
+    n_lo = 1
+    n_hi = IV%SourceSteps + 1
+    do while (n_hi - n_lo > 1)
+        n_mid = (n_lo + n_hi)/2
+        if (OlverMapX(curved_chi(n_mid), x_coeff) > x_limit) then
+            n_lo = n_mid
+        else
+            n_hi = n_mid
+        end if
+    end do
+
+    end function LastStepAbove
+
+    end subroutine DoOlverMapIntegration
 
     subroutine DoCurvedOlverIntegration(IV, ThisCT, j, l, nu)
     ! Not used, just for accuracy checking
@@ -3533,169 +3429,6 @@
 
     end subroutine SinKStepInit
 
-    subroutine FillShiftedNuPhiVals(j, l, nu, chi_start, dchisource, sgn, nIntSteps, phi_vals, y1, chi)
-    use SpherBessels, only: BessRanges, bessel_horner_by_l
-
-    integer, intent(in) :: j, l, nIntSteps
-    real(dl), intent(in) :: nu, chi_start, dchisource, sgn
-    real(dl), intent(out) :: phi_vals(nIntSteps + 1)
-    real(dl), intent(inout) :: y1, chi
-
-    integer :: step_ix, ix, nVals, max_ix
-    integer :: bes_ix(nIntSteps + 1)
-
-    real(dl) :: nu_eff, nu_amp
-    real(dl) :: chi_here, chi_step
-    real(dl) :: chi_over_sh, sh, dsh, alpha_sh
-    real(dl) :: x, x_step, x_hi, inv_dx, w
-    real(dl) :: jl
-    real(dl) :: h, h2, F0, ell
-    real(dl) :: x_vals(nIntSteps + 1)
-
-    nVals = nIntSteps + 1
-    chi_step = dchisource*sgn
-
-    ell = real(l, dl)*real(l + 1, dl)
-
-    h = real(State%Ksign, dl)*ell/(nu*nu)
-    h2 = h*h
-
-    F0 = 1._dl - h/6._dl - h2*(13._dl/360._dl + 737._dl*h/45360._dl)
-
-    nu_eff = nu*F0
-    nu_amp = sqrt(F0)
-
-    x = nu_eff*chi_start
-    x_step = nu_eff*chi_step
-
-    do step_ix = 1, nVals
-        x_vals(step_ix) = x
-        x = x + x_step
-    end do
-
-    call BessRanges%IndexOfOrdered(x_vals, nVals, bes_ix)
-
-    max_ix = BessRanges%npoints - 1
-    chi_here = chi_start
-    call SinKStepInit(chi_start, chi_step, sh, dsh, alpha_sh)
-
-    do step_ix = 1, nVals
-        ix = min(bes_ix(step_ix), max_ix)
-
-        x_hi = BessRanges%points(ix + 1)
-        inv_dx = 1._dl/(x_hi - BessRanges%points(ix))
-
-        w = (x_hi - x_vals(step_ix))*inv_dx
-
-        jl = bessel_horner_by_l(1, ix, j) + w*( &
-            bessel_horner_by_l(2, ix, j) + w*( &
-            bessel_horner_by_l(3, ix, j) + w* &
-            bessel_horner_by_l(4, ix, j)))
-
-        if (abs(chi_here) < 1.e-8_dl) then
-            chi_over_sh = 1._dl
-        else
-            chi_over_sh = chi_here/sh
-        end if
-
-        phi_vals(step_ix) = nu_amp*chi_over_sh*jl
-
-        chi_here = chi_here + chi_step
-        dsh = dsh + alpha_sh*sh
-        sh = sh + dsh
-    end do
-
-    chi = chi_start + real(nIntSteps, dl)*chi_step
-    y1 = 0._dl
-
-    end subroutine FillShiftedNuPhiVals
-
-    subroutine FillSmallChiPhiVals(j, l, nu, chi_start, dchisource, sgn, nIntSteps, phi_vals, y1, chi)
-    use SpherBessels, only: BessRanges, bessel_horner_by_l
-
-    integer, intent(in) :: j, l, nIntSteps
-    real(dl), intent(in) :: nu, chi_start, dchisource, sgn
-    real(dl), intent(out) :: phi_vals(nIntSteps + 1)
-    real(dl), intent(inout) :: y1, chi
-
-    integer :: step_ix, ix, npts_m1
-    integer :: bes_ix(nIntSteps + 1)
-
-    real(dl) :: alpha2, base, chi2, chi_here, chi_over_sh
-    real(dl) :: coeff1, coeff2, coeff3, D, D0, D2, D4
-    real(dl) :: dx, ell2, F, F0, F2, F4
-    real(dl) :: h, h2, h3, jl, sh, w, x_hi
-    real(dl) :: dchi, dsh, alpha_sh
-    real(dl) :: x_vals(nIntSteps + 1)
-
-    real(dl), parameter :: small_chi = 1.e-8_dl
-    real(dl), parameter :: min_D = 1.e-30_dl
-
-    ell2 = real(l, dl)*real(l + 1, dl)
-    alpha2 = (nu*nu)/ell2
-
-    h = State%Ksign/alpha2
-    h2 = h*h
-    h3 = h2*h
-
-    F0 = 1._dl - h/6._dl - 13._dl*h2/360._dl - 737._dl*h3/45360._dl
-    F2 = -4._dl*h2*alpha2/360._dl - 148._dl*h3*alpha2/45360._dl
-    F4 = -48._dl*h3*alpha2*alpha2/45360._dl
-
-    D0 = F0
-    D2 = -12._dl*h2*alpha2/360._dl - 444._dl*h3*alpha2/45360._dl
-    D4 = -240._dl*h3*alpha2*alpha2/45360._dl
-
-    dchi = dchisource*sgn
-    npts_m1 = BessRanges%npoints - 1
-
-    ! Build spline x positions first so IndexOfOrdered can process the ordered batch.
-    do step_ix = 1, nIntSteps + 1
-        chi_here = chi_start + real(step_ix - 1, dl)*dchi
-        chi2 = chi_here*chi_here
-        F = F0 + chi2*(F2 + F4*chi2)
-        x_vals(step_ix) = nu*chi_here*F
-    end do
-
-    call BessRanges%IndexOfOrdered(x_vals, nIntSteps + 1, bes_ix)
-
-    call SinKStepInit(chi_start, dchi, sh, dsh, alpha_sh)
-
-    do step_ix = 1, nIntSteps + 1
-        chi_here = chi_start + real(step_ix - 1, dl)*dchi
-        chi2 = chi_here*chi_here
-        F = F0 + chi2*(F2 + F4*chi2)
-        D = D0 + chi2*(D2 + D4*chi2)
-        if (abs(chi_here) < small_chi) then
-            chi_over_sh = 1._dl
-        else
-            chi_over_sh = chi_here/sh
-        end if
-
-        ix = min(bes_ix(step_ix), npts_m1)
-
-        x_hi = BessRanges%points(ix + 1)
-        dx = x_hi - BessRanges%points(ix)
-        w = (x_hi - x_vals(step_ix))/dx
-
-        base = bessel_horner_by_l(1, ix, j)
-        coeff1 = bessel_horner_by_l(2, ix, j)
-        coeff2 = bessel_horner_by_l(3, ix, j)
-        coeff3 = bessel_horner_by_l(4, ix, j)
-
-        jl = base + w*(coeff1 + w*(coeff2 + w*coeff3))
-
-        phi_vals(step_ix) = chi_over_sh*F*jl/sqrt(max(D, min_D))
-
-        dsh = dsh + alpha_sh*sh
-        sh = sh + dsh
-    end do
-
-    chi = chi_start + real(nIntSteps, dl)*dchi
-    y1 = 0._dl
-
-    end subroutine FillSmallChiPhiVals
-
     subroutine DoRangeInt(IV, chi, chiDisp, nstart, nend, dtau, nu, j, l, mode, y1, out, y1_is_olver)
     ! Non-flat version.
     !
@@ -3713,7 +3446,7 @@
     use precision
     implicit none
 
-    type(IntegrationVars), intent(in) :: IV
+    type(IntegrationVars), intent(inout) :: IV
 
     integer, intent(in) :: nstart, nend, j, l
     type(OlverMode), intent(in) :: mode
@@ -3726,10 +3459,10 @@
     integer :: start_n, nIntSteps, nSubSteps, last_ix
     integer :: rebootstrap_interval, substeps_done, plain_left, sub_left, n_run
 
-    real(dl) :: IntAccuracyBoost, near_flat_boost
+    real(dl) :: IntAccuracyBoost
     real(dl) :: dchisource, delchi, sgndelchi, sgn
     real(dl) :: nu2, ap1, minphi
-    real(dl) :: chi_end, chi_max_range, chiDispTop
+    real(dl) :: chi_end, chiDispTop
 
     real(dl) :: sh, dsh, alpha_sh
     real(dl) :: h2_12
@@ -3740,17 +3473,12 @@
 
     real(dl), parameter :: MINPHI1 = 0.5e-4_dl
 
-    real(dl), pointer, contiguous :: phi_vals(:)
-
-    logical :: use_shifted_nu_near_flat
     logical :: check_cutoff, y_now_is_olver
 
-    phi_vals => IV%phi_vals
     out = 0._dl
     last_ix = 0
 
     IntAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%NonFlatIntAccuracyBoost
-    near_flat_boost = max(IntAccuracyBoost, 1._dl)
 
     if (nend == nstart) return
 
@@ -3762,7 +3490,7 @@
 
     dchisource = dtau/State%curvature_radius
 
-    if (RangeIntSkipped(l, nu, dchisource, IntAccuracyBoost)) then
+    if (OlverMap%chi_max == 0 .and. RangeIntSkipped(l, nu, dchisource, IntAccuracyBoost)) then
         y1 = 0._dl
         chi = (State%tau0 - State%TimeSteps%points(nend))/State%curvature_radius
         return
@@ -3789,118 +3517,124 @@
     ap1 = real(l, dl)*real(l + 1, dl)
 
     chi_end = chi + real(nIntSteps, dl)*dchisource*sgn
-    chi_max_range = max(abs(chi), abs(chi_end))
 
-    if (RangeUsesNearFlat(l, nu, chi_max_range, near_flat_boost, use_shifted_nu_near_flat)) then
-        ! In the local chi << 1 regime, fill source-grid values directly from
-        ! the near-flat approximation instead of stepping the full ODE.
-        if (use_shifted_nu_near_flat) then
-            call FillShiftedNuPhiVals(j, l, nu, chi, dchisource, sgn, nIntSteps, &
-                phi_vals(1:nIntSteps + 1), y1, chi)
-        else
-            call FillSmallChiPhiVals(j, l, nu, chi, dchisource, sgn, nIntSteps, &
-                phi_vals(1:nIntSteps + 1), y1, chi)
-        end if
+    sh = State%rofChi(chi)
 
-        last_ix = nIntSteps + 1
+    ! Evaluate both Numerov seeds directly (the second one below). Reusing the
+    ! propagated y1 would pair a value carrying Numerov drift with a freshly mapped
+    ! one, and the resulting slope error grows when integrating into the evanescent region.
+    if (.not. (y1_is_olver .and. start_n == nstart)) y1 = u_olver_mode(mode, chi, abs(sh))
+
+    phi = y1/sh
+    IV%phi_vals(1) = phi
+
+    ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
+    ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
+    ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
+    ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
+    nSubSteps = max(1, ceiling(dchisource/(0.525_dl*(1._dl/nu)/IntAccuracyBoost)))
+
+    ! Numerov is not stable going down into the dissipative region, where the drift could end the integral early:
+    ! this matters for lensing, where the source is still smooth there (PP was up to 1e-3 low), and low-L EE
+    if (nSubSteps >= direct_olver_min_substeps .or. isgn < 0 .and. nSubSteps > 1 .and. .not. UseLimber(l)) then
+        call FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
+            chiDispTop, minphi, chi, y1, IV%phi_vals, last_ix)
 
     else
-        sh = State%rofChi(chi)
+        delchi = dchisource/real(nSubSteps, dl)
+        sgndelchi = sgn*delchi
+        h2_12 = sgndelchi*sgndelchi/12._dl
 
-        ! Evaluate both Numerov seeds directly (the second one below). Reusing the
-        ! propagated y1 would pair a value carrying Numerov drift with a freshly mapped
-        ! one, and the resulting slope error grows when integrating into the evanescent region.
-        if (.not. (y1_is_olver .and. start_n == nstart)) y1 = u_olver_mode(mode, chi, abs(sh))
+        ! Step sh = S(chi) by the second-difference recurrence dsh = dsh + alpha_sh*sh; sh = sh + dsh, with
+        ! S = sin (closed) or sinh (open), to avoid sin/sinh calls in the hot loop
+        call SinKStepInit(chi, sgndelchi, sh, dsh, alpha_sh)
 
-        phi = y1/sh
-        phi_vals(1) = phi
+        ! Numerov for u'' = q u, q = ap1/sh**2 - nu2, is stepped in w = (1 - h2_12*q) u, for which
+        ! w_{m+1} = c_m w_m - w_{m-1}, with c_m = 2 + 12*h2_12*q_m*r_m, u_m = r_m w_m and
+        ! r_m = 1/(1 - h2_12*q_m). Writing e = h2_12*nu2, a = 1 + e, b = h2_12*ap1 and
+        ! d = 1/(a*sh**2 - b) gives r = sh**2*d, c = 2 + 12*(b - e*sh**2)*d and phi = u/sh = w*sh*d.
+        ! c and r do not depend on u, so the serial dependency is one multiply-subtract per substep and the
+        ! single division per substep is off the critical path (same scheme, different rounding).
+        num_e = h2_12*nu2
+        num_a = 1._dl + num_e
+        num_b = h2_12*ap1
+        num_b12 = 12._dl*num_b
+        num_e12 = 12._dl*num_e
+        s2 = sh*sh
 
-        ! Numerov phase error per substep is about (nu*dchi)**5/480. With both seeds of each
-        ! range evaluated directly and periodic re-seeding, nu*dchi = 0.525 changes the
-        ! curved CMB spectra by < 3e-5 relative to the former 0.3-0.525 l-dependent steps
-        ! (with an extra 1/1.25 below l~700-1200), while needing fewer direct evaluations.
-        nSubSteps = max(1, ceiling(dchisource/(0.525_dl*(1._dl/nu)/IntAccuracyBoost)))
+        rebootstrap_interval = NumerovRebootstrapInterval(l, nu, IntAccuracyBoost)
+        ! Not stable going down into the dissipative region (see above)
+        if (isgn < 0) rebootstrap_interval = min(rebootstrap_interval, 10)
 
-        ! Numerov is not stable going down into the dissipative region, where the drift could end the integral early:
-        ! this matters for lensing, where the source is still smooth there (PP was up to 1e-3 low), and low-L EE
-        if (nSubSteps >= direct_olver_min_substeps .or. isgn < 0 .and. nSubSteps > 1 .and. .not. UseLimber(l)) then
-            call FillDirectOlverPhiVals(mode, dchisource, sgn, isgn, nIntSteps, &
-                chiDispTop, minphi, chi, y1, phi_vals, last_ix)
+        ! The cut-off tests can only trigger going down in chi, or past chiDispTop when closed
+        ! (with a margin for rounding in chi_end)
+        check_cutoff = isgn < 0 .or. chi_end > chiDispTop - 1.e-10_dl
 
-        else
-            delchi = dchisource/real(nSubSteps, dl)
-            sgndelchi = sgn*delchi
-            h2_12 = sgndelchi*sgndelchi/12._dl
-
-            ! Step sh = S(chi) by the second-difference recurrence dsh = dsh + alpha_sh*sh; sh = sh + dsh, with
-            ! S = sin (closed) or sinh (open), to avoid sin/sinh calls in the hot loop
-            call SinKStepInit(chi, sgndelchi, sh, dsh, alpha_sh)
-
-            ! Numerov for u'' = q u, q = ap1/sh**2 - nu2, is stepped in w = (1 - h2_12*q) u, for which
-            ! w_{m+1} = c_m w_m - w_{m-1}, with c_m = 2 + 12*h2_12*q_m*r_m, u_m = r_m w_m and
-            ! r_m = 1/(1 - h2_12*q_m). Writing e = h2_12*nu2, a = 1 + e, b = h2_12*ap1 and
-            ! d = 1/(a*sh**2 - b) gives r = sh**2*d, c = 2 + 12*(b - e*sh**2)*d and phi = u/sh = w*sh*d.
-            ! c and r do not depend on u, so the serial dependency is one multiply-subtract per substep and the
-            ! single division per substep is off the critical path (same scheme, different rounding).
-            num_e = h2_12*nu2
-            num_a = 1._dl + num_e
-            num_b = h2_12*ap1
-            num_b12 = 12._dl*num_b
-            num_e12 = 12._dl*num_e
-            s2 = sh*sh
-
-            rebootstrap_interval = NumerovRebootstrapInterval(l, nu, IntAccuracyBoost)
-            ! Not stable going down into the dissipative region (see above)
-            if (isgn < 0) rebootstrap_interval = min(rebootstrap_interval, 10)
-
-            ! The cut-off tests can only trigger going down in chi, or past chiDispTop when closed
-            ! (with a margin for rounding in chi_end)
-            check_cutoff = isgn < 0 .or. chi_end > chiDispTop - 1.e-10_dl
-
-            ! Substep m (counted from 1 over the whole range) re-seeds both Numerov values from Olver at m = 1
-            ! and at multiples of rebootstrap_interval; between them are runs of plain substeps.
-            ! Local copies of the intent(inout) chi and y1, so the hot loop keeps them in registers.
-            substeps_done = 0
-            plain_left = 0
-            chi0 = chi
-            chi_now = chi
-            y_now = y1
-            y_now_is_olver = .true.
-            int_steps: do i = 1, nIntSteps
-                sub_left = nSubSteps
-                do while (sub_left > 0)
-                    if (plain_left == 0) then
-                        ! Re-seed: u from Olver at chi_now (unless y_now already is) and at the next chi
-                        if (.not. y_now_is_olver) y_now = u_olver_mode(mode, chi_now, abs(sh))
-                        w_prev = y_now*(num_a*s2 - num_b)/s2
-                        y_prev = y_now
-                        substeps_done = substeps_done + 1
-                        chi_now = chi0 + substeps_done*sgndelchi
-                        dsh = dsh + alpha_sh*sh
-                        sh = sh + dsh
-                        s2 = sh*sh
-                        d_num = 1._dl/(num_a*s2 - num_b)
-                        y_now = u_olver_mode(mode, chi_now, abs(sh))
-                        y_now_is_olver = .true.
-                        w1 = y_now*(num_a*s2 - num_b)/s2
-                        c_now = 2._dl + (num_b12 - num_e12*s2)*d_num
-                        sub_left = sub_left - 1
-                        ! Plain substeps before the next re-seed at the next multiple of rebootstrap_interval
-                        ! (interval - 2 after substep 1, then interval - 1; none if the interval is 1)
-                        plain_left = (substeps_done/rebootstrap_interval + 1)*rebootstrap_interval &
-                            - substeps_done - 1
-                        if (check_cutoff) then
-                            if (NumerovCutOff(isgn, chi_now, chiDispTop, sgndelchi, y_now, y_prev, &
-                                w1*sh*d_num, minphi)) then
-                                chi_now = 0._dl
-                                exit int_steps
-                            end if
+        ! Substep m (counted from 1 over the whole range) re-seeds both Numerov values from Olver at m = 1
+        ! and at multiples of rebootstrap_interval; between them are runs of plain substeps.
+        ! Local copies of the intent(inout) chi and y1, so the hot loop keeps them in registers.
+        substeps_done = 0
+        plain_left = 0
+        chi0 = chi
+        chi_now = chi
+        y_now = y1
+        y_now_is_olver = .true.
+        int_steps: do i = 1, nIntSteps
+            sub_left = nSubSteps
+            do while (sub_left > 0)
+                if (plain_left == 0) then
+                    ! Re-seed: u from Olver at chi_now (unless y_now already is) and at the next chi
+                    if (.not. y_now_is_olver) y_now = u_olver_mode(mode, chi_now, abs(sh))
+                    w_prev = y_now*(num_a*s2 - num_b)/s2
+                    y_prev = y_now
+                    substeps_done = substeps_done + 1
+                    chi_now = chi0 + substeps_done*sgndelchi
+                    dsh = dsh + alpha_sh*sh
+                    sh = sh + dsh
+                    s2 = sh*sh
+                    d_num = 1._dl/(num_a*s2 - num_b)
+                    y_now = u_olver_mode(mode, chi_now, abs(sh))
+                    y_now_is_olver = .true.
+                    w1 = y_now*(num_a*s2 - num_b)/s2
+                    c_now = 2._dl + (num_b12 - num_e12*s2)*d_num
+                    sub_left = sub_left - 1
+                    ! Plain substeps before the next re-seed at the next multiple of rebootstrap_interval
+                    ! (interval - 2 after substep 1, then interval - 1; none if the interval is 1)
+                    plain_left = (substeps_done/rebootstrap_interval + 1)*rebootstrap_interval &
+                        - substeps_done - 1
+                    if (check_cutoff) then
+                        if (NumerovCutOff(isgn, chi_now, chiDispTop, sgndelchi, y_now, y_prev, &
+                            w1*sh*d_num, minphi)) then
+                            chi_now = 0._dl
+                            exit int_steps
                         end if
-                    else if (check_cutoff) then
-                        ! Plain substep with the cut-off tests
-                        y_prev = y_now
-                        substeps_done = substeps_done + 1
-                        chi_now = chi0 + substeps_done*sgndelchi
+                    end if
+                else if (check_cutoff) then
+                    ! Plain substep with the cut-off tests
+                    y_prev = y_now
+                    substeps_done = substeps_done + 1
+                    chi_now = chi0 + substeps_done*sgndelchi
+                    dsh = dsh + alpha_sh*sh
+                    sh = sh + dsh
+                    s2 = sh*sh
+                    d_num = 1._dl/(num_a*s2 - num_b)
+                    w_next = c_now*w1 - w_prev
+                    w_prev = w1
+                    w1 = w_next
+                    c_now = 2._dl + (num_b12 - num_e12*s2)*d_num
+                    y_now = w1*s2*d_num
+                    y_now_is_olver = .false.
+                    sub_left = sub_left - 1
+                    plain_left = plain_left - 1
+                    if (NumerovCutOff(isgn, chi_now, chiDispTop, sgndelchi, y_now, y_prev, &
+                        w1*sh*d_num, minphi)) then
+                        chi_now = 0._dl
+                        exit int_steps
+                    end if
+                else
+                    ! Run of plain substeps with no tests or branches
+                    n_run = min(sub_left, plain_left)
+                    do step_ix = 1, n_run
                         dsh = dsh + alpha_sh*sh
                         sh = sh + dsh
                         s2 = sh*sh
@@ -3909,49 +3643,27 @@
                         w_prev = w1
                         w1 = w_next
                         c_now = 2._dl + (num_b12 - num_e12*s2)*d_num
-                        y_now = w1*s2*d_num
-                        y_now_is_olver = .false.
-                        sub_left = sub_left - 1
-                        plain_left = plain_left - 1
-                        if (NumerovCutOff(isgn, chi_now, chiDispTop, sgndelchi, y_now, y_prev, &
-                            w1*sh*d_num, minphi)) then
-                            chi_now = 0._dl
-                            exit int_steps
-                        end if
-                    else
-                        ! Run of plain substeps with no tests or branches
-                        n_run = min(sub_left, plain_left)
-                        do step_ix = 1, n_run
-                            dsh = dsh + alpha_sh*sh
-                            sh = sh + dsh
-                            s2 = sh*sh
-                            d_num = 1._dl/(num_a*s2 - num_b)
-                            w_next = c_now*w1 - w_prev
-                            w_prev = w1
-                            w1 = w_next
-                            c_now = 2._dl + (num_b12 - num_e12*s2)*d_num
-                        end do
-                        y_now_is_olver = .false.
-                        substeps_done = substeps_done + n_run
-                        chi_now = chi0 + substeps_done*sgndelchi
-                        sub_left = sub_left - n_run
-                        plain_left = plain_left - n_run
-                    end if
-                end do
-                phi_vals(i + 1) = w1*sh*d_num
-            end do int_steps
+                    end do
+                    y_now_is_olver = .false.
+                    substeps_done = substeps_done + n_run
+                    chi_now = chi0 + substeps_done*sgndelchi
+                    sub_left = sub_left - n_run
+                    plain_left = plain_left - n_run
+                end if
+            end do
+            IV%phi_vals(i + 1) = w1*sh*d_num
+        end do int_steps
 
-            chi = chi_now
-            if (y_now_is_olver .or. chi_now == 0._dl) then
-                y1 = y_now
-            else
-                y1 = w1*s2*d_num
-            end if
-            last_ix = i
+        chi = chi_now
+        if (y_now_is_olver .or. chi_now == 0._dl) then
+            y1 = y_now
+        else
+            y1 = w1*s2*d_num
         end if
+        last_ix = i
     end if
 
-    call AddRangeSources(IV, phi_vals, last_ix, start_n, isgn, dchisource, out)
+    call AddRangeSources(IV, last_ix, start_n, isgn, dchisource, out)
 
     end subroutine DoRangeInt
 
@@ -3982,23 +3694,6 @@
     RangeIntSkipped = num2*max(1._dl, IntAccuracyBoost) < dchisource .and. (.not. WantLateTime .or. UseLimber(l))
 
     end function RangeIntSkipped
-
-    logical function RangeUsesNearFlat(l, nu, chi_max_range, near_flat_boost, use_shifted_nu_near_flat)
-    ! Whether DoRangeInt fills phi from the near-flat approximations for a range with max |chi| chi_max_range,
-    ! and if so whether by the shifted-nu (rather than small-chi) map
-    integer, intent(in) :: l
-    real(dl), intent(in) :: nu, chi_max_range, near_flat_boost
-    logical, intent(out) :: use_shifted_nu_near_flat
-
-    use_shifted_nu_near_flat = .false.
-    RangeUsesNearFlat = UseNearFlatSmallChiApprox(l, nu, chi_max_range, near_flat_boost)
-    if (RangeUsesNearFlat) then
-        use_shifted_nu_near_flat = enable_shifted_nu_scalar_approx .and. &
-            UseShiftedNuNearFlatIntegration(l, nu, chi_max_range, near_flat_boost)
-        RangeUsesNearFlat = use_shifted_nu_near_flat .or. enable_near_flat_smallchi_integration
-    end if
-
-    end function RangeUsesNearFlat
 
     integer function NumerovRebootstrapInterval(l, nu, IntAccuracyBoost) result(rebootstrap_interval)
     ! Numerov substeps between re-seeds from Olver in DoRangeInt
@@ -4031,42 +3726,35 @@
 
     end function NumerovRebootstrapInterval
 
-    subroutine AddRangeSources(IV, phi_vals, last_ix, start_n, isgn, dchisource, out)
+    subroutine AddRangeSources(IV, last_ix, start_n, isgn, dchisource, out)
     ! Trapezoid rule for the integral of source*phi over the last_ix source time steps from start_n
-    ! (going down in time step index for isgn > 0), with phi_vals at those steps; out is overwritten.
-    type(IntegrationVars), intent(in) :: IV
+    ! (going down in time step index for isgn > 0), with IV%phi_vals the values at those steps; out is overwritten.
+    type(IntegrationVars), intent(inout) :: IV
     integer, intent(in) :: last_ix, start_n, isgn
-    real(dl), intent(inout) :: phi_vals(:)
     real(dl), intent(in) :: dchisource
     real(dl), intent(out) :: out(ThisSources%SourceNum)
-    integer :: step_ix, src_ix
-    real(dl) :: phi
+    integer :: i, first
+    real(dl) :: tmp
 
     out = 0._dl
     if (last_ix > 0) then
-        phi_vals(1) = 0.5_dl*phi_vals(1)
+        IV%phi_vals(1) = 0.5_dl*IV%phi_vals(1)
         ! phi = 0 at tau0 (chi=0), so the last step before it has full weight to include the final interval
         if (last_ix > 1 .and. .not. (isgn < 0 .and. start_n + last_ix - 1 == State%TimeSteps%npoints - 1)) &
-            phi_vals(last_ix) = 0.5_dl*phi_vals(last_ix)
+            IV%phi_vals(last_ix) = 0.5_dl*IV%phi_vals(last_ix)
 
-        src_ix = start_n
-
-        if (ThisSources%SourceNum == 3) then
-            do step_ix = 1, last_ix
-                phi = phi_vals(step_ix)
-
-                out(1) = out(1) + phi*IV%Source_q(src_ix, 1)
-                out(2) = out(2) + phi*IV%Source_q(src_ix, 2)
-                out(3) = out(3) + phi*IV%Source_q(src_ix, 3)
-
-                src_ix = src_ix - isgn
+        first = start_n
+        if (isgn > 0) then
+            ! Put in order of time step
+            do i = 1, last_ix/2
+                tmp = IV%phi_vals(i)
+                IV%phi_vals(i) = IV%phi_vals(last_ix + 1 - i)
+                IV%phi_vals(last_ix + 1 - i) = tmp
             end do
-        else
-            do step_ix = 1, last_ix
-                out = out + phi_vals(step_ix)*IV%Source_q(src_ix, :)
-                src_ix = src_ix - isgn
-            end do
+            first = start_n - last_ix + 1
         end if
+        call SumSources(last_ix, IV%phi_vals, IV%Source_q(first, 1), IV%Source_q(first, 2), out(1), out(2))
+        if (ThisSources%SourceNum == 3) out(3) = SumSource(last_ix, IV%phi_vals, IV%Source_q(first, 3))
     end if
 
     out = out*dchisource*State%curvature_radius
@@ -4154,14 +3842,12 @@
     real(dl) y_prev, y_next, y2_est, q_prev, q_next
     real(dl), parameter :: MINPHI1 = 1.d-6 ! cut-off point for small phi l=1
     real(dl) out(ThisSources%SourceNum)
-    real(dl), pointer, contiguous :: phi_vals(:)
     real(dl) IntAccuracyBoost
     real(dl) h2_12, ch, step_c, step_s, step_s_for_ch, sh_new, ch_new
     logical need_y2
     logical, intent(in) :: y1_is_olver
     real(dl) chi_now, y_now
 
-    phi_vals => IV%phi_vals
     if (nend == nstart) then
         out = 0
         return
@@ -4231,7 +3917,7 @@
     if (.not. y1_is_olver) y1 = u_olver(l, K, nu, chi)
     phi = y1/sh
     out = 0
-    phi_vals(1) = phi
+    IV%phi_vals(1) = phi
 
     nIntSteps = isgn*(nstart - nend)
     if (nIntSteps <= 0) return
@@ -4302,13 +3988,13 @@
         end do
 
         if (chi_now == 0._dl) exit
-        phi_vals(i + 1) = phi
+        IV%phi_vals(i + 1) = phi
     end do
 
     chi = chi_now
     y1 = y_now
 
-    call AddRangeSources(IV, phi_vals, i, nstart, isgn, dchisource, out)
+    call AddRangeSources(IV, i, nstart, isgn, dchisource, out)
 
     end subroutine DoRangeIntTensor
 
@@ -4693,7 +4379,8 @@
     if (allocated(window_qmax_l)) deallocate(window_qmax_l)
     if (allocated(window_q_resolved)) deallocate(window_q_resolved)
     if (allocated(l_sample_cmb)) deallocate(l_sample_cmb)
-    if (allocated(near_flat_chi)) deallocate(near_flat_chi, near_flat_time_weight)
+    if (allocated(curved_chi)) deallocate(curved_chi, curved_time_weight, nonflat_x_start, &
+        curved_step2, curved_angular_step2)
 
     end subroutine CAMBMain_Free
 

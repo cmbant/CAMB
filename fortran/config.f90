@@ -18,9 +18,7 @@
 
     integer :: AccuracyTarget = 1 ! if >0 enable targeted accuracy improvements
 
-    logical :: enable_do_near_flat_integration = .true.
-    logical :: enable_near_flat_smallchi_integration = .true.
-    logical :: enable_shifted_nu_scalar_approx = .true.
+    logical :: enable_olver_map_integration = .true.
     logical :: enable_olver_source_integration = .false.
     ! Evolve groups of neighbouring scalar k modes together, vectorizing over modes (equations_batch.f90).
     ! Results differ from evolving each mode separately at about the level of the integration tolerance.
