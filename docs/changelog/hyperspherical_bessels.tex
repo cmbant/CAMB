@@ -908,7 +908,9 @@ two short polynomials and the interpolation of the flat table, which vectorize.
 \code{DoOlverMapIntegration} uses this for scalar and tensor sources, for modes where
 the leading map is accurate enough (\code{OlverMapTable_ValidFor}):
 \begin{itemize}
-\item \(\chi_{\max}<1.5\) in closed models, and \(\chi_{\max}<2.6\) in open models;
+\item \(\chi_{\max}\le1.5\) in closed models, and \(\chi_{\max}\le2.6\) in open models
+(otherwise the flat table is not made, and long late-time steps are dropped where the
+lensing potential uses Limber, or if there is no lensing);
 \item the turning point is not much beyond \(\chi_{\max}\) (otherwise the mode is negligible);
 \item the pointwise evaluation would also use the leading map (it is not one of the closed
 endpoint modes in Sec.~\ref{sec:closed-endpoint}, or an open mode with small \(\nu/l\)), or
@@ -1362,7 +1364,7 @@ Mathematical quantity & Code name or code path \\
 \(\phi_l^\nu=u/\SK\) & \code{phi_olver}; in source integration \code{phi=y1/sh} \\
 \(Q=l(l+1)/\SK^2-\nu^2\) & \code{q_now}, \code{q_prev}, \code{q_next} for tensors; scalars step \code{w1} \(=(1-\eta^2Q/12)u\) \\
 \(z(\chi),A(\chi)\) & \code{compute_olver_z_amp} / \code{compute_olver_z_amp_smallchi} \\
-\(F,D\) small-\(\chi\) map & \code{F0,F2,F4,D0,D2,D4} polynomial coefficients \\
+\(F\), \(F/\sqrt{D}\) small-\(\chi\) map & \code{OlverMapTable} polynomial coefficients \\
 Flat Bessel lookup & \code{BessRanges}, \code{bessel_horner}, \code{BJL} \\
 Second-order Airy fallback & high-\(l\) pointwise fallback before \code{phi_recurs} \\
 Recursive fallback & \code{phi_recurs} \\
