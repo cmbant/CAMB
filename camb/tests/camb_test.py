@@ -1930,6 +1930,51 @@ class CambTest(unittest.TestCase):
         lensed = correlations.lensed_gradient_cls(cls, clpp[:301], lmax=400, use_lensing_template=True)
         self.assertEqual(lensed.shape, (401, 8))
 
+    def testLensedClDerivatives(self):
+        # derivatives of the lensed and lensed gradient spectra against the functions giving the spectra
+        lmax = 500
+        template = correlations._lensing_template()[: lmax + 1]
+        cls, clpp = template[:, :4].copy(), template[:, 4]
+        cls[2:, 2] = 0.1 * cls[2:, 1]
+        ls = np.arange(lmax + 1)
+        dlogphi = 0.01 * (1 + 0.5 * np.sin(ls / 30))
+        for theta_max in (np.pi / 32, None):
+            kwargs = {"theta_max": theta_max}
+            for spectra, derivatives, derivative_unlensed, source, unlensed_ix in [
+                (
+                    correlations.lensed_cls,
+                    correlations.lensed_cl_derivatives,
+                    correlations.lensed_cl_derivative_unlensed,
+                    [0, 1, 1, 3],
+                    [0, 1, 2, 3],
+                ),
+                (
+                    correlations.lensed_gradient_cls,
+                    correlations.lensed_gradient_cl_derivatives,
+                    correlations.lensed_gradient_cl_derivative_unlensed,
+                    [0, 1, 1, 1, 3, 3, 0, 0],
+                    [0, 1, 2, None, 3, None, 0, 0],
+                ),
+            ]:
+                dcl = derivatives(cls, clpp, lmax_lensed=400, **kwargs)
+                self.assertEqual(dcl.shape, (len(source), 401, lmax + 1))
+                up, down = (spectra(cls, clpp * np.exp(sign * dlogphi), **kwargs) for sign in (1, -1))
+                diff = (up - down)[1:401].T / 2
+                scale = np.max(np.abs(diff), axis=1, keepdims=True)
+                self.assertLess(np.max(np.abs((dcl @ dlogphi)[:, 1:] - diff) / scale), 1e-4)
+
+                dcl = derivative_unlensed(clpp, **kwargs)
+                diff = spectra(cls, clpp, **kwargs)[1:].T
+                res = np.array([d @ cls[:, j] for d, j in zip(dcl, source)])
+                res[1:3] += dcl[2:0:-1] @ cls[:, 2]
+                if len(source) == 8:
+                    res[3] -= dcl[3] @ cls[:, 2]
+                for i, j in enumerate(unlensed_ix):
+                    if j is not None:
+                        diff[i] -= cls[1:, j]
+                scale = np.max(np.abs(diff), axis=1, keepdims=True)
+                self.assertLess(np.max(np.abs(res[:, 1:] - diff) / scale), 1e-7)
+
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)
         clpp[1:201] = 1e-7
