@@ -253,7 +253,7 @@
     real(dl), intent(out) :: x_HI, x_HeI
 
     x_HI = 1 - min(xe, 1._dl)
-    x_HeI = 1 - min(max((xe - 1)/fHe, 0._dl), 1._dl)
+    x_HeI = 1 - min(max((xe - 1)/max(fHe, tiny(fHe)), 0._dl), 1._dl)
 
     end subroutine TRecombinationModel_neutral_fractions
 

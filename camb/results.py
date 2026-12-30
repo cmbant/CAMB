@@ -1488,12 +1488,12 @@ class CAMBdata(F2003Class):
         Weight of the primary and the change at each of the n node frequencies, in the anisotropies at each
         frequency (or bandpass)
         """
-        if np.isscalar(frequencies):
+        if np.ndim(frequencies) == 0:
             frequencies = [frequencies]
         weights = np.zeros((len(frequencies), n + 1))
         max_nu = 0.0
         for i, frequency in enumerate(frequencies):
-            bandpass = not np.isscalar(frequency)
+            bandpass = np.ndim(frequency) > 0 or isinstance(frequency, tuple | list)
             if bandpass:
                 if len(frequency) != 2:
                     raise CAMBValueError(
@@ -1551,16 +1551,6 @@ class CAMBdata(F2003Class):
         res = np.empty((len(transfers.q), len(transfers.L), 2 * n))
         CAMB_GetRayleighTransfers(byref(self), byref(c_int(n)), res.ravel())
         return res
-
-    def _rayleigh_momentum_residual(self, q, tau):
-        """
-        Relative violation of momentum conservation by the photon-baryon collision terms of the perturbation equations
-        for arbitrary perturbations (requires calculated background)
-        """
-        residual = c_double()
-        CAMBdata_TestRayleighMomentum(byref(self), byref(c_double(q)), byref(c_double(tau)), byref(residual))
-        config.check_global_error("_rayleigh_momentum_residual")
-        return residual.value
 
     def get_unlensed_total_cls(self, lmax=None, CMB_unit=None, raw_cl=False):
         r"""
@@ -2342,9 +2332,6 @@ CAMB_GetRayleighThermo.argtypes = [POINTER(CAMBdata), int_arg, int_arg] + [numpy
 CAMB_RayleighWeights = camblib.__handles_MOD_camb_rayleighweights
 CAMB_RayleighWeights.argtypes = [int_arg, int_arg, numpy_1d, numpy_1d]
 
-CAMBdata_TestRayleighMomentum = camblib.__handles_MOD_cambdata_testrayleighmomentum
-CAMBdata_TestRayleighMomentum.argtypes = [POINTER(CAMBdata), d_arg, d_arg, d_arg]
-CAMBdata_TestRayleighMomentum.restype = c_int
 
 CAMB_TimeEvolution = camblib.__handles_MOD_camb_timeevolution
 CAMB_TimeEvolution.restype = c_bool

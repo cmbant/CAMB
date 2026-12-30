@@ -89,6 +89,8 @@ Some models and options change by more:
 
 - `PTHalofit` non-linear model, using one-loop perturbation theory on quasi-linear scales and HMcode on smaller scales. The
   default model has not changed ([note](docs/changelog/2026-12-24-perturbation-theory.md)).
+- Rayleigh scattering of the CMB in flat models, using `set_rayleigh`, with spectra at any frequencies from
+  `get_rayleigh_cls`.
 - Warm dark matter, with new `set_cosmology` parameters `omwdmh2` and `m_wdm`.
 - Bispectra: equilateral and orthogonal primordial shapes, and Fisher matrices in any build. The new `docs/CMBlensing.ipynb`
   notebook has examples.

@@ -4701,7 +4701,6 @@
     integer, dimension(2, 2), parameter :: ind = reshape([1, 3, 3, 2], shape(ind))
     ! use verbose form above for gfortran consistency  [[1,3],[3,2]]
     type(lSamples) :: lCMB
-    real(dl), allocatable :: total(:)
 
     ! Note using log interpolation is worse
 
@@ -4719,31 +4718,14 @@
             if (allocated(iCl_rayleigh)) then
                 n = ubound(iCl_rayleigh, 3)
                 allocate(State%CLdata%Cl_rayleigh(CP%Min_l:CP%Max_l, CT_Temp:CT_Cross, 0:n, 0:n), source=0._dl)
-                ! Interpolate the total spectra at each node (which are similar to the primary), and then get the changes
-                associate(Cl => State%CLdata%Cl_rayleigh)
-                    do j = 0, n
-                        do i = 0, n
-                            do k = CT_Temp, CT_Cross
-                                if (k == CT_B) cycle
-                                total = iCl_rayleigh(:, k, 0, 0)
-                                if (i > 0) total = total + iCl_rayleigh(:, k, i, 0)
-                                if (j > 0) total = total + iCl_rayleigh(:, k, 0, j)
-                                if (i > 0 .and. j > 0) total = total + iCl_rayleigh(:, k, i, j)
-                                call lCMB%InterpolateClArrTemplated(CMBSamples(total), Cl(lSet%lmin, k, i, j), &
-                                    lCMB%nl, merge(C_Cross, k, k == CT_Cross))
-                            end do
+                do j = 0, n
+                    do i = 0, n
+                        do k = CT_Temp, CT_Cross
+                            call lCMB%InterpolateClArr(CMBSamples(iCl_rayleigh(:, k, i, j)), &
+                                State%CLdata%Cl_rayleigh(lSet%lmin, k, i, j))
                         end do
                     end do
-                    do j = 1, n
-                        do i = 1, n
-                            Cl(:, :, i, j) = Cl(:, :, i, j) - Cl(:, :, i, 0) - Cl(:, :, 0, j) + Cl(:, :, 0, 0)
-                        end do
-                    end do
-                    do i = 1, n
-                        Cl(:, :, i, 0) = Cl(:, :, i, 0) - Cl(:, :, 0, 0)
-                        Cl(:, :, 0, i) = Cl(:, :, 0, i) - Cl(:, :, 0, 0)
-                    end do
-                end associate
+                end do
                 ! Primary spectra exactly as Cl_scalar
                 associate(primary => State%CLdata%Cl_rayleigh(:, :, 0, 0))
                     primary(:, CT_Temp:CT_E) = State%CLdata%Cl_scalar(:, C_Temp:C_E)

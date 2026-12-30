@@ -63,22 +63,25 @@ Conventions
 Accuracy and limitations
 ------------------------
 
-Interpolation in frequency with the default ``num_nodes=3`` gives errors of at most about :math:`2\times 10^{-4}`
-of the Rayleigh signal up to 800 GHz, increasing to :math:`2\times 10^{-3}` at 900 GHz. ``num_nodes=4`` can be used up to 1000 GHz, and
-``num_nodes=2`` is faster and accurate to 2% of the signal up to 800 GHz. A warning is logged for higher frequencies than
-are accurate, and frequencies above 1200 GHz are not allowed.
+Interpolation in frequency with the default ``num_nodes=3`` gives errors of at most about :math:`2\times 10^{-4}` of the
+Rayleigh signal up to 800 GHz, increasing to :math:`2\times 10^{-3}` at 900 GHz. ``num_nodes=4`` can be used up to 1000
+GHz, and ``num_nodes=2`` is faster, with errors up to 3% of the signal to 800 GHz. A warning is logged for higher
+frequencies than are accurate, and frequencies above 1200 GHz are not allowed.
 
-A bandpass is usually well approximated by a single effective frequency :math:`\langle\nu^4\rangle^{1/4}`, but not by its
-central frequency.
+At default accuracy the total error is larger, mostly from interpolation in :math:`\ell`: about 1% (rms) of the EE
+Rayleigh signal at :math:`30 < \ell < 1000`, largest near the minimum of the primary EE at :math:`\ell\approx 220`, and
+less than 0.3% for TT and TE. It is reduced by increasing ``lSampleBoost``.
 
-For lensed BB, set ``lmax`` to 2000 or more: the lensing calculation needs the spectra above the maximum
-multipole, and these are extrapolated less accurately than the primary (errors of a few percent of the Rayleigh BB
-signal for ``lmax=1200``).
-The calculation is a few times slower than without Rayleigh scattering.
+A bandpass is usually well approximated by a single effective frequency :math:`\langle\nu^4\rangle^{1/4}`, but not by
+its central frequency.
 
-Not supported: non-flat models (but see below), vector modes, 21cm ``line_reionization``, correlations of the frequency-dependent
-CMB with the lensing potential, source windows or custom sources, and output of the frequency-dependent spectra
-from the command line program.
+For lensed BB, set ``lmax`` to 1200 or more: the lensing calculation needs the spectra above the maximum multipole,
+which are extrapolated. The error in the Rayleigh BB signal is then below 1%, but about 10% for ``lmax=800`` and over
+30% for ``lmax=500``. The calculation is a few times slower than without Rayleigh scattering.
+
+Not supported: non-flat models (but see below), vector modes, 21cm ``line_reionization``, correlations of the
+frequency-dependent CMB with the lensing potential, source windows or custom sources, and output of the
+frequency-dependent spectra from the command line program.
 
 Non-flat models
 ---------------
@@ -108,6 +111,6 @@ applied to the spectra of the non-flat model calculated without Rayleigh scatter
    cls[2:] += (flat_rayleigh - flat)[2:] * norm(primary) / norm(flat)
 
 It is important to match ``thetastar`` rather than ``H0``. For :math:`|\Omega_K| \le 0.005` the lensed scalar Rayleigh
-signal is then accurate to better than 0.5% (rms at :math:`30 \le \ell \le 2300`), and for
-:math:`|\Omega_K| = 0.02` to better than 1% for TT, EE and BB and 2% for TE. Most of the error is from the difference in the lensing
-potential, so unlensed spectra are more accurate.
+signal is then accurate to about 0.5% or better (rms at :math:`30 \le \ell \le 2300`), and for :math:`|\Omega_K| = 0.02`
+to about 1% for TT, EE and BB and 2% for TE. Most of the error is from the difference in the lensing potential, so
+unlensed spectra are more accurate.

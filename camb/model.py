@@ -557,9 +557,10 @@ class CAMBparams(F2003Class):
         of Rayleigh scattering on the baryons if baryon_coupling is True.
 
         :param num_nodes: number of node frequencies at which the photon perturbations are calculated, from which those
-                          at other frequencies are interpolated, or 0 to turn Rayleigh scattering off. The default 3
-                          is accurate to about 2e-4 of the Rayleigh signal up to 800 GHz (and 2e-3 at 900 GHz),
-                          4 can be used up to 1000 GHz, and 2 is faster with 2% accuracy up to 800 GHz.
+                          at other frequencies are interpolated, or 0 to turn Rayleigh scattering off. The
+                          interpolation error of the default 3 is about 2e-4 of the Rayleigh signal up to 800 GHz
+                          (and 2e-3 at 900 GHz); 4 can be used up to 1000 GHz, and 2 is faster, with up to 3%
+                          error to 800 GHz. For other errors see :ref:`rayleigh`.
         :param baryon_coupling: include the effect of Rayleigh scattering on the baryons and metric
         :param helium_ratio: Rayleigh cross section of neutral helium divided by that of neutral hydrogen (0 to 1)
         :return: self
@@ -571,6 +572,7 @@ class CAMBparams(F2003Class):
         self.Rayleigh.num_nodes = num_nodes
         self.Rayleigh.baryon_coupling = baryon_coupling
         self.Rayleigh.helium_ratio = helium_ratio
+        self.Rayleigh.test_frequency = 0
         return self
 
     def set_initial_power_function(

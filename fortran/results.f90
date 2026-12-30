@@ -817,7 +817,7 @@
     if (.not. any(P%Rayleigh%num_nodes == [0, 2, 3, 4])) &
         call GlobalError('Rayleigh num_nodes must be 0, 2, 3 or 4', error_unsupported_params)
     if (P%Rayleigh%num_nodes /= 0 .or. P%Rayleigh%test_frequency /= 0) then
-        if (abs(P%omk) > OmegaKFlat) &
+        if (P%Rayleigh%num_nodes /= 0 .and. abs(P%omk) > OmegaKFlat) &
             call GlobalError('Rayleigh scattering is only supported in flat models. For small curvature, use the ' // &
             'fractional change in a flat model with the same thetastar (see Non-flat models in the Rayleigh docs)', &
             error_unsupported_params)
@@ -828,6 +828,8 @@
             error_unsupported_params)
         if (.not. (P%Rayleigh%helium_ratio >= 0 .and. P%Rayleigh%helium_ratio <= 1)) &
             call GlobalError('Rayleigh helium_ratio must be between 0 and 1', error_unsupported_params)
+        if (.not. P%Rayleigh%test_frequency >= 0) &
+            call GlobalError('Rayleigh test_frequency must not be negative', error_unsupported_params)
     end if
     if (.not. P%WantCls) return
     if (P%Min_l < 1 .or. P%Min_l > 2) call GlobalError('min_l must be 1 or 2', error_unsupported_params)

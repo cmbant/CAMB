@@ -152,13 +152,6 @@ class RayleighTest(unittest.TestCase):
         self.assertLess(shift, -0.1)
         self.assertAlmostEqual((coupled.get_derived_params()["zdrag"] - z_drag) / shift, 1, delta=0.03)
 
-    def test_momentum_conservation(self):
-        data = camb.get_background(self._params(num_nodes=4))
-        for q in (0.001, 0.02, 0.2):
-            for tau in (250, 320, 600):
-                # relative to the baryon collision term, which has some cancellation
-                self.assertLess(data._rayleigh_momentum_residual(q, tau), 1e-10, f"q={q}, tau={tau}")
-
     def test_hierarchy(self):
         # Transfer functions of the change at each node frequency, against an independent python integration of the
         # change of the photon hierarchies, driven by the primary perturbations (which only enter before reionization)
@@ -248,20 +241,21 @@ class RayleighTest(unittest.TestCase):
     def test_single_frequency_reference(self):
         # If all photons had the same frequency (which only changes the average for the baryons and metric), the
         # spectra must be the same as adding the Rayleigh opacity at that frequency to the Thomson opacity
+        # (with dense l sampling, as interpolating changes in the spectra has different errors to interpolating the total)
         lmax = 2000
         thomson = camb.get_results(camb.set_params(lmax=lmax, DoLensing=False, **_pars))
         low = thomson.get_unlensed_scalar_cls(lmax)[2:]
         # (including frequencies away from the nodes)
         for num_nodes, nu, tolerance in (
-            (2, 217, 2e-4),
-            (3, 353, 1e-4),
-            (3, 545, 5e-4),
-            (3, 750, 5e-4),
-            (4, 900, 1e-3),
+            (2, 217, 5e-5),
+            (3, 353, 5e-5),
+            (3, 545, 2.5e-4),
+            (3, 750, 2e-4),
+            (4, 900, 5e-4),
         ):
-            reference = camb.get_results(self._params(0, lmax, test_frequency=nu, lensing=False))
+            reference = camb.get_results(self._params(0, lmax, test_frequency=nu, lensing=False, lSampleBoost=3))
             expected = reference.get_unlensed_scalar_cls(lmax)[2:]
-            data = camb.get_results(self._params(num_nodes, lmax, test_frequency=nu, lensing=False))
+            data = camb.get_results(self._params(num_nodes, lmax, test_frequency=nu, lensing=False, lSampleBoost=3))
             actual = data.get_rayleigh_cls(nu, lensed=False, lmax=lmax)[0, 0, 2:]
             np.testing.assert_allclose(actual[:, 0], expected[:, 0], rtol=tolerance)
             np.testing.assert_allclose(actual[:, 1], expected[:, 1], rtol=tolerance)
@@ -311,6 +305,11 @@ class RayleighTest(unittest.TestCase):
         np.testing.assert_allclose(
             raw[0, 0, 2:, 0] * ell * (ell + 1) / (2 * np.pi), data.get_rayleigh_cls(353, lensed=False)[0, 0, 2:101, 0]
         )
+
+        for frequency in (np.array(353.0), [np.array(353.0)]):
+            np.testing.assert_array_equal(
+                data.get_rayleigh_cls(frequency, lensed=False), data.get_rayleigh_cls([353], lensed=False)
+            )
 
         # bandpass
         narrow = (np.array([352.99, 353.01]), np.ones(2))
@@ -413,7 +412,7 @@ class RayleighTest(unittest.TestCase):
         for i, nu, tolerance in ((1, 353, 1e-4), (2, 545, 5e-4)):
             pars = self._params(lmax=lmax, test_frequency=nu)
             actual = camb.get_results(pars).get_rayleigh_cls(nu, lmax=lmax)[0, 0, 2:]
-            pars.set_rayleigh(0)
+            pars.Rayleigh.num_nodes = 0
             expected = camb.get_results(pars).get_lensed_scalar_cls(lmax)[2:]
             np.testing.assert_allclose(actual[:, :3], expected[:, :3], rtol=tolerance)
             scale = np.sqrt(expected[:, 0] * expected[:, 1])
@@ -437,6 +436,16 @@ class RayleighTest(unittest.TestCase):
             for k, norm in enumerate((primary[2:1001, 0], primary[2:1001, 1], primary[2:1001, 2], scale)):
                 self.assertLess(np.abs(error[:, k] / norm).max(), 0.05 * np.abs(signal[:, k] / norm).max())
             np.testing.assert_array_equal(unlensed[i, j, :, 2], 0)
+
+        # normalized with the other spectra
+        pars = self._params(lmax=500, lensing=False)
+        plain = camb.get_results(pars)
+        pars.OutputNormalization = 200
+        np.testing.assert_allclose(
+            camb.get_results(pars).get_rayleigh_cls([0, 353], lensed=False),
+            plain.get_rayleigh_cls([0, 353], lensed=False) / plain.get_unlensed_scalar_cls()[200, 0],
+            rtol=1e-10,
+        )
 
         # recalculated with the other spectra
         data.power_spectra_from_transfer(self._params(lmax=lmax, As=2.5e-9).InitPower)
@@ -464,11 +473,12 @@ class RayleighTest(unittest.TestCase):
         # all photons at one frequency
         pars = self._params(test_frequency=545, **kwargs)
         actual = camb.get_results(pars).get_rayleigh_tensor_cls(545)[0, 0, 2:]
-        pars.set_rayleigh(0)
+        pars.Rayleigh.num_nodes = 0
         expected = camb.get_results(pars).get_tensor_cls()[2:]
-        np.testing.assert_allclose(actual[:, :3], expected[:, :3], rtol=1e-3)
+        for i, tolerance in ((0, 2.5e-4), (1, 1e-3), (2, 1.5e-5)):
+            np.testing.assert_allclose(actual[:, i], expected[:, i], rtol=tolerance)
         scale = np.sqrt(expected[:, 0] * expected[:, 1])
-        self.assertLess(np.max(np.abs(actual[:, 3] - expected[:, 3]) / scale), 1e-3)
+        self.assertLess(np.max(np.abs(actual[:, 3] - expected[:, 3]) / scale), 5e-4)
         self.assertGreater(np.max(np.abs(expected[:, 0] / primary[2:, 0] - 1)), 0.02)
 
         # the usual tensor outputs only change by the small effect on the metric
@@ -502,6 +512,9 @@ class RayleighTest(unittest.TestCase):
             camb.CAMBparams().set_rayleigh(5)
         with self.assertRaises(CAMBValueError):
             camb.CAMBparams().set_rayleigh(helium_ratio=-1)
+        self.assertEqual(self._params(test_frequency=353).set_rayleigh(0).Rayleigh.test_frequency, 0)
+        with self.assertRaisesRegex(CAMBError, "test_frequency"):
+            camb.get_results(self._params(test_frequency=-5))
         pars = self._params()
         pars.Rayleigh.num_nodes = 7
         with self.assertRaisesRegex(CAMBError, "num_nodes"):

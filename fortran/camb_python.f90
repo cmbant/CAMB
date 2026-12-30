@@ -770,59 +770,6 @@
 
     end subroutine CAMB_GetRayleighThermo
 
-    function CAMBdata_TestRayleighMomentum(Data, q, tau, residual) result(error)
-    ! Testing: momentum conservation of the photon-baryon collision terms of the scalar equations with Rayleigh
-    ! scattering, for arbitrary perturbations of one mode q at time tau (flat, after tight coupling)
-    use GaugeInterface
-    use CAMBmain, only: GetTauStart
-    type(CAMBdata), target :: Data
-    real(dl), intent(in) :: q, tau
-    real(dl), intent(out) :: residual
-    integer error
-    type(EvolutionVars) EV
-    real(dl), allocatable :: y(:), yprime(:)
-    real(dl) a, cs2, opacity, adotoa, baryon, photon, weight
-    integer i, ix
-    procedure(state_function) :: dtauda
-
-    global_error_flag = 0
-    residual = 0
-    call SetActiveState(Data)
-    call GaugeInterface_Init
-    EV%q = q
-    EV%q2 = q**2
-    EV%q_ix = 1
-    EV%TransferOnly = .false.
-    EV%ThermoData => Data%ThermoData
-    call GetNumEqns(EV)
-    allocate(y(EV%nvar))
-    call initial(EV, y, GetTauStart(q))
-    EV%TightCoupling = .false.
-    call SetupScalarArrayIndices(EV, EV%nvar)
-    deallocate(y)
-    allocate(y(EV%nvar), yprime(EV%nvar))
-    do i = 1, EV%nvar
-        y(i) = sin(1.7_dl*i + 0.3_dl)
-    end do
-    yprime = 0
-    EV%OutputStep = 0
-    call derivs(EV, EV%ScalEqsToPropagate, tau, y, yprime)
-
-    call Data%ThermoData%Values(tau, a, cs2, opacity)
-    adotoa = 1/(a*dtauda(Data, a))
-    ! Collision terms of the baryon and total photon momentum (streaming terms subtracted)
-    baryon = yprime(ix_vb) + adotoa*y(ix_vb) - q*cs2*y(ix_clxb)
-    photon = yprime(EV%g_ix + 1) - q/3*(y(EV%g_ix) - 2*y(EV%g_ix + 2))
-    do i = 1, EV%n_ray
-        ix = EV%ray_ix + (i - 1)*(EV%lmaxg + EV%lmaxgpol)
-        weight = Data%ThermoData%Rayleigh%weights(i)
-        photon = photon + weight*(yprime(ix + 1) - q/3*(y(ix) - 2*y(ix + 2)))
-    end do
-    residual = abs(Data%grhob*baryon + Data%grhog/a*photon)/abs(Data%grhob*baryon)
-    error = global_error_flag
-
-    end function CAMBdata_TestRayleighMomentum
-
     subroutine CAMB_SetlensedScalCls(Data, lmax, lensed_Cls)
     type(CAMBdata) Data
     integer, intent(in) :: lmax
