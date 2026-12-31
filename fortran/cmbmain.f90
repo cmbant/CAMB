@@ -152,6 +152,11 @@
     ! For skipping late times at high k, see GetLateTimeSkip
     real(dl) :: curved_k_radial
     integer :: curved_n_skip
+
+    ! Largest step of q*tau0 to integrate the C_l of the CMB. The integrand has period at least pi/tau0, and the integral is
+    ! accurate for any smaller step (aliasing starts at the period), so this is 0.84 of it.
+    ! (primordial power oscillating in k faster than cos(6000*k), for k in 1/Mpc, needs IntkAccuracyBoost > 1)
+    real(dl), parameter :: max_dk_tau0 = 2.625_dl
     ! x for each multipole sample below which j_l(x) is negligible
     real(dl), dimension(:), allocatable :: nonflat_x_start
 
@@ -1923,14 +1928,12 @@
     no = nint(400*IntSampleBoost)
     ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed). In closed models nu = q*R are
     ! integers, for curvature radius R: SetClosedkValuesFromArr rounds steps down, so uses every nu if dk*R < 2.
+    ! Its sudden changes of integer step need shorter steps. ThinClosedGrid then uses max_dk_tau0 where possible.
     dk0 = 1.8_dl/max(State%tau0, State%DMt0)/LowQIntBoost
     if (State%closed) then
         dk = 1.875_dl/max(State%tau0, State%DMt0)/IntSampleBoost
     else
-        ! The C_l integrand has period at least pi/tau0. The integral is accurate for any smaller step (aliasing starts
-        ! at the period), so use 0.84 of it. Changes of integer step in closed models need shorter steps.
-        ! (primordial power oscillating in k faster than cos(6000*k), for k in 1/Mpc, needs IntkAccuracyBoost > 1)
-        dk = 2.625_dl/State%tau0/IntSampleBoost
+        dk = max_dk_tau0/State%tau0/IntSampleBoost
     end if
 
     k_max_log = lognum*dk0
@@ -2009,6 +2012,10 @@
         call ThisCT%q%Getdpoints(half_ends=.true.)
         if (nint(ThisCT%q%points(1)*State%curvature_radius) == 3) &
             ThisCT%q%dpoints(1) = 1/State%curvature_radius
+        call CorrectIntegrationWeights(ThisCT%q)
+        if (CP%WantScalars .and. qmax_int > k_max_0 .and. .not. State%resolve_all_transfer_k .and. &
+            CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0) &
+            call ThinClosedGrid(ThisCT%q, IntSampleBoost, min(qmax_int, max_k_dk))
         deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
         allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
             min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
@@ -2016,9 +2023,69 @@
     end if
     if (CP%WantScalars .and. State%num_redshiftwindows > 0 .and. CP%SourceTerms%limber_windows) &
         allocate(ThisCT%Delta_lens_cmb(size(ThisCT%Delta_p_l_k, 2), ThisCT%q%npoints), source=0._dl)
-    call CorrectIntegrationWeights(ThisCT%q)
+    if (.not. State%closed) call CorrectIntegrationWeights(ThisCT%q)
 
     end subroutine SetkValuesForInt
+
+    subroutine ThinClosedGrid(R, boost, max_q)
+    ! Above the reionization scales use a single integer stride in nu = q*radius, with steps up to max_dk_tau0/tau0.
+    ! Abrupt stride changes alias oscillations into C_l. Instead integrate (1-f)*integrand on the original grid and
+    ! f*integrand on the wider grid, merging common nodes. Start before the log ramp.
+    type(TRanges), intent(inout) :: R
+    real(dl), intent(in) :: boost, max_q
+    real(dl), parameter :: start = 205._dl, width = 135._dl
+    real(dl), allocatable :: q(:), weight(:)
+    real(dl) radius, scale, t, f, dw
+    integer stride, last, first, i, n, nu, lo, hi, end_ix
+
+    radius = State%curvature_radius
+    scale = State%tau0/boost
+    stride = int(max_dk_tau0*radius/(State%tau0*max(1._dl, boost)))
+    if (stride < 2 .or. max_q*scale < 1500) return
+    ! Keep the high-q log tail and the end of the linear grid, including its endpoint weights.
+    end_ix = count(R%points(:R%npoints) <= max_q) - 4
+    if (end_ix < 10) return
+    if (R%points(end_ix)*scale <= start + width + 10) return
+    if (nint((R%points(end_ix) - R%points(end_ix - 1))*radius) > stride) return
+    last = nint(R%points(end_ix)*radius)
+    first = last - stride*(ceiling((last - start*radius/scale)/stride) - 1)
+    lo = count(R%points(:R%npoints)*scale <= start)
+    hi = count(R%points(:R%npoints)*scale < start + width)
+    allocate(q(hi + (last - first)/stride + 1 + R%npoints - end_ix))
+    allocate(weight(size(q)))
+    q(:lo) = R%points(:lo)
+    weight(:lo) = R%dpoints(:lo)
+    i = lo + 1
+    n = lo
+    nu = first
+    do while (nu <= last)
+        n = n + 1
+        q(n) = nu/radius
+        if (i <= hi) q(n) = min(q(n), R%points(i))
+        t = min(1._dl, max(0._dl, (q(n)*scale - start)/width))
+        f = t**3*(10 + t*(-15 + 6*t))
+        weight(n) = 0
+        if (nint(q(n)*radius) == nu) then
+            weight(n) = f*stride/radius
+            nu = nu + stride
+        end if
+        if (i <= hi .and. nint(q(n)*radius) == nint(R%points(i)*radius)) then
+            weight(n) = weight(n) + (1 - f)*R%dpoints(i)
+            i = i + 1
+        end if
+    end do
+    q(n + 1:n + R%npoints - end_ix) = R%points(end_ix + 1:R%npoints)
+    weight(n + 1:n + R%npoints - end_ix) = R%dpoints(end_ix + 1:R%npoints)
+    ! Trapezoid and CorrectIntegrationWeights at the join to the unchanged tail.
+    weight(n) = (q(n + 1) - q(n - 1))/2
+    dw = (q(n + 1) - 2*q(n) + q(n - 1))/12
+    weight(n - 1) = weight(n - 1) - dw
+    weight(n + 1) = weight(n + 1) + dw
+    R%npoints = n + R%npoints - end_ix
+    R%points = q(:R%npoints)
+    R%dpoints = weight(:R%npoints)
+
+    end subroutine ThinClosedGrid
 
     subroutine CorrectIntegrationWeights(R)
     ! Correct the trapezoidal weights R%dpoints for changes of step. The leading error of the trapezoidal rule is

@@ -3,8 +3,16 @@
 This is a high-level summary of important user-facing and result-facing changes in CAMB v2. It is not a complete commit log;
 see the GitHub history, and the notes under `docs/changelog/` for tuning, validation and implementation details.
 
+- [Changes since 2.1.1](#changes-since-211)
 - [Changes in 2.1.0](#changes-in-210)
 - [Changes from 1.x to 2.0.5](#changes-from-1x-to-205)
+
+## Changes since 2.1.1
+
+- Non-flat models are 1.4-2 times faster on one thread (closed models most), from fewer time steps in the line of sight integrals, fewer
+  wavenumbers in closed models, and using the damped modes for the multipole hierarchies on all scales. The TT and EE errors in
+  closed models from the sampling in wavenumber are also smaller (they were up to 1e-3).
+- `camb.config.full_hierarchy_lmax` evolves all the multipoles instead of using damped modes, for testing accuracy.
 
 ## Changes in 2.1.0
 

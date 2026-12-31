@@ -3170,6 +3170,24 @@ class CambTest(unittest.TestCase):
             cls.append(camb.get_results(pars).get_source_cls_dict(lmax=300)["W1xW1"][20:])
         np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
 
+    def testClosedWavenumberGrid(self):
+        # Wide steps in the integral over wavenumber for closed models, which must be multiples of 1/(curvature radius)
+        k = np.geomspace(1e-6, 10, 40000)
+        power = 2.1e-9 * (k / 0.05) ** (-0.035) * (1 + 0.05 * np.sin(5000 * k) * np.exp(-((k / 0.06) ** 4)))
+        for omk in (-0.0075, -0.02, -0.08):
+            pars = camb.set_params(H0=67.5, ombh2=0.0224, omch2=0.12, mnu=0, omk=omk, tau=0.054, lmax=1500)
+            pars.DoLensing = False
+            if omk == -0.0075:
+                # oscillations with a shorter period in k
+                pars.InitPower = initialpower.SplinedInitialPower(ks=k, PK=power)
+            cls, num_q = [], []
+            for pars.Accuracy.IntkAccuracyBoost in (1, 3):
+                results = camb.get_results(pars)
+                cls.append(results.get_unlensed_scalar_cls(1500, CMB_unit="muK")[30:, :2])
+                num_q.append(results.get_cmb_transfer_data().q.size)
+            self.assertLess(num_q[0], num_q[1])
+            np.testing.assert_allclose(*cls, rtol=1e-4, err_msg=str(omk))
+
     def testNonFlatLensingLimber(self):
         # The Limber approximation agrees with direct integration, including if last scattering is at chi > pi/2
         # (omk = -0.3)
