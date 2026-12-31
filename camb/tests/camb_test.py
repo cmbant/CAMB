@@ -1931,14 +1931,14 @@ class CambTest(unittest.TestCase):
         self.assertEqual(lensed.shape, (401, 8))
 
     def testLensedClDerivatives(self):
-        from scipy.sparse import csr_array
+        from scipy.sparse import csr_matrix
 
         # derivatives of the lensed and lensed gradient spectra against the functions giving the spectra
         lmax = 500
         template = correlations._lensing_template()[: lmax + 1]
         cls, clpp = template[:, :4].copy(), template[:, 4]
-        cls[2:, 2] = 0.1 * cls[2:, 1]
         ls = np.arange(lmax + 1)
+        cls[2:, 2] = 0.1 * cls[2:, 1] * (1 + np.cos(ls[2:] / 25))
         dlogphi = 0.01 * (1 + 0.5 * np.sin(ls / 30))
         for theta_max in (np.pi / 32, None):
             kwargs = {"theta_max": theta_max}
@@ -1960,6 +1960,8 @@ class CambTest(unittest.TestCase):
             ]:
                 dcl = derivatives(cls, clpp, lmax_lensed=400, **kwargs)
                 self.assertEqual(dcl.shape, (len(source), 401, lmax + 1))
+                np.testing.assert_array_equal(dcl[:, 0], 0)
+                np.testing.assert_array_equal(dcl[:, :, 0], 0)
                 up, down = (spectra(cls, clpp * np.exp(sign * dlogphi), **kwargs) for sign in (1, -1))
                 diff = (up - down)[1:401].T / 2
                 scale = np.max(np.abs(diff), axis=1, keepdims=True)
@@ -1981,12 +1983,14 @@ class CambTest(unittest.TestCase):
                 scale = np.max(np.abs(diff), axis=1, keepdims=True)
                 self.assertLess(np.max(np.abs((dcl @ dlogphi[:401])[:, 1:] - diff) / scale), 1e-4)
                 dcl = derivative_unlensed(clpp, **phi_args)
-                binned = derivative_unlensed(clpp, bin_weights=csr_array(bin_weights[:, :201]), **phi_args)
+                binned = derivative_unlensed(clpp, bin_weights=csr_matrix(bin_weights[:, :201]), **phi_args)
                 np.testing.assert_allclose(binned, dcl @ bin_weights[:, :201].T, rtol=1e-8, atol=1e-13)
                 diff = spectra(cls, clpp, **phi_args)[1:151, 0] - cls[1:151, 0]
                 np.testing.assert_allclose((dcl[0] @ cls[:201, 0])[1:], diff, rtol=0, atol=1e-7 * np.max(np.abs(diff)))
 
                 dcl = derivative_unlensed(clpp, **kwargs)
+                np.testing.assert_array_equal(dcl[:, 0], 0)
+                np.testing.assert_array_equal(dcl[:, :, 0], 0)
                 diff = spectra(cls, clpp, **kwargs)[1:].T
                 res = np.array([d @ cls[:, j] for d, j in zip(dcl, source)])
                 res[1:3] += dcl[2:0:-1] @ cls[:, 2]
@@ -1997,6 +2001,48 @@ class CambTest(unittest.TestCase):
                         diff[i] -= cls[1:, j]
                 scale = np.max(np.abs(diff), axis=1, keepdims=True)
                 self.assertLess(np.max(np.abs(res[:, 1:] - diff) / scale), 1e-7)
+
+    def testLensedClDerivativeLowMultipoles(self):
+        cls = np.ones((13, 4))
+        cls[0] = 0
+        cls[1, 1:] = 0
+        cls[:, 2] *= 0.2
+        clpp = np.zeros(13)
+        clpp[[1, 2, 12]] = 0.001
+        options = {"theta_max": None, "lmax_lensed": 2}
+        for spectra, derivatives, derivative_unlensed in (
+            (correlations.lensed_cls, correlations.lensed_cl_derivatives, correlations.lensed_cl_derivative_unlensed),
+            (
+                correlations.lensed_gradient_cls,
+                correlations.lensed_gradient_cl_derivatives,
+                correlations.lensed_gradient_cl_derivative_unlensed,
+            ),
+        ):
+            dphi = derivatives(cls, clpp, **options)
+            dsky = derivative_unlensed(clpp, **options)
+            step = 1e-4
+            up, down = (spectra(cls, clpp * np.exp(sign * step), **options) for sign in (1, -1))
+            np.testing.assert_allclose(dphi[:, 1:].sum(axis=2).T, (up - down)[1:] / (2 * step), atol=1e-10)
+            delta = spectra(cls, clpp, **options)[1:, 0] - cls[1:3, 0]
+            np.testing.assert_allclose(dsky[0, 1:] @ cls[:, 0], delta, atol=1e-13)
+            if spectra is correlations.lensed_gradient_cls:
+                for dcl in (dphi, dsky):
+                    np.testing.assert_array_equal(dcl[1:6, 1], 0)
+                    np.testing.assert_array_equal(dcl[[3, 5], 2], 0)
+
+            # elements that are not used can be NaN
+            sky, phi = cls.copy(), clpp.copy()
+            sky[0] = sky[1, 1:] = phi[0] = np.nan
+            np.testing.assert_array_equal(derivatives(sky, phi, **options), dphi)
+
+            # a very weak lens above the number of integration points only gives isotropic damping, diagonal in L
+            phi = np.zeros(31)
+            phi[30] = 1e-15
+            sigma2 = 61 * phi[30] / (2 * 30 * 31)
+            ell = np.arange(13)
+            damping = np.expm1(-ell * (ell + 1) * sigma2 / 2)
+            dsky = derivative_unlensed(phi, lmax=12, lmax_phi=30, theta_max=None)
+            np.testing.assert_allclose(dsky[0], np.diag(damping), atol=1e-12 * abs(damping[-1]), rtol=0)
 
     def testLensingCorrelationsLmax(self):
         clpp = np.zeros(301)

@@ -1234,16 +1234,19 @@ def _lensed_channel_derivatives(
     lfacs = ls * (ls + 1)
     facs = np.zeros(lmax_phi + 1)
     facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
-    cphil3 = facs * np.asarray(clpp)[: lmax_phi + 1]  # (2*L+1)L(L+1)/4pi C_phi_phi
+    cphil3 = np.zeros(lmax_phi + 1)
+    cphil3[1:] = facs[1:] * np.asarray(clpp)[1 : lmax_phi + 1]  # (2*L+1)L(L+1)/4pi C_phi_phi
     lfacs, facs = lfacs[: lmax + 1], facs[: lmax + 1]
 
     kappa = _channel_weights(channels, lfacs)
     source = kappa * facs
     kinds = np.array([ch[1] for ch in channels])
-    source[kinds > 0, :2] = 0
     if cls is not None:
         tt, ee, bb, te = np.asarray(cls)[: lmax + 1, :4].T
         source *= np.array([tt, ee - bb, ee + bb, te])[kinds]
+    # (after multiplying, as the unused elements of cls may be NaN)
+    source[:, 0] = 0
+    source[kinds > 0, 1] = 0
     out_facs = np.divide(lfacs, kappa, out=np.zeros_like(kappa), where=kappa != 0)[:, : lmax_out + 1]
 
     pairs, ix, phase = _channel_wigner_pairs(channels)
@@ -1266,20 +1269,22 @@ def _lensed_channel_derivatives(
         sigma2, cg2 = np.sum(dsigma2, axis=0), np.sum(dcg2, axis=0)
         if cls is not None and bin_weights is not None:
             dsigma2, dcg2 = bin_weights @ dsigma2, bin_weights @ dcg2
-        facexp = np.exp(-lfacs * sigma2 / 2)
+        exponent = -lfacs * sigma2 / 2
+        facexp = np.exp(exponent)
         aniso = lfacs * cg2 / 2
+        # lensed kernel for the log C^phi derivatives, otherwise lensed minus unlensed
+        isotropic = facexp if cls is not None else np.expm1(exponent)
+        central = isotropic + facexp * aniso**2 / 4
         for c in range(len(channels)):
             dm2, dm1, d0, d1, d2 = (phase[c, n] * d[ix[c, n]] for n in range(5))
-            kernel = (facexp * (1 + aniso**2 / 4) - 1) * d0 + facexp * (
-                aniso / 2 * (dm1 + d1) + aniso**2 / 8 * (dm2 + d2)
-            )
+            kernel = central * d0 + facexp * (aniso / 2 * (dm1 + d1) + aniso**2 / 8 * (dm2 + d2))
             if cls is None:
                 dchi = source[c, :, np.newaxis] * kernel
                 if bin_weights is not None:
                     dchi = bin_weights @ dchi
             else:
                 f = source[c] * lfacs[:, 0] / 2
-                dchi_dsigma2 = -f @ (kernel + d0)
+                dchi_dsigma2 = -f @ kernel
                 dchi_dcg2 = f @ (facexp * (aniso / 2 * d0 + (dm1 + d1) / 2 + aniso / 4 * (dm2 + d2)))
                 dchi = dchi_dsigma2 * dsigma2 + dchi_dcg2 * dcg2
             deriv = (out_facs[c, :, np.newaxis] * d0[: lmax_out + 1] * weights) @ dchi.T
@@ -1301,8 +1306,8 @@ def lensed_cl_derivatives(
 ):
     r"""
     Get derivative dcl of lensed :math:`D_\ell\equiv \ell(\ell+1)C_\ell/2\pi` with respect to :math:`\log(C^{\phi}_L)`.
-    To leading order (and hence not actually accurate), the lensed correction to power spectrum
-    is given by dcl[ix,:,:].dot(np.ones(clpp.shape)).
+    To first order in lensing power, the lensing correction is the sum of the unbinned derivatives over L.
+    The :math:`\ell=0` row is zero in these units, even though :func:`lensed_cls` returns an unscaled monopole.
 
     Uses the non-perturbative curved-sky results from Eqs 9.12 and 9.16-9.18 of
     `astro-ph/0601594 <https://arxiv.org/abs/astro-ph/0601594>`_, to second order in :math:`C_{{\rm gl},2}`
@@ -1311,13 +1316,13 @@ def lensed_cl_derivatives(
         cls should include :math:`\ell(\ell+1)/2\pi` factors.
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
     :param lmax: optional maximum L to use from the cls arrays
-    :param theta_max: maximum angle (in radians) to keep in the correlation functions
+    :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the lensed spectra (lmax_lensed <= lmax)
     :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`.
-        The derivatives are then for L up to lmax_phi.
+        Derivatives then extend to lmax_phi. Only the deflection variance is included for L > npoints.
     :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax (or lmax_phi if larger),
         to return dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for
         all L. With weights of one in each bin, these are derivatives for the log amplitude of
@@ -1353,11 +1358,11 @@ def lensed_cl_derivative_unlensed(
 ):
     r"""
     Get derivative dcl of lensed minus unlensed power :math:`D_\ell \equiv \ell(\ell+1)\Delta C_\ell/2\pi` with respect
-    to :math:`\ell(\ell+1)C^{\rm unlens}_\ell/2\pi`
+    to :math:`L(L+1)C^{\rm unlens}_L/2\pi`
 
-    The difference in power in the lensed spectrum is given by dCL[ix, :, :].dot(cl),
-    where cl is the appropriate :math:`\ell(\ell+1)C^{\rm unlens}_\ell/2\pi`.
-    Derivatives of EE and BB with respect to unlensed BB are dCL[2] and dCL[1].
+    Without unlensed BB or binning, the lensing correction is dCL[ix] @ cl, where cl is the unlensed
+    spectrum j[ix] below. For nonzero unlensed BB, also add dCL[2] @ BB to EE and dCL[1] @ BB to BB.
+    The :math:`\ell=0` row is zero in these units, even though :func:`lensed_cls` returns an unscaled monopole.
 
     Uses the non-perturbative curved-sky results from Eqs 9.12 and 9.16-9.18 of
     `astro-ph/0601594 <https://arxiv.org/abs/astro-ph/0601594>`_, to second order in :math:`C_{{\rm gl},2}`
@@ -1366,14 +1371,14 @@ def lensed_cl_derivative_unlensed(
     theta_max=None for the derivatives for individual L or bins of L (e.g. for lensing covariances).
 
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
-    :param lmax: optional maximum L to use from the clpp array
-    :param theta_max: maximum angle (in radians) to keep in the correlation functions
+    :param lmax: maximum unlensed input L (default len(clpp) - 1)
+    :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the lensed spectra (lmax_lensed <= lmax)
     :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`
-        (set lmax to use this, as the default is the length of clpp)
+        (set lmax explicitly to use this option). Only the deflection variance is included for L > npoints.
     :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax, to return
         dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for all L
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are TT, EE, BB, TE and result is
@@ -1428,13 +1433,14 @@ def lensed_gradient_cl_derivatives(
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
     :param lmax: optional maximum L to use from the cls arrays
     :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range.
-        The default is as used by the Fortran code, but not the default of :func:`lensed_gradient_cls`
+        The default pi/32 matches the usual Fortran cut. Use None to match the default of
+        :func:`lensed_gradient_cls` or for small lmax where the cut can exclude all quadrature points.
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the gradient spectra (lmax_lensed <= lmax)
     :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`.
-        The derivatives are then for L up to lmax_phi.
+        Derivatives then extend to lmax_phi. Only the deflection variance is included for L > npoints.
     :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax (or lmax_phi if larger),
         to return dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for
         all L. With weights of one in each bin, these are derivatives for the log amplitude of
@@ -1473,27 +1479,28 @@ def lensed_gradient_cl_derivative_unlensed(
     r"""
     Get derivatives of the full-sky lensed gradient spectra minus the unlensed spectra,
     :math:`\Delta D_\ell \equiv \ell(\ell+1)\Delta C_\ell/2\pi`, with respect to
-    :math:`\ell(\ell+1)C^{\rm unlens}_\ell/2\pi`. The equivalent of :func:`lensed_cl_derivative_unlensed` for the
+    :math:`L(L+1)C^{\rm unlens}_L/2\pi`. The equivalent of :func:`lensed_cl_derivative_unlensed` for the
     spectra of :func:`lensed_gradient_cls`.
 
-    The gradient spectra are linear in the unlensed spectra, so without unlensed BB they are given by
+    The gradient spectra are linear in the unlensed spectra, so without unlensed BB or binning they are given by
     dCL[ix, :, :].dot(cl), where cl is the unlensed spectrum j[ix] below, plus the unlensed TT, EE, TE, TT, TT for
     ix=0,1,4,6,7. Derivatives of :math:`E\nabla E`, :math:`B\nabla B` and :math:`PP_\perp` with respect to unlensed BB
-    are dCL[2], dCL[1] and -dCL[3].
+    are dCL[2], dCL[1] and -dCL[3]. Add back the unlensed BB itself for ix=2.
 
     With theta_max set, the result is only accurate when summed over L with spectra that are smooth in L. Use
     theta_max=None for the derivatives for individual L or bins of L (e.g. for lensing covariances).
 
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
-    :param lmax: optional maximum L to use from the clpp array
+    :param lmax: maximum unlensed input L (default len(clpp) - 1)
     :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range.
-        The default is as used by the Fortran code, but not the default of :func:`lensed_gradient_cls`
+        The default pi/32 matches the usual Fortran cut. Use None to match the default of
+        :func:`lensed_gradient_cls` or for small lmax where the cut can exclude all quadrature points.
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
     :param lmax_lensed: optional maximum :math:`\ell` of the gradient spectra (lmax_lensed <= lmax)
     :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`
-        (set lmax to use this, as the default is the length of clpp)
+        (set lmax explicitly to use this option). Only the deflection variance is included for L > npoints.
     :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax, to return
         dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for all L
     :return: array dCL[ix, ell, L] of :math:`d\left(\Delta D^{\rm ix}_\ell\right) / d D^{{\rm unlens},j}_L`, where
