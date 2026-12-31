@@ -3458,6 +3458,7 @@
     n1 = max(jstart, 2)
     s = win%Window%dlog10Ndm
 
+    ! (gfortran 13.2 on Windows crashes compiling expressions using the whole of w or v, so those use the full names)
     associate(t => TimeSteps%points, dt => TimeSteps%dpoints, g => win%wing, w => win%wing2, v => win%wingtau)
         win%dwing2(n1:n - 1) = (w(n1 + 1:n) - w(n1 - 1:n - 2))/(2*dt(n1:n - 1))
         ! (cancel the h^2 w^(4)/12 error of the slope differences for uniform steps h)
@@ -3496,14 +3497,14 @@
             end do
             win%comoving_density_ev(jstart:n) = hubble_tmp(jstart:n)*win%comoving_density_ev(jstart:n)
             ! Use w'' directly for the main term, which then cancels in the redshift distortions
-            tmp = v + win%dwing2
+            tmp = win%wingtau + win%dwing2
         end if
         win%dwingtau(n1:n - 1) = (tmp(n1 + 1:n) - tmp(n1 - 1:n - 2))/(2*dt(n1:n - 1))
         call cubic_spline_second_derivs(t(jstart:), tmp(jstart:), ninterp, tmp2(jstart:))
         call cubic_spline_integral_array(t(jstart:), tmp(jstart:), tmp2(jstart:), win%winF(jstart:), ninterp)
         if (State%CP%SourceTerms%counts_evolve) then
             win%dwingtau = win%dwingtau - win%ddwing2
-            win%winF = win%winF - w
+            win%winF = win%winF - win%wing2
         end if
     end associate
 
