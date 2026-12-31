@@ -3114,12 +3114,13 @@ class CambTest(unittest.TestCase):
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(40)[2:, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-5, err_msg=f"omk = {omk}")
 
-    def testFlatHighKIntegration(self):
+    def testHighKIntegration(self):
         # Times where the temperature sources cancel are skipped at high k, but not with BessIntBoost=6 for this k range.
         # Without lensing the sources can end before the peak of the Bessel functions.
-        for lensing in (False, True):
+        for omk, lensing in ((0, False), (0, True), (0.05, True), (-0.05, False)):
             pars = camb.set_params(
                 H0=67.5,
+                omk=omk,
                 ombh2=0.0223,
                 omch2=0.12,
                 tau=0.055,

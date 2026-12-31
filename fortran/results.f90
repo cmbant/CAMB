@@ -3126,10 +3126,14 @@
     ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
     class(CAMBdata), intent(in) :: State
     real(dl), parameter :: min_dark_energy_step = 100._dl
+    ! Largest tau0/(curvature radius) for closed models. In very closed models the distance to last scattering is small,
+    ! so the CMB is from much higher k, where the late ISW effect can be important.
+    real(dl), parameter :: max_closed_chi = 1.2_dl
 
-    SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
+    SmoothLateSources = State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
         State%num_redshiftwindows == 0 .and. State%CP%CustomSources%num_custom_sources == 0 .and. &
         State%dark_energy_time_step > min_dark_energy_step
+    if (State%closed) SmoothLateSources = SmoothLateSources .and. State%tau0 < max_closed_chi*State%curvature_radius
 
     end function SmoothLateSources
 
