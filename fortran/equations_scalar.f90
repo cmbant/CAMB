@@ -386,14 +386,14 @@
             ! Use explicit equations for photon moments if appropriate
             if (.not. TightCoupling) then
                 ayprime(:, EV%g_ix + 2) = pigdot
-                call HigherMultipoles(EV%tail_g, tail_modes(1, 1, 1, tail_g_ix), denlk, denlk2, 1._dl, opacity, &
-                    ay(1, EV%g_ix + 2), ayprime(1, EV%g_ix + 3))
+                call HigherMultipoles(EV%tail_g, tail_modes(1, 1, 1, tail_g_ix), EV%lmaxg, denlk, denlk2, &
+                    1._dl, opacity, cothxor, 0, ay(1, EV%g_ix + 2), ayprime(1, EV%g_ix + 3))
                 !  Polarization
                 ! l = 2
                 ix = EV%polind + 2
                 ayprime(:, ix) = -opacity*(ay(:, ix) - polter) - k/3._dl*Kf(:, 2)*ay(:, ix + 1)
-                call HigherMultipoles(EV%tail_pol, tail_modes(1, 1, 1, tail_pol_ix), denlk, polfack, 1._dl, opacity, &
-                    ay(1, ix), ayprime(1, ix + 1))
+                call HigherMultipoles(EV%tail_pol, tail_modes(1, 1, 1, tail_pol_ix), EV%lmaxgpol, denlk, polfack, &
+                    1._dl, opacity, cothxor, 2, ay(1, ix), ayprime(1, ix + 1))
                 if (mixed) then
                     ! Photon moments above the dipole of tightly coupled modes are not used
                     do ix = EV%g_ix + 2, EV%g_ix + EV%lmaxg
@@ -437,8 +437,8 @@
                 ix = EV%r_ix + 2
                 pirdot = denlk(:, 2)*qr - denlk2(:, 2)*ay(:, ix + 1) + 8._dl/15._dl*k*sigma
                 ayprime(:, ix) = pirdot
-                call HigherMultipoles(EV%tail_nu, tail_modes(1, 1, 1, tail_nu_ix), denlk, denlk2, 1._dl, 0._dl, &
-                    ay(1, ix), ayprime(1, ix + 1))
+                call HigherMultipoles(EV%tail_nu, tail_modes(1, 1, 1, tail_nu_ix), EV%lmaxnr, denlk, denlk2, &
+                    1._dl, 0._dl, cothxor, 0, ay(1, ix), ayprime(1, ix + 1))
             end if
         end if ! no_nu_multpoles
 
@@ -502,8 +502,8 @@
                     - wing2_t*pig/4
 
                 ! higher multipoles
-                call HigherMultipoles(EV%tail_g, tail_modes(1, 1, 1, tail_g_ix), denlk, denlk2, 1._dl, opacity, &
-                    ay(1, lineoff + 2), ayprime(1, lineoff + 3))
+                call HigherMultipoles(EV%tail_g, tail_modes(1, 1, 1, tail_g_ix), EV%lmaxg, denlk, denlk2, &
+                    1._dl, opacity, cothxor, 0, ay(1, lineoff + 2), ayprime(1, lineoff + 3))
                 if (.not. TightCoupling) then
                     ! Photon multipoles above the quadrupole (negligible, and not evolved, in tight coupling;
                     ! the photon hierarchy is not truncated at late times when line_reionization is set). The equations
@@ -518,10 +518,10 @@
                 ayprime(:, lineoffpol + 2) = -opacity*(ay(:, lineoffpol + 2) - polter_line) &
                     - k/3._dl*Kf(:, 2)*ay(:, lineoffpol + 3)
                 ! and the rest
-                call HigherMultipoles(EV%tail_pol, tail_modes(1, 1, 1, tail_pol_ix), denlk, polfack, 1._dl, opacity, &
-                    ay(1, lineoffpol + 2), ayprime(1, lineoffpol + 3))
-                ! (there are fewer modes than for the temperature)
-                ayprime(:, lineoffpol + 4 + 2*EV%tail_pol:lineoffpol + EV%lmaxline) = 0
+                call HigherMultipoles(EV%tail_pol, tail_modes(1, 1, 1, tail_pol_ix), EV%lmaxgpol, denlk, polfack, &
+                    1._dl, opacity, cothxor, 2, ay(1, lineoffpol + 2), ayprime(1, lineoffpol + 3))
+                ! (fewer variables may be needed than for the temperature)
+                ayprime(:, lineoffpol + EV%lmaxgpol + 1:lineoffpol + EV%lmaxline) = 0
             else
                 ayprime(:, lineoff:lineoffpol + EV%lmaxline) = 0
             end if
@@ -593,23 +593,10 @@
                             ayprime(:, ind) = v*(denlk(:, 2)*ay(:, ind - 1) - denlk2(:, 2)*ay(:, ind + 1)) &
                                 + k*8._dl/15._dl*sigma
                             ind = ind - 2 ! ind + l is now the index of multipole l
-                            if (EV%tail_nu_tau(nu_i) > 0) then
-                                call HigherMultipoles(EV%tail_nu, tail_modes(1, 1, 1, tail_nu_ix), denlk, denlk2, v, &
-                                    0._dl, ay(1, ind + 2), ayprime(1, ind + 3))
-                                ind = ind + EV%lmaxnu_tau(nu_i)
-                            else
-                                do l = 3, EV%lmaxnu_tau(nu_i) - 1
-                                    ayprime(:, ind + l) = &
-                                        v*(denlk(:, l)*ay(:, ind + l - 1) - denlk2(:, l)*ay(:, ind + l + 1))
-                                end do
-                                ! Truncate moment expansion.
-                                ind = ind + EV%lmaxnu_tau(nu_i)
-                                ayprime(:, ind) = k*v*ay(:, ind - 1) - (EV%lmaxnu_tau(nu_i) + 1)*cothxor*ay(:, ind)
-                                ! (exact if there are no higher multipoles in a closed model)
-                                if (State%closed) ayprime(:, ind) = merge( &
-                                    v*denlk(:, EV%lmaxnu_tau(nu_i))*ay(:, ind - 1), &
-                                    ayprime(:, ind), abs(Kf(:, EV%lmaxnu_tau(nu_i))) < 1e-6_dl)
-                            end if
+                            call HigherMultipoles(EV%tail_nu_tau(nu_i), tail_modes(1, 1, 1, tail_nu_ix), &
+                                EV%lmaxnu_tau(nu_i), denlk, denlk2, v, 0._dl, cothxor, 0, ay(1, ind + 2), &
+                                ayprime(1, ind + 3))
+                            ind = ind + EV%lmaxnu_tau(nu_i)
                         end if
                         ind = ind + 1
                     end do
@@ -628,9 +615,9 @@
                 end do
                 ind = ind + 1
                 ind2 = ind2 + 1
-                call HigherMultipoles(EV%tail_nu, tail_modes(1, 1, 1, tail_nu_ix), denlk, denlk2, 1._dl, 0._dl, &
-                    ay(1, ind - 1), ayprime(1, ind))
-                do l = 0, 2*EV%tail_nu
+                call HigherMultipoles(EV%tail_nu, tail_modes(1, 1, 1, tail_nu_ix), EV%lmaxnr, denlk, denlk2, &
+                    1._dl, 0._dl, cothxor, 0, ay(1, ind - 1), ayprime(1, ind))
+                do l = 0, EV%lmaxnu_pert - 3
                     ayprime(:, ind + l) = ayprime(:, ind + l) - a2*ayprime(:, ind2 + l)
                 end do
             end if

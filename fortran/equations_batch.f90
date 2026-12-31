@@ -64,7 +64,7 @@
         ! Hierarchy coefficients EV%denlk etc. of each mode, mode index first
         real(dl) :: denlk(batch_width, max_l_evolve), denlk2(batch_width, max_l_evolve), &
             polfack(batch_width, max_l_evolve), Kf(batch_width, max_l_evolve)
-        real(dl) :: tail_modes(batch_width, 4, tail_T_max, 3)
+        real(dl) :: tail_modes(batch_width, 4, tail_max, 3)
         ! Tight coupling photon anisotropic stress and derivative from the last derivatives (EV%pig, EV%pigdot
         ! of each mode, copied to the mode at its switches)
         real(dl) :: pig(batch_width), pigdot(batch_width)
@@ -534,7 +534,7 @@
     real(dl), intent(inout) :: ayprime(W, n/W)
     real(dl), intent(in) :: k(W), k2(W)
     real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
-    real(dl), intent(in) :: tail_modes(W, 4, tail_T_max, 3)
+    real(dl), intent(in) :: tail_modes(W, 4, tail_max, 3)
     logical, intent(in) :: tight(W)
     real(dl), intent(inout) :: pig_tc(W), pigdot_tc(W)
     real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)

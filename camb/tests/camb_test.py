@@ -3171,22 +3171,23 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
 
     def testClosedWavenumberGrid(self):
-        # Wide steps in the integral over wavenumber for closed models, which must be multiples of 1/(curvature radius)
+        # Closed models are a sum over integer nu = q*(curvature radius), but can use similar steps to flat models at high k
         k = np.geomspace(1e-6, 10, 40000)
         power = 2.1e-9 * (k / 0.05) ** (-0.035) * (1 + 0.05 * np.sin(5000 * k) * np.exp(-((k / 0.06) ** 4)))
-        for omk in (-0.0075, -0.02, -0.08):
+        for omk, accurate_pol in ((-0.0075, True), (-0.02, True), (-0.08, False), (-0.15, True)):
             pars = camb.set_params(H0=67.5, ombh2=0.0224, omch2=0.12, mnu=0, omk=omk, tau=0.054, lmax=1500)
             pars.DoLensing = False
+            pars.Accuracy.AccuratePolarization = accurate_pol
             if omk == -0.0075:
                 # oscillations with a shorter period in k
                 pars.InitPower = initialpower.SplinedInitialPower(ks=k, PK=power)
             cls, num_q = [], []
-            for pars.Accuracy.IntkAccuracyBoost in (1, 3):
+            for pars.Accuracy.IntkAccuracyBoost in (1, 4):
                 results = camb.get_results(pars)
-                cls.append(results.get_unlensed_scalar_cls(1500, CMB_unit="muK")[30:, :2])
+                cls.append(results.get_unlensed_scalar_cls(1500, CMB_unit="muK")[2:, :2])
                 num_q.append(results.get_cmb_transfer_data().q.size)
-            self.assertLess(num_q[0], num_q[1])
-            np.testing.assert_allclose(*cls, rtol=1e-4, err_msg=str(omk))
+            self.assertLess(num_q[0], num_q[1] * 0.7)
+            np.testing.assert_allclose(*cls, rtol=2e-4, err_msg=str(omk))
 
     def testNonFlatLensingLimber(self):
         # The Limber approximation agrees with direct integration, including if last scattering is at chi > pi/2
@@ -3811,7 +3812,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[[500, 1000]], [1.398e-6, 1.381e-7], rtol=2e-2)
 
     def testHierarchyClosure(self):
-        # Default truncation of the hierarchies against more modes representing the higher multipoles
+        # Damped modes representing the higher multipoles against long truncated hierarchies
         for kwargs in [{"mnu": 0}, {"mnu": 0.3, "num_massive_neutrinos": 3}, {"mnu": 0.06, "omk": -0.05}]:
             transfers = []
             for boost in (1, 2.5):
@@ -3890,21 +3891,25 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(*evolution, rtol=5e-4)
 
     def testFullHierarchy(self):
-        # The damped modes used in place of multipoles l > 3, against evolving all multipoles up to l = 255
+        # Default approximations for the scalar multipoles l > 3, and the truncated hierarchies used for lAccuracyBoost > 1,
+        # against evolving all multipoles up to l = 255
         try:
             for omk in (0, 0.05, -0.05):
                 pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, omk=omk, tau=0.054, lmax=250)
                 pars.DoLensing = False
                 pars.Accuracy.IntTolBoost = 3
-                results = []
-                for camb.config.full_hierarchy_lmax in (0, 255):
-                    cls = camb.get_results(pars).get_unlensed_scalar_cls(250, CMB_unit="muK")[2:]
-                    results.append(cls)
-                damped, full = results
-                self.assertFalse(np.array_equal(damped, full))
-                np.testing.assert_allclose(damped[:, 0], full[:, 0], rtol=1e-4, err_msg=f"TT {omk}")
-                np.testing.assert_allclose(damped[:28, 1], full[:28, 1], rtol=5e-4, err_msg=f"EE {omk}")
-                np.testing.assert_allclose(damped[28:, 1], full[28:, 1], rtol=1e-4, err_msg=f"EE {omk}")
+                for pars.Accuracy.lAccuracyBoost, tol_TT, tol_low_EE, tol_EE in (
+                    (1, 1e-4, 3e-4, 1.5e-4),
+                    (2, 1e-5, 3e-5, 3e-5),
+                ):
+                    cls = []
+                    for camb.config.full_hierarchy_lmax in (0, 255):
+                        cls.append(camb.get_results(pars).get_unlensed_scalar_cls(250, CMB_unit="muK")[2:])
+                    err = np.abs(cls[0][:, :2] / cls[1][:, :2] - 1)
+                    self.assertGreater(err.max(), 0)
+                    self.assertLess(err[:, 0].max(), tol_TT, omk)
+                    self.assertLess(err[:28, 1].max(), tol_low_EE, omk)
+                    self.assertLess(err[28:, 1].max(), tol_EE, omk)
         finally:
             camb.config.full_hierarchy_lmax = 0
 
@@ -4037,7 +4042,7 @@ class CambTest(unittest.TestCase):
         pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[2], kmax=5)
         pars.Transfer.accurate_massive_neutrinos = True
         pars.Accuracy.neutrino_q_boost = 5
-        pars.Accuracy.lAccuracyBoost = 2
+        pars.Accuracy.lAccuracyBoost = 4
         nu = []
         for method in ("Nu_best", "Nu_int"):
             pars.MassiveNuMethod = method

@@ -2,25 +2,27 @@
     ! This file is not compiled on its own: it is included (Fortran include) as internal procedures of routines
     ! that define the integer parameter W, the number of modes; y(m, i) is variable i of mode m.
 
-    subroutine HigherMultipoles(nmode, modes, down, up, v, scatter, y, yprime)
-    ! Derivatives of the l >= 3 multipoles, where y starts at l = 2 and yprime at l = 3. The multipoles l > 3 are replaced by
-    ! nmode damped modes u_j (see equations.f90), with y the real and imaginary parts of each u_j after l = 3.
-    ! modes is EV%tail_modes for this species. down and up are the coefficients of the l - 1 and l + 1 multipoles, v the
-    ! velocity (1 if massless) and scatter the scattering rate.
-    integer, intent(in) :: nmode
-    real(dl), intent(in) :: modes(W, 4, *), down(W, *), up(W, *), v, scatter
-    real(dl), intent(in) :: y(W, 2:3 + 2*nmode)
-    real(dl), intent(inout) :: yprime(W, 3:3 + 2*nmode)
+    subroutine HigherMultipoles(nmode, modes, lmax, down, up, v, scatter, cot, spin, y, yprime)
+    ! Derivatives of the l >= 3 multipoles, where y starts at l = 2 and yprime at l = 3. If nmode > 0, l > 3 is replaced by
+    ! nmode damped modes u_j (see equations.f90), with y the real and imaginary parts of each u_j after l = 3, and constants
+    ! modes = EV%tail_modes for this species. Otherwise the hierarchy up to lmax, truncated using the free-streaming solution.
+    ! down and up are the coefficients of the l - 1 and l + 1 multipoles, v the velocity (1 if massless), scatter the
+    ! scattering rate, cot is 1/tau in flat models, and spin is 2 for polarization.
+    integer, intent(in) :: nmode, lmax, spin
+    real(dl), intent(in) :: modes(W, 4, *), down(W, *), up(W, *), v, scatter, cot
+    real(dl), intent(in) :: y(W, 2:lmax)
+    real(dl), intent(inout) :: yprime(W, 3:lmax)
     real(dl) :: sum_u(W), damp(W), freq(W)
-    integer j, l, lmax
+    integer j, l
 
-    if (full_hierarchy_lmax > 0) then
-        ! For testing, y are all the multipoles
-        lmax = 3 + 2*nmode
+    if (nmode == 0) then
         do l = 3, lmax - 1
             yprime(:, l) = v*(down(:, l)*y(:, l - 1) - up(:, l)*y(:, l + 1)) - scatter*y(:, l)
         end do
-        yprime(:, lmax) = v*down(:, lmax)*y(:, lmax - 1) - scatter*y(:, lmax)
+        ! (exact without truncation if there are no higher multipoles in a closed model)
+        yprime(:, lmax) = v*down(:, lmax)*y(:, lmax - 1) - scatter*y(:, lmax) + merge(0._dl, &
+            (lmax + 1 + spin)*(v*down(:, lmax)*y(:, lmax - 1)/(lmax - spin) - cot*y(:, lmax)), &
+            up(:, lmax) < 1e-6_dl*down(:, lmax))
         return
     end if
 
