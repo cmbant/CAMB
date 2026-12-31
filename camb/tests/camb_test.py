@@ -3805,7 +3805,7 @@ class CambTest(unittest.TestCase):
                     camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1]
                 )
             np.testing.assert_allclose(transfers[0], transfers[1], rtol=3e-4, err_msg=str(kwargs))
-        # The modes neglect curvature, which matters most for low L polarization in nearly flat models
+        # Curvature matters most for low L polarization
         for omk in (0, 0.002):
             cls = []
             for boost in (1, 2.5):
@@ -3820,7 +3820,7 @@ class CambTest(unittest.TestCase):
     def testNeutrinoHierarchyOutputs(self):
         # Neutrino densities while free streaming, which the total matter and C_l are insensitive to. Expected values are
         # from long hierarchies without modes for the higher multipoles.
-        q399 = 399 * 67.5 * np.sqrt(0.05) / 299792.458  # in units where the modes are used above 400
+        q399 = 399 * 67.5 * np.sqrt(0.05) / 299792.458  # q*(curvature radius) = 399
         for omk, mnu, q, eta, boost, var, expected in [
             (0.05, 0.06, 0.075, 788, 4, "delta_nu", 0.1055185),
             (0.05, 0.3, q399, 1765, 1, "delta_neutrino", 0.3816741),
@@ -3870,6 +3870,25 @@ class CambTest(unittest.TestCase):
             data = camb.get_background(pars)
             evolution.append(data.get_redshift_evolution([0.04, 0.1], [249.999])[:, 0, model.Transfer_Tmat - 1])
         np.testing.assert_allclose(*evolution, rtol=5e-4)
+
+    def testFullHierarchy(self):
+        # The damped modes used in place of multipoles l > 3, against evolving all multipoles up to l = 255
+        try:
+            for omk in (0, 0.05, -0.05):
+                pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, omk=omk, tau=0.054, lmax=250)
+                pars.DoLensing = False
+                pars.Accuracy.IntTolBoost = 3
+                results = []
+                for camb.config.full_hierarchy_lmax in (0, 255):
+                    cls = camb.get_results(pars).get_unlensed_scalar_cls(250, CMB_unit="muK")[2:]
+                    results.append(cls)
+                damped, full = results
+                self.assertFalse(np.array_equal(damped, full))
+                np.testing.assert_allclose(damped[:, 0], full[:, 0], rtol=1e-4, err_msg=f"TT {omk}")
+                np.testing.assert_allclose(damped[:28, 1], full[:28, 1], rtol=5e-4, err_msg=f"EE {omk}")
+                np.testing.assert_allclose(damped[28:, 1], full[28:, 1], rtol=1e-4, err_msg=f"EE {omk}")
+        finally:
+            camb.config.full_hierarchy_lmax = 0
 
     def testDampedRadiation(self):
         # Photons and massless neutrinos not evolved once diffusion has erased acoustic oscillations, against evolving the

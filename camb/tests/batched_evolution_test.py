@@ -139,9 +139,12 @@ class BatchedEvolutionTest(unittest.TestCase):
             tested = 0
             uniform = False
             if pars.omk < 0:
-                # closed: q R = nu is an integer; for nu = 3 the hierarchies stop at l=2 and the modes are not batched
+                # closed: q R = nu is an integer >= 3, and there are no multipoles l >= nu
                 q = np.sqrt(data.curv) * (3 + np.arange(width))
-                self.assertFalse(self._kernel_errors(data, q, taus)[0], name)
+                batchable, err_derivs, err_sources, _ = self._kernel_errors(data, q, taus)
+                self.assertTrue(batchable, name)
+                self.assertLess(err_derivs.max(), 1e-13, name)
+                self.assertLess(err_sources.max(), 1e-9, name)
             spreads = [0.01]
             if "EDE" in name:
                 # also modes as far apart as allowed in a batch, so that they can use different approximations for
@@ -151,7 +154,7 @@ class BatchedEvolutionTest(unittest.TestCase):
                 for spread in spreads:
                     q = q0 * (1 + spread) ** np.arange(width)
                     if pars.omk < 0:
-                        # consecutive allowed values of nu (not batchable if the hierarchy lengths differ)
+                        # consecutive allowed values of nu
                         q = np.sqrt(data.curv) * (max(4, round(q0 / np.sqrt(data.curv))) + np.arange(width))
                     batchable, err_derivs, err_sources, regimes = self._kernel_errors(data, q, taus)
                     if not batchable:

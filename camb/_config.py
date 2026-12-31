@@ -24,6 +24,10 @@ class _config:
     # evolve groups of neighbouring scalar k modes together, vectorizing over modes (False to evolve one at a time)
     batched_k_evolution = import_property(c_bool, "config", "batched_k_evolution")
 
+    # if > 0, evolve all scalar multipoles up to this l (odd, up to 255) rather than using damped modes for l > 3
+    # (slow, for testing: use 255 for an accurate reference)
+    full_hierarchy_lmax = import_property(c_int, "config", "full_hierarchy_lmax")
+
     # print additional timing and progress (when FeedbackLevel>0)
     DebugMsgs = import_property(c_bool, "config", "DebugMsgs")
 

@@ -89,7 +89,7 @@ Table~\ref{tab:ideas} lists where each is used.
 \begin{tabular}{p{0.19\textwidth}p{0.28\textwidth}p{0.25\textwidth}p{0.2\textwidth}}
  & Fast process & Replaced by & Valid when\\
 \colrule
-Damped modes for $l>3$ (Sec.~\ref{sec:closure}) & phase mixing over directions, rate $k$ & 2 to 7 damped oscillations driven by $l=3$ & $K=0$ or $|K|\ll k^2$; $k\Delta\tau\alt100$ (2 or 3 modes) or 500\\
+Damped modes for $l>3$ (Sec.~\ref{sec:closure}) & phase mixing over directions, rate $k$ & 2 to 7 damped oscillations driven by $l=3$ & $k\Delta\tau\alt100$ (2 or 3 modes) or 500\\
 Slip expansion (Sec.~\ref{sec:tight}) & drag between baryons and photons, rate $(1+R)/\tau_c$ & expansion in $\tau_c/(1+R)$ & $k\tau_c\ll1+R$\\
 Dropping damped radiation (Sec.~\ref{sec:damped}) & acoustic oscillations, rate $k/\sqrt3$ & quasi-static solution & erased by diffusion, $k^2\gg k_D^2$\\
 Limited baryon drag (Sec.~\ref{sec:damped}) & drag on baryons, rate $R/\tau_c$ & same terminal velocity, slower approach & $R/\tau_c\gg\H$\\
@@ -247,7 +247,7 @@ Matter transfer functions, $k_{\rm max}=100\,\Mpc^{-1}$ & 5660 & 36 & about 150
 \begin{table}
 \caption{Work when one approximation is switched off in the current code, relative to the default. Evaluations are $\sum_k
 N_{\rm eval}$ and work is $\sum_k N_{\rm eval}N_{\rm var}$. The last line of the first group was already in 2.0.0. Without the damped
-modes the hierarchies are truncated at $l=24$, 14 and 26 for intensity, polarization and neutrinos, as in non-flat models, rather than at the shorter lengths of 2.0.0.
+modes the hierarchies were truncated at $l=24$, 14 and 26 for intensity, polarization and neutrinos, rather than at the shorter lengths of 2.0.0.
 The second group compares with 2.0.0, which also had a different integrator.
 \label{tab:ablation}}
 \begin{ruledtabular}
@@ -805,7 +805,7 @@ Table~\ref{tab:closure} are therefore for an instantaneous unit source at any ti
 \begin{itemize}
 \item \emph{Nothing sources $l>3$, and all of these multipoles are damped at the same rate $\opacity$}. This is exact for scalar modes in linear theory.
 \item \emph{The multipoles with $l>3$ are initially zero}. They are of higher order in $k\tau$ at the start, or in $k\tau_c$ for the photons at the end of tight coupling.
-\item \emph{The universe is flat}, or $kR_K$ is large, see below.
+\item \emph{The constants depend only on $K/k^2$}. In non-flat models they are different for each $k$, see below.
 \item \emph{$k\Delta\tau$ is not beyond the range of the fit}. This is the only place where the cosmology enters, through how long a mode is evolved for.
 The fits are up to $k\Delta\tau=100$ for 2 or 3 neutrino modes, and 500 for more. Massless neutrinos become a fluid at $k\tau=41$ (multiplied by \code{lAccuracyBoost}),
 when light massive neutrinos also change to a hierarchy truncated at $l\le4$ (starting with $J_4$ given by the modes). Eigenstates heavier than about $0.1\,\eV$ can keep three modes until
@@ -843,14 +843,19 @@ $w=-0.5$, $c_s^2=0$ & 9e-5 & 6e-5 & 2e-5 & 1.7e-4
 \end{ruledtabular}
 \end{table}
 
-The modes neglect curvature, which changes the equations by terms of order $l^2/(kR_K)^2$, where $R_K=|K|^{-1/2}$. For
-$kR_K<400$ (multiplied by \code{lAccuracyBoost}) in non-flat models the hierarchies are still truncated, at $l=24$, 14 and 26 for intensity, polarization and
-neutrinos (also multiplied by \code{lAccuracyBoost}). For the photons after recombination this now assumes free streaming from last scattering at $\tau_*$,
-$\cot_K(\tau-\tau_*)$, instead of from $\tau=0$. In tensor and vector modes the hierarchies are truncated as before.
+Curvature multiplies the coefficient of the $l+1$ multipole by $1-l(l+2)K/k^2$. This does not depend on time, so for each $k$ the effect
+of the multipoles $l>3$ is still that of a fixed kernel, and only the constants of the modes change. They are taken to be quadratic in
+$u=\epsilon/(1+4|\epsilon|)$ with $\epsilon=K/k^2$, equal to the constants above for $\epsilon=0$, and are fitted to the exact response for all $k$
+together. In closed models $kR_K$ is as small as $\sqrt 8$ (where $R_K=|K|^{-1/2}$), and there are no multipoles $l\ge\nu=\sqrt{k^2R_K^2+1}$. As the coefficient is
+zero for $l=\nu-1$, this needs no separate treatment. The only significant error is in EE from reionization at $l<30$, of about $10^{-4}$ for
+$|\Omega_K|=0.01$ and $2\times 10^{-4}$ for $|\Omega_K|=0.05$. In tensor and vector modes the hierarchies are truncated as before.
+
+For testing, all scalar multipoles up to a given $l$ (at most 255) can be evolved instead, by setting \code{camb.config.full\_hierarchy\_lmax}.
 
 The damped modes cannot follow free streaming for ever. If the photon multipoles are requested at late times on small scales, they
 have errors of a few percent (of a very small perturbation) at $k\Delta\tau\approx500$, and are not reliable after about 800. The spectra are
-not sensitive to them there.
+not sensitive to them there. In very closed models the photon and neutrino multipoles of the longest modes also have errors at late times,
+of about 0.1\% for $\Omega_K=-0.15$ and 3\% for $-0.3$.
 
 \section{Tight coupling and the baryon-photon slip}\label{sec:tight}
 
@@ -1004,7 +1009,7 @@ and $\pi_\nu=\pi_\gamma=0$. Here $\clz$ and $\clz'=-\H\clz-\kappa a^2\delta\rho/
 
 The changes make it more accurate. The fluid is now used from $k\tau=41$ rather than 20, as this was the
 main error left in the lensing potential. It takes over before the accuracy of the
-three damped modes falls (or before reflections would return, where the hierarchy is truncated). The neutrinos are dropped, using Eq.~\eqref{rsa}, after $k\tau=45$ (multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost}) rather than 15. Except for the diffusion switch below this is also no earlier than
+three damped modes falls. The neutrinos are dropped, using Eq.~\eqref{rsa}, after $k\tau=45$ (multiplied by \code{AccuracyBoost}$\times$\code{TimeSwitchBoost}) rather than 15. Except for the diffusion switch below this is also no earlier than
 $\min(\tau_{\rm end},\tau_{5\rm eq})$, with the scale factor defining $\tau_{5\rm eq}$ multiplied by the same boosts. The extra time takes few evaluations, and is the main reason why the matter power is more accurate at
 $k=0.01$--$0.1\,h\,\Mpc^{-1}$.
 
@@ -1503,7 +1508,7 @@ was the same in 2.0.0. It is from the baryon pressure: CLASS includes the Compto
 
 \begin{itemize}
 \item \code{equations\_scalar.f90}: all the scalar equations, for one or four modes, including the tight coupling and slip expansions and the
-neutrino fluid. \code{equations\_scalar\_nu.f90}: the damped modes (\code{HierarchyTail}) and the massive neutrino integrals.
+neutrino fluid. \code{equations\_scalar\_nu.f90}: the damped modes (\code{HigherMultipoles}) and the massive neutrino integrals.
 \item \code{equations.f90}: parameters for the approximations at the top of the module (\code{tail\_modes\_T}, \code{tail\_modes\_E}, \code{nu\_approx\_ktau},
 \code{slip\_ep}, \code{damped\_exponent}, \code{baryon\_drag\_max\_rate}, \code{nu\_fluid\_*}), and the times when they change
 (\code{GetScalarSwitchTimes}, \code{GetDampedTime}).

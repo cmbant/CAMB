@@ -21,6 +21,11 @@
     ! Evolve groups of neighbouring scalar k modes together, vectorizing over modes (equations_batch.f90).
     ! Results differ from evolving each mode separately at about the level of the integration tolerance.
     logical :: batched_k_evolution = .true.
+    ! If > 0, evolve all scalar photon and neutrino multipoles up to this l (odd, from 5 to 255), rather than using a few
+    ! damped modes for l > 3. This is slow, and only for testing. Without damping, perturbations are reflected at the end of
+    ! the hierarchy, and return after k*(change in conformal time) of about twice this, so use 255 for an accurate reference.
+    ! The other approximations are not changed (e.g. neutrino fluids, and massive neutrinos with l <= 4 at late times).
+    integer :: full_hierarchy_lmax = 0
 
     logical :: output_file_headers = .true.
 

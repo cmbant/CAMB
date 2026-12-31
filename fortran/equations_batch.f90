@@ -64,6 +64,7 @@
         ! Hierarchy coefficients EV%denlk etc. of each mode, mode index first
         real(dl) :: denlk(batch_width, max_l_evolve), denlk2(batch_width, max_l_evolve), &
             polfack(batch_width, max_l_evolve), Kf(batch_width, max_l_evolve)
+        real(dl) :: tail_modes(batch_width, 4, tail_T_max, 3)
         ! Tight coupling photon anisotropic stress and derivative from the last derivatives (EV%pig, EV%pigdot
         ! of each mode, copied to the mode at its switches)
         real(dl) :: pig(batch_width), pigdot(batch_width)
@@ -86,7 +87,6 @@
     ! models, evolved recombination and 21cm perturbations, and dark energy classes that support it
     ! (SupportsBatchedEvolution, true for CAMB's classes; their perturbations are evaluated by
     ! PerturbedStressEnergyModes and PerturbationEvolveModes).
-    ! In closed models, modes with hierarchies stopping at l=2 are not batched (ScalarBatchKey).
     ! (Tensor and vector Cls are computed in separate passes with WantScalars false, so they are never batched; the
     ! scalar pass of a run with tensors is batched like any other scalar run.)
     logical OK
@@ -100,7 +100,7 @@
     ! Integers that determine the equations and approximation choices of a mode: modes are only batched if their
     ! keys are equal. Calls GetNumEqns and initial (EV%q, q2, TransferOnly and ThermoData must be set).
     ! The key must include everything shared by the batch (the array size nvar, step size settings; the hierarchy
-    ! lengths, which also fix the dark energy variable index w_ix, and in closed models depend on nu = q R).
+    ! lengths, which also fix the dark energy variable index w_ix).
     ! Other choices that depend on k discontinuously are included so that the modes of a batch usually have
     ! the same variables and equations, as needed by derivs_batch (otherwise evolution is correct but slow).
     ! cost is a rough estimate of the work to evolve the mode.
@@ -118,12 +118,12 @@
     allocate(y(EV%nvar))
     call initial(EV, y, tau)
     key = 0
-    ! Layout. Closed-model hierarchies stopping at l=2 (the lowest few modes) are left to the single-mode code
-    supported = BatchedEvolutionSupported() .and. EV%lmaxg > 2 .and. EV%lmaxgpol > 2 .and. EV%lmaxnr > 2
+    ! Layout
+    supported = BatchedEvolutionSupported()
     key(1) = merge(1, 0, supported)
     key(2) = EV%lmaxg
     key(3) = EV%lmaxgpol
-    key(4) = merge(1, -1, EV%tail_nu > 0)*EV%lmaxnr
+    key(4) = EV%lmaxnr
     key(5) = EV%lmaxnu
     key(6) = EV%nvar
     ! Step size limit in SetScalarRKSettings
@@ -224,6 +224,7 @@
         B%denlk2(m, 1:lmax) = B%lane(m)%denlk2(1:lmax)
         B%polfack(m, 1:lmax) = B%lane(m)%polfack(1:lmax)
         B%Kf(m, 1:lmax) = B%lane(m)%Kf(1:lmax)
+        B%tail_modes(m, :, :, :) = B%lane(m)%tail_modes
     end do
     call UpdateBatch(B, y)
 
@@ -518,11 +519,11 @@
         return
     end if
     call derivs_modes(B%lane(1), n, tau, ay, ayprime, B%k, B%k2, B%denlk, B%denlk2, B%polfack, B%Kf, &
-        B%tight, B%pig, B%pigdot, B%OutputSources, B%CustomSources, null())
+        B%tail_modes, B%tight, B%pig, B%pigdot, B%OutputSources, B%CustomSources, null())
 
     contains
 
-    subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
+    subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tail_modes, tight, &
         pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! The arguments supply the names used by the equations (see equations_scalar.f90), as for derivs in equations.f90.
     ! (They are arguments rather than associate names as gfortran 13.2 on Windows crashes compiling those.)
@@ -533,6 +534,7 @@
     real(dl), intent(inout) :: ayprime(W, n/W)
     real(dl), intent(in) :: k(W), k2(W)
     real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    real(dl), intent(in) :: tail_modes(W, 4, tail_T_max, 3)
     logical, intent(in) :: tight(W)
     real(dl), intent(inout) :: pig_tc(W), pigdot_tc(W)
     real(dl), pointer, intent(in) :: OutputSources(:, :), CustomSources(:, :)

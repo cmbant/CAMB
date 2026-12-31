@@ -53,6 +53,8 @@ previous truncation is therefore still used for `k*R < 400`. There the neutrino 
 return before the neutrinos become a fluid. Massive neutrinos also use it when no more than 4 multipoles
 are needed, starting from `F_4` given by the modes.
 
+(Since changed: the constants of the modes now depend on `K/k^2`, so they are used for all `k`. See `perturbation_approximations.tex`.)
+
 The massless neutrino fluid approximation is now used after `k*tau = 41` in all cases, rather than 20 without
 `high_precision`. It was the main remaining error in the lensing potential. Tensor modes are not changed.
 

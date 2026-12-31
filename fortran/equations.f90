@@ -94,11 +94,55 @@
         -0.10127014_dl, 0.98632752_dl, -0.02521465_dl, -0.00204491_dl, &
         -0.03150384_dl, 0.99640912_dl, -0.00128435_dl, 0.00128592_dl], [4, 14])
     integer, parameter :: tail_T_max = 7, tail_E_max = 5 ! largest n
+    integer, parameter :: tail_g_ix = 1, tail_pol_ix = 2, tail_nu_ix = 3 ! indices of EV%tail_modes
     ! Number of modes used by default
     integer, parameter :: tail_g_default = 5, tail_pol_default = 3, tail_nu_default = 3
-    ! The modes neglect curvature, which changes the equations by l^2/(k*curvature radius)^2, so they are not used for
-    ! k*(curvature radius) less than this
-    real(dl), parameter :: tail_min_kr = 400._dl
+    ! In non-flat models each constant c is c + u*c1 + u**2*c2, where u = eps/(1 + tail_curv_scale*abs(eps)) and
+    ! eps = curvature/k**2, with rows of c1 for Re p_j, Im p_j, Re r_j, Im r_j and then c2 for the same
+    real(dl), parameter :: tail_curv_scale = 4._dl
+    real(dl), parameter :: tail_curv_T(4, 2, 27) = reshape([ &
+        17.70072_dl, -17.70016_dl, 4.73537_dl, 25.54737_dl, -195.598_dl, -134.364_dl, 213.193_dl, -79.739_dl, &
+        13.60336_dl, -14.83753_dl, 2.79681_dl, -1.79003_dl, -236.313_dl, 216.413_dl, -151.115_dl, 41.948_dl, &
+        19.49675_dl, 0.64251_dl, 2.68378_dl, 8.04841_dl, -439.425_dl, -241.507_dl, 492.561_dl, -78.954_dl, &
+        7.10312_dl, -4.83601_dl, -2.49901_dl, 5.49207_dl, -113.603_dl, 151.932_dl, -276.765_dl, -39.693_dl, &
+        18.57715_dl, -16.19753_dl, 0.61581_dl, -0.34512_dl, -2242.256_dl, -35.312_dl, -24.644_dl, -35.367_dl, &
+        7.05026_dl, -5.21252_dl, 1.42001_dl, -2.90330_dl, 48.042_dl, -27.823_dl, 16.535_dl, 22.908_dl, &
+        10.17973_dl, -3.40613_dl, -0.21068_dl, -1.54554_dl, -258.493_dl, 72.627_dl, -6.067_dl, -64.692_dl, &
+        -1.22103_dl, 7.49745_dl, 5.44279_dl, 4.89587_dl, -175.812_dl, 181.586_dl, 14.942_dl, 72.707_dl, &
+        -2.24944_dl, 3.66857_dl, -6.03810_dl, -1.86002_dl, -197.007_dl, 72.249_dl, -20.298_dl, -12.631_dl, &
+        27.08780_dl, -3.46491_dl, -1.89216_dl, 19.08355_dl, -185.204_dl, -311.205_dl, -5.603_dl, -244.525_dl, &
+        -5.44061_dl, -6.08884_dl, 7.01722_dl, 5.86874_dl, -402.393_dl, 47.498_dl, -94.322_dl, 105.216_dl, &
+        -0.57810_dl, -0.42953_dl, -5.03051_dl, -7.99612_dl, -221.265_dl, 32.159_dl, 110.769_dl, -173.852_dl, &
+        1.33495_dl, 15.72859_dl, 6.49014_dl, 7.17293_dl, -311.726_dl, 118.183_dl, 168.012_dl, -41.922_dl, &
+        -2.49170_dl, 11.47119_dl, -7.18995_dl, -2.96213_dl, -589.027_dl, -104.644_dl, -143.538_dl, 87.799_dl, &
+        19.95067_dl, -1.93177_dl, 4.47130_dl, 5.31401_dl, -100.205_dl, -294.895_dl, 85.598_dl, -63.386_dl, &
+        13.90797_dl, 9.04141_dl, -1.78690_dl, 1.65578_dl, -101.261_dl, 130.184_dl, -58.755_dl, 49.537_dl, &
+        -1.74606_dl, -5.83392_dl, 0.80613_dl, 10.06458_dl, -254.233_dl, 17.085_dl, -56.705_dl, -31.581_dl, &
+        -1.40926_dl, -2.90575_dl, -2.41273_dl, -8.28011_dl, -260.673_dl, -169.460_dl, -35.505_dl, 114.491_dl, &
+        3.73923_dl, 18.92762_dl, 6.44347_dl, 6.81469_dl, -203.946_dl, 94.625_dl, 100.064_dl, -111.412_dl, &
+        -1.03038_dl, 15.91519_dl, -7.37806_dl, -2.83097_dl, -224.475_dl, 16.618_dl, -9.767_dl, 14.418_dl, &
+        8.38114_dl, 1.58306_dl, -0.55849_dl, -1.47364_dl, 22.977_dl, -6.902_dl, 13.599_dl, -25.582_dl, &
+        8.66737_dl, 1.33422_dl, -0.99075_dl, -6.68142_dl, -10.084_dl, -9.633_dl, -9.913_dl, -49.973_dl, &
+        -3.45294_dl, -12.73024_dl, 1.49103_dl, 9.12450_dl, -79.343_dl, -34.835_dl, -1.773_dl, -6.157_dl, &
+        2.82418_dl, -16.68688_dl, -0.94084_dl, -4.16717_dl, -14.993_dl, -37.812_dl, 2.735_dl, 9.785_dl, &
+        -0.58277_dl, 5.41203_dl, 3.30425_dl, -4.97702_dl, -72.419_dl, 35.297_dl, 18.759_dl, 22.547_dl, &
+        2.24434_dl, 11.81056_dl, 2.05252_dl, 7.46369_dl, -66.952_dl, 68.841_dl, 5.480_dl, 11.532_dl, &
+        -1.66287_dl, 10.89207_dl, -5.59434_dl, -3.65371_dl, -225.009_dl, -7.448_dl, -37.487_dl, 33.894_dl], [4, 2, 27])
+    real(dl), parameter :: tail_curv_E(4, 2, 14) = reshape([ &
+        16.51234_dl, -8.48764_dl, -1.77680_dl, 15.37064_dl, -707.684_dl, -291.016_dl, 533.320_dl, -2.841_dl, &
+        9.97597_dl, -9.57581_dl, 3.50470_dl, 0.24133_dl, -219.348_dl, 89.207_dl, -340.487_dl, -334.941_dl, &
+        20.47912_dl, 0.24241_dl, 4.75732_dl, 11.52600_dl, -137.969_dl, -275.245_dl, -25.665_dl, 13.886_dl, &
+        2.68655_dl, 4.05247_dl, -0.70476_dl, 4.77964_dl, -204.373_dl, -98.281_dl, 142.211_dl, 4.958_dl, &
+        5.53045_dl, -6.56409_dl, -3.50194_dl, 2.07501_dl, -116.060_dl, 3.620_dl, -82.909_dl, -113.496_dl, &
+        9.57818_dl, -3.94814_dl, 2.56201_dl, -1.65920_dl, 27.654_dl, -4.059_dl, 29.485_dl, -14.807_dl, &
+        2.75688_dl, -2.25803_dl, 0.57508_dl, 2.61988_dl, 5.446_dl, -12.787_dl, 2.658_dl, -15.333_dl, &
+        1.43759_dl, -2.34687_dl, -1.31235_dl, -3.74751_dl, 5.439_dl, -20.122_dl, -9.555_dl, -1.547_dl, &
+        2.47389_dl, -2.39326_dl, -1.79027_dl, 3.10918_dl, -30.816_dl, 31.149_dl, -18.582_dl, 27.562_dl, &
+        8.35736_dl, -1.90216_dl, 2.76939_dl, -0.76284_dl, 23.849_dl, -5.751_dl, 28.282_dl, -12.697_dl, &
+        4.31349_dl, -2.29144_dl, 0.03027_dl, 0.92968_dl, 13.366_dl, -7.734_dl, 6.106_dl, -18.968_dl, &
+        1.97193_dl, -1.38988_dl, 0.86362_dl, -1.35058_dl, 10.671_dl, -14.567_dl, -3.618_dl, -6.383_dl, &
+        1.22612_dl, -3.74501_dl, -3.39408_dl, 0.27181_dl, 0.969_dl, 5.797_dl, -8.042_dl, 0.645_dl, &
+        1.79324_dl, -0.03825_dl, -0.30638_dl, 1.35965_dl, -22.683_dl, 14.820_dl, -18.945_dl, 28.572_dl], [4, 2, 14])
 
     ! Scalar modes with q below this use a smaller tolerance for high-precision transfer functions
     ! (HighPrecisionTolFactor), and short steps up to the end of recombination in some models (SetScalarRKSettings)
@@ -146,7 +190,7 @@
 
         ! Maximum multipoles for the various hierarchies; if using modes for l > 3 (tail_* > 0), 3 + twice the number of (complex) modes
         integer lmaxg, lmaxnr, lmaxnu, lmaxgpol, MaxlNeeded
-        integer :: tail_g = 0, tail_pol = 0, tail_nu = 0 ! number of modes for photons, polarization, neutrinos
+        integer tail_g, tail_pol, tail_nu ! number of modes for photons, polarization, neutrinos
         integer :: tail_nu_tau(max_nu) = 0 ! same for each massive neutrino eigenstate at time being integrated
         integer lmaxnrt, lmaxnut, lmaxt, lmaxpolt, MaxlNeededt
         logical EvolveTensorMassiveNu(max_nu)
@@ -183,7 +227,6 @@
         real(dl) aux_buf
 
         real(dl) pig, pigdot
-        real(dl) poltruncfac
 
         logical no_nu_multpoles, no_phot_multpoles
         integer lmaxnu_tau(max_nu) ! lmax for massive neutinos at time being integrated
@@ -209,6 +252,8 @@
         ! Coefficients of the hierarchies, for scalars and tensors
         real(dl) denlk(max_l_evolve), denlk2(max_l_evolve), polfack(max_l_evolve)
         real(dl) Kf(max_l_evolve)
+        ! k times the constants of the damped modes used for l > 3, the last index being tail_g_ix etc.
+        real(dl) tail_modes(4, tail_T_max, 3)
         real(dl) denlkt(4, max_l_evolve), Kft(max_l_evolve)
     end type EvolutionVars
 
@@ -558,9 +603,8 @@
         k_tau_c = EV%k_buf/opacity
         taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
         y(EV%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
-        ! In closed models the hierarchies can stop at l=2 (e.g. q*R=3), with no l=3 slots
-        if (EV%lmaxg > 2) y(EV%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
-        if (EV%lmaxgpol > 2) y(EV%polind + 3) = 3._dl/7*k_tau_c*(y(EV%polind + 2) - taupigdot/4)
+        y(EV%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
+        y(EV%polind + 3) = 3._dl/7*k_tau_c*(y(EV%polind + 2) - taupigdot/4)
     else if (next_switch == sw%ktau) then
         ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
         EVout%high_ktau_neutrino_approx = .true.
@@ -993,6 +1037,7 @@
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
+            ! (hierarchies of up to 4 multipoles are truncated instead)
             EV%tail_nu_tau(nu_i) = merge(EV%tail_nu, 0, EV%lmaxnu_tau(nu_i) > 4)
             if (EV%tail_nu_tau(nu_i) > 0) then
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu
@@ -1070,7 +1115,7 @@
                     ind2 = ix_off2 + (i - 1)*(EVOut%lmaxnu_tau(nu_i) + 1)
                     yout(ind2:ind2 + lmax) = y(ind:ind + lmax)
                     if (set_l4 .and. EV%tail_nu_tau(nu_i) > 0) yout(ind2 + 4) = &
-                        sum(y(ind + 4:ind + EV%lmaxnu_tau(nu_i):2))
+                        ModesToL4(y(ind + 4:ind + EV%lmaxnu_tau(nu_i)))
                 end do
                 do i = nq + 1, EVOut%nq(nu_i)
                     lmax = min(EVOut%lmaxnu_tau(nu_i), EV%lmaxnr)
@@ -1084,8 +1129,8 @@
                     lmax = min(lmax, EV%lmaxnu_pert)
                     yout(ind2:ind2 + lmax) = yout(ind2:ind2 + lmax) &
                         + y(EV%nu_pert_ix:EV%nu_pert_ix + lmax)*pert_scale
-                    if (set_l4 .and. EV%tail_nu > 0) yout(ind2 + 4) = sum(y(EV%r_ix + 4:EV%r_ix + EV%lmaxnr:2)) &
-                        + sum(y(EV%nu_pert_ix + 4:EV%nu_pert_ix + EV%lmaxnu_pert:2))*pert_scale
+                    if (set_l4) yout(ind2 + 4) = ModesToL4(y(EV%r_ix + 4:EV%r_ix + EV%lmaxnr)) &
+                        + ModesToL4(y(EV%nu_pert_ix + 4:EV%nu_pert_ix + EV%lmaxnu_pert))*pert_scale
                 end do
             end if
         end do
@@ -1109,6 +1154,20 @@
     if (CP%Evolve_delta_Ts) then
         yout(EVOut%Ts_ix) = y(EV%Ts_ix)
     end if
+
+    contains
+
+    pure real(dl) function ModesToL4(u)
+    ! l = 4 multipole from the real and imaginary parts of the damped modes
+    real(dl), intent(in) :: u(:)
+
+    if (full_hierarchy_lmax > 0) then
+        ModesToL4 = u(1)
+    else
+        ModesToL4 = sum(u(1 :: 2))
+    end if
+
+    end function ModesToL4
 
     end subroutine CopyScalarVariableArray
 
@@ -1227,26 +1286,21 @@
         EV%saha = .true.
         EV%evolve_TM = .false.
 
-        if (State%flat .or. EV%q*State%curvature_radius > tail_min_kr*max(l_accuracy_boost, 0.1_dl)) then
-            extra_modes = nint(2*log(max(l_accuracy_boost, 0.1_dl))/log(2._dl))
-            EV%tail_g = min(max(tail_g_default + extra_modes, 2), tail_T_max)
-            EV%tail_pol = min(max(tail_pol_default + extra_modes, 2), tail_E_max)
-            EV%tail_nu = min(max(tail_nu_default + extra_modes, 2), tail_T_max)
-            ! Free-streaming neutrino perturbations are larger in early outputs
-            if (EV%EarlyOutput) EV%tail_nu = tail_T_max
-            EV%lmaxg = 3 + 2*EV%tail_g
-            EV%lmaxgpol = 3 + 2*EV%tail_pol
-            EV%lmaxnr = 3 + 2*EV%tail_nu
-        else
-            ! Hierarchies truncated assuming free streaming from a single time
-            EV%tail_g = 0
-            EV%tail_pol = 0
-            EV%tail_nu = 0
-            EV%lmaxg = min(max(nint(24*l_accuracy_boost), 3), max_l_evolve)
-            EV%lmaxgpol = min(max(nint(14*l_accuracy_boost), 3), max_l_evolve)
-            ! Long enough for reflections not to return before the neutrinos become a fluid, at nu_approx_ktau
-            EV%lmaxnr = min(nint(26*max(l_accuracy_boost, 0.5_dl)), max_l_evolve)
+        extra_modes = nint(2*log(max(l_accuracy_boost, 0.1_dl))/log(2._dl))
+        EV%tail_g = min(max(tail_g_default + extra_modes, 2), tail_T_max)
+        EV%tail_pol = min(max(tail_pol_default + extra_modes, 2), tail_E_max)
+        EV%tail_nu = min(max(tail_nu_default + extra_modes, 2), tail_T_max)
+        ! Free-streaming neutrino perturbations are larger in early outputs
+        if (EV%EarlyOutput) EV%tail_nu = tail_T_max
+        if (full_hierarchy_lmax > 0) then
+            ! the variables are then the multipoles l > 3
+            EV%tail_g = (min(max(full_hierarchy_lmax, 5), max_l_evolve) - 3)/2
+            EV%tail_pol = EV%tail_g
+            EV%tail_nu = EV%tail_g
         end if
+        EV%lmaxg = 3 + 2*EV%tail_g
+        EV%lmaxgpol = 3 + 2*EV%tail_pol
+        EV%lmaxnr = 3 + 2*EV%tail_nu
         if (CP%Num_Nu_massive /= 0) EV%lmaxnu = EV%lmaxnr
 
         EV%evolve_baryon_cs = CP%Evolve_baryon_cs .or. CP%Do21cm .or. CP%Evolve_delta_xe .or. CP%Evolve_delta_Ts
@@ -1255,18 +1309,9 @@
             EV%lmaxline = EV%lmaxg
         end if
 
-        if (State%closed) then
-            EV%lmaxnu = min(EV%lmaxnu, EV%FirstZerolForBeta - 1)
-            EV%lmaxnr = min(EV%lmaxnr, EV%FirstZerolForBeta - 1)
-            EV%lmaxg = min(EV%lmaxg, EV%FirstZerolForBeta - 1)
-            EV%lmaxgpol = min(EV%lmaxgpol, EV%FirstZerolForBeta - 1)
-        end if
-
-        EV%poltruncfac = real(EV%lmaxgpol, dl)/max(1, (EV%lmaxgpol - 2))
         EV%MaxlNeeded = max(EV%lmaxg, EV%lmaxnr, EV%lmaxgpol, EV%lmaxnu)
         if (EV%MaxlNeeded > max_l_evolve) call MpiStop('Need to increase max_l_evolve')
         call SetupScalarArrayIndices(EV, EV%nvar)
-        if (State%closed) EV%nvar = EV%nvar + 1 ! so can reference lmax+1 with zero coefficient
         EV%lmaxt = 0
     else
         EV%nvar = 0
@@ -1860,7 +1905,8 @@
         EV%k_buf = sqrt(EV%k2_buf)
 
         do l = 1, EV%MaxlNeeded
-            EV%Kf(l) = 1._dl - State%curv*(l*(l + 2))/EV%k2_buf
+            ! (zero for the last multipole of a closed mode, where l + 1 = q*curvature_radius, and any higher ones)
+            EV%Kf(l) = max(0._dl, 1._dl - State%curv*(l*(l + 2))/EV%k2_buf)
         end do
     end if
 
@@ -1872,6 +1918,11 @@
         EV%denlk2(j) = denl(j)*k*EV%Kf(j)*(j + 1)
         EV%polfack(j) = polfac(j)*k*EV%Kf(j)*denl(j)
     end do
+    if (full_hierarchy_lmax <= 0) then
+        call SetTailModes(EV%tail_g, tail_modes_T, tail_curv_T, EV%tail_modes(:, :, tail_g_ix))
+        call SetTailModes(EV%tail_pol, tail_modes_E, tail_curv_E, EV%tail_modes(:, :, tail_pol_ix))
+        call SetTailModes(EV%tail_nu, tail_modes_T, tail_curv_T, EV%tail_modes(:, :, tail_nu_ix))
+    end if
 
     ! Get time to switch off tight coupling, when k/opacity > ep or 1/(tau*opacity) is too large (tight_tau, which
     ! matters at low k). Errors in the C_l are about 1e-4 for ep = 0.08 with standard parameters, and grow
@@ -2012,9 +2063,7 @@
     y(EV%r_ix + 1) = initvec(i_qr)
     y(EV%r_ix + 2) = initvec(i_pir)
 
-    if (EV%lmaxnr > 2) then
-        y(EV%r_ix + 3) = initvec(i_aj3r)
-    end if
+    y(EV%r_ix + 3) = initvec(i_aj3r)
 
     if (CP%Num_Nu_massive == 0) return
 
@@ -2038,6 +2087,25 @@
             ind = ind + EV%lmaxnu_tau(nu_i) + 1
         end do
     end do
+
+    contains
+
+    subroutine SetTailModes(nmode, all_modes, all_curv, modes)
+    ! k times the constants of the nmode damped modes, for all_modes = tail_modes_T and all_curv = tail_curv_T, or
+    ! tail_modes_E and tail_curv_E
+    integer, intent(in) :: nmode
+    real(dl), intent(in) :: all_modes(4, *), all_curv(4, 2, *)
+    real(dl), intent(out) :: modes(4, tail_T_max)
+    real(dl) eps, u
+    integer row
+
+    eps = State%curv/k2
+    u = eps/(1 + tail_curv_scale*abs(eps))
+    row = nmode*(nmode - 1)/2 ! first row for nmode modes
+    modes(:, 1:nmode) = k*(all_modes(:, row:row + nmode - 1) + &
+        u*(all_curv(:, 1, row:row + nmode - 1) + u*all_curv(:, 2, row:row + nmode - 1)))
+
+    end subroutine SetTailModes
 
     end subroutine initial
 
@@ -2226,7 +2294,7 @@
     if (associated(EV%CustomSources)) CustomSources(1:1, 1:size(EV%CustomSources)) => EV%CustomSources
     if (associated(EV%OutputTransfer)) OutputTransfer(1:1, 1:size(EV%OutputTransfer)) => EV%OutputTransfer
     call derivs_modes(EV, n, tau, ay, ayprime, [EV%k_buf], [EV%k2_buf], EV%denlk, EV%denlk2, EV%polfack, EV%Kf, &
-        [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
+        EV%tail_modes, [EV%TightCoupling], pig, pigdot, OutputSources, CustomSources, OutputTransfer)
     if (EV%TightCoupling) then
         EV%pig = pig(1)
         EV%pigdot = pigdot(1)
@@ -2234,7 +2302,7 @@
 
     contains
 
-    subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tight, &
+    subroutine derivs_modes(EV, n, tau, ay, ayprime, k, k2, denlk, denlk2, polfack, Kf, tail_modes, tight, &
         pig_tc, pigdot_tc, OutputSources, CustomSources, OutputTransfer)
     ! Evaluate the time derivatives of the scalar perturbations of W modes, ay(m, i) being variable i of mode m.
     ! If associated, also calculate the sources OutputSources(m, :) or transfer outputs OutputTransfer(m, :).
@@ -2250,6 +2318,7 @@
     ! Data of each mode: wavenumber and hierarchy coefficients (EV%k_buf, EV%denlk etc.)
     real(dl), intent(in) :: k(W), k2(W)
     real(dl), intent(in), dimension(W, max_l_evolve) :: denlk, denlk2, polfack, Kf
+    real(dl), intent(in) :: tail_modes(W, 4, tail_T_max, 3)
     ! Modes using the tight coupling equations
     logical, intent(in) :: tight(W)
     ! Set if any mode is tightly coupled: tight coupling photon anisotropic stress and derivative (EV%pig, EV%pigdot)
