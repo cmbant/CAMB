@@ -1,6 +1,7 @@
 """
-Fit the constants used to truncate the scalar photon, polarization and neutrino hierarchies (tail_photon, tail_neutrino,
-tail_neutrino_early and tail_polarization in fortran/equations.f90, see docs/changelog/2026-12-23-hierarchy-closure.md).
+Fit the constants used to truncate the scalar photon, polarization and neutrino hierarchies (tail_T3 etc.
+for intensity and neutrinos, and tail_E3 and tail_E4 for polarization, in fortran/equations.f90, see
+docs/changelog/2026-12-23-hierarchy-closure.md).
 
 In flat space without scattering, with x = k*tau, the hierarchy is
 
@@ -9,7 +10,7 @@ In flat space without scattering, with x = k*tau, the hierarchy is
 with c_l = (l+1)/(2l+1) for the intensity and neutrinos, and c_l = (l+3)(l-1)/((l+1)(2l+1)) for polarization (l >= 2). It is kept
 for l <= 3, with F_4 = Re sum_j u_j and u_j' = p_j u_j + r_j F_3. The complex constants p_j and r_j are fitted to make the response
 of the l <= 3 multipoles to sources at l <= 2 the same as for an infinite hierarchy, for all x up to 500 (up to 100
-for 2 or 3 intensity modes, which are mainly for neutrinos: these only use them for x up to about 41). Both the response to
+for up to 4 intensity modes, which are for neutrinos: these only use them for x up to about 41, or 82 with 4). Both the response to
 instantaneous sources and its integral (for slowly varying sources) are fitted, minimizing approximately the largest error.
 The starting point is a rational approximation (AAA) of the Laplace transform of the response of F_4 to F_3.
 
@@ -122,7 +123,7 @@ class ModeFit:
 if __name__ == "__main__":
     warnings.filterwarnings("ignore")  # overflows for unstable trial parameters, and AAA not converging at fixed order
     kind, n = sys.argv[1], int(sys.argv[2])
-    fitter = ModeFit(kind, x_max=100 if kind == "T" and n <= 3 else 500)
+    fitter = ModeFit(kind, x_max=100 if kind == "T" and n <= 4 else 500)
     p, r = fitter.fit(n)
     error = np.abs(fitter.response(p, r) - fitter.exact).max()
     first = fitter.sources[0]  # polarization starts at l = 2

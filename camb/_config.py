@@ -25,7 +25,7 @@ class _config:
     batched_k_evolution = import_property(c_bool, "config", "batched_k_evolution")
 
     # if > 0, evolve all scalar multipoles up to this l (at most 255) rather than using damped modes for l > 3, for testing.
-    # Accuracy.lAccuracyBoost > 1 also does this, with l increasing with lAccuracyBoost.
+    # Accuracy.lAccuracyBoost > 2 also does this, with l increasing with lAccuracyBoost.
     full_hierarchy_lmax = import_property(c_int, "config", "full_hierarchy_lmax")
 
     # print additional timing and progress (when FeedbackLevel>0)

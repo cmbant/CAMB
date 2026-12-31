@@ -22,7 +22,7 @@
     ! Results differ from evolving each mode separately at about the level of the integration tolerance.
     logical :: batched_k_evolution = .true.
     ! If > 0, evolve all scalar photon and neutrino multipoles up to this l (at most 255), rather than using a few damped modes
-    ! for l > 3. For testing: lAccuracyBoost > 1 also does this (see GetNumEqns), but changes other approximations as well.
+    ! for l > 3. For testing: lAccuracyBoost > 2 also does this (see GetNumEqns), but changes other approximations as well.
     integer :: full_hierarchy_lmax = 0
 
     logical :: output_file_headers = .true.

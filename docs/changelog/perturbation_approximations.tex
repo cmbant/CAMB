@@ -661,10 +661,11 @@ Right: the undamped oscillations give a kernel that is right until $x\approx2(l_
 \emph{The constants.} The $p_j$ and $r_j$ are a numerical approximation to Eq.~\eqref{Kexact}, like the coefficients of a rational approximation to any special
 function. They are not calibrated using cosmological models or CAMB results. They are calculated by \code{scripts/fit\_hierarchy\_modes.py}, which starts from a rational approximation to $\tilde{\cal K}(s)$. The accuracy of the kernel itself is not what matters, so it then
 adjusts them to approximately minimize the largest error of the response of $l\le3$ to
-sources at $l\le2$, both for instantaneous sources and for ones that last a long time. This is for all $k\Delta\tau$ up to 500 (100 for the sets with two or three modes for the intensity, which are mainly for
+sources at $l\le2$, both for instantaneous sources and for ones that last a long time. This is for all $k\Delta\tau$ up to 500 (100 for the sets with up to four modes for the intensity, which are for
 neutrinos). Table~\ref{tab:closure} gives the errors. There are 5 modes for the photon
-intensity, and 3 for polarization and neutrinos. Neutrinos have 7 if output is wanted before the end of recombination.
-They are not used for the photon intensity in non-flat models, or if \code{lAccuracyBoost} is above 1, see Sec.~\ref{sec:truncated}.
+intensity, and 3 for polarization and neutrinos. Neutrinos have 6 if output is wanted before the end of recombination.
+If \code{lAccuracyBoost} is above 1, up to 2, there is one more mode of each: 6 for the photon intensity and 4 for polarization and neutrinos.
+Modes are not used for the photon intensity in non-flat models, or for \code{lAccuracyBoost} above 2, see Sec.~\ref{sec:truncated}.
 
 \begin{table}
 \caption{Largest error in the response of multipoles with $l\le3$ to a unit source at $l\le2$ in the intensity hierarchy, for a source at the time assumed by
@@ -678,7 +679,9 @@ Truncation at $l_{\rm max}=14$ & 15 & 0.12 & 0.66 & 300\\
 Truncation at $l_{\rm max}=24$ & 25 & 0.06 & 0.49 & 300\\
 2 modes & 8 & 0.007 & 0.007 & 100\\
 3 modes & 10 & 0.0008 & 0.0008 & 100\\
-5 modes & 14 & 0.00013 & 0.00013 & 500
+4 modes & 12 & 0.00007 & 0.00007 & 100\\
+5 modes & 14 & 0.00013 & 0.00013 & 500\\
+6 modes & 16 & 0.00003 & 0.00003 & 500
 \end{tabular}
 \end{ruledtabular}
 \end{table}
@@ -807,7 +810,7 @@ Table~\ref{tab:closure} are therefore for an instantaneous unit source at any ti
 \item \emph{The multipoles with $l>3$ are initially zero}. They are of higher order in $k\tau$ at the start, or in $k\tau_c$ for the photons at the end of tight coupling.
 \item \emph{The universe is flat}, or curvature is not important, see below.
 \item \emph{$k\Delta\tau$ is not beyond the range of the fit}. This is the only place where the cosmology enters, through how long a mode is evolved for.
-The fits are up to $k\Delta\tau=100$ for 2 or 3 neutrino modes, and 500 for more. Massless neutrinos become a fluid at $k\tau=41$ (multiplied by \code{lAccuracyBoost}),
+The fits are up to $k\Delta\tau=100$ for up to 4 neutrino modes, and 500 for more. Massless neutrinos become a fluid at $k\tau=41$ (multiplied by \code{lAccuracyBoost}),
 when light massive neutrinos also change to a hierarchy truncated at $l\le4$ (starting with $J_4$ given by the modes). Eigenstates heavier than about $0.1\,\eV$ can keep three modes until
 they become a fluid at $k\tau\approx200$. This is beyond the range of the fit, and the largest error of the response is then 0.01. By then the initial perturbation has mostly
 streamed away: using more modes changes $\Delta_\nu$ by less than $4\times10^{-4}$ ($k<1\,h\,\Mpc^{-1}$, $z\le10$) and the total matter by about $10^{-4}$ for 0.3 and $0.6\,\eV$.
@@ -845,16 +848,17 @@ $w=-0.5$, $c_s^2=0$ & 9e-5 & 6e-5 & 2e-5 & 2.6e-4
 
 \subsection{Truncated hierarchies: convergence tests and curvature}\label{sec:truncated}
 
-If \code{lAccuracyBoost}$=b$ is larger than 1, all the scalar hierarchies are truncated using Eq.~\eqref{truncation}, at $l_{\rm max}=20+10b$ for photons and
-$5+25b$ for neutrinos (at most 255). Neutrinos need more, as the time when they become a fluid is also proportional to $b$. This is independent of the damped modes, so changing \code{lAccuracyBoost} tests their accuracy. With enough multipoles
+If \code{lAccuracyBoost}$=b$ is above 2, all the scalar hierarchies are truncated using Eq.~\eqref{truncation}, at
+$l_{\rm max}=20b$ for photons and $25b$ for neutrinos, up to 255. Neutrinos need more, as the time when they become a fluid is also proportional to $b$. This is independent of the damped modes, so increasing \code{lAccuracyBoost} tests their accuracy. With enough multipoles
 the reflections are not important. For $|\Omega_K|\le0.15$ the errors of the truncation compared to $l_{\rm max}=255$ are up to 1e-4 (EE) and 2e-5 (TT) with
 $l_{\rm max}=30$, about 2e-5 and 1e-5 with 40, and 6e-6 and 2e-6 with 60. Setting $J_{l_{\rm max}+1}=0$ instead gives errors of 3e-3 in EE with 47. For testing the length alone it can be set
 with \code{camb.config.full\_hierarchy\_lmax}.
 
 The modes neglect curvature, which multiplies the coefficient of the $l+1$ multipole by $1-l(l+2)K/k^2$. This matters for the photon
 intensity. Most of the effect is on the quadrupole at reionization, giving errors in EE at $l<30$ of 4e-3 for $|\Omega_K|=0.01$ and 2e-2 for 0.05. In
-non-flat models the photon intensity therefore always uses the truncated hierarchy, by default with $l_{\rm max}=30$. For polarization and neutrinos
-curvature is much less important, and the same modes are used as in flat models. The error in EE at $l<30$ is then about $10^{-4}$ for $|\Omega_K|\le0.05$,
+non-flat models the photon intensity therefore always uses the truncated hierarchy, with $l_{\rm max}=20b$, or 30 if larger. For polarization and neutrinos
+curvature is much less important, and the same modes are used as in flat models. (The density of massless neutrinos has errors of 2\% for $|\Omega_K|=0.05$ in
+the longest modes, but this has no effect on other perturbations.) The error in EE at $l<30$ is then about $10^{-4}$ for $|\Omega_K|\le0.05$,
 4e-4 for $0.15$, and $10^{-3}$ for $0.6$. In closed models there are no multipoles $l\ge\nu=\sqrt{k^2R_K^2+1}$, where $R_K=|K|^{-1/2}$. The coefficient is
 zero for $l=\nu-1$, so this needs no separate treatment unless $l_{\rm max}=\nu-1$, when nothing is truncated. In tensor and vector modes the hierarchies are truncated as before.
 
@@ -1514,7 +1518,7 @@ was the same in 2.0.0. It is from the baryon pressure: CLASS includes the Compto
 \begin{itemize}
 \item \code{equations\_scalar.f90}: all the scalar equations, for one or four modes, including the tight coupling and slip expansions and the
 neutrino fluid. \code{equations\_scalar\_nu.f90}: the damped modes and truncated hierarchies (\code{HigherMultipoles}) and the massive neutrino integrals.
-\item \code{equations.f90}: parameters for the approximations at the top of the module (\code{tail\_photon} etc., \code{nu\_approx\_ktau},
+\item \code{equations.f90}: parameters for the approximations at the top of the module (\code{tail\_T5} etc., \code{nu\_approx\_ktau},
 \code{slip\_ep}, \code{damped\_exponent}, \code{baryon\_drag\_max\_rate}, \code{nu\_fluid\_*}), and the times when they change
 (\code{GetScalarSwitchTimes}, \code{GetDampedTime}).
 \item \code{equations\_batch.f90}: modes evolved together, which are chosen to use the same approximations.

@@ -3891,7 +3891,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(*evolution, rtol=5e-4)
 
     def testFullHierarchy(self):
-        # Default approximations for the scalar multipoles l > 3, and the truncated hierarchies used for lAccuracyBoost > 1,
+        # Default approximations for the scalar multipoles l > 3, and the truncated hierarchies used for lAccuracyBoost > 2,
         # against evolving all multipoles up to l = 255
         try:
             for omk in (0, 0.05, -0.05):
@@ -3900,7 +3900,8 @@ class CambTest(unittest.TestCase):
                 pars.Accuracy.IntTolBoost = 3
                 for pars.Accuracy.lAccuracyBoost, tol_TT, tol_low_EE, tol_EE in (
                     (1, 1e-4, 3e-4, 1.5e-4),
-                    (2, 1e-5, 3e-5, 3e-5),
+                    (2, 1e-5, 2e-4, 3e-5),
+                    (3, 3e-6, 1e-5, 1e-5),
                 ):
                     cls = []
                     for camb.config.full_hierarchy_lmax in (0, 255):
