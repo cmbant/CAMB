@@ -866,6 +866,29 @@ _gradient_channels = (
     ((1, -1), 0, (0, 1), (0, -1)),
 )
 
+# Spectra of lensed_gradient_cls (rows) from the lensed-minus-unlensed spectra of the nine gradient channels
+_gradient_combinations = np.array(
+    [
+        [1, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 1 / 4, 1 / 4, 1 / 4, 1 / 4, 0, 0, 0, 0],
+        [0, -1 / 4, -1 / 4, 1 / 4, 1 / 4, 0, 0, 0, 0],
+        [0, -1 / 2, 1 / 2, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 1 / 2, 1 / 2, 0, 0],
+        [0, 0, 0, 0, 0, -1 / 2, 1 / 2, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 1],
+    ]
+)
+
+# Channels without derivatives, and the TT, EE, BB, TE spectra from them
+_lensed_channels = (
+    ((0, 0), 0, (0, 0), (0, 0)),
+    ((2, 2), 2, (2, 0), (2, 0)),
+    ((2, -2), 1, (2, 0), (-2, 0)),
+    ((2, 0), 3, (2, 0), (0, 0)),
+)
+_lensed_combinations = np.array([[1, 0, 0, 0], [0, 1 / 2, 1 / 2, 0], [0, 1 / 2, -1 / 2, 0], [0, 0, 0, 1]])
+
 # Twelve gradient-gradient channels, one derivative on each leg (see lensed_gradient_gradient_cls)
 _gradient_gradient_channels = (
     ((1, 1), 0, (0, 1), (0, 1)),
@@ -891,6 +914,33 @@ def _channel_weights(channels, lfacs):
             if sign:
                 w[c] *= _derivative_weights(lfacs, s, sign)
     return w
+
+
+def _channel_wigner_pairs(channels):
+    # canonical pairs, and for each channel (u, v) the index in pairs and phase of d^l_{u+n, v-n} for n = -2..2
+    pairs = []
+    ix = np.zeros((len(channels), 5), dtype=int)
+    phase = np.zeros(ix.shape)
+    for c, ((u, v), *_) in enumerate(channels):
+        for n in range(-2, 3):
+            a, b, phase[c, n + 2] = _canonical_wigner_indices(u + n, v - n)
+            if (a, b) not in pairs:
+                pairs.append((a, b))
+            ix[c, n + 2] = pairs.index((a, b))
+    return pairs, ix, phase
+
+
+def _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width, cache=True):
+    # cos(theta) values and (apodized) weights for theta < theta_max, and the number of points for the full range
+    npoints = int(sampling_factor * lmax) + 1
+    xvals, weights = _cached_gauss_legendre(npoints, cache)
+    if theta_max is not None:
+        keep = xvals >= np.cos(theta_max)
+        xvals, weights = xvals[keep], weights[keep].copy()
+        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
+        for i, x in enumerate(xvals):
+            weights[i] = _c2_apodized_weight(weights[i], np.arccos(x), theta_max, apodize_theta_width)
+    return xvals, weights, npoints
 
 
 def _lensed_channel_cls(
@@ -926,14 +976,7 @@ def _lensed_channel_cls(
     lmax_out = lmax if lmax_lensed is None else lmax_lensed
     if lmax_out > lmax:
         raise ValueError("lmax_lensed must be <= lmax")
-    npoints = int(sampling_factor * lmax) + 1
-    xvals, weights = _cached_gauss_legendre(npoints, cache)
-    if theta_max is not None:
-        keep = xvals >= np.cos(theta_max)
-        xvals, weights = xvals[keep], weights[keep].copy()
-        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
-        for i, x in enumerate(xvals):
-            weights[i] = _c2_apodized_weight(weights[i], np.arccos(x), theta_max, apodize_theta_width)
+    xvals, weights, npoints = _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width, cache)
     sigma2, cg2 = _deflection_correlations(clpp, xvals, lmax_phi, npoints)
 
     ls = np.arange(lmax + 1, dtype=np.float64)
@@ -949,15 +992,7 @@ def _lensed_channel_cls(
     kinds = [ch[1] for ch in channels]
     source = _channel_weights(channels, lfacs) * facs * spectra[kinds]
 
-    pairs = []
-    ix = np.zeros((len(channels), 5), dtype=int)
-    phase = np.zeros(ix.shape)
-    for c, ((u, v), *_) in enumerate(channels):
-        for n in range(-2, 3):
-            a, b, phase[c, n + 2] = _canonical_wigner_indices(u + n, v - n)
-            if (a, b) not in pairs:
-                pairs.append((a, b))
-            ix[c, n + 2] = pairs.index((a, b))
+    pairs, ix, phase = _channel_wigner_pairs(channels)
 
     # lensed-minus-unlensed correlation functions chi[c, x], then their transforms with d^L_{uv}
     chi = np.zeros((len(channels), len(xvals)))
@@ -1061,15 +1096,8 @@ def lensed_gradient_cls(
     if lmax_out >= 2:
         corr[2, [2, 4, 6]] = corr[2, [1, 3, 5]]
 
-    res = np.zeros((lmax_out + 1, 8))
-    res[:, 0] = corr[:, 0] + unlensed[:, 0]
-    res[:, 1] = (corr[:, 1:5].sum(axis=1)) / 4 + unlensed[:, 1]
-    res[:, 2] = (corr[:, 3] + corr[:, 4] - corr[:, 1] - corr[:, 2]) / 4 + unlensed[:, 2]
-    res[:, 3] = (corr[:, 2] - corr[:, 1]) / 2
-    res[:, 4] = (corr[:, 5] + corr[:, 6]) / 2 + unlensed[:, 3]
-    res[:, 5] = (corr[:, 6] - corr[:, 5]) / 2
-    res[:, 6] = corr[:, 7] + unlensed[:, 0]
-    res[:, 7] = corr[:, 8] + unlensed[:, 0]
+    res = corr @ _gradient_combinations.T
+    res[:, [0, 1, 2, 4, 6, 7]] += unlensed[:, [0, 1, 2, 3, 0, 0]]
     res[0] = 0
     res[: min(2, lmax_out + 1), 1:6] = 0
     return res
@@ -1168,11 +1196,118 @@ def lensed_gradient_gradient_cls(
     return res
 
 
-def lensed_cl_derivatives(cls, clpp, lmax=None, theta_max=np.pi / 32, apodize_point_width=10, sampling_factor=1.4):
+def _lensed_channel_derivatives(
+    channels,
+    combinations,
+    clpp,
+    lmax,
+    theta_max,
+    apodize_point_width,
+    sampling_factor,
+    lmax_lensed,
+    lmax_phi,
+    bin_weights,
+    cls=None,
+):
+    r"""
+    Derivatives of the combinations (rows) of the lensed spectra :math:`D_\ell` of the channels, as calculated by
+    :func:`_lensed_channel_cls`. If cls is given these are with respect to :math:`\log(C^\phi_L)`, otherwise
+    derivatives of lensed minus unlensed spectra with respect to the unlensed :math:`D_L` of each channel.
+
+    :return: array[combination, ell, L], or array[combination, ell, bin] if there are bin_weights[bin, L]
+    """
+    lmax_out = lmax if lmax_lensed is None else lmax_lensed
+    if lmax_out > lmax:
+        raise ValueError("lmax_lensed must be <= lmax")
+    lmax_phi = lmax if lmax_phi is None else max(lmax, lmax_phi)
+    if lmax_phi >= len(clpp) or cls is not None and lmax >= len(cls):
+        raise ValueError("lmax or lmax_phi is larger than the input arrays")
+    n_out = lmax + 1 if cls is None else lmax_phi + 1
+    if bin_weights is not None:
+        if bin_weights.shape[1:] != (n_out,):
+            raise ValueError(f"bin_weights must be a 2D array [bin, L] for L = 0 to {n_out - 1}")
+        n_out = bin_weights.shape[0]
+    all_xvals, all_weights, npoints = _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width)
+    # only the total deflection variance is included for L > npoints, as in _deflection_correlations
+    lmax_defl = min(lmax_phi, npoints)
+    ls = np.arange(lmax_phi + 1, dtype=np.float64)
+    lfacs = ls * (ls + 1)
+    facs = np.zeros(lmax_phi + 1)
+    facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
+    cphil3 = np.zeros(lmax_phi + 1)
+    cphil3[1:] = facs[1:] * np.asarray(clpp)[1 : lmax_phi + 1]  # (2*L+1)L(L+1)/4pi C_phi_phi
+    lfacs, facs = lfacs[: lmax + 1], facs[: lmax + 1]
+
+    kappa = _channel_weights(channels, lfacs)
+    source = kappa * facs
+    kinds = np.array([ch[1] for ch in channels])
+    if cls is not None:
+        tt, ee, bb, te = np.asarray(cls)[: lmax + 1, :4].T
+        source *= np.array([tt, ee - bb, ee + bb, te])[kinds]
+    # (after multiplying, as the unused elements of cls may be NaN)
+    source[:, 0] = 0
+    source[kinds > 0, 1] = 0
+    out_facs = np.divide(lfacs, kappa, out=np.zeros_like(kappa), where=kappa != 0)[:, : lmax_out + 1]
+
+    pairs, ix, phase = _channel_wigner_pairs(channels)
+    lfacs = lfacs[:, np.newaxis]
+    dcl = np.zeros((len(combinations), lmax_out + 1, n_out))
+    # blocks of points, to limit the memory needed for the full angular range
+    block = 256
+    for start in range(0, len(all_xvals), block):
+        xvals, weights = all_xvals[start : start + block], all_weights[start : start + block]
+        d = np.empty((len(pairs), lmax + 1, len(xvals)))
+        for l, row in enumerate(_wigner_d_rows(pairs, xvals, lmax)):
+            d[:, l] = row
+        # derivatives of sigma^2 and C_gl,2 with respect to log C^phi_L
+        dsigma2, dcg2 = np.ones((lmax_phi + 1, len(xvals))), np.zeros((lmax_phi + 1, len(xvals)))
+        for l, (d11, d1m1) in enumerate(_wigner_d_rows([(1, 1), (1, -1)], xvals, lmax_defl)):
+            dsigma2[l] -= d11
+            dcg2[l] = d1m1
+        dsigma2 *= cphil3[:, np.newaxis]
+        dcg2 *= cphil3[:, np.newaxis]
+        sigma2, cg2 = np.sum(dsigma2, axis=0), np.sum(dcg2, axis=0)
+        if cls is not None and bin_weights is not None:
+            dsigma2, dcg2 = bin_weights @ dsigma2, bin_weights @ dcg2
+        exponent = -lfacs * sigma2 / 2
+        facexp = np.exp(exponent)
+        aniso = lfacs * cg2 / 2
+        # lensed kernel for the log C^phi derivatives, otherwise lensed minus unlensed
+        isotropic = facexp if cls is not None else np.expm1(exponent)
+        central = isotropic + facexp * aniso**2 / 4
+        for c in range(len(channels)):
+            dm2, dm1, d0, d1, d2 = (phase[c, n] * d[ix[c, n]] for n in range(5))
+            kernel = central * d0 + facexp * (aniso / 2 * (dm1 + d1) + aniso**2 / 8 * (dm2 + d2))
+            if cls is None:
+                dchi = source[c, :, np.newaxis] * kernel
+                if bin_weights is not None:
+                    dchi = bin_weights @ dchi
+            else:
+                f = source[c] * lfacs[:, 0] / 2
+                dchi_dsigma2 = -f @ kernel
+                dchi_dcg2 = f @ (facexp * (aniso / 2 * d0 + (dm1 + d1) / 2 + aniso / 4 * (dm2 + d2)))
+                dchi = dchi_dsigma2 * dsigma2 + dchi_dcg2 * dcg2
+            deriv = (out_facs[c, :, np.newaxis] * d0[: lmax_out + 1] * weights) @ dchi.T
+            for i in np.flatnonzero(combinations[:, c]):
+                dcl[i] += combinations[i, c] * deriv
+    return dcl
+
+
+def lensed_cl_derivatives(
+    cls,
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
+):
     r"""
     Get derivative dcl of lensed :math:`D_\ell\equiv \ell(\ell+1)C_\ell/2\pi` with respect to :math:`\log(C^{\phi}_L)`.
-    To leading order (and hence not actually accurate), the lensed correction to power spectrum is
-    is given by dcl[ix,:,:].dot(np.ones(clpp.shape)).
+    To first order in lensing power, the lensing correction is the sum of the unbinned derivatives over L.
+    The :math:`\ell=0` row is zero in these units, even though :func:`lensed_cls` returns an unscaled monopole.
 
     Uses the non-perturbative curved-sky results from Eqs 9.12 and 9.16-9.18 of
     `astro-ph/0601594 <https://arxiv.org/abs/astro-ph/0601594>`_, to second order in :math:`C_{{\rm gl},2}`
@@ -1181,273 +1316,207 @@ def lensed_cl_derivatives(cls, clpp, lmax=None, theta_max=np.pi / 32, apodize_po
         cls should include :math:`\ell(\ell+1)/2\pi` factors.
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
     :param lmax: optional maximum L to use from the cls arrays
-    :param theta_max: maximum angle (in radians) to keep in the correlation functions
+    :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
-    :return: array dCL[ix, ell, L], where ix=0,1,2,3 are T, EE, BB, TE and result
+    :param lmax_lensed: optional maximum :math:`\ell` of the lensed spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`.
+        Derivatives then extend to lmax_phi. Only the deflection variance is included for L > npoints.
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax (or lmax_phi if larger),
+        to return dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for
+        all L. With weights of one in each bin, these are derivatives for the log amplitude of
+        :math:`C^\phi_L` in the bin.
+    :return: array dCL[ix, ell, L], where ix=0,1,2,3 are TT, EE, BB, TE and result
                is :math:`d[D^{\rm ix}_\ell]/ d (\log C^{\phi}_L)`
 
     """
-
-    if lmax is None:
-        lmax = cls.shape[0] - 1
-    npoints = int(sampling_factor * lmax) + 1
-    xvals, weights = _cached_gauss_legendre(npoints)
-
-    ls = np.arange(0, lmax + 1, dtype=np.float64)
-    lfacs = ls * (ls + 1)
-    lfacsall = lfacs.copy()
-    lfacs[0] = 1
-    cldd = clpp[1 : lmax + 1] / lfacs[1:]
-    cphil3 = (2 * ls[1:] + 1) * cldd / 2  # (2*L+1)L(L+1)/4pi C_phi_phi
-    facs = (2 * ls + 1) / (4 * np.pi) * 2 * np.pi / lfacs
-
-    ct = facs * cls[: lmax + 1, 0]
-    # For polarization, all arrays start at 2
-    cp = facs[2:] * (cls[2 : lmax + 1, 1] + cls[2 : lmax + 1, 2])
-    cm = facs[2:] * (cls[2 : lmax + 1, 1] - cls[2 : lmax + 1, 2])
-    cc = facs[2:] * cls[2 : lmax + 1, 3]
-    ls = ls[2:]
-    lfacs = lfacs[2:]
-    lfacs2 = (ls + 2) * (ls - 1)
-    lrootfacs = np.sqrt(lfacs * lfacs2)
-    rootfac1 = np.sqrt(lfacs2)
-    rootfac2 = np.sqrt((ls[1:] + 3) * (ls[1:] - 2))
-    rootrat = lfacs2[1:] / rootfac1[1:] / rootfac2
-    rootfac3 = np.sqrt((ls[2:] - 3) * (ls[2:] + 4))
-    dcl = np.zeros((4, lmax + 1, lmax + 1))
-
-    if theta_max is not None:
-        xmin = np.cos(theta_max)
-        imin = np.searchsorted(xvals, xmin)  # assume xvals sorted
-        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
-    else:
-        imin = 0
-        apodize_theta_width = 0.0
-
-    corrs = np.zeros((4, lmax + 1))
-
-    for i, x in enumerate(xvals[imin:]):
-        (P, dP), (d11, dm11), (d20, d22, d2m2) = legendre_funcs(lmax, x, [0, 1, 2], lfacs, lfacs2, lrootfacs)
-        sigma2 = np.dot(1 - d11, cphil3)
-        dsigma2 = 1 - d11
-        Cg2 = np.dot(dm11, cphil3)
-        dCg2 = dm11
-
-        c2fac = lfacsall[1:] * Cg2 / 2
-        c2fac2 = c2fac[1:] ** 2
-        fac = np.exp(-lfacsall * sigma2 / 2)
-        f = -lfacsall / 2 * ct * fac
-        orderfac = 1  # set to zero to neglect second order in cg2 (doesn't make much difference)
-        # T (don't really need the term second order Cg2 here, but include for consistency)
-        corr = (
-            np.dot(f[1:], P[1:] + c2fac * (dm11 + orderfac * c2fac * P[1:] / 4))
-            + orderfac * np.dot(f[2:], c2fac2 * d2m2) / 4
-        )
-        f = -f
-        corr2 = (
-            np.dot(f[1:], (dm11 + orderfac * 2 * c2fac * P[1:] / 4))
-            + orderfac * 2 * np.dot(f[2:], c2fac[1:] * d2m2) / 4
-        )
-        corrs[0, 1:] = (dsigma2 * corr + dCg2 * corr2) * cphil3
-        sinth = np.sqrt(1 - x**2)
-        sinfac = 4 / sinth
-        fac1 = 1 - x
-        fac2 = 1 + x
-        d1m2 = sinth / rootfac1 * (dP[2:] - 2 / fac1 * dm11[1:])
-        d12 = sinth / rootfac1 * (dP[2:] - 2 / fac2 * d11[1:])
-        d1m3 = -(x + 0.5) * sinfac * d1m2[1:] / rootfac2 - rootrat * dm11[2:]
-        d2m3 = (-fac2 * d2m2[1:] * sinfac - rootfac1[1:] * d1m2[1:]) / rootfac2
-        d3m3 = (-(x + 1.5) * d2m3 * sinfac - rootfac1[1:] * d1m3) / rootfac2
-        d13 = (x - 0.5) * sinfac * d12[1:] / rootfac2 - rootrat * d11[2:]
-        d04 = ((-lfacs[2:] + (18 * x**2 + 6) / sinth**2) * d20[2:] - 6 * x * lfacs2[2:] * dP[4:] / lrootfacs[2:]) / (
-            rootfac2[1:] * rootfac3
-        )
-        d2m4 = (-(6 * x + 4) / sinth * d2m3[1:] - rootfac2[1:] * d2m2[2:]) / rootfac3
-        d4m4 = (-7 / 5.0 * (lfacs[2:] - 6) * d2m2[2:] + 12 / 5.0 * (-lfacs[2:] + (9 * x + 26) / fac1) * d3m3[1:]) / (
-            lfacs[2:] - 12
-        )
-        # + (second order Cg2 terms are needed for <1% accuracy on BB)
-        f = -lfacsall[2:] / 2 * cp * fac[2:]
-        corr = (
-            np.dot(f, d22)
-            + np.dot(f[1:], c2fac[2:] * d13)
-            + orderfac * (np.dot(f, c2fac2 * d22) + np.dot(f[2:], c2fac2[2:] * d04)) / 4
-        )
-        f = lfacsall[2:] / 2 * cp * fac[2:]
-        corr2 = np.dot(f[1:], d13) + orderfac * 2 * (np.dot(f, c2fac[1:] * d22) + np.dot(f[2:], c2fac[3:] * d04)) / 4
-        corrs[1, 1:] = (dsigma2 * corr + dCg2 * corr2) * cphil3
-        # -
-        f = -lfacsall[2:] / 2 * cm * fac[2:]
-        corr = (
-            np.dot(f, d2m2)
-            + (np.dot(f, c2fac[1:] * dm11[1:]) + np.dot(f[1:], c2fac[2:] * d3m3)) / 2
-            + orderfac * (np.dot(f, c2fac2 * (2 * d2m2 + P[2:])) + np.dot(f[2:], c2fac2[2:] * d4m4)) / 8
-        )
-        f = -f
-        corr2 = (np.dot(f, dm11[1:]) + np.dot(f[1:], d3m3)) / 2 + orderfac * 2 * (
-            np.dot(f, c2fac[1:] * (2 * d2m2 + P[2:])) + np.dot(f[2:], c2fac[3:] * d4m4)
-        ) / 8
-
-        corrs[2, 1:] = (dsigma2 * corr + dCg2 * corr2) * cphil3
-
-        # cross
-        f = -lfacsall[2:] / 2 * cc * fac[2:]
-        corr = (
-            np.dot(f, d20)
-            + (np.dot(f, c2fac[1:] * d11[1:]) + np.dot(f[1:], c2fac[2:] * d1m3)) / 2
-            + orderfac * (3 * np.dot(f, c2fac2 * d20) + np.dot(f[2:], c2fac2[2:] * d2m4)) / 8
-        )
-        f = -f
-        corr2 = (np.dot(f, d11[1:]) + np.dot(f[1:], d1m3)) / 2 + orderfac * 2 * (
-            3 * np.dot(f, c2fac[1:] * d20) + np.dot(f[2:], c2fac[3:] * d2m4)
-        ) / 8
-
-        corrs[3, 1:] = (dsigma2 * corr + dCg2 * corr2) * cphil3
-
-        weight = weights[i + imin]
-        if apodize_theta_width > 0.0:
-            weight = _c2_apodized_weight(weight, np.arccos(x), theta_max, apodize_theta_width)
-
-        dcl[0, :, :] += np.outer(P, (weight * corrs[0, :]))
-        T2 = np.outer(d22, (corrs[1, :] * weight / 2))
-        T4 = np.outer(d2m2, (corrs[2, :] * weight / 2))
-        dcl[1, 2:, :] += T2 + T4
-        dcl[2, 2:, :] += T2 - T4
-        dcl[3, 2:, :] += np.outer(d20, (weight * corrs[3, :]))
-
-    # put into ell(ell+1)C_ell/2pi units [two pi cancels from correlation integral]
-    dcl[:, 1, :] *= 2
-    for i in range(dcl.shape[0]):
-        dcl[i, 2:, :] = (dcl[i, 2:, :].T * lfacs).T
-    return dcl
+    return _lensed_channel_derivatives(
+        _lensed_channels,
+        _lensed_combinations,
+        clpp,
+        len(cls) - 1 if lmax is None else lmax,
+        theta_max,
+        apodize_point_width,
+        sampling_factor,
+        lmax_lensed,
+        lmax_phi,
+        bin_weights,
+        cls,
+    )
 
 
-def lensed_cl_derivative_unlensed(clpp, lmax=None, theta_max=np.pi / 32, apodize_point_width=10, sampling_factor=1.4):
+def lensed_cl_derivative_unlensed(
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
+):
     r"""
     Get derivative dcl of lensed minus unlensed power :math:`D_\ell \equiv \ell(\ell+1)\Delta C_\ell/2\pi` with respect
-    to :math:`\ell(\ell+1)C^{\rm unlens}_\ell/2\pi`
+    to :math:`L(L+1)C^{\rm unlens}_L/2\pi`
 
-    The difference in power in the lensed spectrum is given by dCL[ix, :, :].dot(cl),
-    where cl is the appropriate :math:`\ell(\ell+1)C^{\rm unlens}_\ell/2\pi`.
+    Without unlensed BB or binning, the lensing correction is dCL[ix] @ cl, where cl is the unlensed
+    spectrum j[ix] below. For nonzero unlensed BB, also add dCL[2] @ BB to EE and dCL[1] @ BB to BB.
+    The :math:`\ell=0` row is zero in these units, even though :func:`lensed_cls` returns an unscaled monopole.
 
     Uses the non-perturbative curved-sky results from Eqs 9.12 and 9.16-9.18 of
     `astro-ph/0601594 <https://arxiv.org/abs/astro-ph/0601594>`_, to second order in :math:`C_{{\rm gl},2}`
 
+    With theta_max set, the result is only accurate when summed over L with spectra that are smooth in L. Use
+    theta_max=None for the derivatives for individual L or bins of L (e.g. for lensing covariances).
+
     :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
-    :param lmax: optional maximum L to use from the clpp array
-    :param theta_max: maximum angle (in radians) to keep in the correlation functions
+    :param lmax: maximum unlensed input L (default len(clpp) - 1)
+    :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range
     :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
         the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
     :param sampling_factor: npoints = int(sampling_factor*lmax)+1
+    :param lmax_lensed: optional maximum :math:`\ell` of the lensed spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`
+        (set lmax explicitly to use this option). Only the deflection variance is included for L > npoints.
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax, to return
+        dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for all L
     :return: array dCL[ix, ell, L], where ix=0,1,2,3 are TT, EE, BB, TE and result is
          :math:`d\left(\Delta D^{\rm ix}_\ell\right) / d D^{{\rm unlens},j}_L` where j[ix] are TT, EE, EE, TE
 
     """
+    return _lensed_channel_derivatives(
+        _lensed_channels,
+        _lensed_combinations,
+        clpp,
+        len(clpp) - 1 if lmax is None else lmax,
+        theta_max,
+        apodize_point_width,
+        sampling_factor,
+        lmax_lensed,
+        lmax_phi,
+        bin_weights,
+    )
 
-    if lmax is None:
-        lmax = clpp.shape[0] - 1
-    npoints = int(sampling_factor * lmax) + 1
-    xvals, weights = _cached_gauss_legendre(npoints)
 
-    ls = np.arange(0, lmax + 1, dtype=np.float64)
-    lfacs = ls * (ls + 1)
-    lfacsall = lfacs.copy()
-    lfacs[0] = 1
-    cldd = clpp[1 : lmax + 1] / lfacs[1:]
-    cphil3 = (2 * ls[1:] + 1) * cldd / 2  # (2*L+1)L(L+1)/4pi C_phi_phi
-    facs = (2 * ls + 1) / (4 * np.pi) * 2 * np.pi / lfacs
-
-    ct = facs
-    # For polarization, all arrays start at 2
-    cp = facs[2:]
-    cm = facs[2:]
-    cc = facs[2:]
-    ls = ls[2:]
-    lfacs = lfacs[2:]
-    lfacs2 = (ls + 2) * (ls - 1)
-    lrootfacs = np.sqrt(lfacs * lfacs2)
-    rootfac1 = np.sqrt(lfacs2)
-    rootfac2 = np.sqrt((ls[1:] + 3) * (ls[1:] - 2))
-    rootrat = lfacs2[1:] / rootfac1[1:] / rootfac2
-    rootfac3 = np.sqrt((ls[2:] - 3) * (ls[2:] + 4))
-    dcl = np.zeros((4, lmax + 1, lmax + 1))
-
-    if theta_max is not None:
-        xmin = np.cos(theta_max)
-        imin = np.searchsorted(xvals, xmin)  # assume xvals sorted
-        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
-    else:
-        imin = 0
-        apodize_theta_width = 0.0
-
-    corr = np.zeros((4, lmax + 1))
-
-    for i, x in enumerate(xvals[imin:]):
-        (P, dP), (d11, dm11), (d20, d22, d2m2) = legendre_funcs(lmax, x, [0, 1, 2], lfacs, lfacs2, lrootfacs)
-        sigma2 = np.dot(1 - d11, cphil3)
-        Cg2 = np.dot(dm11, cphil3)
-
-        c2fac = lfacsall[1:] * Cg2 / 2
-        c2fac2 = c2fac[1:] ** 2
-        fac = np.exp(-lfacsall * sigma2 / 2)
-        difffac = fac - 1
-        f = ct * fac
-        # T (don't really need the term second order Cg2 here, but include for consistency)
-        corr[0, :] = ct * difffac * P
-        corr[0, 1:] += f[1:] * c2fac * (dm11 + c2fac * P[1:] / 4)
-        corr[0, 2:] += f[2:] * c2fac2 * d2m2 / 4
-
-        sinth = np.sqrt(1 - x**2)
-        sinfac = 4 / sinth
-        fac1 = 1 - x
-        fac2 = 1 + x
-        d1m2 = sinth / rootfac1 * (dP[2:] - 2 / fac1 * dm11[1:])
-        d12 = sinth / rootfac1 * (dP[2:] - 2 / fac2 * d11[1:])
-        d1m3 = -(x + 0.5) * sinfac * d1m2[1:] / rootfac2 - rootrat * dm11[2:]
-        d2m3 = (-fac2 * d2m2[1:] * sinfac - rootfac1[1:] * d1m2[1:]) / rootfac2
-        d3m3 = (-(x + 1.5) * d2m3 * sinfac - rootfac1[1:] * d1m3) / rootfac2
-        d13 = (x - 0.5) * sinfac * d12[1:] / rootfac2 - rootrat * d11[2:]
-        d04 = ((-lfacs[2:] + (18 * x**2 + 6) / sinth**2) * d20[2:] - 6 * x * lfacs2[2:] * dP[4:] / lrootfacs[2:]) / (
-            rootfac2[1:] * rootfac3
-        )
-        d2m4 = (-(6 * x + 4) / sinth * d2m3[1:] - rootfac2[1:] * d2m2[2:]) / rootfac3
-        d4m4 = (-7 / 5.0 * (lfacs[2:] - 6) * d2m2[2:] + 12 / 5.0 * (-lfacs[2:] + (9 * x + 26) / fac1) * d3m3[1:]) / (
-            lfacs[2:] - 12
-        )
-        # + (second order Cg2 terms are needed for <1% accuracy on BB)
-
-        f = cp * fac[2:]
-        corr[1, 2:] = cp * difffac[2:] * d22 + f * c2fac2 * d22 / 4
-        corr[1, 3:] += f[1:] * c2fac[2:] * d13
-        corr[1, 4:] += f[2:] * c2fac2[2:] * d04 / 4
-
-        # -
-        f = cm * fac[2:]
-        corr[2, 2:] = cm * difffac[2:] * d2m2 + f * c2fac[1:] * dm11[1:] / 2 + f * c2fac2 * (2 * d2m2 + P[2:]) / 8
-        corr[2, 3:] += f[1:] * c2fac[2:] * d3m3 / 2
-        corr[2, 4:] += f[2:] * c2fac2[2:] * d4m4 / 8
-
-        # cross
-        f = cc * fac[2:]
-        corr[3, 2:] = cc * difffac[2:] * d20 + f * c2fac[1:] * d11[1:] / 2 + 3 / 8.0 * f * c2fac2 * d20
-        corr[3, 3:] += f[1:] * c2fac[2:] * d1m3 / 2
-        corr[3, 4:] += f[2:] * c2fac2[2:] * d2m4 / 8
-
-        weight = weights[i + imin]
-        if apodize_theta_width > 0.0:
-            weight = _c2_apodized_weight(weight, np.arccos(x), theta_max, apodize_theta_width)
-
-        dcl[0, :, :] += np.outer(P, (weight * corr[0, :]))
-        T2 = np.outer(d22, (corr[1, :] * weight / 2))
-        T4 = np.outer(d2m2, (corr[2, :] * weight / 2))
-        dcl[1, 2:, :] += T2 + T4
-        dcl[2, 2:, :] += T2 - T4
-        dcl[3, 2:, :] += np.outer(d20, (weight * corr[3, :]))
-
-    # put into ell(ell+1)C_ell/2pi units [two pi cancels from correlation integral]
-    dcl[:, 1, :] *= 2
-    for i in range(dcl.shape[0]):
-        dcl[i, 2:, :] = (dcl[i, 2:, :].T * lfacs).T
+def _set_gradient_derivatives_l2(dcl):
+    # There are no spin -3 modes at L=2, where lensed_gradient_cls uses the spin -1 derivative for both
+    if dcl.shape[1] > 2:
+        dcl[[1, 2, 4], 2] *= 2
+        dcl[[3, 5], 2] = 0
     return dcl
+
+
+def lensed_gradient_cl_derivatives(
+    cls,
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
+):
+    r"""
+    Get derivatives of the full-sky lensed gradient spectra :math:`D_\ell\equiv \ell(\ell+1)C_\ell/2\pi`, as
+    calculated by :func:`lensed_gradient_cls`, with respect to :math:`\log(C^{\phi}_L)`. The gradient spectra are the
+    non-perturbative response functions for CMB lensing, so this can be used for the dependence of the lensing
+    responses on the lensing potential power. The equivalent of :func:`lensed_cl_derivatives` for the lensed spectra.
+
+    There is no high-L template extension, so lmax should be larger than the maximum :math:`\ell` needed.
+    The result has 8 (lmax_lensed+1) elements for each L (1 GB for lmax=4000), so use lmax_lensed if only lower
+    :math:`\ell` are needed, or bin_weights for bins of L.
+
+    :param cls: 2D array of unlensed cls(L,ix), with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
+        cls should include :math:`\ell(\ell+1)/2\pi` factors.
+    :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
+    :param lmax: optional maximum L to use from the cls arrays
+    :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range.
+        The default pi/32 matches the usual Fortran cut. Use None to match the default of
+        :func:`lensed_gradient_cls` or for small lmax where the cut can exclude all quadrature points.
+    :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
+    :param sampling_factor: npoints = int(sampling_factor*lmax)+1
+    :param lmax_lensed: optional maximum :math:`\ell` of the gradient spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`.
+        Derivatives then extend to lmax_phi. Only the deflection variance is included for L > npoints.
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax (or lmax_phi if larger),
+        to return dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for
+        all L. With weights of one in each bin, these are derivatives for the log amplitude of
+        :math:`C^\phi_L` in the bin.
+    :return: array dCL[ix, ell, L] of :math:`d[D^{\rm ix}_\ell]/ d (\log C^{\phi}_L)`, where ix=0..7 are
+        :math:`T\nabla T`, :math:`E\nabla E`, :math:`B\nabla B`, :math:`PP_\perp`, :math:`T\nabla E`,
+        :math:`TP_\perp`, :math:`(\nabla T)^2`, :math:`\nabla T\nabla T`
+    """
+    return _set_gradient_derivatives_l2(
+        _lensed_channel_derivatives(
+            _gradient_channels,
+            _gradient_combinations,
+            clpp,
+            len(cls) - 1 if lmax is None else lmax,
+            theta_max,
+            apodize_point_width,
+            sampling_factor,
+            lmax_lensed,
+            lmax_phi,
+            bin_weights,
+            cls,
+        )
+    )
+
+
+def lensed_gradient_cl_derivative_unlensed(
+    clpp,
+    lmax=None,
+    theta_max=np.pi / 32,
+    apodize_point_width=10,
+    sampling_factor=1.4,
+    lmax_lensed=None,
+    lmax_phi=None,
+    bin_weights=None,
+):
+    r"""
+    Get derivatives of the full-sky lensed gradient spectra minus the unlensed spectra,
+    :math:`\Delta D_\ell \equiv \ell(\ell+1)\Delta C_\ell/2\pi`, with respect to
+    :math:`L(L+1)C^{\rm unlens}_L/2\pi`. The equivalent of :func:`lensed_cl_derivative_unlensed` for the
+    spectra of :func:`lensed_gradient_cls`.
+
+    The gradient spectra are linear in the unlensed spectra, so without unlensed BB or binning they are given by
+    dCL[ix, :, :].dot(cl), where cl is the unlensed spectrum j[ix] below, plus the unlensed TT, EE, TE, TT, TT for
+    ix=0,1,4,6,7. Derivatives of :math:`E\nabla E`, :math:`B\nabla B` and :math:`PP_\perp` with respect to unlensed BB
+    are dCL[2], dCL[1] and -dCL[3]. Add back the unlensed BB itself for ix=2.
+
+    With theta_max set, the result is only accurate when summed over L with spectra that are smooth in L. Use
+    theta_max=None for the derivatives for individual L or bins of L (e.g. for lensing covariances).
+
+    :param clpp: array of :math:`[L(L+1)]^2 C_L^{\phi\phi}/2\pi` lensing potential power spectrum (zero based)
+    :param lmax: maximum unlensed input L (default len(clpp) - 1)
+    :param theta_max: maximum angle (in radians) to keep in the correlation functions, or None for the full range.
+        The default pi/32 matches the usual Fortran cut. Use None to match the default of
+        :func:`lensed_gradient_cls` or for small lmax where the cut can exclude all quadrature points.
+    :param apodize_point_width: if theta_max is set, scale the fixed-angle C2 apodization around the cut;
+        the default corresponds to a transition width of about 48*pi/lmax, at most theta_max/4
+    :param sampling_factor: npoints = int(sampling_factor*lmax)+1
+    :param lmax_lensed: optional maximum :math:`\ell` of the gradient spectra (lmax_lensed <= lmax)
+    :param lmax_phi: optional maximum L of the lensing potential, if larger than lmax, as :func:`lensed_cls`
+        (set lmax explicitly to use this option). Only the deflection variance is included for L > npoints.
+    :param bin_weights: optional array (or sparse matrix) [bin, L] of weights for L=0 to lmax, to return
+        dCL[ix, ell, bin], the sum of bin_weights[bin, L] dCL[ix, ell, L] over L, without using memory for all L
+    :return: array dCL[ix, ell, L] of :math:`d\left(\Delta D^{\rm ix}_\ell\right) / d D^{{\rm unlens},j}_L`, where
+        ix=0..7 are the spectra of :func:`lensed_gradient_cl_derivatives` and j[ix] are TT, EE, EE, EE, TE, TE, TT, TT
+    """
+    return _set_gradient_derivatives_l2(
+        _lensed_channel_derivatives(
+            _gradient_channels,
+            _gradient_combinations,
+            clpp,
+            len(clpp) - 1 if lmax is None else lmax,
+            theta_max,
+            apodize_point_width,
+            sampling_factor,
+            lmax_lensed,
+            lmax_phi,
+            bin_weights,
+        )
+    )
