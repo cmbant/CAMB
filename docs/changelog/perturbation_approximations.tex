@@ -89,7 +89,7 @@ Table~\ref{tab:ideas} lists where each is used.
 \begin{tabular}{p{0.19\textwidth}p{0.28\textwidth}p{0.25\textwidth}p{0.2\textwidth}}
  & Fast process & Replaced by & Valid when\\
 \colrule
-Damped modes for $l>3$ (Sec.~\ref{sec:closure}) & phase mixing over directions, rate $k$ & 2 to 7 damped oscillations driven by $l=3$ & $K=0$ or $|K|\ll k^2$; $k\Delta\tau\alt100$ (2 or 3 modes) or 500\\
+Damped modes for $l>3$ (Sec.~\ref{sec:closure}) & phase mixing over directions, rate $k$ & 3 to 6 damped oscillations driven by $l=3$ & $K=0$ or $|K|\ll k^2$; $k\Delta\tau\alt100$ (3 or 4 modes) or 500\\
 Slip expansion (Sec.~\ref{sec:tight}) & drag between baryons and photons, rate $(1+R)/\tau_c$ & expansion in $\tau_c/(1+R)$ & $k\tau_c\ll1+R$\\
 Dropping damped radiation (Sec.~\ref{sec:damped}) & acoustic oscillations, rate $k/\sqrt3$ & quasi-static solution & erased by diffusion, $k^2\gg k_D^2$\\
 Limited baryon drag (Sec.~\ref{sec:damped}) & drag on baryons, rate $R/\tau_c$ & same terminal velocity, slower approach & $R/\tau_c\gg\H$\\
@@ -849,14 +849,15 @@ $w=-0.5$, $c_s^2=0$ & 9e-5 & 6e-5 & 2e-5 & 2.6e-4
 \subsection{Truncated hierarchies: convergence tests and curvature}\label{sec:truncated}
 
 If \code{lAccuracyBoost}$=b$ is above 2, all the scalar hierarchies are truncated using Eq.~\eqref{truncation}, at
-$l_{\rm max}=20b$ for photons and $25b$ for neutrinos, up to 255. Neutrinos need more, as the time when they become a fluid is also proportional to $b$. This is independent of the damped modes, so increasing \code{lAccuracyBoost} tests their accuracy. With enough multipoles
-the reflections are not important. For $|\Omega_K|\le0.15$ the errors of the truncation compared to $l_{\rm max}=255$ are up to 1e-4 (EE) and 2e-5 (TT) with
-$l_{\rm max}=30$, about 2e-5 and 1e-5 with 40, and 6e-6 and 2e-6 with 60. Setting $J_{l_{\rm max}+1}=0$ instead gives errors of 3e-3 in EE with 47. For testing the length alone it can be set
+$l_{\rm max}=15b$ for photons and $30b$ for neutrinos, up to 255. Neutrinos need more, as the time when they become a fluid is also proportional to $b$. After recombination $\tau$ in
+the truncation of the photon hierarchies is the time since last scattering. This makes errors several times smaller for a large optical depth. The truncation is independent of the damped modes, so increasing \code{lAccuracyBoost} tests their accuracy. With enough multipoles
+the reflections are not important. For $|\Omega_K|\le0.15$ the errors of the truncation compared to $l_{\rm max}=255$ are up to 9e-5 (EE) and 6e-6 (TT) with
+$l_{\rm max}=30$, 3e-5 and 2e-6 with 40, and 2e-6 and 5e-7 with 60. Setting $J_{l_{\rm max}+1}=0$ instead gives errors of 3e-3 in EE with 47. For testing the length alone it can be set
 with \code{camb.config.full\_hierarchy\_lmax}.
 
 The modes neglect curvature, which multiplies the coefficient of the $l+1$ multipole by $1-l(l+2)K/k^2$. This matters for the photon
 intensity. Most of the effect is on the quadrupole at reionization, giving errors in EE at $l<30$ of 4e-3 for $|\Omega_K|=0.01$ and 2e-2 for 0.05. In
-non-flat models the photon intensity therefore always uses the truncated hierarchy, with $l_{\rm max}=20b$, or 30 if larger. For polarization and neutrinos
+non-flat models the photon intensity therefore always uses the truncated hierarchy, with $l_{\rm max}=15b$, or 30 if larger. For polarization and neutrinos
 curvature is much less important, and the same modes are used as in flat models. (The density of massless neutrinos has errors of 2\% for $|\Omega_K|=0.05$ in
 the longest modes, but this has no effect on other perturbations.) The error in EE at $l<30$ is then about $10^{-4}$ for $|\Omega_K|\le0.05$,
 4e-4 for $0.15$, and $10^{-3}$ for $0.6$. In closed models there are no multipoles $l\ge\nu=\sqrt{k^2R_K^2+1}$, where $R_K=|K|^{-1/2}$. The coefficient is

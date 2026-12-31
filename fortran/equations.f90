@@ -1213,8 +1213,8 @@
         EV%evolve_TM = .false.
 
         ! Truncated hierarchies, longer for neutrinos as the time they become a fluid is proportional to lAccuracyBoost
-        EV%lmaxg = max(30, nint(20*l_accuracy_boost))
-        EV%lmaxnr = max(50, nint(25*l_accuracy_boost))
+        EV%lmaxg = max(30, nint(15*l_accuracy_boost))
+        EV%lmaxnr = nint(30*l_accuracy_boost)
         if (full_hierarchy_lmax > 0) then
             EV%lmaxg = max(full_hierarchy_lmax, 4)
             EV%lmaxnr = EV%lmaxg

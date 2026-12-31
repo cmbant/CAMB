@@ -3824,17 +3824,19 @@ class CambTest(unittest.TestCase):
                     camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1]
                 )
             np.testing.assert_allclose(transfers[0], transfers[1], rtol=3e-4, err_msg=str(kwargs))
-        # Curvature matters most for low L polarization
-        for omk in (0, 0.002):
+        # Curvature matters most for low L polarization, and the truncation of non-flat photons for a large optical depth
+        for omk, tau in ((0, 0.08), (0.002, 0.08), (-0.05, 0.15)):
             cls = []
             for boost in (1, 2.5):
                 pars = camb.set_params(
-                    H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, omk=omk, tau=0.08, lmax=200, DoLensing=False
+                    H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, omk=omk, tau=tau, lmax=200, DoLensing=False
                 )
                 pars.Accuracy.lAccuracyBoost = boost
                 pars.Accuracy.IntTolBoost = 2
-                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(200)[2:, 1])
-            np.testing.assert_allclose(cls[0], cls[1], rtol=1.5e-4, err_msg=f"omk = {omk}")
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(200)[2:].T)
+            np.testing.assert_allclose(cls[0][1], cls[1][1], rtol=1.5e-4, err_msg=f"omk = {omk}")
+            err_TE = (cls[0][3] - cls[1][3]) / np.sqrt(cls[1][0] * cls[1][1])
+            self.assertLess(np.max(np.abs(err_TE)), 1.5e-4, omk)
 
     def testNeutrinoHierarchyOutputs(self):
         # Neutrino densities while free streaming, which the total matter and C_l are insensitive to. Expected values are

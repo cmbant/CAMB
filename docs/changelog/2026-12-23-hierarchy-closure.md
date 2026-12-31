@@ -86,9 +86,8 @@ converged result, and is now within 1%.
 
 Exponentials cannot follow free streaming indefinitely. If photons are evolved to late times on small scales (`get_time_evolution`, or
 `DoLateRadTruncation = False`), their small oscillating perturbations have errors of a few percent by 500/k after they were
-sourced, and are not reliable after about 800/k, whatever the accuracy settings. This does not affect the spectra. The previous truncation
-gave errors of over 10% from 200/k, even with `lAccuracyBoost = 4`. In non-flat models the photon hierarchies used for `k*R < 400` are
-also too short for this at late times (`l = 24`, where up to several times more were used before).
+sourced, and are not reliable after about 800/k. This does not affect the spectra. Truncated hierarchies (`lAccuracyBoost > 2`, and
+the photon intensity in non-flat models) are worse, with errors of 3 to 10% from about `2*l_max/k`.
 
 ## Speed
 

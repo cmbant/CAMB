@@ -59,6 +59,7 @@
         real(dl) grho_matter, gpres_nu
         ! non-flat vars
         real(dl) cothxor ! 1/tau in flat case
+        real(dl) cothxor_phot ! same for photons, from the time of last scattering after recombination
         real(dl) xe, Trad, Tmat
         real(dl) wing_t, wing2_t, winv_t
         real(dl) Tspin, tau_eps, tau_fac, Tb, monopole_fac
@@ -161,6 +162,9 @@
             adotoa = sqrt((grho + State%grhok)/3._dl)
             cothxor = 1._dl/State%tanfunc(tau/State%curvature_radius)/State%curvature_radius
         end if
+        cothxor_phot = cothxor
+        if (tau > max(State%taurend, 1.1_dl*State%tau_maxvis)) cothxor_phot = &
+            1._dl/State%tanfunc((tau - State%tau_maxvis)/State%curvature_radius)/State%curvature_radius
 
         dgrho = dgrho_matter
 
@@ -387,13 +391,13 @@
             if (.not. TightCoupling) then
                 ayprime(:, EV%g_ix + 2) = pigdot
                 call HigherMultipoles(EV%tail_g, tail_modes(1, 1, 1, tail_g_ix), EV%lmaxg, denlk, denlk2, &
-                    1._dl, opacity, cothxor, 0, ay(1, EV%g_ix + 2), ayprime(1, EV%g_ix + 3))
+                    1._dl, opacity, cothxor_phot, 0, ay(1, EV%g_ix + 2), ayprime(1, EV%g_ix + 3))
                 !  Polarization
                 ! l = 2
                 ix = EV%polind + 2
                 ayprime(:, ix) = -opacity*(ay(:, ix) - polter) - k/3._dl*Kf(:, 2)*ay(:, ix + 1)
                 call HigherMultipoles(EV%tail_pol, tail_modes(1, 1, 1, tail_pol_ix), EV%lmaxgpol, denlk, polfack, &
-                    1._dl, opacity, cothxor, 2, ay(1, ix), ayprime(1, ix + 1))
+                    1._dl, opacity, cothxor_phot, 2, ay(1, ix), ayprime(1, ix + 1))
                 if (mixed) then
                     ! Photon moments above the dipole of tightly coupled modes are not used
                     do ix = EV%g_ix + 2, EV%g_ix + EV%lmaxg
@@ -503,7 +507,7 @@
 
                 ! higher multipoles
                 call HigherMultipoles(EV%tail_g, tail_modes(1, 1, 1, tail_g_ix), EV%lmaxg, denlk, denlk2, &
-                    1._dl, opacity, cothxor, 0, ay(1, lineoff + 2), ayprime(1, lineoff + 3))
+                    1._dl, opacity, cothxor_phot, 0, ay(1, lineoff + 2), ayprime(1, lineoff + 3))
                 if (.not. TightCoupling) then
                     ! Photon multipoles above the quadrupole (negligible, and not evolved, in tight coupling;
                     ! the photon hierarchy is not truncated at late times when line_reionization is set). The equations
@@ -519,7 +523,7 @@
                     - k/3._dl*Kf(:, 2)*ay(:, lineoffpol + 3)
                 ! and the rest
                 call HigherMultipoles(EV%tail_pol, tail_modes(1, 1, 1, tail_pol_ix), EV%lmaxgpol, denlk, polfack, &
-                    1._dl, opacity, cothxor, 2, ay(1, lineoffpol + 2), ayprime(1, lineoffpol + 3))
+                    1._dl, opacity, cothxor_phot, 2, ay(1, lineoffpol + 2), ayprime(1, lineoffpol + 3))
                 ! (fewer variables may be needed than for the temperature)
                 ayprime(:, lineoffpol + EV%lmaxgpol + 1:lineoffpol + EV%lmaxline) = 0
             else

@@ -3642,13 +3642,12 @@
     end subroutine IonizationFunctionsAtTime
 
     subroutine Init_ClTransfer(CTrans)
-    ! Need to set the Ranges array q before calling this
+    ! Need to set the points of the Ranges array q before calling this
     type(ClTransferData) :: CTrans
     integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
-    call CTrans%q%GetArray(.true.)
 
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
         min(CTrans%max_index_nonlimber, CTrans%ls%nl), CTrans%q%npoints), stat=st)

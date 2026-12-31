@@ -1961,19 +1961,17 @@
         end if
     end if
 
-    call Init_ClTransfer(ThisCT)
-
     if (State%closed) then
+        call ThisCT%q%GetArray(.false.)
         call SetClosedGrid(ThisCT%q, dlnk1, dk0, no*dk0, dk, min(qmax_int, max_k_dk))
         ! half end at top for consistency with flat if tail not converged
         call ThisCT%q%Getdpoints(half_ends=.true.)
         if (nint(ThisCT%q%points(1)*State%curvature_radius) == 3) &
             ThisCT%q%dpoints(1) = 1/State%curvature_radius
-        deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
-        allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
-            min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
-        ThisCT%Delta_p_l_k = 0
+    else
+        call ThisCT%q%GetArray(.true.)
     end if
+    call Init_ClTransfer(ThisCT)
     if (CP%WantScalars .and. State%num_redshiftwindows > 0 .and. CP%SourceTerms%limber_windows) &
         allocate(ThisCT%Delta_lens_cmb(size(ThisCT%Delta_p_l_k, 2), ThisCT%q%npoints), source=0._dl)
     call CorrectIntegrationWeights(ThisCT%q)
