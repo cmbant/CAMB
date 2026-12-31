@@ -788,7 +788,7 @@
     if (real(l, dl)*(l + 1) > (curved_radius(this%K, this%turn_max)*nu)**2) return
     alpha = nu/l
     if (this%K == 1) then
-        OlverMapTable_ValidFor = .not. use_closed_endpoint_mode(l, this%K, nu)
+        OlverMapTable_ValidFor = abs(nu - nint(nu)) > 1e-5_dl .or. .not. use_closed_endpoint_mode(l, this%K, nu)
     else
         OlverMapTable_ValidFor = alpha > open_alpha_cut(l)
     end if

@@ -1368,65 +1368,27 @@
 
         call Evolve_q%GetArray(.false.)
 
-        if (State%closed) call SetClosedkValuesFromArr(Evolve_q, .false.)
+        if (State%closed) call SetClosedkValuesFromArr(Evolve_q)
     end associate
 
     end subroutine SetkValuesForSources
 
-    subroutine SetClosedkValuesFromArr(R, forInt)
+    subroutine SetClosedkValuesFromArr(R)
+    ! In closed models nu = 3, 4, 5..., so use the nearest integers
     type(TRanges), intent(inout) :: R
     integer i, nu, lastnu, nmax
-    ! nu = 3,4,5... in State%closed case, so set nearest integers from arr array
-    logical, intent(in) :: forInt
-    integer ix
-    real(dl) dnu
-    integer, allocatable :: nu_array(:)
 
-    if (forInt .and. nint(R%points(1)*State%curvature_radius) <= 3) then
-        ! quantization is important
-        call R%Getdpoints(half_ends=.false.)
-        R%dpoints = max(1, int(R%dpoints*State%curvature_radius + 0.02))
-        lastnu = 2
-        ix = 1
-        dnu = R%dpoints(ix)
-        nmax = 0
-        lastnu = 2
-        allocate(nu_array(R%npoints*2))
-        do
-            do while (R%dpoints(ix) == dnu .and. ix < R%npoints)
-                ix = ix + 1
-            end do
-            do nu = lastnu + 1, nint(R%points(ix)*State%curvature_radius), nint(dnu)
-                nmax = nmax + 1
-                nu_array(nmax) = nu
-            end do
-            lastnu = nu_array(nmax) + nint(dnu) - 1
-            if (ix == R%npoints) exit
-            dnu = R%dpoints(ix)
-        end do
-        if (nint(R%points(R%npoints)*State%curvature_radius) > nu_array(nmax)) then
+    lastnu = max(3, nint(R%points(1)*State%curvature_radius))
+    nmax = 1
+    R%points(1) = lastnu/State%curvature_radius
+    do i = 2, R%npoints
+        nu = nint(R%points(i)*State%curvature_radius)
+        if (nu > lastnu) then
             nmax = nmax + 1
-            nu_array(nmax) = nint(R%points(R%npoints)*State%curvature_radius)
+            lastnu = nu
+            R%points(nmax) = nu/State%curvature_radius
         end if
-        deallocate(R%points)
-        allocate(R%points(nmax))
-        R%points = nu_array(1:nmax)/State%curvature_radius
-        deallocate(nu_array)
-    else
-        lastnu = max(3, nint(R%points(1)*State%curvature_radius))
-        nmax = 1
-        R%points(1) = lastnu/State%curvature_radius
-
-        do i = 2, R%npoints
-            nu = nint(R%points(i)*State%curvature_radius)
-            if (nu > lastnu) then
-                nmax = nmax + 1
-                lastnu = nu
-                R%points(nmax) = nu/State%curvature_radius
-            end if
-        end do
-    end if
-
+    end do
     R%Lowest = R%points(1)
     R%Highest = R%points(nmax)
     R%npoints = nmax
@@ -1909,10 +1871,10 @@
 
     ! Accurate-reionization polarization needs denser CMB integration sampling at low q (reionization bump
     ! is at low l), as do tensors at low l. Only the log block (lognum) and the first linear block step (dk0)
-    ! are scaled here.
+    ! are scaled here. In closed models every integer nu is needed at low nu (see SetClosedGrid).
     LowQIntBoost = IntSampleBoost
-    if (CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. &
-        CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization) then
+    if (CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. (State%closed .or. &
+        CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization)) then
         LowQIntBoost = LowQIntBoost*1.8_dl
         if (State%closed) then
             LowQCurvBoost = min(1._dl, abs(State%curv_flat_DM_ratio - 1._dl)/0.01_dl)
@@ -1926,15 +1888,9 @@
     lognum = nint(10*LowQIntBoost)
     dlnk1 = 1._dl/lognum
     no = nint(400*IntSampleBoost)
-    ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed). In closed models nu = q*R are
-    ! integers, for curvature radius R: SetClosedkValuesFromArr rounds steps down, so uses every nu if dk*R < 2.
-    ! Its sudden changes of integer step need shorter steps. ThinClosedGrid then uses max_dk_tau0 where possible.
+    ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed)
     dk0 = 1.8_dl/max(State%tau0, State%DMt0)/LowQIntBoost
-    if (State%closed) then
-        dk = 1.875_dl/max(State%tau0, State%DMt0)/IntSampleBoost
-    else
-        dk = max_dk_tau0/State%tau0/IntSampleBoost
-    end if
+    dk = max_dk_tau0/State%tau0/IntSampleBoost
 
     k_max_log = lognum*dk0
     k_max_0 = no*dk0
@@ -1974,6 +1930,7 @@
         k_max_0 = k_ramp
     end if
 
+    max_k_dk = qmax_int
     if (qmax_int > k_max_0) then
         min_dist = min(State%tau0, State%DMt0) ! multipole l is from q > l/min_dist
         max_k_dk = max(3000, 2*maximum_l)/min_dist
@@ -2007,15 +1964,11 @@
     call Init_ClTransfer(ThisCT)
 
     if (State%closed) then
-        call SetClosedkValuesFromArr(ThisCT%q, .true.)
+        call SetClosedGrid(ThisCT%q, dlnk1, dk0, no*dk0, dk, min(qmax_int, max_k_dk))
         ! half end at top for consistency with flat if tail not converged
         call ThisCT%q%Getdpoints(half_ends=.true.)
         if (nint(ThisCT%q%points(1)*State%curvature_radius) == 3) &
             ThisCT%q%dpoints(1) = 1/State%curvature_radius
-        call CorrectIntegrationWeights(ThisCT%q)
-        if (CP%WantScalars .and. qmax_int > k_max_0 .and. .not. State%resolve_all_transfer_k .and. &
-            CP%CustomSources%num_custom_sources == 0 .and. State%num_redshiftwindows == 0) &
-            call ThinClosedGrid(ThisCT%q, IntSampleBoost, min(qmax_int, max_k_dk))
         deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
         allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
             min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
@@ -2023,69 +1976,42 @@
     end if
     if (CP%WantScalars .and. State%num_redshiftwindows > 0 .and. CP%SourceTerms%limber_windows) &
         allocate(ThisCT%Delta_lens_cmb(size(ThisCT%Delta_p_l_k, 2), ThisCT%q%npoints), source=0._dl)
-    if (.not. State%closed) call CorrectIntegrationWeights(ThisCT%q)
+    call CorrectIntegrationWeights(ThisCT%q)
 
     end subroutine SetkValuesForInt
 
-    subroutine ThinClosedGrid(R, boost, max_q)
-    ! Above the reionization scales use a single integer stride in nu = q*radius, with steps up to max_dk_tau0/tau0.
-    ! Abrupt stride changes alias oscillations into C_l. Instead integrate (1-f)*integrand on the original grid and
-    ! f*integrand on the wider grid, merging common nodes. Start before the log ramp.
+    subroutine SetClosedGrid(R, dlnk, dk0, k_ramp, dk, q_max)
+    ! Replace the points R up to q_max for closed models, where C_l is a sum over integer nu = q*(curvature radius) >= 3. All
+    ! of these are used where other models have smaller steps than that. The larger steps then increase smoothly as in other
+    ! models, and need not be integers: transfer functions oscillate as cos(nu*chi) with chi < pi/2, so the sum is the same as
+    ! the integral over nu.
     type(TRanges), intent(inout) :: R
-    real(dl), intent(in) :: boost, max_q
-    real(dl), parameter :: start = 205._dl, width = 135._dl
-    real(dl), allocatable :: q(:), weight(:)
-    real(dl) radius, scale, t, f, dw
-    integer stride, last, first, i, n, nu, lo, hi, end_ix
+    real(dl), intent(in) :: dlnk, dk0, k_ramp, dk, q_max
+    real(dl), parameter :: max_chi = 1.35_dl ! only use integers in more closed models, with sources near chi = pi/2
+    real(dl), allocatable :: q(:), tail(:)
+    real(dl) :: q_last, step, radius
+    integer :: n
 
     radius = State%curvature_radius
-    scale = State%tau0/boost
-    stride = int(max_dk_tau0*radius/(State%tau0*max(1._dl, boost)))
-    if (stride < 2 .or. max_q*scale < 1500) return
-    ! Keep the high-q log tail and the end of the linear grid, including its endpoint weights.
-    end_ix = count(R%points(:R%npoints) <= max_q) - 4
-    if (end_ix < 10) return
-    if (R%points(end_ix)*scale <= start + width + 10) return
-    if (nint((R%points(end_ix) - R%points(end_ix - 1))*radius) > stride) return
-    last = nint(R%points(end_ix)*radius)
-    first = last - stride*(ceiling((last - start*radius/scale)/stride) - 1)
-    lo = count(R%points(:R%npoints)*scale <= start)
-    hi = count(R%points(:R%npoints)*scale < start + width)
-    allocate(q(hi + (last - first)/stride + 1 + R%npoints - end_ix))
-    allocate(weight(size(q)))
-    q(:lo) = R%points(:lo)
-    weight(:lo) = R%dpoints(:lo)
-    i = lo + 1
-    n = lo
-    nu = first
-    do while (nu <= last)
+    tail = pack(R%points(:R%npoints), R%points(:R%npoints) > q_max + 0.5_dl/radius)
+    allocate(q(int(q_max*radius) + 1))
+    n = 0
+    q_last = 2/radius
+    do
+        step = 1/radius
+        if (State%tau0 < max_chi*radius) &
+            step = max(step, min(dlnk*q_last, dk0*max(1._dl, q_last/k_ramp), dk))
+        q_last = q_last + step
+        if (q_last > q_max) exit
         n = n + 1
-        q(n) = nu/radius
-        if (i <= hi) q(n) = min(q(n), R%points(i))
-        t = min(1._dl, max(0._dl, (q(n)*scale - start)/width))
-        f = t**3*(10 + t*(-15 + 6*t))
-        weight(n) = 0
-        if (nint(q(n)*radius) == nu) then
-            weight(n) = f*stride/radius
-            nu = nu + stride
-        end if
-        if (i <= hi .and. nint(q(n)*radius) == nint(R%points(i)*radius)) then
-            weight(n) = weight(n) + (1 - f)*R%dpoints(i)
-            i = i + 1
-        end if
+        q(n) = q_last
     end do
-    q(n + 1:n + R%npoints - end_ix) = R%points(end_ix + 1:R%npoints)
-    weight(n + 1:n + R%npoints - end_ix) = R%dpoints(end_ix + 1:R%npoints)
-    ! Trapezoid and CorrectIntegrationWeights at the join to the unchanged tail.
-    weight(n) = (q(n + 1) - q(n - 1))/2
-    dw = (q(n + 1) - 2*q(n) + q(n - 1))/12
-    weight(n - 1) = weight(n - 1) - dw
-    weight(n + 1) = weight(n + 1) + dw
-    R%npoints = n + R%npoints - end_ix
-    R%points = q(:R%npoints)
-    R%dpoints = weight(:R%npoints)
+    R%points = [q(:n), nint(tail*radius)/radius]
+    R%npoints = size(R%points)
+    R%Lowest = R%points(1)
+    R%Highest = R%points(R%npoints)
 
-    end subroutine ThinClosedGrid
+    end subroutine SetClosedGrid
 
     subroutine CorrectIntegrationWeights(R)
     ! Correct the trapezoidal weights R%dpoints for changes of step. The leading error of the trapezoidal rule is
