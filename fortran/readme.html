@@ -230,13 +230,11 @@
                               Main wrapper routines for running CAMB in your fortran programs. Add "use
                               camb" to your programs and call CAMB_GetResults to generate output
                               from a set of model parameters (specified in the CAMBparams type -
-                              defined in model.f90). You can call
-                              CAMB_ValidateParams(P) to check that the parameter set is valid, use
-                              CAMB_GetAge to compute the age of a model in gigayears, and
-                              CAMB_GetCls to retrieve the computed Cls.
+                              defined in model.f90). CAMB_GetAge computes the age of a model in
+                              gigayears, and P%Validate() checks that the parameter set is valid.
                             <P>
                               The sample program tester.f90 shows how to
-                              use CAMB from your own programs. You can also use CAMB_GetTransfers to access the C_l transfer functions directly without incorporating the initial power spectrum. In addition this module provides the routines to read settings from a .ini file.
+                              use CAMB from your own programs. In addition this module provides the routines to read settings from a .ini file.
                             </P>
                             <B>cmbmain.f90</B>
                             <P>
@@ -257,9 +255,7 @@
                             <P>
                               The subroutine dtauda(a) returns dt/da and is used wherever the
                               background evolution is needed. It
-                              can be modified for different backgrounds. If you add additional
-                              components, and can edit the init_background routine to do
-                              additional initialization.
+                              can be modified for different backgrounds.
                             <P>
                               outtransf writes out the matter transfer functions.
                             <P>
@@ -962,14 +958,14 @@
                                                 <B>Weak lensing of the CMB</B>
                                               <P>
                                               <BLOCKQUOTE>
-                                                <B>lensing_method=1</B><BR>
+                                                <B>Default full-sky method</B><BR>
                                                 Lensed CMB power spectra from all-sky correlation functions<BR>
                                                 A. Challinor and A. Lewis. <A HREF="http://arxiv.org/abs/astro-ph/0502425">astro-ph/0502425</A>. (For Maple derivations see the <A HREF="http://camb.info/theory.html">theory page</A>.)<BR>
                                                 Also: Weak Lensing of the CMB, <A HREF="http://arxiv.org/abs/astro-ph/0601594">astro-ph/0601594</A>.
 
 
                                                 <P>
-                                                  <B>lensing_method=2</B><BR>
+                                                  <B>lensing_method=2</B> (flat-sky approximation)<BR>
                                                   Gravitational lensing effect on cosmic microwave background
                                                   anisotropies: A Power spectrum approach<BR>
                                                   Uros Seljak. <A HREF="http://arxiv.org/abs/astro-ph/9505109">astro-ph/9505109</A>
@@ -977,11 +973,6 @@
                                                   Gravitational Lensing Effect on Cosmic Microwave Background
                                                   Polarization<BR>
                                                   Uros Seljak and Matias Zaldarriaga. <A HREF="http://arxiv.org/abs/astro-ph/9803150">astro-ph/9803150</A>
-                                                <P>
-                                                  <B>lensing_method=3</B><BR>
-                                                  Weak Lensing of the CMB: A Harmonic Approach<BR>
-                                                  Wayne Hu. <A HREF="http://arxiv.org/abs/astro-ph/0001303">astro-ph/0001303</A><BR>
-                                                  See also <A HREF="http://arxiv.org/abs/astro-ph/0301064">astro-ph/0301064</A>, <A HREF="http://arxiv.org/abs/astro-ph/0301031">astro-ph/0301031</A>
                                                 </P>
                                               </BLOCKQUOTE>
 

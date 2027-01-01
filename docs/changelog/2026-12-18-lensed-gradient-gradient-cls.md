@@ -15,11 +15,11 @@ is the unlensed TT, EE+BB, EE-BB or TE spectrum without lensing (table in the do
 orderings follow by complex conjugation and parity. Columns 0 and 1 are the temperature `(grad T)^2` and
 `grad T grad T` columns of `get_lensed_gradient_cls`.
 
-- Full sky (`GetFullSkyCGradGrads`): the twelve channels through the shared kernel
+- Full sky (`GetLensedCGradGrads`): the twelve channels through the shared kernel
   `LensedSpinCorrelationTransforms`, with the same approximation, truncation and accuracy as the
   full-sky gradient spectra. Python reference: `correlations.lensed_gradient_gradient_cls`
   (`lensed_gradient_cls` now shares its channel code).
-- Flat sky (`GetFlatSkyCGradGrads`): the flat-sky limit, d^l_{ab}(beta) -> J_{b-a}(l beta), with
+- Flat sky (the same function with `full_sky = .false.`): the flat-sky limit, d^l_{ab}(beta) -> J_{b-a}(l beta), with
   C_gl,2 to second order. Channels with the same |v - u| and unlensed spectrum coincide (columns 2 and 3,
   9 and 10).
 - On the full sky the spin +-3 fields have no modes at L=2; their columns are set equal to those with

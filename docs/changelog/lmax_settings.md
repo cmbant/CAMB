@@ -80,14 +80,14 @@ covers the L range they actually care about.
 The lensed output upper limit lives in `CLout%lmax_lensed` and is
 computed identically by all lensing methods. From
 [`fortran/lensing.f90`](../../fortran/lensing.f90), shared by all lensing
-methods in `InitLensedClArrays`:
+methods in `CalcLensedCls`:
 
 ```fortran
-max_lensed_ix = lSamp%nl-1
-do while(lSamp%l(max_lensed_ix) > CP%Max_l - (CP%lens_output_margin - lens_convolution_gap))
-    max_lensed_ix = max_lensed_ix - 1
+ix = lSamp%nl - 1
+do while (lSamp%l(ix) > CP%Max_l - (CP%lens_output_margin - lens_convolution_gap))
+    ix = ix - 1
 end do
-CLout%lmax_lensed = max(lSamp%l(max_lensed_ix), CP%Max_l - CP%lens_output_margin)
+lmax_lensed = max(lSamp%l(ix), CP%Max_l - CP%lens_output_margin)
 ```
 
 where `lens_convolution_gap = 50` is a parameter in

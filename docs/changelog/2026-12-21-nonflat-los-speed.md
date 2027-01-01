@@ -1,5 +1,8 @@
 # Non-flat line-of-sight integration speed-ups
 
+**Later changes:** scalar and tensor modes now share one integrator, `IntegrateNonFlatSources`, which maps to flat Bessel
+functions where possible; `DoRangeInt` and the other Numerov integration, near-flat and small-chi routines below are removed.
+
 ## Change
 
 Faster non-flat source integration (`fortran/cmbmain.f90`, with small changes in

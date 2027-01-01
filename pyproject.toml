@@ -64,7 +64,6 @@ preview = false
 "camb/__init__.py" = ["F401", "E402"]
 "camb/camb.py" = ["PLC0414"]
 "camb/emission_angle.py" = ["E741"]
-"fortran/tests/CAMB_test_files.py" = ["E731", "SIM115"]
 "**/*.ipynb" = ["F405", "E501", "F403", "E402"]
 
 [tool.ruff.format]
@@ -87,33 +86,3 @@ indent_case = 4
 indent_interface = 0
 indent_continuation = 4
 openmp = 0
-
-[tool.flake8]
-select = [
-    "E713",
-    "E704",
-    "E703",
-    "E714",
-    "E741",
-    "E10",
-    "E11",
-    "E20",
-    "E22",
-    "E23",
-    "E25",
-    "E27",
-    "E301",
-    "E302",
-    "E304",
-    "E9",
-    "F405",
-    "F406",
-    "F5",
-    "F6",
-    "F7",
-    "F8",
-    "W1",
-    "W2",
-    "W3",
-    "W6",
-]
