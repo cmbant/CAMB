@@ -444,7 +444,7 @@
     type(EvolutionVars) EV
     type(TScalarSwitchTimes), intent(out) :: sw
     integer nu_i
-    real(dl) switchBoost, latePhotSwitchBoost
+    real(dl) switchBoost, latePhotSwitchBoost, nu_boost
 
     sw%noSwitch = State%tau0 + 1
     switchBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
@@ -465,7 +465,10 @@
     if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) sw%evolve_TM = EV%ThermoData%recombination_Tgas_tau
 
     if (.not. EV%high_ktau_neutrino_approx .and. .not. EV%no_nu_multpoles) then
-        sw%ktau = nu_approx_ktau*max(CP%Accuracy%lAccuracyBoost, 0.5_dl)/EV%k_buf
+        nu_boost = max(CP%Accuracy%lAccuracyBoost, 0.5_dl)
+        ! (the error in the matter power at high k oscillates with this time, so do not change it while using the same modes)
+        if (nu_boost > 1) nu_boost = max(nu_boost, 2._dl)
+        sw%ktau = nu_approx_ktau*nu_boost/EV%k_buf
     end if
 
     if (CP%Num_Nu_massive /= 0) then

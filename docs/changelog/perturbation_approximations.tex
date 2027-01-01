@@ -811,7 +811,7 @@ Table~\ref{tab:closure} are therefore for an instantaneous unit source at any ti
 \item \emph{The multipoles with $l>3$ are initially zero}. They are of higher order in $k\tau$ at the start, or in $k\tau_c$ for the photons at the end of tight coupling.
 \item \emph{The universe is flat}, or curvature is not important, see below.
 \item \emph{$k\Delta\tau$ is not beyond the range of the fit}. This is the only place where the cosmology enters, through how long a mode is evolved for.
-The fits are up to $k\Delta\tau=100$ for up to 4 neutrino modes, and 500 for more. Massless neutrinos become a fluid at $k\tau=41$ (multiplied by \code{lAccuracyBoost}),
+The fits are up to $k\Delta\tau=100$ for up to 4 neutrino modes, and 500 for more. Massless neutrinos become a fluid at $k\tau=41$ (multiplied by \code{lAccuracyBoost}, or by 2 if it is between 1 and 2),
 when light massive neutrinos also change to a hierarchy truncated at $l\le4$ by default (starting with $J_4$ given by the modes). Eigenstates heavier than about $0.1\,\eV$ can keep three modes until
 they become a fluid at $k\tau\approx200$. This is beyond the range of the fit, and the largest error of the response is then 0.01. By then the initial perturbation has mostly
 streamed away: using more modes changes $\Delta_\nu$ by less than $4\times10^{-4}$ ($k<1\,h\,\Mpc^{-1}$, $z\le10$) and the total matter by about $10^{-4}$ for 0.3 and $0.6\,\eV$.

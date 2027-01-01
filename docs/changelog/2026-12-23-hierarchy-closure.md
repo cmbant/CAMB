@@ -52,9 +52,9 @@ perturbations are larger. This replaces the hierarchy lengths that depended on `
 The modes neglect curvature, which changes the equations by terms of order `l^2/(k*R)^2`, where `R` is the curvature radius. This
 mostly affects the photon intensity, and hence EE at `l < 30`, so in non-flat models that has the previous truncation with `l <= 30` instead.
 Massive neutrinos also use it when no more than 4 multipoles are needed, starting from `F_4` given by the modes. With `lAccuracyBoost > 2`
-all the hierarchies are truncated. See `perturbation_approximations.tex`.
+all the hierarchies are truncated, except with `line_reionization`. See `perturbation_approximations.tex`.
 
-The massless neutrino fluid approximation is now used after `k*tau = 41` in all cases, rather than 20 without
+The massless neutrino fluid approximation is now used after `k*tau = 41` at default accuracy, rather than 20 without
 `high_precision`. It was the main remaining error in the lensing potential. Tensor modes are not changed.
 
 ## Accuracy
