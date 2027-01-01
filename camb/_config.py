@@ -3,6 +3,8 @@ from ctypes import c_bool, c_char, c_double, c_int
 
 from .baseconfig import CAMBError, import_property
 
+# flat_corr is a flat-sky approximation, harmonic has been removed (gives an error), and all the others are now the same
+# curved-sky method
 lensing_method_curv_corr = 1
 lensing_method_flat_corr = 2
 lensing_method_harmonic = 3
@@ -49,8 +51,6 @@ class _config:
     # sanity_check_amplitude at L=10
     # increase to large number to prevent sanity check (but lensing requires realistic amplitude as non-linear)
 
-    lensing_includes_tensors = import_property(c_bool, "lensing", "lensing_includes_tensors")
-
     transfer_power_var = import_property(c_int, "transfer", "transfer_power_var")
 
     @property
@@ -62,6 +62,16 @@ class _config:
     def AccuracyTarget(self, value):
         if value <= 0:
             raise CAMBError("AccuracyTarget = 0 is no longer supported (use CAMB 2.1.0 or earlier)")
+
+    @property
+    def lensing_includes_tensors(self):
+        # removed option, which only worked with the old harmonic lensing method
+        return False
+
+    @lensing_includes_tensors.setter
+    def lensing_includes_tensors(self, value):
+        if value:
+            raise CAMBError("lensing_includes_tensors is no longer supported (use correlations.lensed_cls)")
 
     _global_error_message = import_property(c_char * 1024, "config", "global_error_message")
 

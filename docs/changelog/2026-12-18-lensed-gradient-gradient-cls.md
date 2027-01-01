@@ -21,8 +21,7 @@ orderings follow by complex conjugation and parity. Columns 0 and 1 are the temp
   (`lensed_gradient_cls` now shares its channel code).
 - Flat sky (`GetFlatSkyCGradGrads`): the flat-sky limit, d^l_{ab}(beta) -> J_{b-a}(l beta), with
   C_gl,2 to second order. Channels with the same |v - u| and unlensed spectrum coincide (columns 2 and 3,
-  9 and 10). The flat-sky temperature columns of `get_lensed_gradient_cls` are first order in C_gl,2,
-  so they differ from columns 0 and 1 by up to 8e-4. `maxbessel` is now 10.
+  9 and 10).
 - On the full sky the spin +-3 fields have no modes at L=2; their columns are set equal to those with
   the spin +-1 field there. Polarization columns are zero at L < 2.
 
@@ -39,5 +38,4 @@ orderings follow by complex conjugation and parity. Columns 0 and 1 are the temp
 
 ## Timing
 
-Full sky about 0.01 s at lmax 2500 on four threads; flat sky about 2.7 s (similar to the flat-sky
-gradient spectra).
+At lmax 2500 on two threads 6 ms for the full sky (the default), and 12 ms for the flat sky.
