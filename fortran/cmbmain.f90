@@ -927,7 +927,7 @@
         call GlobalError('Transfer kmax must be at least 1e-4 /Mpc', error_unsupported_params)
         return
     end if
-    if (CP%Transfer%k_per_logint == 0 .or. State%needs_good_pk_sampling) then
+    if (CP%Transfer%k_per_logint == 0) then
         ! Optimized spacing
         ! Large log spacing on superhorizon scales
         ! Linear spacing for horizon scales and first few baryon oscillations

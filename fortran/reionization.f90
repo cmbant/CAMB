@@ -14,8 +14,8 @@
     ! Rionization_zexp = 1.5 has the property that for the same z_{re}
     ! the optical depth agrees with infinitely sharp model for matter domination
     ! So tau and zre can be mapped into each other easily (for any symmetric window)
-    ! However for generality the module maps tau into z_{re} using a binary search
-    ! so could be easily modified for other monatonic parameterizations.
+    ! However for generality the module maps tau into z_{re} using a root finder
+    ! so could be easily modified for other monotonic parameterizations.
 
     ! The ionization history must be twice differentiable.
 
@@ -28,7 +28,7 @@
     real(dl), parameter :: Reionization_DefFraction = -1._dl
     ! if -1 set from YHe assuming Hydrogen and first ionization of Helium follow each other
 
-    real(dl) :: Tanh_zexp = 1.5_dl
+    real(dl), parameter :: Tanh_zexp = 1.5_dl
 
     type, extends(TReionizationModel) :: TBaseTauWithHeReionization
         ! Parameterization that can take tau as an input, using redshift as a one-parameter mapping to tau
@@ -100,17 +100,14 @@
     contains
 
     subroutine TBaseTauWithHeReionization_Init(this, State)
-    use constants
-    use MathUtils
     class(TBaseTauWithHeReionization) :: this
     class(TCAMBdata), target :: State
-    procedure(state_function) :: dtauda
 
     select type (State)
     class is (CAMBdata)
         this%State => State
 
-        this%fHe = State%CP%Yhe/(mass_ratio_He_H*(1.d0 - State%CP%Yhe))
+        this%fHe = State%fHe
         if (this%Reionization) then
 
             if (this%optical_depth /= 0._dl .and. .not. this%use_optical_depth .and. print_fortran_warnings) &
@@ -148,18 +145,11 @@
     function TBaseTauWithHeReionization_SecondHelium_xe(this, z) result(xe)
     class(TBaseTauWithHeReionization) :: this
     real(dl), intent(in) :: z
-    real(dl) xe, tgh, xod
+    real(dl) xe
 
     if (this%include_helium_fullreion .and. z < this%helium_redshiftstart) then
         ! Effect of Helium becoming fully ionized is small so details not important
-        xod = (this%helium_redshift - z)/this%helium_delta_redshift
-        if (xod > 100) then
-            tgh = 1.d0
-        else
-            tgh = tanh(xod)
-        end if
-
-        xe = this%fHe*(tgh + 1._dl)/2._dl
+        xe = this%fHe*(tanh((this%helium_redshift - z)/this%helium_delta_redshift) + 1._dl)/2._dl
     else
         xe = 0.d0
     end if
@@ -242,19 +232,9 @@
     f_top = TBaseTauWithHeReionization_tau_minus_optical_depth(this, try_t)
     if (global_error_flag /= 0) return
 
-    if (f_bot == 0._dl) then
-        this%redshift = try_b
-        fzero = f_bot
-    else if (f_top == 0._dl) then
-        this%redshift = try_t
-        fzero = f_top
-    else if (f_bot*(f_top/abs(f_top)) < 0._dl) then
+    if (f_bot*f_top < 0._dl) then
         call brentq(this, TBaseTauWithHeReionization_tau_minus_optical_depth, try_b, try_t, z_tol, &
             xzero, fzero, iflag, f_bot, f_top)
-        if (iflag /= 0) then
-            call GlobalError('TBaseTauWithHeReionization_zreFromOptDepth: failed to converge', error_reionization)
-            return
-        end if
         this%redshift = xzero
     else if (abs(f_bot) < abs(f_top)) then
         this%redshift = try_b
@@ -332,17 +312,11 @@
     real(dl), intent(in) :: z
     real(dl), intent(in), optional :: tau, xe_recomb
     real(dl) TTanhReionization_xe
-    real(dl) tgh, xod
-    real(dl) xstart
+    real(dl) tgh, xstart
 
     xstart = PresentDefault(0._dl, xe_recomb)
 
-    xod = (this%WindowVarMid - (1 + z)**Tanh_zexp)/this%WindowVarDelta
-    if (xod > 100) then
-        tgh = 1.d0
-    else
-        tgh = tanh(xod)
-    end if
+    tgh = tanh((this%WindowVarMid - (1 + z)**Tanh_zexp)/this%WindowVarDelta)
     TTanhReionization_xe = (this%fraction_used - xstart)*(tgh + 1._dl)/2._dl + xstart + &
         this%SecondHelium_xe(z)
 

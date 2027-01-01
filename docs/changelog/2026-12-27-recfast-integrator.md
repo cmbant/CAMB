@@ -5,9 +5,9 @@ less (0.69 ms rather than 0.87, one thread), and `x_e` is smoother where hydroge
 
 ## Changes
 
-- Steps can be up to two rows of the table, with outputs interpolated. Before there was at least one step for each row, and one or more restarts for
+- Steps can be up to two rows of the table (four while hydrogen is following Saha), with outputs interpolated. Before there was at least one step for each row, and one or more restarts for
   each row while hydrogen was following Saha.
-- The tolerance is `1e-7/IntTolBoost`.
+- The tolerance is `1e-6/IntTolBoost`.
 - The helium rates are only calculated while helium is recombining, and the hydrogen rates once they are used. This gives the same results.
 - While hydrogen follows Saha, `x_H` is calculated algebraically where it is needed by the helium rate, rather than integrating its derivative.
 - Hydrogen is integrated once Saha with the first-order lag gives `x_H < 0.995`, rather than 0.99.
@@ -25,9 +25,9 @@ Interpolating over longer steps needs fewer evaluations, but gives small discont
 sources, so with steps of four rows `C_l` at `L = 2` changed by `1e-3` for neutrino velocity isocurvature modes, although `x_e` was accurate to
 about `1e-5`.
 
-With a tolerance of `1e-6` the direct effect on `C_l` is below `1e-6` for adiabatic modes. However, small differences in `x_e` also change the steps used for the
-perturbations, so at default accuracy the `C_l` changed by up to `1e-4` (within the error of the perturbation integration). With `1e-7` differences from
-an exact solution of the recombination equations are much smaller than the errors from the perturbations.
+With a tolerance of `1e-6` the direct effect on `C_l` is below `1e-6` for adiabatic modes, though small differences in `x_e` also change the steps used
+for the perturbations. With steps of two rows, errors from the perturbation integration at `L < 30` are then the same as with `1e-7` (`5e-6` on average),
+but with `1e-6` and three rows they are five times larger. Steps of four rows for helium, before hydrogen is integrated, have no effect on this.
 
 The table still has 2046 rows. Half of this is enough for the CMB, but gives errors of 1% in the 21cm power spectrum at `z = 50`.
 

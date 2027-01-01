@@ -678,12 +678,12 @@ class CAMBparams(F2003Class):
         try:
             # noinspection PyTypeChecker
             try:
-                H0 = brentq(f, *theta_H0_range, rtol=5e-5)
+                H0 = brentq(f, *theta_H0_range, rtol=1e-8)
             except CAMBError:
                 H0_range = raise_lower_limit(*theta_H0_range)
                 if H0_range is None:
                     raise
-                H0 = brentq(f, *H0_range, rtol=5e-5)
+                H0 = brentq(f, *H0_range, rtol=1e-8)
             # use _set_H0 so any model state updated by setter_H0 matches the final H0
             _set_H0(self, H0)
             if not cosmomc_approx and abs(self.H0 - est_H0) > iteration_threshold:

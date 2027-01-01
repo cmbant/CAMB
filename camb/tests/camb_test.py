@@ -595,6 +595,7 @@ class CambTest(unittest.TestCase):
         )
         self.assertAlmostEqual(pars.YHe, 0.24560055, 5)
         self.assertAlmostEqual(pars.get_Y_p(), bbn.BBN_table_interpolator().Y_p(0.022242, 0), 5)
+        self.assertAlmostEqual(bbn.get_predictor("BBN_fitting_parthenope").DH(0.022242), 2.7e-5, delta=2e-6)
 
         # test massive sterile models as in Planck papers
         pars.set_cosmology(H0=68.0, ombh2=0.022305, omch2=0.11873, mnu=0.06, nnu=3.073, omk=0, meffsterile=0.013)
@@ -627,9 +628,17 @@ class CambTest(unittest.TestCase):
         self.assertAlmostEqual(camb.get_background(pars, no_thermo=True).cosmomc_theta(), 0.0104077, 7)
 
         pars = def_set_params(thetastar=0.010311, ombh2=0.022, omch2=0.122)
-        self.assertAlmostEqual(camb.get_background(pars).get_derived_params()["thetastar"] / 100, 0.010311, 7)
+        self.assertAlmostEqual(camb.get_background(pars).get_derived_params()["thetastar"] / 100, 0.010311, 9)
         pars = def_set_params(thetastar=0.010311, ombh2=0.022, omch2=0.122, omk=-0.05)
-        self.assertAlmostEqual(camb.get_background(pars).get_derived_params()["thetastar"] / 100, 0.010311, 7)
+        self.assertAlmostEqual(camb.get_background(pars).get_derived_params()["thetastar"] / 100, 0.010311, 9)
+        # derived parameters should be smooth, e.g. for numerical derivatives
+        offsets = np.linspace(-1, 1, 11)
+        names = ("zstar", "zdrag", "thetastar", "rdrag", "kd")
+        derived = [camb.get_background(def_set_params(H0=67.5 + x)).get_derived_params() for x in offsets]
+        fit = np.polynomial.Polynomial.fit
+        for name in names:
+            values = [params[name] for params in derived]
+            np.testing.assert_allclose(fit(offsets, values, 5)(offsets), values, rtol=3e-8, err_msg=name)
         self.assertAlmostEqual(pars.H0, 49.70523, places=3)
 
         pars = def_set_params(cosmomc_theta=0.0104077, ombh2=0.022, omch2=0.122, w=-0.95, wa=0, dark_energy_model="ppf")
@@ -676,6 +685,9 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(
             data.redshift_at_conformal_time(data.conformal_time(redshifts)), redshifts, rtol=1e-7
         )
+        for bad_time in (data.tau0 * 1.01, -1.0, np.nan):
+            with self.assertRaises(CAMBError):
+                data.redshift_at_conformal_time(bad_time)
         pars.set_dark_energy(w=-1.8)
         data.calc_background(pars)
         np.testing.assert_allclose(
@@ -748,9 +760,9 @@ class CambTest(unittest.TestCase):
             return camb.get_background(pars).tau_maxvis
 
         for ombh2 in (0.018, 0.022, 0.026):
-            self.assertAlmostEqual(tau_maxvis(ombh2), tau_maxvis(ombh2, 10), delta=2e-3)
+            self.assertAlmostEqual(tau_maxvis(ombh2), tau_maxvis(ombh2, 10), delta=1e-4)
         slopes = [(tau_maxvis(0.022 * (1 + h)) - tau_maxvis(0.022 * (1 - h))) / (2 * h) for h in (1e-4, 1e-2)]
-        self.assertAlmostEqual(slopes[0] / slopes[1], 1, delta=0.01)
+        self.assertAlmostEqual(slopes[0] / slopes[1], 1, delta=1e-3)
 
     def testNuMassRoundTrip(self):
         def physical_mass_sum(pars, data, eigenstates=None):
@@ -3935,7 +3947,7 @@ class CambTest(unittest.TestCase):
                 pars = camb.set_params(
                     H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, omk=omk, tau=0.054, lmax=250, DoLensing=False
                 )
-                pars.Accuracy.IntTolBoost = 3
+                pars.Accuracy.IntTolBoost = 6  # smaller values have errors up to 7e-6 that vary randomly with omk
                 for pars.Accuracy.lAccuracyBoost, tol_TT, tol_low_EE, tol_EE in (
                     (1, 1e-4, 3e-4, 1.5e-4),
                     (2, 2e-5, 2e-4, 3e-5),

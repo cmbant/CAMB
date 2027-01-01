@@ -33,7 +33,6 @@
     procedure :: Init => THyRec_init
     procedure :: x_e => THyRec_xe
     procedure :: T_m => THyRec_tm ! baryon temperature
-    procedure :: xe_Tm => THyRec_xe_Tm
     procedure, nopass :: SelfPointer => THyRec_SelfPointer
     end type THyRec
 
@@ -87,32 +86,6 @@
 
     end function THyRec_xe
 
-    subroutine THyRec_xe_Tm(this, a, xe, Tm)
-    class(THyRec) :: this
-    real(dl), intent(in) :: a
-    real(dl), intent(out) :: xe, Tm
-    real(dl) z
-    real(dl), external :: hyrec_xe, hyrec_tm
-
-    z = 1/a - 1
-    associate(Calc => this%Calc)
-        if (z >= zinitial) then
-            xe = Calc%xhyrec(1)
-            Tm = Calc%Tnow/a
-        else
-            if (z <= zfinal) then
-                xe = Calc%xhyrec(Nz)
-                Tm = Calc%tmhyrec(Nz)
-            else
-                xe = hyrec_xe(a, Calc%xhyrec)
-                Tm = hyrec_tm(a, Calc%tmhyrec)
-            end if
-        end if
-
-    end associate
-
-    end subroutine THyRec_xe_Tm
-
     real(dl) function THyrec_dtauda(a) bind(c, name='exported_dtauda')
     real(dl), intent(in) :: a
     procedure(state_function) :: dtauda
@@ -126,7 +99,7 @@
     class(TCAMBdata), target :: State
     type(RecombinationData), pointer :: Calc
     logical, intent(in), optional :: WantTSpin
-    real(dl) OmegaB, OmegaC, OmegaN, h2
+    real(dl) OmegaB, OmegaC, h2
     external rec_build_history_camb
 
     if (DefaultFalse(WantTSpin)) call MpiStop('HyRec does not support 21cm')

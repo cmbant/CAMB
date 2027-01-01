@@ -1,18 +1,16 @@
     module DarkAge21cm
     use constants
-    use Interpolation, only: cubic_spline_second_derivs
+    use Interpolation, only: TCubicSpline
     ! Functions for collision rates.
     implicit none
 
     contains
 
     function kappa_HH_21cm(T, deriv)
-    ! Polynomial fit to Hydrogen-Hydrogen collision rate as function of Tmatter, from astro-ph/0608032
+    ! Interpolation of Hydrogen-Hydrogen collision rate as function of Tmatter, from astro-ph/0608032
     ! if deriv return d log kappa / d log T
     real(dl), intent(in) :: T
     logical, intent(in) :: deriv
-    !        real(dl), dimension(8), parameter :: fit = &
-    !         (/ 0.00120402_dl, -0.0322247_dl,0.339581_dl, -1.75094_dl,4.3528_dl,-4.03562_dl, 1.26899_dl, -29.6113_dl /)
     integer, parameter :: n_table = 27
     integer, dimension(n_table), parameter :: Temps = [1, 2, 4, 6, 8, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100, &
         200, 300, 500, 700, 1000, 2000, 3000, 5000, 7000, 10000]
@@ -22,59 +20,16 @@
         1.02e-10, 1.11e-10, 1.19e-10, 1.75e-10, 2.09e-10, 2.56e-10, 2.91e-10, 3.31e-10, 4.27e-10, &
         4.97e-10, 6.03e-10, 6.87e-10, 7.87e-10]
 
-    real(dl) kappa_HH_21cm, logT, logRate
-    real(dl), save, dimension(:), allocatable :: logRates, logTemps, ddlogRates
-    integer xlo, xhi
-    real(dl) :: a0, b0, ho
+    type(TCubicSpline), save :: log_rate
+    real(dl) kappa_HH_21cm
 
-    if (.not. allocated(logRates)) then
-
-        allocate(logRates(n_table), logTemps(n_table), ddlogRates(n_table))
-        logRates = log(real(rates, dl)*0.01**3)
-        logTemps = log(real(Temps, dl))
-        call cubic_spline_second_derivs(logTemps, logRates, n_table, ddlogRates)
-    end if
-
-    if (T <= Temps(1)) then
-        if (deriv) then
-            kappa_HH_21cm = 0
-        else
-            kappa_HH_21cm = rates(1)*0.01**3
-        end if
-        return
-    else if (T >= Temps(n_table)) then
-        if (deriv) then
-            kappa_HH_21cm = 0
-        else
-            kappa_HH_21cm = rates(n_table)*0.01**3
-        end if
-        return
-    end if
-
-    logT = log(T)
-    xlo = 0
-    do xhi = 2, n_table
-        if (logT < logTemps(xhi)) then
-            xlo = xhi - 1
-            exit
-        end if
-    end do
-    xhi = xlo + 1
-
-    ho = logTemps(xhi) - logTemps(xlo)
-    a0 = (logTemps(xhi) - logT)/ho
-    b0 = 1 - a0
+    if (log_rate%n == 0) call log_rate%Init(log(real(Temps, dl)), log(real(rates, dl)*0.01**3))
 
     if (deriv) then
-        kappa_HH_21cm = (logRates(xhi) - logRates(xlo))/ho + &
-            (ddlogRates(xhi)*(3*b0**2 - 1) - ddlogRates(xlo)*(3*a0**2 - 1))*ho/6
-        ! kappa_HH_21cm = derivpolevl(logT,fit,7)
+        kappa_HH_21cm = 0
+        if (T > Temps(1) .and. T < Temps(n_table)) kappa_HH_21cm = log_rate%Derivative(log(T))
     else
-        logRate = &
-            a0*logRates(xlo) + b0*logRates(xhi) + ((a0**3 - a0)*ddlogRates(xlo) + (b0**3 - b0)*ddlogRates(xhi))*ho**2/6
-        kappa_HH_21cm = exp(logRate)
-        ! kappa_HH_21cm = exp(polevl(logT,fit,7))*0.01**3
-
+        kappa_HH_21cm = exp(log_rate%Value(log(min(max(T, real(Temps(1), dl)), real(Temps(n_table), dl)))))
     end if
 
     end function kappa_HH_21cm
@@ -112,74 +67,6 @@
     end if
 
     end function kappa_eH_21cm
-
-    function kappa_pH_21cm(T, deriv) ! from astro-ph/0702487
-    ! Not actually used
-    ! Polynomail fit to proton-Hydrogen collision rate as function of Tmatter
-    ! if deriv return d log kappa / d log T
-    real(dl), intent(in) :: T
-    logical, intent(in) :: deriv
-    integer, parameter :: n_table = 17
-    integer, dimension(n_table), parameter :: Temps = &
-        [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 3000, 5000, 7000, 10000, 15000, 20000]
-    real, dimension(n_table), parameter :: rates = &
-        [0.4028, 0.4517, 0.4301, 0.3699, 0.3172, 0.3047, 0.3379, 0.4043, 0.5471, 0.7051, 0.9167, 1.070, &
-        1.301, 1.48, 1.695, 1.975, 2.201]
-
-    real(dl) kappa_pH_21cm, logT, logRate
-    real(dl), save, dimension(:), allocatable :: logRates, logTemps, ddlogRates
-    integer xlo, xhi
-    real(dl) :: a0, b0, ho
-    real(dl) :: factor = 0.01**3*1e-9
-
-    if (.not. allocated(logRates)) then
-
-        allocate(logRates(n_table), logTemps(n_table), ddlogRates(n_table))
-        logRates = log(real(rates, dl)*factor)
-        logTemps = log(real(Temps, dl))
-        call cubic_spline_second_derivs(logTemps, logRates, n_table, ddlogRates)
-    end if
-
-    if (T <= Temps(1)) then
-        if (deriv) then
-            kappa_pH_21cm = 0
-        else
-            kappa_pH_21cm = rates(1)*factor
-        end if
-        return
-    else if (T >= Temps(n_table)) then
-        if (deriv) then
-            kappa_pH_21cm = 0
-        else
-            kappa_pH_21cm = rates(n_table)*factor
-        end if
-        return
-    end if
-
-    logT = log(T)
-    xlo = 0
-    do xhi = 2, n_table
-        if (logT < logTemps(xhi)) then
-            xlo = xhi - 1
-            exit
-        end if
-    end do
-    xhi = xlo + 1
-
-    ho = logTemps(xhi) - logTemps(xlo)
-    a0 = (logTemps(xhi) - logT)/ho
-    b0 = 1 - a0
-
-    if (deriv) then
-        kappa_pH_21cm = (logRates(xhi) - logRates(xlo))/ho + &
-            (ddlogRates(xhi)*(3*b0**2 - 1) - ddlogRates(xlo)*(3*a0**2 - 1))*ho/6
-    else
-        logRate = &
-            a0*logRates(xlo) + b0*logRates(xhi) + ((a0**3 - a0)*ddlogRates(xlo) + (b0**3 - b0)*ddlogRates(xhi))*ho**2/6
-        kappa_pH_21cm = exp(logRate)
-    end if
-
-    end function kappa_pH_21cm
 
     function polevl(x, coef, N)
     integer N
