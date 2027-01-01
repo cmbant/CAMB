@@ -267,7 +267,6 @@
     ! or use degenerate mass approximation.
     ! omnuh2 is the massive total neutrino density today, omnuh2_sterile is the component of that due to steriles
     ! omnuh2_sterile is interpreted as in the Planck parameter papers
-    use MathUtils
     use constants
     class(CAMBParams), intent(inout) :: this
     real(dl), intent(in) :: omnuh2, omnuh2_sterile, nnu, standard_neutrino_neff
@@ -306,7 +305,7 @@
             if (neutrino_hierarchy == neutrino_hierarchy_normal) then
                 if (mnu > mnu_min_normal + 1e-4_dl) then
                     ! Two eigenstate approximation.
-                    m1 = Newton_Raphson2(0._dl, mnu, sum_mnu_for_m1, mnu, 1._dl)
+                    m1 = lightest_neutrino_mass(mnu, delta_mnu21, delta_mnu31)
                     m3 = sqrt(m1**2 + delta_mnu31)
                     this%Num_Nu_massive = 3
                 else
@@ -316,7 +315,7 @@
             else if (neutrino_hierarchy == neutrino_hierarchy_inverted) then
                 if (mnu > sqrt(delta_mnu31) + sqrt(delta_mnu31 + delta_mnu21) + 1e-4_dl) then
                     ! Valid case, two eigenstates
-                    m3 = Newton_Raphson2(0._dl, mnu, sum_mnu_for_m3, mnu, 0._dl)
+                    m3 = lightest_neutrino_mass(mnu, delta_mnu31, delta_mnu31 + delta_mnu21)
                     this%Num_Nu_massive = 3
                 else
                     ! Unphysical low mass case: take one (2-degenerate) eigenstate

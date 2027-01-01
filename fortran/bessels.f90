@@ -13,7 +13,7 @@
     use RangeUtils
     use MpiUtils
     use MathUtils, only: airy_fast
-    use Interpolation, only: spline, SPLINE_DANGLE
+    use Interpolation, only: spline
     implicit none
     private
 
@@ -80,46 +80,34 @@
     subroutine InitSpherBessels(lSamp, CP, max_bessels_l_index, max_bessels_etak)
     ! Ensure the module-level bessel_horner spline table covers lSamp,
     ! max_bessels_l_index and the current accuracy settings, and reaches
-    ! x = max_bessels_etak. Reuses the existing table if it already matches
-    ! (extending it in x if only xmax has grown), otherwise regenerates it
-    ! from scratch.
+    ! x = max_bessels_etak. Reuses the existing table if possible.
     type(lSamples) lSamp
     type(CAMBParams) :: CP
     integer, intent(in) :: max_bessels_l_index
     real(dl), intent(in) :: max_bessels_etak
-
-    integer :: old_num_xx
     real(dl) :: requested_xmax
     logical :: same_lsamp_and_acc
 
     requested_xmax = int(max_bessels_etak) + 1
 
-! See if already loaded with enough and correct lSamp%l values, accuracy,
-! and l coverage.
     same_lsamp_and_acc = .false.
     if (allocated(bessel_horner) .and. lSamp%nl <= file_l%nl) then
-        if (all(file_l%l(1:lSamp%nl) == lSamp%l(1:lSamp%nl)) .and. &
+        same_lsamp_and_acc = all(file_l%l(1:lSamp%nl) == lSamp%l(1:lSamp%nl)) .and. &
             max_bessels_l_index <= max_ix .and. &
             abs(CP%Accuracy%BesselBoost - file_bessel_boost) < 1d-2 .and. &
-            abs(CP%Accuracy%BesselBoost*CP%Accuracy%AccuracyBoost - file_acc) < 1d-2) then
-            same_lsamp_and_acc = .true.
-        end if
+            abs(CP%Accuracy%BesselBoost*CP%Accuracy%AccuracyBoost - file_acc) < 1d-2
     end if
 
     if (same_lsamp_and_acc) then
         if (requested_xmax <= bessel_xmaxfile) return
-
-        old_num_xx = num_xx
-        call ExtendBessels(CP, old_num_xx, requested_xmax)
-
-        if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Extended Bessels'
-        return
+        ! Only the range needs to increase. Add a margin so that it is rarely remade when varying parameters.
+        requested_xmax = 1.05_dl*requested_xmax
+    else
+        file_l = lSamp
+        max_ix = min(max_bessels_l_index, lSamp%nl)
     end if
 
-! Haven't made them before, or l/accuracy requirements changed.
-    max_ix = min(max_bessels_l_index, lSamp%nl)
-
-    call GenerateBessels(lSamp, CP, requested_xmax)
+    call GenerateBessels(CP, requested_xmax)
 
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Calculated Bessels'
 
@@ -150,12 +138,11 @@
 
     end subroutine BJL_deriv
 
-    subroutine GenerateBessels(lSamp, CP, requested_xmax)
+    subroutine GenerateBessels(CP, requested_xmax)
     ! Build the bessel_horner spline table from scratch: set up the x sampling
     ! (BessRanges, denser at low x and coarsening above x=25), then for each
-    ! sampled l evaluate bjl on the (small-x-truncated) grid and spline it into
+    ! l in file_l evaluate bjl on the (small-x-truncated) grid and spline it into
     ! Horner-form coefficients used for fast evaluation elsewhere (cmbmain.f90).
-    type(lSamples) lSamp
     type(CAMBParams) :: CP
     real(dl), intent(in) :: requested_xmax
 
@@ -180,8 +167,6 @@
     ! The l-last copy is remade from the new table when needed; free it first to save peak memory
     if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
 
-    file_l = lSamp
-
     if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'x_max bessels', requested_xmax
 
     call BessRanges%Init()
@@ -194,14 +179,14 @@
     call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/file_bessel_boost)
 
     call BessRanges%Add_delta(25._dl, 150._dl, 0.5_dl/file_acc)
-    ! End at a multiple of the final spacing, so that results do not depend on the maximum x (see ExtendBessels)
+    ! End at a multiple of the final spacing, so that results do not depend on the maximum x
     dx_final = 0.7_dl/file_acc ! 2e-4 accuracy
     call BessRanges%Add_delta(150._dl, 150 + max(1, ceiling((requested_xmax - 150)/dx_final))*dx_final, dx_final)
 
     call BessRanges%GetArray(.false.)
     num_xx = BessRanges%npoints
 
-    ! (the end point can be less than requested by rounding: do not then extend the table in the next call)
+    ! (the end point can be less than requested by rounding: do not then remake the table in the next call)
     bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
 
     if (allocated(bessel_horner)) then
@@ -220,20 +205,20 @@
         m = j - (jb - 1)*bessel_block
         allocate(knot_vals(num_xx), spline_y2(num_xx))
 
-        xlim = max(lSamp%l(j) - BJL_pre_peak_start_factor*lSamp%l(j)**(1._dl/3._dl) - 1, &
-            cut(min(cut_max_l, lSamp%l(j))))
+        xlim = max(file_l%l(j) - BJL_pre_peak_start_factor*file_l%l(j)**(1._dl/3._dl) - 1, &
+            cut(min(cut_max_l, file_l%l(j))))
 
         min_ix = max(1, BessRanges%IndexOf(xlim) - 1)
 
         knot_vals(1:max(min_ix - 1, 1)) = 0
         do concurrent (i=min_ix:num_xx) ! concurrent for flang v21 workaround
-            call BJL(lSamp%l(j), BessRanges%points(i), knot_vals(i))
+            call BJL(file_l%l(j), BessRanges%points(i), knot_vals(i))
         end do
 
-        call BJL_deriv(lSamp%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
+        call BJL_deriv(file_l%l(j), BessRanges%points(num_xx), knot_vals(num_xx), d_end)
         ! Use the exact j_l'(0) rather than a natural boundary: j_2''(0) = 2/15 is not zero, and sources with a
         ! 1/x^2 factor (e.g. tensor temperature) are sensitive to the first intervals of the l=2 table
-        call BJL_deriv(lSamp%l(j), 0._dl, 0._dl, d_start)
+        call BJL_deriv(file_l%l(j), 0._dl, 0._dl, d_start)
         call spline(BessRanges%points, knot_vals, num_xx, d_start, d_end, spline_y2)
 
         bessel_horner(m, :, 1:max(min_ix - 1, 1), jb) = 0
@@ -250,131 +235,6 @@
     bessel_horner_version = bessel_horner_version + 1
 
     end subroutine GenerateBessels
-
-    subroutine ExtendBessels(CP, old_num_xx, requested_xmax)
-! Extend bessel_horner to the new x range without invalidating the old
-! Horner coefficients.
-!
-! The final [150, xmax] range is enlarged so that its endpoint is an integer
-! multiple of the current final interval beyond 150.  Rebuilding BessRanges
-! with this snapped endpoint gives the same final-range spacing as before,
-! so the old grid remains a prefix of the new grid.
-!
-! We recompute an overlap window and overwrite the latter part of the old
-! intervals in that window.  This avoids stitching a newly splined interval
-! onto an old interval whose right endpoint was previously a spline boundary.
-    type(CAMBParams) :: CP
-    integer, intent(in) :: old_num_xx
-    real(dl), intent(in) :: requested_xmax
-
-    integer :: j, ext_start_ix, n_ext
-    integer :: old_final_n, new_final_n
-    integer, parameter :: JUNCTION_N = 10
-    integer :: i, store_ix, first_new_i, overwrite_start, jb, m
-    real(dl) :: h2over6, d_end
-    real(dl), allocatable :: ext_x(:), ext_y(:), ext_y2(:)
-
-    real(dl) :: old_xmax, old_dx, snapped_xmax
-    real(dl), parameter :: final_range_start = 150._dl
-
-    if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'Extending flat Bessels to x_max', requested_xmax
-    if (allocated(bessel_horner_by_l)) deallocate(bessel_horner_by_l)
-
-! Need a valid existing final interval to preserve.
-    if (old_num_xx < 2) then
-        call GenerateBessels(file_l, CP, requested_xmax)
-        return
-    end if
-
-    old_xmax = BessRanges%points(old_num_xx)
-    old_dx = BessRanges%points(old_num_xx) - BessRanges%points(old_num_xx - 1)
-
-! This extension logic assumes the existing table already reaches the final
-! sparse range.  If not, regenerate safely.
-    if (old_xmax <= final_range_start .or. old_dx <= 0._dl) then
-        call GenerateBessels(file_l, CP, requested_xmax)
-        return
-    end if
-
-    old_final_n = nint((old_xmax - final_range_start)/old_dx)
-    new_final_n = ceiling((requested_xmax - final_range_start)/old_dx)
-
-    if (new_final_n <= old_final_n) new_final_n = old_final_n + 1
-
-    snapped_xmax = final_range_start + real(new_final_n, dl)*old_dx
-
-    call BessRanges%Init()
-
-    call BessRanges%Add_delta(0._dl, 1._dl, 0.01_dl/file_bessel_boost)
-    call BessRanges%Add_delta(1._dl, 5._dl, 0.1_dl/file_bessel_boost)
-    call BessRanges%Add_delta(5._dl, 25._dl, 0.2_dl/file_bessel_boost)
-    call BessRanges%Add_delta(25._dl, final_range_start, 0.5_dl/file_acc)
-    call BessRanges%Add_delta(final_range_start, snapped_xmax, old_dx)
-
-    call BessRanges%GetArray(.false.)
-    num_xx = BessRanges%npoints
-
-    bessel_xmaxfile = max(BessRanges%points(num_xx), requested_xmax)
-
-    ext_start_ix = max(1, old_num_xx - JUNCTION_N)
-    n_ext = num_xx - ext_start_ix + 1
-
-! Reallocate bessel_horner, keeping all old intervals initially intact.
-    block
-        real(bessel_kind), allocatable :: old_horner(:, :, :, :)
-
-        call move_alloc(bessel_horner, old_horner)
-
-        allocate(bessel_horner(bessel_block, 4, num_xx - 1, (max_ix - 1)/bessel_block + 1))
-        do j = 1, size(bessel_horner, 4)
-            bessel_horner(:, :, 1:old_num_xx - 1, j) = old_horner(:, :, 1:old_num_xx - 1, j)
-            bessel_horner(:, :, old_num_xx:, j) = 0
-        end do
-    end block
-
-!$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC, bessel_block), &
-!$OMP PRIVATE(ext_x, ext_y, ext_y2, h2over6, d_end, i, store_ix, first_new_i, &
-!$OMP overwrite_start, jb, m)
-    do j = 1, max_ix
-        jb = (j - 1)/bessel_block + 1
-        m = j - (jb - 1)*bessel_block
-        allocate(ext_x(n_ext), ext_y(n_ext), ext_y2(n_ext))
-
-        do concurrent (i=1:n_ext)
-            ext_x(i) = BessRanges%points(ext_start_ix + i - 1)
-        end do
-
-        do concurrent (i=1:n_ext)
-            call BJL(file_l%l(j), ext_x(i), ext_y(i))
-        end do
-
-        call BJL_deriv(file_l%l(j), ext_x(n_ext), ext_y(n_ext), d_end)
-        call spline(ext_x, ext_y, n_ext, SPLINE_DANGLE, d_end, ext_y2)
-
-        ! Local index of the first strictly new interval.  Its global interval
-        ! index is old_num_xx.
-        first_new_i = old_num_xx - ext_start_ix + 1
-
-        ! Move the stitch into the overlap, away from the old endpoint where
-        ! the previous spline had a boundary condition.  This does not make the
-        ! combined table exactly the same as a full re-spline, but it removes
-        ! the large artificial kink at old_num_xx.
-        overwrite_start = max(1, first_new_i - max(1, JUNCTION_N/2))
-
-        do concurrent (i=overwrite_start:n_ext - 1)
-            store_ix = ext_start_ix + i - 1
-
-            h2over6 = (ext_x(i + 1) - ext_x(i))**2/6
-            call spline_horner_coeffs(ext_y(i), ext_y(i + 1), ext_y2(i), ext_y2(i + 1), h2over6, &
-                bessel_horner(m, 1, store_ix, jb), bessel_horner(m, 2, store_ix, jb), &
-                bessel_horner(m, 3, store_ix, jb), bessel_horner(m, 4, store_ix, jb))
-        end do
-        deallocate(ext_x, ext_y, ext_y2)
-    end do
-!$OMP END PARALLEL DO
-    bessel_horner_version = bessel_horner_version + 1
-
-    end subroutine ExtendBessels
 
     subroutine MakeBesselHornerByL
     ! Make (or keep, if bessel_horner is unchanged) the l-last copy bessel_horner_by_l of bessel_horner

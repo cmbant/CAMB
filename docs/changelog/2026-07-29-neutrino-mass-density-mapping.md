@@ -114,7 +114,7 @@ masses, the identical model).
   `nu_mass` was passed to `brentq` as both the `intent(in)` bracket end and the
   `intent(out)` root.
 - Inverted hierarchy inversion hole (`e35458c4`): the two-eigenstate solve now
-  solves for the lightest mass `m3` from zero using `sum_mnu_for_m3` and sets
+  solves for the lightest mass `m3` from zero using `lightest_neutrino_mass` and sets
   `m1 = sqrt(m3**2 + delta_mnu31)`, instead of Newton-solving for `m1` from a
   bracket starting at `sqrt(delta_mnu31)`, which failed just above the minimum
   inverted mass sum. Covered by `testInvertedNuMassThreshold`.

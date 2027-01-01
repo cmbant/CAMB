@@ -68,29 +68,18 @@ _phi_first_peak_amplitude = camblib.camb_getphifirstpeakamplitude
 _phi_first_peak_amplitude.argtypes = [c_int, c_int, c_double]
 _phi_first_peak_amplitude.restype = c_double
 
-_airy_ai_fast_array = camblib.__mathutils_MOD_airyaifastarray
-_airy_ai_fast_array.argtypes = [numpy_1d, numpy_1d, int_arg]
-
 _airy_fast_array = camblib.__mathutils_MOD_airyfastarray
 _airy_fast_array.argtypes = [numpy_1d, numpy_1d, numpy_1d, int_arg]
 
 
 def airy_ai_fast(x):
     """
-    Fast Airy :math:`Ai(x)` approximation.
-
-    Uses a fitted Fortran implementation optimized for < 1e-7 absolute accuracy.
+    Fast Airy :math:`Ai(x)` approximation, see :func:`airy_fast`.
 
     :param x: scalar or array-like input values
     :return: Airy :math:`Ai(x)`, with scalar or array shape matching ``x``
     """
-    x_array = np.asarray(x, dtype=np.float64)
-    flat = np.ascontiguousarray(x_array.reshape(-1))
-    result = np.empty_like(flat)
-    _airy_ai_fast_array(result, flat, c_int(flat.size))
-    if x_array.ndim == 0:
-        return result.item()
-    return result.reshape(x_array.shape)
+    return airy_fast(x)[0]
 
 
 def airy_fast(x):
@@ -155,8 +144,8 @@ def phi_olver(L, K, nu, chi):
 
     Fast with peak-relative accuracy around 1e-4; use :func:`phi_recurs` for a slower high-accuracy reference.
     For ``K=0`` this returns the spherical Bessel function :math:`j_L(\nu\chi)`.
-    Uses a short recurrence from the spectral endpoint for nearby closed modes. Open modes
-    outside the leading map's range use Airy, a short series, a small-nu approximation, or recurrence.
+    Uses a short recurrence from the spectral endpoint for nearby closed modes, and :func:`phi_recurs` for
+    open modes outside the leading map's range (small ``nu/L``).
 
     :param L: multipole index
     :param K: dimensionless curvature sign, one of -1, 0, 1
@@ -173,11 +162,11 @@ def phi_recurs(L, K, nu, chi):
     r"""
     Evaluate the regular hyperspherical Bessel function :math:`\phi_L^\nu(K,\chi)` by recurrence.
 
-    Uses upward recurrence in the safe oscillatory region and Miller backward recurrence elsewhere,
+    Uses upward recurrence in the oscillatory region and Miller backward recurrence elsewhere,
     normalized by the exact low-order solution. The recurrence follows Abbott and Schaefer (1986)
     for the seed and recurrence formulae. Miller starts use the continued-fraction construction of
-    Tram (2017) and Lesgourgues and Tram (2014) for ``K=0,-1``; for ``K=1`` they use either the
-    finite closed-spectrum endpoint or the closed-space Gegenbauer Miller start.
+    Tram (2017) and Lesgourgues and Tram (2014) for ``K=0,-1``; for ``K=1`` the recurrence starts from the
+    end of the closed spectrum, with known normalization.
 
     :param L: multipole index
     :param K: dimensionless curvature sign, one of -1, 0, 1

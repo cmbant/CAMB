@@ -90,11 +90,6 @@ def open_alpha_cut(ell):
     return max(0.095, alpha_cut)
 
 
-def open_smallnu_gate(ell):
-    # K_{i nu} branch, used for ell >= 100 below the open Airy fallback at nu = 7.
-    return 0.02 * float(ell)
-
-
 class MathutilsTest(unittest.TestCase):
     def assert_hyperspherical_peak_relative(self, ell, curvature, nu, chi_grid, max_peak_error=2e-4):
         recurs_grid = phi_recurs(ell, curvature, nu, chi_grid)
@@ -107,16 +102,6 @@ class MathutilsTest(unittest.TestCase):
             atol=max_peak_error,
             err_msg=f"peak-relative hyperspherical Bessel error for L={ell}, K={curvature}, nu={nu:g}",
         )
-
-    def test_olver_open_airy_turning_point(self):
-        # Probe both sides of the local Airy coefficient switch and the turn.
-        for ell in (100, 3000):
-            nu = 7.0
-            beta = nu / (ell + 0.5)
-            kappa = -1 / beta**2
-            y = np.array([-0.051, -0.05, -0.049, -1e-8, 0.0, 1e-8, 0.049, 0.05, 0.051]) / abs(kappa)
-            chi = np.arcsinh(np.sqrt((1 - y) / (1 - kappa * y)) / beta)
-            self.assert_hyperspherical_peak_relative(ell, -1, nu, chi)
 
     def test_olver_closed_endpoint(self):
         # Sectoral modes and the boundary of the short recurrence, including odd parity.
@@ -136,7 +121,7 @@ class MathutilsTest(unittest.TestCase):
                 chi = np.linspace(turn, np.pi / 2, 64)
                 self.assert_hyperspherical_peak_relative(ell, 1, nu, chi, max_peak_error=1e-4)
 
-    def test_olver_open_low_frequency(self):
+    def test_open_low_frequency(self):
         # Independent Mehler--Dirichlet integral values at appreciable amplitudes.
         cases = [
             (21, 0.002775, 4.33147, 2.16801652908675084e-2),
@@ -147,11 +132,10 @@ class MathutilsTest(unittest.TestCase):
         ]
         for ell, nu, chi, expected in cases:
             with self.subTest(ell=ell, nu=nu, chi=chi):
-                np.testing.assert_allclose(phi_olver(ell, -1, nu, chi), expected, rtol=1e-4)
+                np.testing.assert_allclose(phi_recurs(ell, -1, nu, chi), expected, rtol=1e-7)
 
-    def test_hyperspherical_closed_seed_consistency(self):
-        # Independent Gegenbauer values at closely spaced Numerov seed points.
-        # The first pair straddles the former closed radial gate.
+    def test_hyperspherical_closed_values(self):
+        # Independent Gegenbauer values
         cases = [
             (37, 74.0, [0.51795, 0.51805], [0.021196508214292316, 0.021245835109033648]),
             (9, 102.0, [0.6736099624448318, 0.6737099624448318], [-0.015632649048542707, -0.015606419143115245]),
@@ -160,9 +144,8 @@ class MathutilsTest(unittest.TestCase):
         ]
         for ell, nu, chi, expected in cases:
             with self.subTest(ell=ell, nu=nu):
-                sin_chi = np.sin(chi)
-                actual = phi_olver(ell, 1, nu, chi)
-                np.testing.assert_allclose(np.diff(actual * sin_chi), np.diff(expected * sin_chi), rtol=1e-4)
+                for function in (phi_recurs, phi_olver):
+                    np.testing.assert_allclose(function(ell, 1, nu, chi), expected, rtol=1e-11)
 
     def test_mathutils(self):
         airy_x = np.array([-20.0, -6.5, -4.4, -2.09, -1.0, 0.0, 2.09, 2.98, 6.5, 20.0, 30.0])
@@ -349,40 +332,17 @@ class MathutilsTest(unittest.TestCase):
         ]:
             np.testing.assert_allclose(phi_olver(*args), phi_recurs(*args), rtol=1e-4, atol=0)
 
-        # Exercise both sides of the pointwise Olver, small-chi, Airy, and
-        # small-nu fallback gates on log-spaced chi grids.
-        for ell in (80, 500, 3000):
-            for scale in (0.99, 1.01):
-                nu = scale * open_alpha_cut(ell) * ell
-                chi_grid = np.geomspace(1e-5, max(12, np.arcsinh(ell / nu) + 4), 48)
-                self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
-
-        for ell in (80, 500, 3000):
-            nu = 0.75 * open_alpha_cut(ell) * ell
-            open_metric_chi = 2 * nu * 3e-3
-            chi_grid = open_metric_chi * np.geomspace(0.1, 10, 48)
+        # Modes just above the cutoff in nu/l for the Olver map
+        for ell in (3, 12, 80, 500, 3000):
+            nu = 1.01 * open_alpha_cut(ell) * ell
+            chi_grid = np.geomspace(1e-5, max(12, np.arcsinh(ell / nu) + 4), 48)
             self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
 
-        for ell in (100, 300):
-            for scale in (0.99, 1.01):
-                nu = scale * open_smallnu_gate(ell)
-                chi_grid = np.geomspace(1e-6, max(12, np.arcsinh(ell / nu) + 4), 48)
-                self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
-        for ell, nu in ((100, 0.05), (100, 0.5), (3000, 0.5), (3000, 6.9)):
-            chi_grid = np.geomspace(1e-6, max(12, np.arcsinh(ell / nu) + 4), 48)
-            self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
-
-        for ell in (80, 500, 3000):
+        for ell in (80, 3000):
             nu = 3.0 * ell
-            smallchi_edge = (5e-2 * nu / ell**2) ** (1 / 7)
-            chi_grid = smallchi_edge * np.geomspace(0.1, 10, 48)
+            chi_grid = np.geomspace(0.01, 1, 48)
             for curvature in (-1, 1):
                 self.assert_hyperspherical_peak_relative(ell, curvature, nu, chi_grid)
-
-        for ell in (100, 500):
-            for nu in (6.9, 7.1):
-                chi_grid = np.geomspace(1e-4, max(10, np.arcsinh(ell / nu) + 4), 48)
-                self.assert_hyperspherical_peak_relative(ell, -1, nu, chi_grid)
 
         W = np.zeros(100)
         W[0] = 1

@@ -1,7 +1,7 @@
 # Non-flat source integration: direct Olver evaluation for high-substep ranges
 
-**Later changes:** the Numerov step is now `0.525/nu`, and direct evaluation is also used when integrating down in `chi` with more
-than one substep (except for Limber `L`). See `hyperspherical_bessels.tex`.
+**Later changes:** `DoRangeInt` is replaced by `IntegrateNonFlatSources`, which uses the table of flat Bessel functions for nearly all
+modes. For the others `MultiplyPhi` still uses `u_olver` directly for large time steps. See `hyperspherical_bessels.tex`.
 
 ## Change
 

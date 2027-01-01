@@ -15,6 +15,7 @@
     public bessel_block, bessel_horner, bessel_kind, BessRanges, InitSpherBessels, BJL_pre_peak_start_factor
     public bessel_horner_by_l, MakeBesselHornerByL
     public phi_recurs, phi_derivative, phi_first_peak_chi, phi_first_peak_amplitude
+    public closed_endpoint_u, closed_endpoint_log_norm, normalize_chi, turning_point, curved_radius
     public BJL, Bessels_Free
 
     type, private :: phi_derivative_root_params
@@ -24,29 +25,93 @@
 
     contains
 
+    elemental subroutine normalize_chi(l, K, nu, chi, achi, symm)
+    ! Fold a nonnegative radial coordinate chi into the fundamental domain.
+    ! Open/flat retain chi unchanged; closed space additionally uses the pi-
+    ! and pi/2-reflection symmetries of phi_l^nu to reduce achi to [0, pi/2]
+    ! and returns the corresponding parity sign symm.
+    integer, intent(in) :: l, K
+    real(dl), intent(in) :: nu, chi
+    real(dl), intent(out) :: achi, symm
+
+    achi = chi
+    symm = 1
+    if (K /= 1) return
+
+    ! modulo is exact, so skip it (it can be relatively slow) when achi is already in range
+    if (achi >= 2*const_pi) achi = modulo(achi, 2*const_pi)
+    if (achi > const_pi) then
+        achi = 2*const_pi - achi
+        if (mod(l, 2) /= 0) symm = -symm
+    end if
+    if (achi > const_pi/2) then
+        achi = const_pi - achi
+        if (mod(nint(nu) - l - 1, 2) /= 0) symm = -symm
+    end if
+
+    end subroutine normalize_chi
+
+    elemental real(dl) function turning_point(l, K, nu)
+    ! Classical turning point chi_t, where S_K(chi_t) = sqrt(l(l+1))/nu
+    integer, intent(in) :: l, K
+    real(dl), intent(in) :: nu
+    real(dl) :: arg
+
+    arg = sqrt(real(l, dl)*(l + 1))/nu
+    select case (K)
+    case (-1)
+        turning_point = asinh(arg)
+    case (1)
+        turning_point = asin(min(arg, 1._dl))
+    case default
+        turning_point = arg
+    end select
+
+    end function turning_point
+
+    elemental real(dl) function curved_radius(K, chi)
+    ! Comoving angular-diameter distance S_K(chi): sinh, chi, sin for K=-1,0,1.
+    integer, intent(in) :: K
+    real(dl), intent(in) :: chi
+
+    select case (K)
+    case (-1)
+        curved_radius = sinh(chi)
+    case (1)
+        curved_radius = sin(chi)
+    case default
+        curved_radius = chi
+    end select
+
+    end function curved_radius
+
+    elemental real(dl) function cot_curvature(K, chi) result(cot_K)
+    integer, intent(in) :: K
+    real(dl), intent(in) :: chi
+
+    select case (K)
+    case (-1)
+        cot_K = 1/tanh(chi)
+    case (1)
+        cot_K = 1/tan(chi)
+    case default
+        cot_K = 1/chi
+    end select
+
+    end function cot_curvature
+
     function phi_derivative(l, K, nu, chi) result(dphi)
     ! Derivative d phi_l^nu(K, chi) / d chi from the adjacent-l recurrence.
     integer, intent(in) :: l, K
     real(dl), intent(in) :: nu, chi
     real(dl) :: dphi
-    real(dl) :: cot_K, root_l
 
-    if (l <= 0) then
-        dphi = phi_derivative_l0(K, nu, chi)
-        return
+    if (l == 0) then
+        dphi = -sqrt(nu**2 - K)*phi_recurs(1, K, nu, chi)
+    else
+        dphi = sqrt(nu**2 - K*real(l, dl)**2)*phi_recurs(l - 1, K, nu, chi) - &
+            (l + 1)*cot_curvature(K, chi)*phi_recurs(l, K, nu, chi)
     end if
-
-    cot_K = cot_curvature(K, chi)
-    select case (K)
-    case (-1)
-        root_l = sqrt(nu**2 + real(l, dl)**2)
-    case (1)
-        root_l = sqrt(max(0._dl, nu**2 - real(l, dl)**2))
-    case default
-        root_l = nu
-    end select
-
-    dphi = root_l*phi_recurs(l - 1, K, nu, chi) - real(l + 1, dl)*cot_K*phi_recurs(l, K, nu, chi)
 
     end function phi_derivative
 
@@ -72,7 +137,7 @@
 
     if (present(no_peak_found)) no_peak_found = .false.
 
-    turn = hyperspherical_turning_point(l, K, nu)
+    turn = turning_point(l, K, nu)
     if (K == 1) then
         upper = const_pi/2._dl
     else
@@ -116,92 +181,15 @@
 
     end function phi_first_peak_chi
 
-    function phi_first_peak_amplitude(l, K, nu, peak_chi, no_peak_found) result(peak)
-    ! Absolute amplitude at the first maximum at or after the turning point.
-    !
-    ! If optional no_peak_found is true, the returned amplitude is evaluated at
-    ! peak_chi/search-boundary rather than at a stationary point.
+    function phi_first_peak_amplitude(l, K, nu) result(peak)
+    ! Absolute amplitude at phi_first_peak_chi
     integer, intent(in) :: l, K
     real(dl), intent(in) :: nu
-    real(dl), intent(out), optional :: peak_chi
-    logical, intent(out), optional :: no_peak_found
     real(dl) :: peak
-    real(dl) :: chi
-    logical :: no_peak
 
-    chi = phi_first_peak_chi(l, K, nu, no_peak)
-    if (present(peak_chi)) peak_chi = chi
-    if (present(no_peak_found)) no_peak_found = no_peak
-    peak = abs(phi_recurs(l, K, nu, chi))
+    peak = abs(phi_recurs(l, K, nu, phi_first_peak_chi(l, K, nu)))
 
     end function phi_first_peak_amplitude
-
-    pure function hyperspherical_turning_point(l, K, nu) result(turn)
-    integer, intent(in) :: l, K
-    real(dl), intent(in) :: nu
-    real(dl) :: turn
-    real(dl) :: arg
-
-    if (nu <= 0._dl) then
-        turn = 0._dl
-        return
-    end if
-
-    arg = sqrt(real(l, dl)*real(l + 1, dl))/nu
-    select case (K)
-    case (-1)
-        turn = asinh(arg)
-    case (1)
-        turn = asin(min(arg, 1._dl))
-    case default
-        turn = arg
-    end select
-
-    end function hyperspherical_turning_point
-
-    pure function cot_curvature(K, chi) result(cot_K)
-    integer, intent(in) :: K
-    real(dl), intent(in) :: chi
-    real(dl) :: cot_K
-
-    select case (K)
-    case (-1)
-        cot_K = 1._dl/tanh(chi)
-    case (1)
-        cot_K = 1._dl/tan(chi)
-    case default
-        cot_K = 1._dl/chi
-    end select
-
-    end function cot_curvature
-
-    pure function phi_derivative_l0(K, nu, chi) result(dphi)
-    integer, intent(in) :: K
-    real(dl), intent(in) :: nu, chi
-    real(dl) :: dphi
-    real(dl) :: sin_K, cos_K, cot_K, phi0
-
-    if (chi == 0._dl .or. nu == 0._dl) then
-        dphi = 0._dl
-        return
-    end if
-
-    select case (K)
-    case (0)
-        sin_K = chi
-        cos_K = 1._dl
-    case (1)
-        sin_K = sin(chi)
-        cos_K = cos(chi)
-    case default
-        sin_K = sinh(chi)
-        cos_K = cosh(chi)
-    end select
-    cot_K = cos_K/sin_K
-    phi0 = sin(nu*chi)/(nu*sin_K)
-    dphi = cos(nu*chi)/sin_K - phi0*cot_K
-
-    end function phi_derivative_l0
 
     function phi_derivative_root(obj, chi) result(dphi)
     class(*) :: obj
@@ -218,651 +206,211 @@
     end function phi_derivative_root
 
     function phi_recurs(l, K, nu, chi) result(phi)
-    ! Recursive evaluation of the regular hyperspherical Bessel function phi_l^nu(K,chi).
-    ! Precondition: chi >= 0. For closed K=+1, non-negative chi is folded
-    ! into [0,pi/2] using the closed-space parity relations.
+    ! Regular hyperspherical Bessel function phi_l^nu(K,chi) for chi >= 0, from recurrence relations.
     !
-    ! The recurrence and exact l=0,1 seeds follow Abbott & Schaefer
-    ! (1986, ApJ 308, 546). As in Tram (2017, arXiv:1311.0839) and
-    ! Lesgourgues & Tram (2014, arXiv:1312.2697), upward recurrence is used
-    ! only in the safe oscillatory region; elsewhere Miller backward
-    ! recurrence is started from a stable top boundary condition.
-    ! For K=+1 Miller starts use the finite endpoint where
-    ! b_j = sqrt(nu^2-j^2) vanishes at j = nu when nu-l > 64; closer to the endpoint
-    ! they use the closed-space Gegenbauer representation, which is the CLASS
-    ! stable-recursion cure for the finite closed-spectrum tail.
+    ! The recurrence and exact l=0,1 values follow Abbott & Schaefer (1986, ApJ 308, 546),
+    !     b_(j+1) phi_(j+1) = (2j+1) cot_K(chi) phi_j - b_j phi_(j-1),    b_j = sqrt(nu^2 - K j^2).
+    ! As in Tram (2017, arXiv:1311.0839) and Lesgourgues & Tram (2014, arXiv:1312.2697), upward recurrence is only
+    ! used where phi oscillates, chi above the turning point. Otherwise it is downward, for K=1 starting from the end
+    ! of the closed spectrum at j=nu-1, and for K=0,-1 from l using the ratio of phi_(l+1) to phi_l from a continued
+    ! fraction, normalized to the exact values at j=0,1 (Miller's method).
     integer, intent(in) :: l, K
     real(dl), intent(in) :: nu, chi
     real(dl) :: phi
 
-    integer :: j, inu
-    logical :: use_up, ok
-    real(dl) :: nu_use, nu2, ell, chi_use, symm, amp_arg
-    real(dl) :: sin_K, cot_K, cos_K, root_K, open_turning_ratio
-    real(dl) :: phi0, phi1, phi_top
-    real(dl) :: phi_minus, phi_zero, phi_plus
-    real(dl) :: b_zero
-    real(dl) :: cf, bphi_plus
-    real(dl) :: phi_cur, phi_lm1, phi0_down, phi1_down
-    real(dl) :: scale
-    real(dl), parameter :: BIG = 1.e100_dl, tiny = 1.e-280_dl
+    integer :: j
+    logical :: ok, integer_nu
+    real(dl) :: nu2, achi, symm, amp_arg, sin_K, cot_K, turning_ratio, phi0, phi1
+    real(dl) :: phi_j, phi_above, phi_below, phi_top, b, bphi_above, cf
+    real(dl), parameter :: BIG = 1.e100_dl
     real(dl), parameter :: UNDERFLOW_LOG = -744.4400719213812_dl
-    real(dl), parameter :: OPEN_TURNING_TOL = 5.e-3_dl
-    real(dl), parameter :: OPEN_LOW_BETA_RATIO = 2.0e-3_dl
-    real(dl), parameter :: OPEN_LOW_BETA_MIN_TURNING_RATIO = 0.8_dl
-    integer, parameter :: closed_endpoint_min_degree = 64
+    real(dl), parameter :: LOW_NU_RATIO = 2.0e-3_dl
 
-    if (K == 1) then
-        inu = nint(nu)
-        nu_use = real(inu, dl)
-    else
-        inu = huge(inu)
-        nu_use = nu
-    end if
+    nu2 = nu**2
+    ! Closed modes have integer nu, but for l <= 2 the other values used for nearly flat models are also supported
+    integer_nu = K == 1 .and. (l > 2 .or. abs(nu - nint(nu)) < 1e-5_dl)
+    if (integer_nu) nu2 = real(nint(nu), dl)**2
+    call normalize_chi(l, K, nu, chi, achi, symm)
 
-    nu2 = nu_use**2
-    ell = real(l, dl)
-
-    chi_use = chi
-    symm = 1._dl
-    if (K == 1) then
-        chi_use = modulo(chi_use, 2._dl*const_pi)
-        if (chi_use > const_pi) then
-            chi_use = 2._dl*const_pi - chi_use
-            if (mod(l, 2) /= 0) symm = -symm
-        end if
-        if (chi_use > const_pi/2._dl) then
-            chi_use = const_pi - chi_use
-            if (mod(inu - l - 1, 2) /= 0) symm = -symm
-        end if
-    end if
-
-    if (chi_use == 0._dl) then
-        if (l == 0) then
-            phi = symm
-        else
-            phi = 0._dl
-        end if
+    if (l > 0) then
+        amp_arg = achi*nu
+        if (K == -1) amp_arg = achi*(nu + l)
+        phi = 0
+        if (amp_arg == 0) return
+        if (amp_arg < 1 .and. l*log(amp_arg) < UNDERFLOW_LOG) return
+    else if (achi == 0) then
+        phi = symm
         return
     end if
 
-    if (l > 0) then
-        if (K == -1) then
-            amp_arg = chi_use*(abs(nu_use) + ell)
-        else
-            amp_arg = chi_use*abs(nu_use)
-        end if
-
-        if (amp_arg == 0._dl) then
-            phi = 0._dl
-            return
-        else if (amp_arg < 1._dl .and. ell*log(amp_arg) < UNDERFLOW_LOG) then
-            phi = 0._dl
-            return
-        end if
+    sin_K = curved_radius(K, achi)
+    turning_ratio = nu*sin_K/max(1, l)
+    if (integer_nu .and. l > 1 .and. turning_ratio < 1) then
+        phi = symm*sum(closed_endpoint_u(l, nint(nu), [achi], closed_endpoint_log_norm(l, nint(nu))))/sin_K
+        return
     end if
 
-    select case (K)
-    case (0)
-        sin_K = chi_use
-        cot_K = 1._dl/chi_use
-    case (1)
-        sin_K = sin(chi_use)
-        cos_K = cos(chi_use)
-        cot_K = cos_K/sin_K
-    case (-1)
-        sin_K = sinh(chi_use)
-        cot_K = 1._dl/tanh(chi_use)
-    end select
-
-    call phi01_exact(K, nu_use, chi_use, sin_K, cot_K, phi0, phi1)
-
+    cot_K = cot_curvature(K, achi)
+    call phi01_exact(phi0, phi1)
     if (l == 0) then
         phi = symm*phi0
         return
-    else if (l == 1) then
-        phi = symm*phi1
-        return
-    else if (K == 0 .and. nu_use == 0._dl) then
-        phi = 0._dl
-        return
     end if
 
-    if (K == 0) then
-        root_K = nu
-        use_up = (root_K > 0._dl) .and. (abs(cot_K) < root_K/max(1._dl, ell))
-
-        if (use_up) then
-            phi_minus = phi0
-            phi_zero = phi1
-
-            do j = 2, l
-                phi_plus = ((2*j - 1)*cot_K*phi_zero - nu*phi_minus)/nu
-
-                phi_minus = phi_zero
-                phi_zero = phi_plus
-            end do
-
-            phi = phi_zero
-            return
-        end if
-
-        call phi_logderiv(l, K, nu_use, cot_K, cf, ok)
-        if (.not. ok) call MpiStop("phi_recurs: failed to get log-derivative")
-
-        phi_cur = 1._dl
-        phi_top = 1._dl
-        bphi_plus = ell*cot_K - cf
-        call rescale_miller_state(phi_cur, bphi_plus, phi_top)
-        phi1_down = 0._dl
-
-        do j = l, 1, -1
-            phi_lm1 = ((2*j + 1)*cot_K*phi_cur - bphi_plus)/nu
-
-            if (j == 1) phi1_down = phi_cur
-
-            bphi_plus = nu*phi_cur
-            phi_cur = phi_lm1
-
-            if (max(abs(phi_cur), abs(bphi_plus)) > BIG) then
-                phi_cur = phi_cur/BIG
-                bphi_plus = bphi_plus/BIG
-                phi_top = phi_top/BIG
-                if (j == 1) phi1_down = phi1_down/BIG
-            end if
-        end do
-
-        phi0_down = phi_cur
-
-        if (abs(phi0) >= abs(phi1)) then
-            if (abs(phi0_down) > tiny) then
-                scale = phi0/phi0_down
-            else if (abs(phi1_down) > tiny) then
-                scale = phi1/phi1_down
-            else
-                call MpiStop("phi_recurs: zero normalization")
-            end if
-        else
-            if (abs(phi1_down) > tiny) then
-                scale = phi1/phi1_down
-            else if (abs(phi0_down) > tiny) then
-                scale = phi0/phi0_down
-            else
-                call MpiStop("phi_recurs: zero normalization")
-            end if
-        end if
-
-        phi = scale*phi_top
-        return
-    else if (K == -1) then
-        ! For open space the oscillatory/upward-recursion condition
-        ! coth(chi) < sqrt(nu^2+l^2)/l is equivalent to
-        ! nu*sinh(chi)/l > 1.  Using this form avoids comparing two
-        ! quantities that are both very close to one when nu << l.
-        ! Just below the open-space turning boundary the continued
-        ! fraction can converge slowly; upward recurrence remains
-        ! well conditioned in this narrow boundary layer.
-        open_turning_ratio = abs(nu_use)*sin_K/ell
-        use_up = open_turning_ratio >= 1._dl - OPEN_TURNING_TOL
-        if (.not. use_up .and. abs(nu_use) <= OPEN_LOW_BETA_RATIO*ell) then
-            ! For very small beta/l, upward recurrence remains accurate
-            ! farther below the formal turning boundary, avoiding slow or
-            ! stalled continued fractions in open low-beta cases.
-            use_up = open_turning_ratio >= OPEN_LOW_BETA_MIN_TURNING_RATIO
-        end if
-    else ! closed
-        root_K = sqrt(real(inu - l, dl)*real(inu + l, dl))
-        use_up = (root_K > 0._dl) .and. (abs(cot_K) < root_K/max(1._dl, ell))
-    end if
-
-    if (use_up) then
-        call phi_upward_recur(l, K, inu, nu2, cot_K, phi0, phi1, phi)
-        phi = symm*phi
-        return
-    end if
-
-    if (K == 1 .and. inu - l > closed_endpoint_min_degree) then
-        call phi_closed_endpoint_down(l, inu, cot_K, phi0, phi1, phi, ok)
+    ! Just below the turning point the continued fraction can converge slowly, but upward recurrence is still accurate.
+    ! For very small nu/l this is so over a wider range.
+    if (turning_ratio < merge(0.8_dl, 0.995_dl, nu <= LOW_NU_RATIO*l) .and. l > 1 .and. K /= 1) then
+        call phi_logderiv(cf, ok)
         if (ok) then
-            phi = symm*phi
+            phi_j = 1
+            phi_top = 1
+            bphi_above = l*cot_K - cf
+            do j = l, 1, -1
+                b = sqrt(nu2 - K*real(j, dl)**2)
+                phi_below = ((2*j + 1)*cot_K*phi_j - bphi_above)/b
+                bphi_above = b*phi_j
+                phi_above = phi_j
+                phi_j = phi_below
+                if (max(abs(phi_j), abs(bphi_above)) > BIG) then
+                    phi_j = phi_j/BIG
+                    phi_above = phi_above/BIG
+                    bphi_above = bphi_above/BIG
+                    phi_top = phi_top/BIG
+                end if
+            end do
+            if (abs(phi0) >= abs(phi1)) then
+                phi = phi0/phi_j*phi_top
+            else
+                phi = phi1/phi_above*phi_top
+            end if
             return
         end if
+        if (nu > LOW_NU_RATIO*l) call MpiStop("phi_recurs: failed to get log-derivative")
     end if
 
-    if (K == 1) then
-        call phi_closed_gegenbauer_start(l, inu, sin_K, cos_K, phi_cur, bphi_plus, ok)
-        if (.not. ok) call MpiStop("phi_recurs: failed to get closed Miller start")
-        phi_top = phi_cur
-    else
-        call phi_logderiv(l, K, nu_use, cot_K, cf, ok)
-        if (.not. ok) then
-            if (K == -1 .and. abs(nu_use) <= OPEN_LOW_BETA_RATIO*ell) then
-                call phi_upward_recur(l, K, inu, nu2, cot_K, phi0, phi1, phi)
-                phi = symm*phi
-                return
-            end if
-            call MpiStop("phi_recurs: failed to get log-derivative")
-        end if
-
-        phi_cur = 1._dl
-        phi_top = 1._dl
-        bphi_plus = ell*cot_K - cf
-    end if
-
-    call rescale_miller_state(phi_cur, bphi_plus, phi_top)
-    phi1_down = 0._dl
-
-    if (K == 1) then
-        do j = l, 1, -1
-            b_zero = sqrt(real(inu - j, dl)*real(inu + j, dl))
-
-            if (b_zero <= 0._dl) call MpiStop("phi_recurs: zero recurrence coefficient")
-
-            phi_lm1 = ((2*j + 1)*cot_K*phi_cur - bphi_plus)/b_zero
-
-            if (j == 1) phi1_down = phi_cur
-
-            bphi_plus = b_zero*phi_cur
-            phi_cur = phi_lm1
-
-            if (max(abs(phi_cur), abs(bphi_plus)) > BIG) then
-                phi_cur = phi_cur/BIG
-                bphi_plus = bphi_plus/BIG
-                phi_top = phi_top/BIG
-                if (j == 1) phi1_down = phi1_down/BIG
-            end if
-        end do
-    else
-        do j = l, 1, -1
-            b_zero = sqrt(nu2 + real(j, dl)*real(j, dl))
-
-            phi_lm1 = ((2*j + 1)*cot_K*phi_cur - bphi_plus)/b_zero
-
-            if (j == 1) phi1_down = phi_cur
-
-            bphi_plus = b_zero*phi_cur
-            phi_cur = phi_lm1
-
-            if (max(abs(phi_cur), abs(bphi_plus)) > BIG) then
-                phi_cur = phi_cur/BIG
-                bphi_plus = bphi_plus/BIG
-                phi_top = phi_top/BIG
-                if (j == 1) phi1_down = phi1_down/BIG
-            end if
-        end do
-    end if
-
-    phi0_down = phi_cur
-
-    if (abs(phi0) >= abs(phi1)) then
-        if (abs(phi0_down) > tiny) then
-            scale = phi0/phi0_down
-        else if (abs(phi1_down) > tiny) then
-            scale = phi1/phi1_down
-        else
-            call MpiStop("phi_recurs: zero normalization")
-        end if
-    else
-        if (abs(phi1_down) > tiny) then
-            scale = phi1/phi1_down
-        else if (abs(phi0_down) > tiny) then
-            scale = phi0/phi0_down
-        else
-            call MpiStop("phi_recurs: zero normalization")
-        end if
-    end if
-
-    phi = symm*scale*phi_top
+    phi_below = phi0
+    phi = phi1
+    bphi_above = sqrt(nu2 - K)
+    do j = 2, l
+        b = bphi_above
+        bphi_above = sqrt(nu2 - K*real(j, dl)**2)
+        phi_above = ((2*j - 1)*cot_K*phi - b*phi_below)/bphi_above
+        phi_below = phi
+        phi = phi_above
+    end do
+    phi = symm*phi
 
     contains
 
-    pure subroutine phi_upward_recur(l, K, inu, nu2, cot_K, phi0, phi1, phi)
-    integer, intent(in) :: l, K, inu
-    real(dl), intent(in) :: nu2, cot_K, phi0, phi1
-    real(dl), intent(out) :: phi
-
-    integer :: j
-    real(dl) :: phi_minus, phi_zero, phi_plus, b_minus, b_zero
-
-    phi_minus = phi0
-    phi_zero = phi1
-
-    if (K == 1) then
-        b_minus = sqrt(real(inu - 1, dl)*real(inu + 1, dl))
-
-        do j = 2, l
-            b_zero = sqrt(real(inu - j, dl)*real(inu + j, dl))
-
-            phi_plus = ((2*j - 1)*cot_K*phi_zero - b_minus*phi_minus)/b_zero
-
-            phi_minus = phi_zero
-            phi_zero = phi_plus
-            b_minus = b_zero
-        end do
-    else
-        b_minus = sqrt(nu2 + 1._dl)
-
-        do j = 2, l
-            b_zero = sqrt(nu2 + real(j, dl)*real(j, dl))
-
-            phi_plus = ((2*j - 1)*cot_K*phi_zero - b_minus*phi_minus)/b_zero
-
-            phi_minus = phi_zero
-            phi_zero = phi_plus
-            b_minus = b_zero
-        end do
-    end if
-
-    phi = phi_zero
-
-    end subroutine phi_upward_recur
-
-    pure subroutine phi01_exact(K, nu, chi, sin_K, cot_K, phi0, phi1)
-    ! Exact phi_0^nu and phi_1^nu seeds from Abbott & Schaefer
-    ! (1986, ApJ 308, 546), with Taylor branches for the small-argument
-    ! limits used to normalize Miller recurrence.
-    integer, intent(in) :: K
-    real(dl), intent(in) :: nu, chi, sin_K, cot_K
+    subroutine phi01_exact(phi0, phi1)
+    ! phi0 = sin(nu*chi)/(nu*S_K), phi1 = (cot_K*phi0 - cos(nu*chi)/S_K)/b_1, where terms cancel at small arguments
     real(dl), intent(out) :: phi0, phi1
+    real(dl) :: arg, arg2, chi2, sinc, sinc_minus_cos, cot_minus_inv
 
-    real(dl) :: nu2, kay, arg, arg2, arg4, chi2, chi_over_sin, chi_cot_m1, sinc, sinc_minus_cos, root1
-
-    nu2 = nu**2
-    kay = real(K, dl)
-    arg = nu*chi
+    arg = sqrt(nu2)*achi
     arg2 = arg**2
-    arg4 = arg2**2
-
-    if (abs(arg) < 1.e-4_dl) then
-        sinc = 1._dl - arg2/6._dl + arg4/120._dl
+    chi2 = achi**2
+    sinc = 1
+    if (arg > 0) sinc = sin(arg)/arg
+    phi0 = sinc*achi/sin_K
+    ! These two are both divided by chi, and have fractional errors below 1e-12
+    if (arg < 0.1_dl) then
+        sinc_minus_cos = nu2*achi*(1._dl/3 - arg2*(1._dl/30 - arg2*(1._dl/840 - arg2/45360)))
     else
-        sinc = sin(arg)/arg
+        sinc_minus_cos = (sinc - cos(arg))/achi
     end if
-
-    if (K == 0) then
-        phi0 = sinc
-
-        if (abs(arg) <= 1.e-3_dl) then
-            phi1 = arg*(1._dl/3._dl - arg2/30._dl + arg4/840._dl)
-        else
-            phi1 = (sinc - cos(arg))/arg
-        end if
-
+    if (achi < 0.05_dl) then
+        cot_minus_inv = -achi*(K*(1._dl/3 + chi2**2*(2._dl/945)) + chi2*(1._dl/45 + chi2**2/4725))
+        if (K == 0) cot_minus_inv = 0
     else
-        root1 = sqrt(max(0._dl, nu2 - kay))
-
-        if (abs(chi) < 1.e-4_dl) then
-            chi2 = chi**2
-            if (abs(arg) < 1.e-4_dl) then
-                phi0 = 1._dl - chi2*(nu2 - kay)/6._dl
-                phi1 = chi*root1/3._dl*(1._dl - (3._dl*nu2 - 7._dl*kay)*chi2/30._dl)
-            else
-                chi_over_sin = 1._dl + kay*chi2/6._dl + 7._dl*chi2**2/360._dl
-                chi_cot_m1 = -kay*chi2/3._dl - chi2**2/45._dl
-                phi0 = sinc*chi_over_sin
-                if (abs(arg) < 1.e-3_dl) then
-                    sinc_minus_cos = arg2/3._dl - arg4/30._dl + arg4*arg2/840._dl
-                else
-                    sinc_minus_cos = sinc - cos(arg)
-                end if
-                phi1 = (sinc_minus_cos + sinc*chi_cot_m1)*chi_over_sin/(root1*chi)
-            end if
-        else
-            chi_over_sin = chi/sin_K
-            chi_cot_m1 = chi*cot_K - 1._dl
-            phi0 = sinc*chi_over_sin
-
-            if (abs(arg) < 1.e-3_dl) then
-                sinc_minus_cos = arg2/3._dl - arg4/30._dl + arg4*arg2/840._dl
-            else
-                sinc_minus_cos = sinc - cos(arg)
-            end if
-
-            if (root1 > 0._dl) then
-                phi1 = (sinc_minus_cos + sinc*chi_cot_m1)*chi_over_sin/(root1*chi)
-            else
-                phi1 = 0._dl
-            end if
-        end if
+        cot_minus_inv = cot_K - 1/achi
     end if
+    phi1 = (achi/sin_K)*((sinc_minus_cos + sinc*cot_minus_inv)/sqrt(nu2 - K)) ! (brackets to prevent underflow)
 
     end subroutine phi01_exact
 
-    pure subroutine rescale_miller_state(phi_cur, bphi_plus, phi_top)
-    real(dl), intent(inout) :: phi_cur, bphi_plus, phi_top
-
-    do while (max(abs(phi_cur), abs(bphi_plus)) > BIG)
-        phi_cur = phi_cur/BIG
-        bphi_plus = bphi_plus/BIG
-        phi_top = phi_top/BIG
-    end do
-
-    end subroutine rescale_miller_state
-
-    pure subroutine phi_closed_endpoint_down(l, inu, cot_K, phi0, phi1, phi, ok)
-    ! Closed-space Miller recurrence from the finite endpoint
-    ! b_nu phi_nu=0, where b_j=sqrt(nu^2-j^2) for K=+1.
-    ! This is algebraically equivalent to the closed finite-spectrum condition
-    ! used by Tram (2017, arXiv:1311.0839) and Lesgourgues & Tram
-    ! (2014, arXiv:1312.2697). It is used when the equivalent Gegenbauer
-    ! start would require degree n=nu-l-1 >= 64.
-    integer, intent(in) :: l, inu
-    real(dl), intent(in) :: cot_K, phi0, phi1
-    real(dl), intent(out) :: phi
-    logical, intent(out) :: ok
-
-    integer :: j
-    real(dl) :: b_zero, bphi_plus
-    real(dl) :: phi_cur, phi_lm1, phi_target, phi0_down, phi1_down, scale
-
-    ok = .false.
-    phi = 0._dl
-    phi_cur = 1._dl
-    bphi_plus = 0._dl
-    phi1_down = 0._dl
-
-    do j = inu - 1, l + 1, -1
-        b_zero = sqrt(real(inu - j, dl)*real(inu + j, dl))
-        if (b_zero <= 0._dl) return
-
-        phi_lm1 = ((2*j + 1)*cot_K*phi_cur - bphi_plus)/b_zero
-
-        bphi_plus = b_zero*phi_cur
-        phi_cur = phi_lm1
-
-        if (max(abs(phi_cur), abs(bphi_plus)) > BIG) then
-            phi_cur = phi_cur/BIG
-            bphi_plus = bphi_plus/BIG
-        end if
-    end do
-
-    phi_target = phi_cur
-
-    do j = l, 1, -1
-        b_zero = sqrt(real(inu - j, dl)*real(inu + j, dl))
-        if (b_zero <= 0._dl) return
-
-        phi_lm1 = ((2*j + 1)*cot_K*phi_cur - bphi_plus)/b_zero
-
-        if (j == 1) phi1_down = phi_cur
-
-        bphi_plus = b_zero*phi_cur
-        phi_cur = phi_lm1
-
-        if (max(abs(phi_cur), abs(bphi_plus), abs(phi_target)) > BIG) then
-            phi_cur = phi_cur/BIG
-            bphi_plus = bphi_plus/BIG
-            phi_target = phi_target/BIG
-            if (j == 1) phi1_down = phi1_down/BIG
-        end if
-    end do
-
-    phi0_down = phi_cur
-
-    if (abs(phi0) >= abs(phi1)) then
-        if (abs(phi0_down) > tiny) then
-            scale = phi0/phi0_down
-        else if (abs(phi1_down) > tiny) then
-            scale = phi1/phi1_down
-        else
-            return
-        end if
-    else
-        if (abs(phi1_down) > tiny) then
-            scale = phi1/phi1_down
-        else if (abs(phi0_down) > tiny) then
-            scale = phi0/phi0_down
-        else
-            return
-        end if
-    end if
-
-    phi = scale*phi_target
-    ok = .true.
-
-    end subroutine phi_closed_endpoint_down
-
-    pure subroutine phi_logderiv(l, K, nu, cot_K, cf, ok)
-    ! Continued-fraction logarithmic derivative used to start Miller recurrence
+    subroutine phi_logderiv(cf, ok)
+    ! Continued-fraction logarithmic derivative of phi used to start the downward recurrence
     ! for K=0,-1; this is the stable-recursion construction described by
     ! Tram (2017, arXiv:1311.0839) and used in the non-flat CLASS
     ! implementation of Lesgourgues & Tram (2014, arXiv:1312.2697).
-    integer, intent(in) :: l, K
-    real(dl), intent(in) :: nu, cot_K
     real(dl), intent(out) :: cf
     logical, intent(out) :: ok
 
-    integer :: iter, maxiter
-    real(dl) :: nu2, aj, bj, fj, Cj, Dj, Delj, root_cur, root_next
-    real(dl), parameter :: SMALL = 1.e-100_dl
+    integer :: iter
+    integer, parameter :: maxiter = 1000000
+    real(dl) :: aj, bj, Cj, Dj, Delj, root_cur, root_next
 
-    ok = .false.
-    cf = 0._dl
-
-    nu2 = nu**2
-    maxiter = 1000000
-
-    bj = real(l, dl)*cot_K
-    fj = bj
-    Cj = bj
-    Dj = 0._dl
-
-    if (abs(Cj) < SMALL) Cj = sign(SMALL, Cj + SMALL)
-
-    root_cur = sqrt(max(0._dl, nu2 - real(K, dl)*real(l + 1, dl)**2))
-    if (root_cur <= 0._dl) return
-
+    cf = l*cot_K
+    Cj = cf
+    Dj = 0
+    root_cur = sqrt(nu2 - K*real(l + 1, dl)**2)
     do iter = 1, maxiter
-        root_next = sqrt(max(0._dl, nu2 - real(K, dl)*real(l + iter + 1, dl)**2))
-        if (root_next <= 0._dl) return
-
+        root_next = sqrt(nu2 - K*real(l + iter + 1, dl)**2)
         aj = -root_cur/root_next
         if (iter == 1) aj = root_cur*aj
-
-        bj = real(2*(l + iter) + 1, dl)*cot_K/root_next
-
-        Dj = bj + aj*Dj
-        if (abs(Dj) < SMALL) Dj = sign(SMALL, Dj + SMALL)
-
-        Cj = bj + aj/Cj
-        if (abs(Cj) < SMALL) Cj = sign(SMALL, Cj + SMALL)
-
-        Dj = 1._dl/Dj
+        bj = (2*(l + iter) + 1)*cot_K/root_next
+        Dj = 1/nonzero(bj + aj*Dj)
+        Cj = nonzero(bj + aj/Cj)
         Delj = Cj*Dj
-        fj = fj*Delj
-
-        if (abs(Delj - 1._dl) < 10._dl*epsilon(1._dl)) then
-            cf = fj
-            ok = .true.
-            return
-        end if
-
+        cf = cf*Delj
+        ok = abs(Delj - 1) < 10*epsilon(1._dl)
+        if (ok) return
         root_cur = root_next
     end do
 
     end subroutine phi_logderiv
 
-    pure subroutine phi_closed_gegenbauer_start(l, inu, sin_K, cos_K, phi_l, bphi_plus, ok)
-    ! Closed-space replacement for the open continued fraction. The finite
-    ! Gegenbauer form gives the Miller start directly, following Tram
-    ! (2017, arXiv:1311.0839) and Lesgourgues & Tram
-    ! (2014, arXiv:1312.2697). The code divides by G=C_n^{l+1}(cos chi)
-    ! only when that rescaling is numerically safe.
-    integer, intent(in) :: l, inu
-    real(dl), intent(in) :: sin_K, cos_K
-    real(dl), intent(out) :: phi_l, bphi_plus
-    logical, intent(out) :: ok
+    elemental real(dl) function nonzero(x)
+    real(dl), intent(in) :: x
 
-    integer :: n, alpha, k
-    real(dl) :: x
-    real(dl) :: Gm2, Gm1, Gk
-    real(dl) :: dGm2, dGm1, dGk
-    real(dl) :: G, dG
-    real(dl), parameter :: SAFE_RATIO = 1.e-100_dl
+    nonzero = x
+    if (abs(x) < 1.e-100_dl) nonzero = 1.e-100_dl
 
-    ok = .false.
-    phi_l = 0._dl
-    bphi_plus = 0._dl
-
-    n = inu - l - 1
-    if (n < 0) return
-
-    alpha = l + 1
-    x = cos_K
-
-    if (n == 0) then
-        G = 1._dl
-        dG = 0._dl
-    else
-        Gm2 = 1._dl
-        dGm2 = 0._dl
-
-        Gm1 = 2._dl*real(alpha, dl)*x
-        dGm1 = 2._dl*real(alpha, dl)
-
-        if (n == 1) then
-            G = Gm1
-            dG = dGm1
-        else
-            do k = 2, n
-                Gk = (2._dl*real(k + alpha - 1, dl)*x*Gm1 - &
-                    real(k + 2*alpha - 2, dl)*Gm2)/real(k, dl)
-
-                dGk = (2._dl*real(k + alpha - 1, dl)*(Gm1 + x*dGm1) - &
-                    real(k + 2*alpha - 2, dl)*dGm2)/real(k, dl)
-
-                if (max(abs(Gk), abs(dGk), abs(Gm1), abs(dGm1)) > BIG) then
-                    Gm2 = Gm2/BIG
-                    Gm1 = Gm1/BIG
-                    Gk = Gk/BIG
-                    dGm2 = dGm2/BIG
-                    dGm1 = dGm1/BIG
-                    dGk = dGk/BIG
-                end if
-
-                Gm2 = Gm1
-                dGm2 = dGm1
-                Gm1 = Gk
-                dGm1 = dGk
-            end do
-
-            G = Gm1
-            dG = dGm1
-        end if
-    end if
-
-    bphi_plus = sin_K*dG
-    if (abs(G) > SAFE_RATIO*max(1._dl, abs(bphi_plus))) then
-        phi_l = 1._dl
-        bphi_plus = bphi_plus/G
-    else
-        phi_l = G
-    end if
-    if (max(abs(phi_l), abs(bphi_plus)) <= tiny) return
-    ok = .true.
-
-    end subroutine phi_closed_gegenbauer_start
+    end function nonzero
 
     end function phi_recurs
+
+    pure real(dl) function closed_endpoint_log_norm(l, inu) result(log_norm)
+    ! Mode-dependent normalization for closed_endpoint_u: log(sqrt(pi/nu*(nu+l)!/(nu-l-1)!)/(2**nu*Gamma(nu+1/2)))
+    integer, intent(in) :: l, inu
+    real(dl) :: nu
+
+    nu = inu
+    log_norm = 0.5_dl*(log(const_pi/nu) + log_gamma(nu + l + 1) - log_gamma(nu - l)) &
+        - nu*log(2._dl) - log_gamma(nu + 0.5_dl)
+
+    end function closed_endpoint_log_norm
+
+    pure function closed_endpoint_u(l, inu, chi, log_norm) result(u)
+    ! Reduced function u = sin(chi)*phi_l^nu(chi) for K=1 and 0 < chi <= pi/2, using downward recurrence from l=nu-1 where
+    ! phi is proportional to sin(chi)**(nu-1). Works with p = phi_j*(b_(j+1)*b_(j+2)*...*b_(nu-1))/sin(chi)**j
+    ! so that no square roots are needed, with log_norm from closed_endpoint_log_norm(l, inu).
+    integer, intent(in) :: l, inu
+    real(dl), intent(in) :: chi(:), log_norm
+    real(dl), dimension(size(chi)) :: u, x, s2, p_above, p, next, log_scale
+    real(dl), parameter :: BIG = 1.e150_dl
+    integer :: j
+
+    s2 = sin(chi)**2
+    x = cos(chi)
+    p_above = 0
+    p = 1
+    log_scale = log_norm
+    do j = inu - 1, l + 1, -1
+        next = (2*j + 1)*x*p - real(inu - j - 1, dl)*(inu + j + 1)*s2*p_above
+        p_above = p
+        p = next
+        if (mod(j, 8) == 0) then ! (p increases by less than a factor of about inu**2 each time)
+            where (abs(p) > BIG)
+                p = p/BIG
+                p_above = p_above/BIG
+                log_scale = log_scale + log(BIG)
+            end where
+        end if
+    end do
+    u = sign(exp((l + 1)*log(s2)/2 + log(max(abs(p), tiny(1._dl))) + log_scale), p)
+
+    end function closed_endpoint_u
 
     end module SpherBessels

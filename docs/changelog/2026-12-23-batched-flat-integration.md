@@ -1,5 +1,8 @@
 # Batched flat line-of-sight integration
 
+**Later changes:** non-flat models now mostly use the same Bessel table, also for batches of wavenumbers, and the other methods for them are
+replaced, see `hyperspherical_bessels.tex`.
+
 After the batched evolution of the scalar modes, more than half of the time of a flat lensed CMB run was in the
 line-of-sight integration, although its loop over multipoles was already vectorized. It took about 1.3 ns for each Bessel
 function used, four times more than the arithmetic needs: most of the time was spent reading the Bessel table (tens of MB) from

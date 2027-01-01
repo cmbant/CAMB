@@ -1,5 +1,8 @@
 # Olver map: second-order near-turning expansion, branch-cut placement, and cleanup
 
+(December 2026: `compute_olver_z_amp` is now `compute_olver_z`. The Airy, small-nu and small-chi evaluations and
+`phi_olver_gate_validation.f90` were removed, see `hyperspherical_bessels.tex`.)
+
 ## Change
 
 `fortran/hyperspherical_bessels_olver.f90`:
