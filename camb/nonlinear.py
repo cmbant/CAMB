@@ -1,4 +1,3 @@
-import math
 from ctypes import POINTER, byref, c_bool, c_double, c_int
 
 import numpy as np
@@ -99,10 +98,7 @@ class Halofit(NonLinearModel):
     def write_ini(self, state, *, write_model_name: bool = True) -> None:
         if write_model_name:
             state.set("nonlinear_model", "Halofit")
-        halofit_version = self.halofit_version
-        if isinstance(halofit_version, str):
-            halofit_version = halofit_version_names[halofit_version]
-        state.set("halofit_version", halofit_version)
+        state.set("halofit_version", halofit_version_names[self.halofit_version])
         state.write_fields(
             self,
             names=(
@@ -215,24 +211,13 @@ class SPkNonLinear(NonLinearModel):
 
         halofit = self._base_halofit()
         if self.SPk_feedback and halofit is not None:
-            if isinstance(halofit.halofit_version, str):
-                halofit_version_int = halofit_version_names[halofit.halofit_version]
-            else:
-                halofit_version_int = int(halofit.halofit_version)
-            if halofit_version_int == halofit_version_names[halofit_mead2020_feedback]:
+            if halofit.halofit_version == halofit_mead2020_feedback:
                 raise CAMBValueError(
                     "SP(k) is not compatible with halofit_version='mead2020_feedback'. "
                     "Use halofit_version='mead2020' (or another non-feedback option) when enabling SPk_feedback."
                 )
-
-            hmcode_2015_2016_versions = {
-                halofit_version_names[halofit_mead],
-                halofit_version_names[halofit_mead2015],
-                halofit_version_names[halofit_mead2016],
-            }
-            if halofit_version_int in hmcode_2015_2016_versions and (
-                (not math.isclose(halofit.HMCode_A_baryon, 3.13, rel_tol=0.0, abs_tol=1e-12))
-                or (not math.isclose(halofit.HMCode_eta_baryon, 0.603, rel_tol=0.0, abs_tol=1e-12))
+            if halofit.halofit_version in (halofit_mead, halofit_mead2015, halofit_mead2016) and (
+                abs(halofit.HMCode_A_baryon - 3.13) > 1e-12 or abs(halofit.HMCode_eta_baryon - 0.603) > 1e-12
             ):
                 raise CAMBValueError(
                     "SP(k) cannot be combined with HMCode_A_baryon/HMCode_eta_baryon baryonic corrections in HMCode 2015/2016"

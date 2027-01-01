@@ -11,46 +11,71 @@
 
     real(dl), parameter :: SPk_calibrated_z_min = 0.0_dl
     real(dl), parameter :: SPk_calibrated_z_max = 3.0_dl
-    real(dl), parameter :: SPk_calibrated_k_min = 1e-12_dl
     real(dl), parameter :: SPk_calibrated_k_max = 12.0_dl
-    real(dl), parameter :: SPk_log_calibrated_k_min = log(SPk_calibrated_k_min)
-    real(dl), parameter :: SPk_log_calibrated_k_max = log(SPk_calibrated_k_max)
-    real(dl), parameter :: SPk_inv_log_10 = 1.0_dl/log(10.0_dl)
     real(dl), parameter :: SPk_min_suppression = 1e-6_dl
 
     integer, parameter :: SPk_rel_power_law = 1
     integer, parameter :: SPk_rel_cosmo_power_law = 2
     integer, parameter :: SPk_rel_double_power_law = 3
 
-    real(dl), parameter :: SPk_limit_z_nodes(6) = [0.0_dl, 0.125_dl, 0.5_dl, 1.0_dl, 2.0_dl, 3.0_dl]
+    ! Fits of Salcido et al. (2023, MNRAS 523, 2247), for spherical overdensities of 200 and 500 (last index)
+    ! Quadratic coefficients in (1+z) for a, b, g, lambda_a, lambda_b, mu_a, mu_b, mu_c, nu_a, nu_b, nu_c
+    integer, parameter :: SPk_num_params = 11
+    real(dl), parameter :: SPk_params(3, SPk_num_params, 2) = reshape([ &
+        15.24311120000861_dl, -1.2436699435560352_dl, 0.14837558774401766_dl, &
+        14.969187892657688_dl, -1.0993025612653198_dl, 0.12905587245129102_dl, &
+        0.8000441576980428_dl, -0.01715621131893159_dl, 0.06131887249968379_dl, &
+        0.02178116280689233_dl, -0.0077564325654746955_dl, 0.0007915576054589781_dl, &
+        3.0878286643613437_dl, 0.4529677646796634_dl, 0.001552571083240605_dl, &
+        0.6930259177449359_dl, -0.16913553700233935_dl, 0.04263185199898842_dl, &
+        3.161914061444856_dl, 0.8616834297321924_dl, 0.011346427353554053_dl, &
+        5.532188503256583_dl, -3.0864672185252537_dl, 0.5083422518560442_dl, &
+        413.00988701513904_dl, 311.63957063032285_dl, 37.89105940901369_dl, &
+        -11.243859405779181_dl, -0.34421412616421965_dl, 0.3343548325485801_dl, &
+        3.476463891168505_dl, -0.018333059687988575_dl, -0.08276237963970698_dl, &
+        14.783423122120318_dl, -0.999062404857228_dl, 0.12062854541689262_dl, &
+        14.620528368613265_dl, -0.9136466201011957_dl, 0.10835389086945699_dl, &
+        0.9671320682693298_dl, -0.03185388045484575_dl, 0.02650236152450093_dl, &
+        0.019349810078190303_dl, -0.007410668383424459_dl, 0.0008334762393555539_dl, &
+        2.9566773924238143_dl, 0.6205340408676114_dl, -0.001928273640110775_dl, &
+        0.715853343781141_dl, -0.19276613600825665_dl, 0.04948240117059147_dl, &
+        3.385355123440431_dl, 0.9658906605139421_dl, -0.06825861100375574_dl, &
+        4.457257708010122_dl, -2.191853871334233_dl, 0.45457701107254733_dl, &
+        478.86477329610375_dl, 429.88795783439946_dl, 249.25655627821902_dl, &
+        -11.227459319819815_dl, -0.5581080204509223_dl, 0.4489962047114509_dl, &
+        3.499449440557995_dl, -0.08488559389068073_dl, -0.0923847866118189_dl], &
+        [3, SPk_num_params, 2])
 
-    real(dl), parameter :: SPk_limit_min_x0_200(6) = [63.59373179416563_dl, 59.88726319810792_dl, &
-        56.365373020207954_dl, 39.64033211739476_dl, 91.48777680660496_dl, 45.013496639467114_dl]
-    real(dl), parameter :: SPk_limit_min_x1_200(6) = [-9.731727022847117_dl, -9.176876134517682_dl, &
-        -8.677101127391419_dl, -6.141984569473165_dl, -14.545324008239655_dl, -7.155837194116757_dl]
-    real(dl), parameter :: SPk_limit_min_x2_200(6) = [0.36717360571115487_dl, 0.34646698848026913_dl, &
-        0.32901138538950075_dl, 0.23315608004243354_dl, 0.5737424941339003_dl, 0.280547072910215_dl]
-
-    real(dl), parameter :: SPk_limit_max_x0_200(6) = [18.37309024305502_dl, 19.39185050748328_dl, &
-        23.581135709114342_dl, 9.921243320018773_dl, 5.886510333331434_dl, 3.2505595228962156_dl]
-    real(dl), parameter :: SPk_limit_max_x1_200(6) = [-2.759876785639794_dl, -2.9057029039529163_dl, &
-        -3.5325526537664476_dl, -1.4680671748329108_dl, -0.8608020248618151_dl, -0.4637637299766807_dl]
-    real(dl), parameter :: SPk_limit_max_x2_200(6) = [0.10310665850449997_dl, 0.10833932967483784_dl, &
-        0.13187267761804813_dl, 0.05397858264481507_dl, 0.031183646792386614_dl, 0.016278390350696954_dl]
-
-    real(dl), parameter :: SPk_limit_min_x0_500(6) = [75.5677443552107_dl, 79.78651701865594_dl, &
-        12.453646158973672_dl, 119.15086918977593_dl, -44.84238282598863_dl, -7.6276638395020955_dl]
-    real(dl), parameter :: SPk_limit_min_x1_500(6) = [-11.520848743752344_dl, -12.198643828164334_dl, &
-        -2.0331966873703737_dl, -18.404036176901812_dl, 7.0469849096252615_dl, 1.391204616961_dl]
-    real(dl), parameter :: SPk_limit_min_x2_500(6) = [0.4340110697019119_dl, 0.4611079754178873_dl, &
-        0.07774265268071975_dl, 0.705717707613519_dl, -0.2811444520707123_dl, -0.06643766025515274_dl]
-
-    real(dl), parameter :: SPk_limit_max_x0_500(6) = [29.7098168708338_dl, 34.60582857431024_dl, &
-        43.06158434616325_dl, 20.02440685404008_dl, 10.119926258411336_dl, 7.046905277066627_dl]
-    real(dl), parameter :: SPk_limit_max_x1_500(6) = [-4.468289444788325_dl, -5.194226654546699_dl, &
-        -6.461887652137118_dl, -2.9536733023513286_dl, -1.4994660666136326_dl, -1.020435592470318_dl]
-    real(dl), parameter :: SPk_limit_max_x2_500(6) = [0.16735646291136727_dl, 0.1942560839764333_dl, &
-        0.2418483292735806_dl, 0.10842596379693702_dl, 0.055362809275934344_dl, 0.0367046507001731_dl]
+    ! Calibrated range of the baryon fraction: for the minimum and maximum (third index), log10 is quadratic in the
+    ! log10 halo mass, with coefficients (second index) at each of the redshift nodes
+    integer, parameter :: SPk_num_z = 6
+    real(dl), parameter :: SPk_limit_z_nodes(SPk_num_z) = [0.0_dl, 0.125_dl, 0.5_dl, 1.0_dl, 2.0_dl, 3.0_dl]
+    real(dl), parameter :: SPk_limits(SPk_num_z, 3, 2, 2) = reshape([ &
+        63.59373179416563_dl, 59.88726319810792_dl, 56.365373020207954_dl, &
+        39.64033211739476_dl, 91.48777680660496_dl, 45.013496639467114_dl, &
+        -9.731727022847117_dl, -9.176876134517682_dl, -8.677101127391419_dl, &
+        -6.141984569473165_dl, -14.545324008239655_dl, -7.155837194116757_dl, &
+        0.36717360571115487_dl, 0.34646698848026913_dl, 0.32901138538950075_dl, &
+        0.23315608004243354_dl, 0.5737424941339003_dl, 0.280547072910215_dl, &
+        18.37309024305502_dl, 19.39185050748328_dl, 23.581135709114342_dl, &
+        9.921243320018773_dl, 5.886510333331434_dl, 3.2505595228962156_dl, &
+        -2.759876785639794_dl, -2.9057029039529163_dl, -3.5325526537664476_dl, &
+        -1.4680671748329108_dl, -0.8608020248618151_dl, -0.4637637299766807_dl, &
+        0.10310665850449997_dl, 0.10833932967483784_dl, 0.13187267761804813_dl, &
+        0.05397858264481507_dl, 0.031183646792386614_dl, 0.016278390350696954_dl, &
+        75.5677443552107_dl, 79.78651701865594_dl, 12.453646158973672_dl, &
+        119.15086918977593_dl, -44.84238282598863_dl, -7.6276638395020955_dl, &
+        -11.520848743752344_dl, -12.198643828164334_dl, -2.0331966873703737_dl, &
+        -18.404036176901812_dl, 7.0469849096252615_dl, 1.391204616961_dl, &
+        0.4340110697019119_dl, 0.4611079754178873_dl, 0.07774265268071975_dl, &
+        0.705717707613519_dl, -0.2811444520707123_dl, -0.06643766025515274_dl, &
+        29.7098168708338_dl, 34.60582857431024_dl, 43.06158434616325_dl, &
+        20.02440685404008_dl, 10.119926258411336_dl, 7.046905277066627_dl, &
+        -4.468289444788325_dl, -5.194226654546699_dl, -6.461887652137118_dl, &
+        -2.9536733023513286_dl, -1.4994660666136326_dl, -1.020435592470318_dl, &
+        0.16735646291136727_dl, 0.1942560839764333_dl, 0.2418483292735806_dl, &
+        0.10842596379693702_dl, 0.055362809275934344_dl, 0.0367046507001731_dl], &
+        [SPk_num_z, 3, 2, 2])
 
     type, extends(TNonLinearModel) :: TSPkNonLinear
         class(TNonLinearModel), allocatable :: BaseModel
@@ -80,190 +105,68 @@
 
     contains
 
-    pure function SPk_Poly2(x, c0, c1, c2) result(y)
-    real(dl), intent(in) :: x, c0, c1, c2
-    real(dl) :: y
+    pure real(dl) function SPk_AkimaInterp(z, y_nodes) result(y)
+    ! Akima interpolation between the redshift nodes
+    real(dl), intent(in) :: z, y_nodes(SPk_num_z)
+    integer, parameter :: n = SPk_num_z
+    real(dl) :: slope(-1:n + 1) ! slope(i) is for the interval from node i, extrapolated at both ends
+    real(dl) :: h, s, t(2), w1, w2
+    integer :: i, j
 
-    y = c2*x*x + c1*x + c0
+    slope(1:n - 1) = (y_nodes(2:n) - y_nodes(1:n - 1))/(SPk_limit_z_nodes(2:n) - SPk_limit_z_nodes(1:n - 1))
+    slope(0) = 2*slope(1) - slope(2)
+    slope(-1) = 2*slope(0) - slope(1)
+    slope(n) = 2*slope(n - 1) - slope(n - 2)
+    slope(n + 1) = 2*slope(n) - slope(n - 1)
 
-    end function SPk_Poly2
-
-    pure subroutine SPk_GetParams(SO, z, spk_a_out, spk_b_out, spk_g_out, lambda_a, lambda_b, mu_a, mu_b, mu_c, &
-        nu_a, nu_b, nu_c)
-    integer, intent(in) :: SO
-    real(dl), intent(in) :: z
-    real(dl), intent(out) :: spk_a_out, spk_b_out, spk_g_out, lambda_a, lambda_b, mu_a, mu_b, mu_c, nu_a, nu_b, nu_c
-    real(dl) :: x
-
-    x = 1.0_dl + z
-
-    if (SO == 500) then
-        spk_a_out = SPk_Poly2(x, 14.783423122120318_dl, -0.999062404857228_dl, 0.12062854541689262_dl)
-        spk_b_out = SPk_Poly2(x, 14.620528368613265_dl, -0.9136466201011957_dl, 0.10835389086945699_dl)
-        spk_g_out = SPk_Poly2(x, 0.9671320682693298_dl, -0.03185388045484575_dl, 0.02650236152450093_dl)
-        lambda_a = SPk_Poly2(x, 0.019349810078190303_dl, -0.007410668383424459_dl, 0.0008334762393555539_dl)
-        lambda_b = SPk_Poly2(x, 2.9566773924238143_dl, 0.6205340408676114_dl, -0.001928273640110775_dl)
-        mu_a = SPk_Poly2(x, 0.715853343781141_dl, -0.19276613600825665_dl, 0.04948240117059147_dl)
-        mu_b = SPk_Poly2(x, 3.385355123440431_dl, 0.9658906605139421_dl, -0.06825861100375574_dl)
-        mu_c = SPk_Poly2(x, 4.457257708010122_dl, -2.191853871334233_dl, 0.45457701107254733_dl)
-        nu_a = SPk_Poly2(x, 478.86477329610375_dl, 429.88795783439946_dl, 249.25655627821902_dl)
-        nu_b = SPk_Poly2(x, -11.227459319819815_dl, -0.5581080204509223_dl, 0.4489962047114509_dl)
-        nu_c = SPk_Poly2(x, 3.499449440557995_dl, -0.08488559389068073_dl, -0.0923847866118189_dl)
-    else
-        spk_a_out = SPk_Poly2(x, 15.24311120000861_dl, -1.2436699435560352_dl, 0.14837558774401766_dl)
-        spk_b_out = SPk_Poly2(x, 14.969187892657688_dl, -1.0993025612653198_dl, 0.12905587245129102_dl)
-        spk_g_out = SPk_Poly2(x, 0.8000441576980428_dl, -0.01715621131893159_dl, 0.06131887249968379_dl)
-        lambda_a = SPk_Poly2(x, 0.02178116280689233_dl, -0.0077564325654746955_dl, 0.0007915576054589781_dl)
-        lambda_b = SPk_Poly2(x, 3.0878286643613437_dl, 0.4529677646796634_dl, 0.001552571083240605_dl)
-        mu_a = SPk_Poly2(x, 0.6930259177449359_dl, -0.16913553700233935_dl, 0.04263185199898842_dl)
-        mu_b = SPk_Poly2(x, 3.161914061444856_dl, 0.8616834297321924_dl, 0.011346427353554053_dl)
-        mu_c = SPk_Poly2(x, 5.532188503256583_dl, -3.0864672185252537_dl, 0.5083422518560442_dl)
-        nu_a = SPk_Poly2(x, 413.00988701513904_dl, 311.63957063032285_dl, 37.89105940901369_dl)
-        nu_b = SPk_Poly2(x, -11.243859405779181_dl, -0.34421412616421965_dl, 0.3343548325485801_dl)
-        nu_c = SPk_Poly2(x, 3.476463891168505_dl, -0.018333059687988575_dl, -0.08276237963970698_dl)
-    end if
-
-    end subroutine SPk_GetParams
-
-    pure function SPk_AkimaInterp(z, x_nodes, y_nodes) result(y)
-    real(dl), intent(in) :: z
-    real(dl), intent(in) :: x_nodes(:), y_nodes(:)
-    real(dl) :: y
-    integer :: i, n
-    real(dl) :: h, s, w1, w2
-    ! Fixed sizes for 6 z-nodes: delta(n-1), mext(n+3), t(n).
-    real(dl) :: delta(5), mext(9), t(6)
-    real(dl) :: h00, h10, h01, h11
-
-    n = size(x_nodes)
-    if (z <= x_nodes(1)) then
-        y = y_nodes(1)
-        return
-    end if
-    if (z >= x_nodes(n)) then
-        y = y_nodes(n)
-        return
-    end if
-
-    if (n < 2) then
-        y = y_nodes(1)
-        return
-    end if
-
-    do i = 1, n - 1
-        delta(i) = (y_nodes(i + 1) - y_nodes(i))/(x_nodes(i + 1) - x_nodes(i))
+    i = min(n - 1, count(SPk_limit_z_nodes <= z))
+    do j = 1, 2
+        ! derivative at node i+j-1
+        associate(m => slope(i + j - 3:i + j))
+            w1 = abs(m(4) - m(3))
+            w2 = abs(m(2) - m(1))
+            if (w1 + w2 > 0) then
+                t(j) = (w1*m(2) + w2*m(3))/(w1 + w2)
+            else
+                t(j) = (m(2) + m(3))/2
+            end if
+        end associate
     end do
-
-    ! Extend slopes at both ends using Akima endpoint construction.
-    mext(3:n + 1) = delta
-    mext(2) = 2.0_dl*mext(3) - mext(4)
-    mext(1) = 2.0_dl*mext(2) - mext(3)
-    mext(n + 2) = 2.0_dl*mext(n + 1) - mext(n)
-    mext(n + 3) = 2.0_dl*mext(n + 2) - mext(n + 1)
-
-    do i = 1, n
-        w1 = abs(mext(i + 3) - mext(i + 2))
-        w2 = abs(mext(i + 1) - mext(i))
-        if (w1 + w2 > 0.0_dl) then
-            t(i) = (w1*mext(i + 1) + w2*mext(i + 2))/(w1 + w2)
-        else
-            t(i) = 0.5_dl*(mext(i + 1) + mext(i + 2))
-        end if
-    end do
-
-    do i = 1, n - 1
-        if (z < x_nodes(i + 1)) then
-            h = x_nodes(i + 1) - x_nodes(i)
-            s = (z - x_nodes(i))/h
-            h00 = (1.0_dl + 2.0_dl*s)*(1.0_dl - s)*(1.0_dl - s)
-            h10 = s*(1.0_dl - s)*(1.0_dl - s)
-            h01 = s*s*(3.0_dl - 2.0_dl*s)
-            h11 = s*s*(s - 1.0_dl)
-            y = h00*y_nodes(i) + h10*h*t(i) + h01*y_nodes(i + 1) + h11*h*t(i + 1)
-            return
-        end if
-    end do
-
-    y = y_nodes(n)
+    h = SPk_limit_z_nodes(i + 1) - SPk_limit_z_nodes(i)
+    s = (z - SPk_limit_z_nodes(i))/h
+    y = (1 + 2*s)*(1 - s)**2*y_nodes(i) + s*(1 - s)**2*h*t(1) + s**2*(3 - 2*s)*y_nodes(i + 1) + s**2*(s - 1)*h*t(2)
 
     end function SPk_AkimaInterp
 
-    pure subroutine SPk_ComputeFbFromParams(log_kh, spk_a, spk_b, spk_g, relation_kind, fb_a, fb_pow, fb_pivot, &
-        rel_alpha, rel_beta, rel_gamma, rel_epsilon, rel_m_pivot, e_ratio, fb, m_opt)
-    integer, intent(in) :: relation_kind
-    real(dl), intent(in) :: log_kh, spk_a, spk_b, spk_g, fb_a, fb_pow, fb_pivot
-    real(dl), intent(in) :: rel_alpha, rel_beta, rel_gamma, rel_epsilon, rel_m_pivot
-    real(dl), intent(in) :: e_ratio
-    real(dl), intent(out) :: fb, m_opt
-    real(dl) :: best_mass, e_ratio_eff
+    pure real(dl) function SPk_BaryonFraction(this, m_opt, e_ratio) result(fb)
+    ! Baryon fraction relative to Omega_b/Omega_m for halo mass m_opt, where e_ratio = E(z)/E(0.3)
+    class(TSPkNonLinear), intent(in) :: this
+    real(dl), intent(in) :: m_opt, e_ratio
 
-    best_mass = spk_a - (spk_a - spk_b)*exp(spk_g*log_kh)
-    m_opt = 10.0_dl**best_mass
-    e_ratio_eff = max(e_ratio, SPk_calibrated_k_min)
-
-    select case (relation_kind)
+    select case (this%SPk_relation_kind)
     case (SPk_rel_cosmo_power_law)
-        fb = (exp(rel_alpha)/100.0_dl)*((m_opt/1.0e14_dl)**(rel_beta - 1.0_dl))* &
-            (e_ratio_eff**rel_gamma)
+        fb = exp(this%SPk_alpha)/100*(m_opt/1e14_dl)**(this%SPk_beta - 1)*e_ratio**this%SPk_gamma
     case (SPk_rel_double_power_law)
-        fb = 0.5_dl*rel_epsilon*(((m_opt/rel_m_pivot)**rel_alpha) + &
-            ((m_opt/rel_m_pivot)**rel_beta))*(e_ratio_eff**rel_gamma)
+        fb = this%SPk_epsilon/2*((m_opt/this%SPk_m_pivot)**this%SPk_alpha + &
+            (m_opt/this%SPk_m_pivot)**this%SPk_beta)*e_ratio**this%SPk_gamma
     case default
-        fb = fb_a*((m_opt/fb_pivot)**fb_pow)
+        fb = this%SPk_fb_a*(m_opt/this%SPk_fb_pivot)**this%SPk_fb_pow
     end select
 
-    end subroutine SPk_ComputeFbFromParams
+    end function SPk_BaryonFraction
 
-    pure subroutine SPk_GetFbLimitCoefficients(SO, z, min_c0, min_c1, min_c2, max_c0, max_c1, max_c2)
-    integer, intent(in) :: SO
-    real(dl), intent(in) :: z
-    real(dl), intent(out) :: min_c0, min_c1, min_c2, max_c0, max_c1, max_c2
+    pure real(dl) function SPk_Suppression(log10_kh, fb, p) result(sup)
+    ! Compute the SP(k) suppression factor for a single (k, z) point, from parameters p(z)
+    real(dl), intent(in) :: log10_kh, fb, p(SPk_num_params)
+    real(dl) :: x0, x1, x2
 
-    if (SO == 500) then
-        min_c0 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_min_x0_500)
-        min_c1 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_min_x1_500)
-        min_c2 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_min_x2_500)
-        max_c0 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_max_x0_500)
-        max_c1 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_max_x1_500)
-        max_c2 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_max_x2_500)
-    else
-        min_c0 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_min_x0_200)
-        min_c1 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_min_x1_200)
-        min_c2 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_min_x2_200)
-        max_c0 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_max_x0_200)
-        max_c1 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_max_x1_200)
-        max_c2 = SPk_AkimaInterp(z, SPk_limit_z_nodes, SPk_limit_max_x2_200)
-    end if
-
-    end subroutine SPk_GetFbLimitCoefficients
-
-    pure subroutine SPk_GetFbLimitsFromCoefficients(m_halo, min_c0, min_c1, min_c2, max_c0, max_c1, max_c2, &
-        min_fb, max_fb)
-    real(dl), intent(in) :: m_halo, min_c0, min_c1, min_c2, max_c0, max_c1, max_c2
-    real(dl), intent(out) :: min_fb, max_fb
-    real(dl) :: logm
-
-    logm = log10(m_halo)
-    min_fb = 0.8_dl*10.0_dl**(min_c0 + min_c1*logm + min_c2*logm*logm)
-    max_fb = 1.2_dl*10.0_dl**(max_c0 + max_c1*logm + max_c2*logm*logm)
-
-    end subroutine SPk_GetFbLimitsFromCoefficients
-
-    pure function SPk_Suppression(log10_kh, fb, lambda_a, lambda_b, mu_a, mu_b, mu_c, nu_a, nu_b, nu_c) result(sup)
-    ! Compute the SP(k) suppression factor for a single (k, z) point.
-    ! Shape function uses fitting parameters from Salcido et al. (2023, MNRAS 523, 2247).
-    real(dl), intent(in) :: log10_kh, fb
-    real(dl), intent(in) :: lambda_a, lambda_b, mu_a, mu_b, mu_c, nu_a, nu_b, nu_c
-    real(dl) :: sup
-    real(dl) :: x, x0, x1, x2
-
-    x = log10_kh
-    x0 = 1.0_dl + lambda_a*exp(lambda_b*x)
-    x1 = mu_a + ((1.0_dl - mu_a)/(1.0_dl + exp(mu_b*x + mu_c)))
-    x2 = nu_a*exp(-0.5_dl*((x - nu_b)/nu_c)**2)
-
-    sup = x0 - (x0 - x1)*exp(-x2*fb)
-    sup = max(sup, SPk_min_suppression)
+    associate(x => log10_kh, lambda_a => p(4), lambda_b => p(5), mu_a => p(6), mu_b => p(7), mu_c => p(8), &
+        nu_a => p(9), nu_b => p(10), nu_c => p(11))
+        x0 = 1 + lambda_a*exp(lambda_b*x)
+        x1 = mu_a + (1 - mu_a)/(1 + exp(mu_b*x + mu_c))
+        x2 = nu_a*exp(-((x - nu_b)/nu_c)**2/2)
+    end associate
+    sup = max(SPk_min_suppression, x0 - (x0 - x1)*exp(-x2*fb))
 
     end function SPk_Suppression
 
@@ -361,15 +264,9 @@
     class(TSPkNonLinear) :: this
     class(TCAMBdata) :: State
     type(MatterPowerData), target :: CAMB_Pk
-    integer :: itf, i
-    real(dl) :: rk, log_rk, log_rk_eval, spk_sup, spk_href, spk_eratio
-    real(dl) :: spk_fb, spk_m_opt, spk_fb_min, spk_fb_max
-    real(dl) :: spk_a, spk_b, spk_g
-    real(dl) :: lambda_a, lambda_b, mu_a, mu_b, mu_c, nu_a, nu_b, nu_c
-    real(dl) :: min_c0, min_c1, min_c2, max_c0, max_c1, max_c2
-    logical, save :: warned_spk_z_outside = .false.
-    logical, save :: warned_spk_k_clamped = .false.
-    logical, save :: warned_spk_fb_outside = .false.
+    integer :: itf, i, j, i_SO
+    real(dl) :: z, log_kh, log10_m, fb, e_ratio, p(SPk_num_params), c(3, 2), limits(2)
+    logical, save :: warned_z = .false., warned_k = .false., warned_fb = .false.
 
     if (.not. allocated(this%BaseModel)) allocate(THalofit :: this%BaseModel)
 
@@ -380,75 +277,57 @@
 
     if (.not. this%SPk_feedback) return
 
-    select type (State)
-    class is (CAMBdata)
-        if (this%SPk_relation_kind == SPk_rel_cosmo_power_law &
-            .or. this%SPk_relation_kind == SPk_rel_double_power_law) then
-            spk_href = State%Hofz(0.3_dl)
-        else
-            spk_href = 1.0_dl
-        end if
-    class default
-        call MpiStop('SP(k): unsupported state type for Hofz evaluation')
-    end select
+    i_SO = merge(2, 1, this%SPk_SO == 500)
+    if (CAMB_Pk%log_kh(CAMB_Pk%num_k) > log(SPk_calibrated_k_max)) &
+        call WarnOnce(warned_k, 'SP(k) suppression for k > 12 h/Mpc set to that at the calibrated maximum k')
 
     do itf = 1, CAMB_Pk%num_z
-        if (CAMB_Pk%redshifts(itf) < SPk_calibrated_z_min .or. CAMB_Pk%redshifts(itf) > SPk_calibrated_z_max) then
-            if (FeedbackLevel > 0 .and. .not. warned_spk_z_outside) then
-                write(*, '(A,F8.3,A,F6.2,A,F6.2,A)') 'WARNING: SP(k) skipped outside calibrated redshift range. z=', &
-                    CAMB_Pk%redshifts(itf), ', calibrated range=[', &
-                    SPk_calibrated_z_min, ',', SPk_calibrated_z_max, '].'
-                warned_spk_z_outside = .true.
-            end if
+        z = CAMB_Pk%redshifts(itf)
+        if (z < SPk_calibrated_z_min .or. z > SPk_calibrated_z_max) then
+            call WarnOnce(warned_z, 'SP(k) skipped outside the calibrated redshift range, z = 0 to 3')
             cycle
         end if
         select type (State)
         class is (CAMBdata)
-            if (this%SPk_relation_kind == SPk_rel_cosmo_power_law &
-                .or. this%SPk_relation_kind == SPk_rel_double_power_law) then
-                spk_eratio = State%Hofz(CAMB_Pk%redshifts(itf))/spk_href
-            else
-                spk_eratio = 1.0_dl
-            end if
+            e_ratio = State%Hofz(z)/State%Hofz(0.3_dl)
         class default
             call MpiStop('SP(k): unsupported state type for Hofz evaluation')
         end select
-        call SPk_GetParams(this%SPk_SO, CAMB_Pk%redshifts(itf), spk_a, spk_b, spk_g, lambda_a, lambda_b, &
-            mu_a, mu_b, mu_c, nu_a, nu_b, nu_c)
-        call SPk_GetFbLimitCoefficients(this%SPk_SO, CAMB_Pk%redshifts(itf), min_c0, min_c1, min_c2, &
-            max_c0, max_c1, max_c2)
+        p = SPk_params(1, :, i_SO) + (1 + z)*(SPk_params(2, :, i_SO) + (1 + z)*SPk_params(3, :, i_SO))
+        do j = 1, 2
+            do i = 1, 3
+                c(i, j) = SPk_AkimaInterp(z, SPk_limits(:, i, j, i_SO))
+            end do
+        end do
         do i = 1, CAMB_Pk%num_k
-            log_rk = CAMB_Pk%log_kh(i)
-            if (log_rk < SPk_log_calibrated_k_min) cycle
-            if (log_rk > SPk_log_calibrated_k_max) then
-                if (FeedbackLevel > 0 .and. .not. warned_spk_k_clamped) then
-                    rk = exp(log_rk)
-                    write(*, '(A,F8.3,A,F6.2,A)') &
-                        'WARNING: SP(k) input k exceeds calibrated range; clamping to k_max=', &
-                        rk, ' -> ', SPk_calibrated_k_max, ' h/Mpc.'
-                    warned_spk_k_clamped = .true.
-                end if
-            end if
-            log_rk_eval = min(log_rk, SPk_log_calibrated_k_max)
-            call SPk_ComputeFbFromParams(log_rk_eval, spk_a, spk_b, spk_g, this%SPk_relation_kind, &
-                this%SPk_fb_a, this%SPk_fb_pow, this%SPk_fb_pivot, this%SPk_alpha, this%SPk_beta, &
-                this%SPk_gamma, this%SPk_epsilon, this%SPk_m_pivot, spk_eratio, spk_fb, spk_m_opt)
-            call SPk_GetFbLimitsFromCoefficients(spk_m_opt, min_c0, min_c1, min_c2, max_c0, max_c1, max_c2, &
-                spk_fb_min, spk_fb_max)
-            if (spk_fb < spk_fb_min .or. spk_fb > spk_fb_max) then
-                if (FeedbackLevel > 0 .and. .not. warned_spk_fb_outside) then
-                    write(*, '(A)') 'WARNING: SP(k) baryon fraction outside calibrated fitting limits; ' &
-                        // 'setting out-of-range points to NaN.'
-                    warned_spk_fb_outside = .true.
-                end if
+            log_kh = min(CAMB_Pk%log_kh(i), log(SPk_calibrated_k_max))
+            ! halo mass that determines the suppression at this k
+            log10_m = p(1) - (p(1) - p(2))*exp(p(3)*log_kh)
+            fb = SPk_BaryonFraction(this, 10**log10_m, e_ratio)
+            limits = [0.8_dl, 1.2_dl]*10**(c(1, :) + log10_m*(c(2, :) + log10_m*c(3, :)))
+            if (fb < limits(1) .or. fb > limits(2)) then
+                call WarnOnce(warned_fb, 'SP(k) baryon fraction outside calibrated fitting limits; ' // &
+                    'setting out-of-range points to NaN')
                 CAMB_Pk%nonlin_ratio(i, itf) = ieee_value(1.0_dl, ieee_quiet_nan)
-                cycle
+            else
+                CAMB_Pk%nonlin_ratio(i, itf) = CAMB_Pk%nonlin_ratio(i, itf)* &
+                    sqrt(SPk_Suppression(log_kh/log(10._dl), fb, p))
             end if
-            spk_sup = SPk_Suppression(log_rk_eval*SPk_inv_log_10, spk_fb, &
-                lambda_a, lambda_b, mu_a, mu_b, mu_c, nu_a, nu_b, nu_c)
-            CAMB_Pk%nonlin_ratio(i, itf) = CAMB_Pk%nonlin_ratio(i, itf)*sqrt(spk_sup)
         end do
     end do
+
+    contains
+
+    subroutine WarnOnce(warned, message)
+    logical, intent(inout) :: warned
+    character(len=*), intent(in) :: message
+
+    if (FeedbackLevel > 0 .and. .not. warned) then
+        write(*, '(a)') 'WARNING: ' // message
+        warned = .true.
+    end if
+
+    end subroutine WarnOnce
 
     end subroutine TSPkNonLinear_GetNonLinRatios
 

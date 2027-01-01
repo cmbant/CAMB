@@ -1190,6 +1190,13 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(ratios[60], ratios[13], rtol=3e-4)
         # one-halo sum underflows at very high redshift
         np.testing.assert_allclose(ratios[60][3], 1, rtol=1e-6)
+        # ratios are relative to the exact linear power, so at low k the halo model only adds a constant one-halo term
+        pars.set_matter_power(redshifts=[0], kmax=2, silent=True)
+        pars.NonLinearModel.set_params(halofit_version="halomodel")
+        results = camb.get_results(pars)
+        k, _, pk_lin = results.get_linear_matter_power_spectrum()
+        one_halo = (results.get_linear_matter_power_spectrum(nonlinear=True)[2] - pk_lin)[0, k < 5e-3]
+        np.testing.assert_allclose(one_halo, one_halo[-1], rtol=1e-3)
 
     def testMatterPowerNonlinearError(self):
         # errors from the non-linear model are raised (previously the uninitialized output array was returned)

@@ -1,5 +1,8 @@
 # Halofit non-linear scale solver and HMcode interpolation cleanup
 
+**Later changes:** all the HMcode integrals over `k` are now sums on the fixed grid used for the `sigma(R)` table, and
+`inttab` and `integrate` are removed. The calculated linear power is used for the ratios, rather than interpolating it from the table.
+
 ## Summary
 
 - **Standard halofit `R_nl`**: replaced the bisection for `sigma(R)=1` with a bracketed Newton
