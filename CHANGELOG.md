@@ -15,6 +15,18 @@ see the GitHub history, and the notes under `docs/changelog/` for tuning, valida
 - `lAccuracyBoost` above 1 uses one more damped mode for the scalar hierarchies that use them, and above 2 truncated hierarchies with length
   proportional to it, which gives an independent check of their accuracy (except with `line_reionization`) but is up to twice as slow in
   flat models. `camb.config.full_hierarchy_lmax` sets the length for testing.
+- A review removed much superseded code. Background-only calculations are about 1.6 times faster, and `EarlyQuintessence` models
+  1.5-2 times.
+- `EarlyQuintessence` no longer uses the input `f` and `m` as starting values if `use_zc` is set. Calculating perturbations
+  for `n < 1.8` is an error, as the results are unstable (e.g. lensing was wrong for `n=1.5`), and for `n` of 1.8 to 2.5 the oscillations are now resolved.
+- All lensed spectra use one calculation: `lensing_method` 1 and 4 are now the same as the default, and 3 (harmonic) is
+  removed and gives an error. `config.lensing_includes_tensors` is removed. Flat-sky lensed gradient spectra are more
+  than 50 times faster.
+- `get_lensed_gradient_cls` and `get_lensed_gradient_gradient_cls` are for the full sky by default (`full_sky=True`), which
+  is more accurate and faster.
+- HMcode is more accurate, including at k/h < 1e-3 and > 100. The non-linear power at other k changes by 2e-4 to 4e-4.
+- Tensor modes with massive neutrinos use the correct anisotropic stress for light neutrinos (4e-4 in BB for 0.06 eV, 1.5% for 1 eV).
+- Custom sources can include `pi`, and `thetastar` works for models with errors at low or high `H0` in the range searched.
 
 ## Changes in 2.1.0
 

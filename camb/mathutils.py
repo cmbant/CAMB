@@ -34,7 +34,6 @@ def chi_squared(covinv, x):
 
 
 int_arg = POINTER(c_int)
-double_arg = POINTER(c_double)
 _3j = camblib.__mathutils_MOD_getthreejs
 _3j.argtypes = [numpy_1d, int_arg, int_arg, int_arg, int_arg]
 

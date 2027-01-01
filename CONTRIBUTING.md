@@ -88,6 +88,9 @@ The regression test can be skipped if numerical results cannot change. If a chan
 any mismatches in the pull request. With `--keep_reference` the reference results are only downloaded the first time, and
 kept in the system temporary directory.
 
+To check the effect of a change on speed, `python scripts/benchmark.py --compare DIR` times standard models for a range of
+numbers of threads, compared to CAMB built in another directory.
+
 ## VS Code Setup
 
 The repository includes VS Code configuration files with:

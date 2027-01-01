@@ -8,7 +8,7 @@
     real(dl) ratio
 
     type(CAMBParams) P ! defined in model.f90
-    type(CAMBdata) results ! contains computed quantities and functions for results (results.f90)
+    type(CAMBdata) Data ! contains computed quantities and functions for results (results.f90)
 
     ! Need to set default classes for initial power spectrum, recombination etc.
     call CAMB_SetDefParams(P)
@@ -36,11 +36,11 @@
     P%Max_l_tensor = 200
     P%Max_eta_k_tensor = 500
 
-    call CAMB_GetResults(results, P)
+    call CAMB_GetResults(Data, P)
 
     ratio = 0.1
-    associate(Cl_scalar => results%CLdata%Cl_scalar, &
-        Cl_tensor => results%CLdata%Cl_tensor)
+    associate(Cl_scalar => Data%CLdata%Cl_scalar, &
+        Cl_tensor => Data%CLdata%Cl_tensor)
         do l = 2, P%Max_l
             ! print out scalar and tensor temperature, then sum. Units are dimensionless here.
             if (l <= P%Max_l_tensor) then
