@@ -16,6 +16,7 @@
 
     logical :: print_fortran_warnings = .true. ! Whether Fortran code prints warnings (resolution, narrow window, etc.)
 
+    ! Non-flat models use the table of flat Bessel functions if both of these have the default value. For testing.
     logical :: enable_olver_map_integration = .true.
     logical :: enable_olver_source_integration = .false.
     ! Evolve groups of neighbouring scalar k modes together, vectorizing over modes (equations_batch.f90).

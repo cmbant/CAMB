@@ -34,7 +34,7 @@ CAMBLIB       = libcamb.a
 
 SOURCEFILES      = constants config classes MathUtils RungeKutta75 DarkAge21cm \
 	DarkEnergyInterface SourceWindows massive_neutrinos model results bessels \
-	hyperspherical_bessels hyperspherical_bessels_airy hyperspherical_bessels_smallnu hyperspherical_bessels_olver \
+	hyperspherical_bessels hyperspherical_bessels_olver \
         $(RECOMBINATION_FILES) $(DARKENERGY_FILES) equations equations_batch \
         $(REIONIZATION_FILES) $(POWERSPECTRUM_FILES) $(NONLINEAR_FILES) \
         lensing $(BISPECTRUM) cmbmain camb camb_python
@@ -112,7 +112,7 @@ endef
 endif
 
 # (increase the number to rebuild everything in existing build directories, e.g. for changes of the dependency files)
-build_ver := $(compiler_ver) 2
+build_ver := $(compiler_ver) 3
 cur_ver := $(shell cat compiler.ver 2>&1 || echo "")
 ifneq ($(cur_ver),$(build_ver))
 $(shell rm -f compiler.ver *.d)

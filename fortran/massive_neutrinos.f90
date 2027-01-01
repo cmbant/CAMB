@@ -89,36 +89,26 @@
 
     type(TThermalNuBackground) :: ThermalNuBackground
 
-    public fermi_dirac_const, sum_mnu_for_m1, sum_mnu_for_m3, neutrino_mass_fac, TNuPerturbations, &
+    public fermi_dirac_const, lightest_neutrino_mass, neutrino_mass_fac, TNuPerturbations, &
         ThermalNuBackground
 
     contains
 
-    pure subroutine sum_mnu_for_m1(summnu, dsummnu, m1, targ, sgn)
-    use constants
-    real(dl), intent(in) :: m1, targ, sgn
-    real(dl), intent(out) :: summnu, dsummnu
+    pure real(dl) function lightest_neutrino_mass(mnu, delta2, delta3) result(m)
+    ! Lightest mass, for total mass mnu and squared mass differences from the lightest of delta2 and delta3
+    real(dl), intent(in) :: mnu, delta2, delta3
     real(dl) :: m2, m3
+    integer :: i
 
-    m2 = sqrt(m1**2 + delta_mnu21)
-    m3 = sqrt(m1**2 + sgn*delta_mnu31)
-    summnu = m1 + m2 + m3 - targ
-    dsummnu = m1/m2 + m1/m3 + 1
+    ! The sum of masses is a convex function of m, so Newton's method converges from above
+    m = mnu
+    do i = 1, 10
+        m2 = sqrt(m**2 + delta2)
+        m3 = sqrt(m**2 + delta3)
+        m = m - (m + m2 + m3 - mnu)/(1 + m/m2 + m/m3)
+    end do
 
-    end subroutine sum_mnu_for_m1
-
-    pure subroutine sum_mnu_for_m3(summnu, dsummnu, m3, targ, unused)
-    use constants
-    real(dl), intent(in) :: m3, targ, unused
-    real(dl), intent(out) :: summnu, dsummnu
-    real(dl) :: m1, m2
-
-    m1 = sqrt(m3**2 + delta_mnu31)
-    m2 = sqrt(m3**2 + delta_mnu31 + delta_mnu21)
-    summnu = m1 + m2 + m3 - targ
-    dsummnu = m3/m1 + m3/m2 + 1
-
-    end subroutine sum_mnu_for_m3
+    end function lightest_neutrino_mass
 
     subroutine TNuPerturbations_init(this, Accuracy)
     ! Set up which momenta to integrate the neutrino perturbations, depending on accuracy

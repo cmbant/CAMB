@@ -1123,15 +1123,16 @@ class CambTest(unittest.TestCase):
 
     def testNonFlatTensors(self):
         # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds), and BB at L=3
-        # of the closed model 13% too small in 2.0.5 (truncation of the hierarchies when they end at nu - 1)
+        # of the closed model 13% too small in 2.0.5 (truncation of the hierarchies when they end at nu - 1).
+        # L=10 of the very open model was 8% too large in 2.1.1, compared to these results using exact Bessel functions.
         ells = [2, 3, 5, 10, 20, 80]
         for omk, reference in [
             (
                 0.3,
                 [
-                    [7.928716e01, 2.971956e01, 9.206596e00, 2.270965e00, 5.373170e-01, 2.462981e-02],
-                    [1.573063e-03, 8.074369e-04, 2.605212e-04, 1.702013e-05, 7.891819e-06, 5.566644e-06],
-                    [1.923355e-03, 1.172826e-03, 4.565376e-04, 3.890126e-05, 7.771871e-06, 4.682428e-06],
+                    [7.940205e01, 2.971028e01, 9.200682e00, 2.099851e00, 5.373223e-01, 2.462937e-02],
+                    [1.572758e-03, 8.070897e-04, 2.606000e-04, 1.589257e-05, 7.892647e-06, 5.567040e-06],
+                    [1.922460e-03, 1.172467e-03, 4.563280e-04, 3.891796e-05, 7.774296e-06, 4.682971e-06],
                 ],
             ),
             (
@@ -1731,7 +1732,7 @@ class CambTest(unittest.TestCase):
         # so close to chi = pi that a third of TT at l = 300 is from the late ISW effect at k*tau > 500
         # Reference TT and EE are with twice max_eta_k, TimeStepBoost=2 and AccuracyBoost=2
         for omk, ells, rtol, ref in [
-            (-0.5, [300, 500], [2e-3, 1e-3], [[9.62255e-11, 3.65008e-12], [2.85348e-11, 4.67348e-13]]),
+            (-0.5, [300, 500], 1e-3, [[9.62255e-11, 3.65008e-12], [2.85348e-11, 4.67348e-13]]),
             (-0.6, [200, 300], [0.06, 1e-3], [[6.19965e-12, 1.50056e-13], [4.35217e-13, 7.96118e-15]]),
         ]:
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, omk=omk, lmax=500, DoLensing=False)
@@ -4704,10 +4705,9 @@ class CambTest(unittest.TestCase):
                     config.enable_olver_source_integration = False
                 cls.append([f(350) for f in (results.get_unlensed_scalar_cls, results.get_tensor_cls)])
                 cls[-1].append(results.get_lens_potential_cls(350)[:, :1])
-            for (cl, ref), rtol in zip(zip(*cls), (5e-4, 3e-3, 5e-4)):
+            for cl, ref in zip(*cls):
                 n = min(3, cl.shape[1])
-                np.testing.assert_allclose(cl[2:4, :n], ref[2:4, :n], rtol=3e-3, atol=1e-30)
-                np.testing.assert_allclose(cl[4:, :n], ref[4:, :n], rtol=rtol, atol=1e-30)
+                np.testing.assert_allclose(cl[2:, :n], ref[2:, :n], rtol=6e-4, atol=1e-30)
 
     def testNonFlatLateTimeSampling(self):
         # Coarse steps after recombination can alias the ISW source into the damping tail.
