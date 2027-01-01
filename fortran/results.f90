@@ -707,7 +707,8 @@
     integer i
 
     step = 0
-    if (.not. this%CP%DarkEnergy%SmoothEvolution()) return
+    ! (if there is a relaxation or oscillation rate, the integration steps are also limited by that)
+    if (.not. this%CP%DarkEnergy%SmoothEvolution() .and. this%CP%DarkEnergy%MaxRelaxationRate() == 0) return
     step = huge(1._dl)
     select type (DE => this%CP%DarkEnergy)
     class is (TDarkEnergyEqnOfState)

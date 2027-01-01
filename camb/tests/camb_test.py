@@ -4611,24 +4611,7 @@ class CambTest(unittest.TestCase):
             for name in ini_names:
                 self.assertEqual(getattr(ini_pars.DarkEnergy, name), getattr(test_pars.DarkEnergy, name), name)
 
-        # solution does not depend on the starting values, and works for large fractions
-        for start in [{"m": 1e-40}, {"f": 100.0}, {"m": 1e-70, "f": 1e-4}]:
-            solved = camb.get_background(
-                def_set_params(
-                    ombh2=0.022,
-                    omch2=0.122,
-                    H0=results.Params.H0,
-                    dark_energy_model="EarlyQuintessence",
-                    n=n,
-                    theta_i=3.1,
-                    zc=1e4,
-                    fde_zc=0.1,
-                    **start,
-                ),
-                no_thermo=True,
-            ).Params.DarkEnergy
-            self.assertAlmostEqual(solved.f / ede.f, 1, delta=1e-5)
-            self.assertAlmostEqual(solved.m / ede.m, 1, delta=1e-5)
+        # solution works for large fractions
         high_fde = camb.get_background(
             def_set_params(H0=67, dark_energy_model="EarlyQuintessence", n=n, zc=3000, fde_zc=0.99, theta_i=3.1),
             no_thermo=True,
@@ -4674,6 +4657,18 @@ class CambTest(unittest.TestCase):
         n1_background = camb.get_background(pars, no_thermo=True)
         # the background is accurate although the field decreases by a large factor (reference has integrate_tol=1e-10)
         self.assertAlmostEqual(n1_background.hubble_parameter(0), 69.98789, delta=7e-4)
+        # but not the perturbations, which are an error
+        pars.set_for_lmax(100)
+        with self.assertRaisesRegex(CAMBError, "n >= 1.8"):
+            camb.get_results(pars)
+
+        # the steps must resolve rapid oscillations at the smallest n, or tiny changes in theta_i give different results
+        args = {"dark_energy_model": "EarlyQuintessence", "n": 1.8, "zc": 3500, "fde_zc": 0.08, "lmax": 600}
+        pp, pp_shifted = (
+            camb.get_results(def_set_params(H0=67, theta_i=theta_i, **args)).get_lens_potential_cls(600)[2:, 0]
+            for theta_i in (3.05, 3.05 + 1e-7)
+        )
+        np.testing.assert_allclose(pp_shifted, pp, rtol=2e-3)
 
         # invalid parameters give errors
         for bad in [{"theta_i": 0.0}, {"fde_zc": 0.0}, {"fde_zc": 1.0}, {"zc": -1.0}, {"n": 0.5}]:

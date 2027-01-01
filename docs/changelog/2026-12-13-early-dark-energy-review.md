@@ -63,7 +63,8 @@ log(1+zc))` with a finite-difference Jacobian followed by Broyden updates and st
 supplied starting values give no peak, or one far from that requested, it starts instead from a
 guess with the field starting to roll at `zc` (effective mass, from `2V/phi^2`, of `3H(zc)`) and `f`
 giving the requested density there, so the result does not depend on having reasonable starting
-values. On a grid of 800 models with `n` of 2, 3, 4 and 6, `zc` from 1 to 5e6, `fde_zc` from 1e-8 to
+values. (Since 2027-01-01 it always starts from this guess, with an approximate analytic Jacobian, and the input `f`
+and `m` are not used.) On a grid of 800 models with `n` of 2, 3, 4 and 6, `zc` from 1 to 5e6, `fde_zc` from 1e-8 to
 0.999 and `theta_i` from 1e-3 to 3.14159, the solution is found for all but 24, which give an error:
 21 with `fde_zc = 0.999` and three with `n=2`, `zc=5e6`, `theta_i=3.14159`.
 
@@ -87,9 +88,10 @@ The left-hand side is the instantaneous error in the total perturbations. The er
 spectra accumulate over time, and for steep potentials were up to 100 times larger (with a safety
 factor of 3, 7e-5 in P(k) and 5e-5 in TT for `n=6`, 2e-5 and 1e-5 for `n=4`, below 4e-6 for
 `n=3`), which is the reason for the large safety factor: it costs 2 to 4% in run time for `n` of
-2.6 or more.
+2.6 or more. (The default tolerance was changed to `1e-5` on 2027-01-01, with differences below the other
+numerical errors.)
 
-With the default `late_perturbation_tol = 1e-6`, differences from evolving the perturbations
+With `late_perturbation_tol = 1e-6`, differences from evolving the perturbations
 throughout (`late_perturbation_tol = 0`) for 11 models with `n` from 2 to 6, `theta_i` from 0.5 to
 3.1, `zc` from 50 to 1e5 and `fde_zc` from 0.03 to 0.5 (lmax 2500, P(k) at `z=0`):
 
@@ -127,11 +129,13 @@ initialization now prints a warning (when Fortran warnings are on) if the change
 gives an error above 1e-2. The estimate agrees with `hubble_parameter(0)` to the digits printed (for
 `n=1`, `zc=1000` with `frac_lambda0 = 0.96` both give -2.53e-4).
 
-## Known limitations (not changed)
+## Known limitations
 
-- Potentials with `n` below about 2.5 have unstable (resonant) field perturbations for large
-  initial angles; `n=2`, `theta_i=3.1` fails in the transfer functions, and results for `n=2.5` are
-  not numerically stable at low multipoles.
+- Potentials with `n` close to 2 have unstable (resonant) field perturbations for large
+  initial angles; `n=2`, `theta_i=3.1` fails in the transfer functions. (Since 2027-01-01 the time steps resolve the
+  field oscillations for all `n`. Before, tiny changes of `theta_i` could change the lensing potential by a factor of two or more for
+  `n < 2`, and results for `n=2.5` were not stable at low multipoles. Results are still unstable for smaller `n`, so
+  perturbations for `n < 1.8` are an error.)
 - For `n=2` the potential is quartic near the minimum, so the field oscillates with a constant conformal
   frequency `omega` and stays in resonance with perturbations at `k` of about `1.45` to `1.55 omega`. For
   `zc=3000`, `theta_i=2.8` these (`k` of 0.063 to 0.067/Mpc) grow by about 4e10 between `z=1000` and
@@ -147,6 +151,6 @@ gives an error above 1e-2. The estimate agrees with `hubble_parameter(0)` to the
   with 20 steps, converged with 40). The old code used a fixed step that did not resolve the late
   oscillations at all, giving nonsense there (`H0` of 266 rather than 71 km/s/Mpc for that model)
   without an error. For `n=2` the same effect is 1% of a density fraction below 1e-4.
-- Other quintessence models have the same step size limitation from oscillations that the late-time
-  approximation above removes for `EarlyQuintessence`. (For dark energy fluids the sound speed is now
+- Other quintessence models have time steps of at most 20 Mpc at all times, in case the field oscillates.
+  `EarlyQuintessence` instead limits them using the oscillation rate (`MaxRelaxationRate`). (For dark energy fluids the sound speed is now
   limited instead, see [2026-12-24-profile-speedups.md](2026-12-24-profile-speedups.md).)

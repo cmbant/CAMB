@@ -26,9 +26,9 @@
     ! tabulated w(a), see DarkEnergyTimeStep in results.f90)
     procedure :: SmoothEvolution => TDarkEnergyModel_SmoothEvolution
     ! Largest rate, relative to the expansion rate aH, at which any perturbation relaxes exponentially (zero if none).
-    ! The integration time step must be short enough for this to be stable.
+    ! The integration time step must be short enough for this to be stable, so after recombination it is limited to
+    ! 4/rate. If not SmoothEvolution, a positive rate also allows steps that long, rather than using a fixed limit.
     procedure :: MaxRelaxationRate => TDarkEnergyModel_MaxRelaxationRate
-    procedure :: PrintFeedback
     ! do not have to implement w_de or grho_de if BackgroundDensityAndPressure is inherited directly
     procedure :: w_de => TDarkEnergyModel_w_de
     procedure :: grho_de => TDarkEnergyModel_grho_de
@@ -49,7 +49,6 @@
     procedure :: ReadParams => TDarkEnergyEqnOfState_ReadParams
     procedure :: Init => TDarkEnergyEqnOfState_Init
     procedure :: SetwTable => TDarkEnergyEqnOfState_SetwTable
-    procedure :: PrintFeedback => TDarkEnergyEqnOfState_PrintFeedback
     procedure :: w_de => TDarkEnergyEqnOfState_w_de
     procedure :: grho_de => TDarkEnergyEqnOfState_grho_de
     procedure :: Effective_w_wa => TDarkEnergyEqnOfState_Effective_w_wa
@@ -110,12 +109,6 @@
     TDarkEnergyEqnOfState_SmoothEvolution = .true.
 
     end function TDarkEnergyEqnOfState_SmoothEvolution
-
-    subroutine PrintFeedback(this, FeedbackLevel)
-    class(TDarkEnergyModel) :: this
-    integer, intent(in) :: FeedbackLevel
-
-    end subroutine PrintFeedback
 
     subroutine Init(this, State)
     use classes
@@ -372,15 +365,6 @@
     end if
 
     end function TDarkEnergyEqnOfState_grho_de
-
-    subroutine TDarkEnergyEqnOfState_PrintFeedback(this, FeedbackLevel)
-    class(TDarkEnergyEqnOfState) :: this
-    integer, intent(in) :: FeedbackLevel
-
-    if (FeedbackLevel > 0) write(*, '("(w0, wa) = (", f8.5,", ", f8.5, ")")') &
-        this%w_lam, this%wa
-
-    end subroutine TDarkEnergyEqnOfState_PrintFeedback
 
     subroutine TDarkEnergyEqnOfState_ReadParams(this, Ini)
     use IniObjects
