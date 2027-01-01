@@ -280,17 +280,13 @@ def _cached_gauss_legendre(npoints, cache=True):
         return xvals, weights
 
 
-def _apodize_theta_width(theta_max, lmax, apodize_point_width):
+def _apodized_weights(weights, xvals, theta_max, lmax, apodize_point_width):
+    # C2 taper of the integration weights over a fixed angular width below theta_max
     if theta_max is None or apodize_point_width <= 0:
-        return 0.0
-    return min(theta_max / 4, 4.8 * float(apodize_point_width) * np.pi / lmax)
-
-
-def _c2_apodized_weight(weight, theta, theta_max, apodize_theta_width):
-    if apodize_theta_width <= 0 or theta <= theta_max - apodize_theta_width:
-        return weight
-    taper = np.clip((theta_max - theta) / apodize_theta_width, 0.0, 1.0)
-    return weight * taper**3 * (10.0 + taper * (-15.0 + 6.0 * taper))
+        return weights
+    width = min(theta_max / 4, 4.8 * float(apodize_point_width) * np.pi / lmax)
+    taper = np.clip((theta_max - np.arccos(xvals)) / width, 0, 1)
+    return weights * taper**3 * (10 + taper * (-15 + 6 * taper))
 
 
 def _low_l_ee_taper(lmax):
@@ -563,132 +559,22 @@ def lensed_correlations(
 
     if lmax is None:
         lmax = cls.shape[0] - 1
-    xvals = np.asarray(xvals)
-    ls = np.arange(0, lmax + 1, dtype=np.float64)
-    lfacs = ls * (ls + 1)
-    lfacsall = lfacs.copy()
-    lfacs[0] = 1
-    cldd = clpp[1 : lmax + 1] / lfacs[1:]
-    cphil3 = (2 * ls[1:] + 1) * cldd / 2  # (2*L+1)L(L+1)/4pi C_phi_phi
-    facs = (2 * ls + 1) / (4 * np.pi) * 2 * np.pi / lfacs
-
-    ct = facs * cls[: lmax + 1, 0]
-    # For polarization, all arrays start at 2
-    ee = cls[2 : lmax + 1, 1]
-    if low_l_ee_taper:
-        # taper only the convolution kernel; any unlensed EE added back is unchanged
-        ee = ee * _low_l_ee_taper(lmax)
-    cp = facs[2:] * (ee + cls[2 : lmax + 1, 2])
-    cm = facs[2:] * (ee - cls[2 : lmax + 1, 2])
-    cc = facs[2:] * cls[2 : lmax + 1, 3]
-    ls = ls[2:]
-    lfacs = lfacs[2:]
-    lfacs2 = (ls + 2) * (ls - 1)
-    lrootfacs = np.sqrt(lfacs * lfacs2)
-    rootfac1 = np.sqrt(lfacs2)
-    rootfac2 = np.sqrt((ls[1:] + 3) * (ls[1:] - 2))
-    rootrat = lfacs2[1:] / rootfac1[1:] / rootfac2
-    rootfac3 = np.sqrt((ls[2:] - 3) * (ls[2:] + 4))
-    if weights is not None:
-        lensedcls = np.zeros((lmax + 1, 4))
-    if delta:
-        delta_diff = 1
-    else:
-        delta_diff = 0
-
+    imin = 0
     if theta_max is not None:
-        xmin = np.cos(theta_max)
-        imin = np.searchsorted(xvals, xmin)  # assume xvals sorted
-        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
-    else:
-        imin = 0
-        apodize_theta_width = 0.0
-
-    corrs = np.zeros((len(xvals[imin:]), 4))
-    use_highl_phi = lmax_phi is not None and lmax_phi > lmax
-    if use_highl_phi:
-        if lmax_phi >= clpp.shape[0]:
-            raise ValueError("lmax_phi must be less than the length of clpp")
-        # only need to truncate if integrating
-        npoints = lmax_phi if weights is None else len(xvals)
-        sigma2_all, Cg2_all = _deflection_correlations(clpp, xvals[imin:], lmax_phi, npoints)
-
-    for i, x in enumerate(xvals[imin:]):
-        (P, dP), (d11, dm11), (d20, d22, d2m2) = legendre_funcs(lmax, x, [0, 1, 2], lfacs, lfacs2, lrootfacs)
-        if use_highl_phi:
-            sigma2, Cg2 = sigma2_all[i], Cg2_all[i]
-        else:
-            sigma2 = np.dot(1 - d11, cphil3)
-            Cg2 = np.dot(dm11, cphil3)
-
-        c2fac = lfacsall[1:] * Cg2 / 2
-        c2fac2 = c2fac[1:] ** 2
-        fac = np.exp(-lfacsall * sigma2 / 2)
-        difffac = fac - delta_diff
-        f = ct * fac
-        # T (don't really need the term second order Cg2 here, but include for consistency)
-        corrs[i, 0] = (
-            np.dot(ct * difffac, P)
-            + np.dot(f[1:], c2fac * (dm11 + c2fac * P[1:] / 4))
-            + np.dot(f[2:], c2fac2 * d2m2) / 4
-        )
-        sinth = np.sqrt(1 - x**2)
-        sinfac = 4 / sinth
-        fac1 = 1 - x
-        fac2 = 1 + x
-        d1m2 = sinth / rootfac1 * (dP[2:] - 2 / fac1 * dm11[1:])
-        d12 = sinth / rootfac1 * (dP[2:] - 2 / fac2 * d11[1:])
-        d1m3 = -(x + 0.5) * sinfac * d1m2[1:] / rootfac2 - rootrat * dm11[2:]
-        d2m3 = (-fac2 * d2m2[1:] * sinfac - rootfac1[1:] * d1m2[1:]) / rootfac2
-        d3m3 = (-(x + 1.5) * d2m3 * sinfac - rootfac1[1:] * d1m3) / rootfac2
-        d13 = (x - 0.5) * sinfac * d12[1:] / rootfac2 - rootrat * d11[2:]
-        d04 = ((-lfacs[2:] + (18 * x**2 + 6) / sinth**2) * d20[2:] - 6 * x * lfacs2[2:] * dP[4:] / lrootfacs[2:]) / (
-            rootfac2[1:] * rootfac3
-        )
-        d2m4 = (-(6 * x + 4) / sinth * d2m3[1:] - rootfac2[1:] * d2m2[2:]) / rootfac3
-        d4m4 = (-7 / 5.0 * (lfacs[2:] - 6) * d2m2[2:] + 12 / 5.0 * (-lfacs[2:] + (9 * x + 26) / fac1) * d3m3[1:]) / (
-            lfacs[2:] - 12
-        )
-        # + (second order Cg2 terms are needed for <1% accuracy on BB)
-        f = cp * fac[2:]
-        corrs[i, 1] = (
-            np.dot(cp * difffac[2:], d22)
-            + np.dot(f[1:], c2fac[2:] * d13)
-            + (np.dot(f, c2fac2 * d22) + np.dot(f[2:], c2fac2[2:] * d04)) / 4
-        )
-        # -
-        f = cm * fac[2:]
-        corrs[i, 2] = (
-            np.dot(cm * difffac[2:], d2m2)
-            + (np.dot(f, c2fac[1:] * dm11[1:]) + np.dot(f[1:], c2fac[2:] * d3m3)) / 2
-            + (np.dot(f, c2fac2 * (2 * d2m2 + P[2:])) + np.dot(f[2:], c2fac2[2:] * d4m4)) / 8
-        )
-
-        # cross
-        f = cc * fac[2:]
-        corrs[i, 3] = (
-            np.dot(cc * difffac[2:], d20)
-            + (np.dot(f, c2fac[1:] * d11[1:]) + np.dot(f[1:], c2fac[2:] * d1m3)) / 2
-            + (3 * np.dot(f, c2fac2 * d20) + np.dot(f[2:], c2fac2[2:] * d2m4)) / 8
-        )
-        if weights is not None:
-            weight = weights[i + imin]
-            if apodize_theta_width > 0.0:
-                weight = _c2_apodized_weight(weight, np.arccos(x), theta_max, apodize_theta_width)
-
-            lensedcls[:, 0] += (weight * corrs[i, 0]) * P
-            T2 = (corrs[i, 1] * weight / 2) * d22
-            T4 = (corrs[i, 2] * weight / 2) * d2m2
-            lensedcls[2:, 1] += T2 + T4
-            lensedcls[2:, 2] += T2 - T4
-            lensedcls[2:, 3] += (weight * corrs[i, 3]) * d20
-
-    if weights is not None:
-        lensedcls[1, :] *= 2
-        lensedcls[2:, :] = (lensedcls[2:, :].T * lfacs).T
-        return corrs, lensedcls
-    else:
+        imin = np.searchsorted(xvals, np.cos(theta_max))  # assume xvals sorted
+    x = np.asarray(xvals)[imin:]
+    lmax_phi = lmax if lmax_phi is None else max(lmax, lmax_phi)
+    if lmax_phi >= clpp.shape[0]:
+        raise ValueError("lmax and lmax_phi must be less than the length of clpp")
+    # only truncate the deflection correlations above the number of points if integrating beyond lmax
+    npoints = lmax_phi if weights is None or lmax_phi == lmax else len(xvals)
+    sigma2, cg2 = _deflection_correlations(clpp, x, lmax_phi, npoints)
+    source = _channel_sources(_lensed_channels, cls, lmax, low_l_ee_taper)
+    corrs = _channel_correlations(_lensed_channels, source, sigma2, cg2, x, delta).T
+    if weights is None:
         return corrs
+    weights = _apodized_weights(weights[imin:], x, theta_max, lmax, apodize_point_width)
+    return corrs, corr2cl(corrs, x, weights, lmax)
 
 
 def lensed_cls(
@@ -712,9 +598,8 @@ def lensed_cls(
     Uses the non-perturbative curved-sky results from Eqs 9.12 and 9.16-9.18 of
     `astro-ph/0601594 <https://arxiv.org/abs/astro-ph/0601594>`_, to second order in :math:`C_{{\rm gl},2}`.
 
-    Correlations are calculated for Gauss-Legendre integration if leggaus=True; this slows it by several seconds,
-    but will be must faster on subsequent calls with the same lmax*sampling_factor.
-    If Gauss-Legendre is not used, sampling_factor needs to be about 2 times larger for same accuracy.
+    Correlations are calculated for Gauss-Legendre integration if leggaus=True. If Gauss-Legendre is not used,
+    sampling_factor needs to be about 2 times larger for same accuracy.
 
     For a reference implementation with the full integral range and no apodization set theta_max=None.
 
@@ -751,43 +636,24 @@ def lensed_cls(
     :return: 2D array of cls[L, ix], with L starting at zero and ix=0,1,2,3 in order TT, EE, BB, TE.
         cls include :math:`\ell(\ell+1)/2\pi` factors.
     """
-    if lmax is None:
-        lmax = cls.shape[0] - 1
-    cls = np.asarray(cls)
-    clpp = np.asarray(clpp)
-    if cls.ndim == 2 and cls.shape[1] > 4:
-        # only TT, EE, BB, TE columns are used; tolerate extra trailing columns
-        cls = cls[:, :4]
-    lmax_phi = lmax if lmax_phi is None else max(lmax, lmax_phi)
-    if use_lensing_template:
-        cls, clpp = _extrapolate_lensing_inputs(cls, clpp, lmax, template_l_scale, lmax_phi)
-    elif lmax >= cls.shape[0] or lmax_phi >= clpp.shape[0]:
-        raise ValueError("lmax is larger than the input arrays; set use_lensing_template=True to extrapolate")
-    npoints = int(sampling_factor * lmax) + 1
-    if leggaus:
-        xvals, weights = _cached_gauss_legendre(npoints, cache)
-    else:
-        theta = np.arange(1, npoints + 1) * np.pi / (npoints + 1)
-        xvals = np.cos(theta[::-1])
-        weights = np.pi / (npoints + 1) * np.sin(theta)
-    _, lensedcls = lensed_correlations(
+    corr, unlensed = _lensed_channel_cls(
+        _lensed_channels,
         cls,
         clpp,
-        xvals,
-        weights,
         lmax,
-        delta=True,
-        theta_max=theta_max,
-        apodize_point_width=apodize_point_width,
-        low_l_ee_taper=low_l_ee_taper,
-        lmax_phi=lmax_phi,
+        lmax_lensed,
+        sampling_factor,
+        theta_max,
+        apodize_point_width,
+        cache,
+        use_lensing_template,
+        low_l_ee_taper,
+        template_l_scale,
+        lmax_phi,
+        leggaus,
     )
-    if not delta_cls:
-        lensedcls += cls[: lmax + 1, :]
-    if lmax_lensed is not None:
-        return lensedcls[: lmax_lensed + 1, :]
-    else:
-        return lensedcls
+    lensed = corr @ _lensed_combinations.T
+    return lensed if delta_cls else lensed + unlensed
 
 
 def _canonical_wigner_indices(m, mp):
@@ -810,35 +676,23 @@ def _wigner_d_rows(pairs, x, lmax):
     cos_half, sin_half = np.sqrt((1 + x) / 2), np.sqrt((1 - x) / 2)
     norm = (-1.0) ** (a - b) * np.exp((gammaln(2 * a + 1) - gammaln(a + b + 1) - gammaln(a - b + 1)) / 2)
     seed = norm * cos_half ** (a + b) * sin_half ** (a - b)
+    ell = np.arange(lmax, dtype=np.float64)[:, np.newaxis, np.newaxis]
+    # zero coefficients for l < a, so that d stays zero until it is seeded at l = a
+    used = ell >= np.maximum(a, 1)
+    den = np.where(used, ell * np.sqrt(np.abs(((ell + 1) ** 2 - a**2) * ((ell + 1) ** 2 - b**2))), 1)
+    rec_x = used * (2 * ell + 1) * ell * (ell + 1) / den
+    rec_c = used * -(2 * ell + 1) * a * b / den
+    rec_b = used * -(ell + 1) * np.sqrt(np.abs((ell**2 - a**2) * (ell**2 - b**2))) / den
+    rec_x[:1, a == 0] = 1
     d_prev = np.zeros((len(pairs), len(x)))
     d = np.where(a == 0, seed, 0.0)
     yield d
     max_a = int(np.max(a)) if len(pairs) else 0
     for l in range(lmax):
-        lp1 = l + 1
-        if l >= max_a and l > 0:
-            den = l * np.sqrt((lp1**2 - a**2) * (lp1**2 - b**2.0))
-            rec_x = (2 * l + 1) * l * lp1 / den
-            rec_c = -(2 * l + 1) * a * b / den
-            rec_b = -lp1 * np.sqrt((l**2 - a**2) * (l**2 - b**2.0)) / den
-            d_new = (rec_x * x + rec_c) * d + rec_b * d_prev
-        else:
-            d_new = np.zeros_like(d)
-            active = (a < lp1)[:, 0]
-            if np.any(active):
-                if l == 0:
-                    d_new[active] = x * d[active]
-                else:
-                    aa, bb = a[active], b[active]
-                    den = l * np.sqrt((lp1**2 - aa**2) * (lp1**2 - bb**2.0))
-                    rec_x = (2 * l + 1) * l * lp1 / den
-                    rec_c = -(2 * l + 1) * aa * bb / den
-                    rec_b = -lp1 * np.sqrt((l**2 - aa**2) * (l**2 - bb**2.0)) / den
-                    d_new[active] = (rec_x * x + rec_c) * d[active] + rec_b * d_prev[active]
-            seeding = (a == lp1)[:, 0]
-            if np.any(seeding):
-                d_new[seeding] = seed[seeding]
-        d_prev, d = d, d_new
+        d_prev, d = d, (rec_x[l] * x + rec_c[l]) * d + rec_b[l] * d_prev
+        if l < max_a:
+            seeding = a[:, 0] == l + 1
+            d[seeding] = seed[seeding]
         yield d
 
 
@@ -930,17 +784,64 @@ def _channel_wigner_pairs(channels):
     return pairs, ix, phase
 
 
-def _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width, cache=True):
+def _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width, cache=True, leggaus=True):
     # cos(theta) values and (apodized) weights for theta < theta_max, and the number of points for the full range
     npoints = int(sampling_factor * lmax) + 1
-    xvals, weights = _cached_gauss_legendre(npoints, cache)
+    if leggaus:
+        xvals, weights = _cached_gauss_legendre(npoints, cache)
+    else:
+        theta = np.arange(npoints, 0, -1) * np.pi / (npoints + 1)
+        xvals, weights = np.cos(theta), np.pi / (npoints + 1) * np.sin(theta)
     if theta_max is not None:
         keep = xvals >= np.cos(theta_max)
-        xvals, weights = xvals[keep], weights[keep].copy()
-        apodize_theta_width = _apodize_theta_width(theta_max, lmax, apodize_point_width)
-        for i, x in enumerate(xvals):
-            weights[i] = _c2_apodized_weight(weights[i], np.arccos(x), theta_max, apodize_theta_width)
+        xvals, weights = xvals[keep], weights[keep]
+        weights = _apodized_weights(weights, xvals, theta_max, lmax, apodize_point_width)
     return xvals, weights, npoints
+
+
+def _channel_sources(channels, cls, lmax, low_l_ee_taper):
+    # nu^{(1)}_l nu^{(2)}_l (2l+1)/4pi C_l of the unlensed spectrum of each channel, zero for polarization at l < 2
+    ls = np.arange(lmax + 1, dtype=np.float64)
+    lfacs = ls * (ls + 1)
+    # (2l+1)/4pi C_l from D_l
+    facs = np.full(lmax + 1, 0.5)
+    facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
+    ee = cls[: lmax + 1, 1].copy()
+    if low_l_ee_taper:
+        # taper only the convolution kernel; any unlensed EE added back is unchanged
+        ee[2:] *= _low_l_ee_taper(lmax)
+    spectra = np.array([cls[: lmax + 1, 0], ee - cls[: lmax + 1, 2], ee + cls[: lmax + 1, 2], cls[: lmax + 1, 3]])
+    spectra[1:, :2] = 0
+    return _channel_weights(channels, lfacs) * facs * spectra[[ch[1] for ch in channels]]
+
+
+def _channel_correlations(channels, source, sigma2, cg2, xvals, delta=True):
+    # Lensed (minus unlensed if delta) correlation function [channel, x] of each channel, from source[channel, l]
+    lmax = source.shape[1] - 1
+    pairs, ix, phase = _channel_wigner_pairs(channels)
+    ls = np.arange(lmax + 1, dtype=np.float64)
+    lfacs = ls * (ls + 1)
+    chi = np.zeros((len(channels), len(xvals)))
+    rows = _wigner_d_rows(pairs, xvals, lmax)
+    # blocks of l, to vectorize without storing all of d (small blocks if there are many points, to fit in cache)
+    block = max(8, min(64, 20000 // max(1, len(xvals))))
+    d = np.empty((len(pairs), block, len(xvals)))
+    for start in range(0, lmax + 1, block):
+        ells = slice(start, min(start + block, lmax + 1))
+        for i in range(ells.stop - start):
+            d[:, i] = next(rows)
+        exponent = -lfacs[ells, np.newaxis] * sigma2 / 2
+        facexp = np.exp(exponent)
+        aniso = lfacs[ells, np.newaxis] * cg2 / 2
+        # coefficients of d_{uv}, d_{u+-1,v-+1} and d_{u+-2,v-+2}
+        k1 = facexp * aniso / 2
+        k2 = facexp * aniso**2 / 8
+        central = (np.expm1(exponent) if delta else facexp) + 2 * k2
+        n = len(facexp)
+        for c in range(len(channels)):
+            dm2, dm1, d0, d1, d2 = (d[i, :n] if p > 0 else -d[i, :n] for i, p in zip(ix[c], phase[c]))
+            chi[c] += source[c, ells] @ (central * d0 + k1 * (dm1 + d1) + k2 * (dm2 + d2))
+    return chi
 
 
 def _lensed_channel_cls(
@@ -957,6 +858,7 @@ def _lensed_channel_cls(
     low_l_ee_taper,
     template_l_scale,
     lmax_phi,
+    leggaus=True,
 ):
     r"""
     Lensed spectra :math:`\langle\tilde V^*_{LM}\tilde W_{LM}\rangle/(\nu^{(1)}_L\nu^{(2)}_L)` of the channels,
@@ -976,39 +878,15 @@ def _lensed_channel_cls(
     lmax_out = lmax if lmax_lensed is None else lmax_lensed
     if lmax_out > lmax:
         raise ValueError("lmax_lensed must be <= lmax")
-    xvals, weights, npoints = _lensing_integration_points(lmax, sampling_factor, theta_max, apodize_point_width, cache)
+    xvals, weights, npoints = _lensing_integration_points(
+        lmax, sampling_factor, theta_max, apodize_point_width, cache, leggaus
+    )
     sigma2, cg2 = _deflection_correlations(clpp, xvals, lmax_phi, npoints)
 
-    ls = np.arange(lmax + 1, dtype=np.float64)
-    lfacs = ls * (ls + 1)
-    # (2l+1)/4pi C_l from D_l
-    facs = np.zeros(lmax + 1)
-    facs[1:] = (2 * ls[1:] + 1) / (2 * lfacs[1:])
-    ee = cls[: lmax + 1, 1].copy()
-    if low_l_ee_taper:
-        ee[2:] *= _low_l_ee_taper(lmax)
-    spectra = np.array([cls[: lmax + 1, 0], ee - cls[: lmax + 1, 2], ee + cls[: lmax + 1, 2], cls[: lmax + 1, 3]])
-    spectra[1:, :2] = 0
-    kinds = [ch[1] for ch in channels]
-    source = _channel_weights(channels, lfacs) * facs * spectra[kinds]
-
-    pairs, ix, phase = _channel_wigner_pairs(channels)
-
+    source = _channel_sources(channels, cls, lmax, low_l_ee_taper)
     # lensed-minus-unlensed correlation functions chi[c, x], then their transforms with d^L_{uv}
-    chi = np.zeros((len(channels), len(xvals)))
-    expsig = np.exp(-sigma2)
-    expl = np.ones(len(xvals))
-    facexp = np.ones(len(xvals))
-    for l, d in enumerate(_wigner_d_rows(pairs, xvals, lmax)):
-        if l > 0:
-            expl *= expsig
-            facexp *= expl
-        dc = phase[:, :, np.newaxis] * d[ix]
-        aniso = lfacs[l] * cg2 / 2
-        kernel = (facexp * (1 + aniso**2 / 4) - 1) * dc[:, 2] + facexp * (
-            aniso / 2 * (dc[:, 1] + dc[:, 3]) + aniso**2 / 8 * (dc[:, 0] + dc[:, 4])
-        )
-        chi += source[:, l, np.newaxis] * kernel
+    chi = _channel_correlations(channels, source, sigma2, cg2, xvals)
+    pairs, ix, phase = _channel_wigner_pairs(channels)
     chi *= weights * phase[:, 2, np.newaxis]
     out_pairs = []
     out_ix = np.empty(len(channels), dtype=int)
@@ -1019,9 +897,11 @@ def _lensed_channel_cls(
         out_ix[c] = out_pairs.index(p)
     corr = np.empty((lmax_out + 1, len(channels)))
     for l, d in enumerate(_wigner_d_rows(out_pairs, xvals, lmax_out)):
-        corr[l] = np.sum(chi * d[out_ix], axis=1)
-    kappa = _channel_weights(channels, lfacs[: lmax_out + 1]).T
-    corr = np.divide(corr, kappa, out=np.zeros_like(corr), where=kappa != 0) * lfacs[: lmax_out + 1, np.newaxis]
+        corr[l] = np.einsum("cx,cx->c", chi, d[out_ix])
+    ls = np.arange(lmax_out + 1, dtype=np.float64)
+    lfacs = ls * (ls + 1)
+    kappa = _channel_weights(channels, lfacs).T
+    corr = np.divide(corr, kappa, out=np.zeros_like(corr), where=kappa != 0) * lfacs[:, np.newaxis]
     return corr, cls[: lmax_out + 1]
 
 

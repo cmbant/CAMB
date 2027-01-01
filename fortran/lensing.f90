@@ -1,20 +1,15 @@
     ! Lensing the C_l using the deflection angle from the computed lensing potential
     ! power spectrum.
-    ! lensing_method = 1: using an accurate curved-sky correlation function method
-    ! lensing_method = 2: using the flat-sky lower order result of astro-ph/9505109
-    !                  and astro-ph/9803150 as in CMBFAST
-    ! lensing_method = 3: using inaccurate full sky harmonic method of astro-ph/0001303
-    ! lensing_method = 4: using full Gauss-Legendre curved-sky integration following
-    !                  the structure of camb.correlations.lensed_cls
-    ! lensing_method = 5: default; currently the same as method 4, which with vectorized Wigner recurrences is
-    !                  faster and more accurate than method 1 also when AccurateBB = F
-
-    ! The flat sky result agrees with method 4 to about 0.5% in TT and 0.3% in EE (100 < L < 3000), and is no faster.
-    ! lensing_method = 3 is only present for comparison and is not recommended in any regime
+    ! lensing_method = 2: flat-sky approximation, agreeing with the full sky to about 0.5% in TT and 0.3% in EE
+    !                  (100 < L < 3000). Only for comparison: it is slower.
+    ! lensing_method = 5 (default), 1 or 4: accurate curved-sky correlation function method, integrating over angles by
+    !                  Gauss-Legendre quadrature following the structure of camb.correlations.lensed_cls.
+    !                  Values 1 and 4 selected separate methods (1 less accurate) up to CAMB 2.1.1.
+    ! lensing_method = 3 (inaccurate perturbative harmonic method of astro-ph/0001303) was removed, and gives an error.
 
     ! Set accurate_BB=T if you want BB accurately by integrating the full angular range
     ! otherwise it saves a large amount of time by only integrating the small scales
-    ! accute_BB only does *not* include any non-linear corrections or ensure you have
+    ! accurate_BB does *not* include any non-linear corrections or ensure you have
     ! chosen sufficiently high l_max and k_max, so does not necessarily give an accurate
     ! result
 
@@ -26,26 +21,14 @@
     ! k_eta_max_scalar = 10000. At l > 1000 you can expect to need higher k_max, and for
     ! non-linear evolution to cause a significant error.
 
-    ! Correlation function routines by AL+AC Nov 2004 with flat-sky borrowings from CMBFAST
-    ! Curved sky results use the method of astro-ph/xxx.
-
-    ! Full sky harmonic lensing routines by Gayoung Chon and AC.
-    ! Ref: astro-ph/0001303 by W. Hu.
-    ! For better derivations see also astro-ph/0301064 and astro-ph/0301031
-    ! Adapted for CAMB and optimized by AL.
-    ! Uses f90 version of "J1-RECURSION OF 3J-COEFFICIENTS" by K. Schulten and R.G. Gordon
-    ! obtainable from the CPC program library (www.cpc.cs.qub.ac.uk).
-
-    ! March 2006: fixed problem with l_max when generating with tensors (thanks Chad Fendt)
-    ! May 2026: added full curved-sky method 4 and optimized selector method 5;
-    ! method 5 is now the default lensing method.
+    ! The correlation function method is from astro-ph/0601594, non-perturbative in the deflection variance and to
+    ! second order in the anisotropic deflection correlation C_{gl,2}.
 
     module lensing
     use precision
     use results
-    use constants, only: const_pi, const_twopi, const_fourpi
+    use constants, only: const_pi, const_twopi
     use MathUtils, only: Gauss_Legendre
-    !$ use omp_lib, only: omp_get_thread_num, omp_get_max_threads
     implicit none
     integer, parameter :: lensing_method_curv_corr = 1, lensing_method_flat_corr = 2, &
         lensing_method_harmonic = 3, lensing_method_curv_corr_full = 4, lensing_method_optimized = 5
@@ -59,41 +42,181 @@
 
     private
 
-    logical :: lensing_includes_tensors = .false.
     real(dl), parameter :: low_l_ee_lensing_taper_lmin = 2._dl
     real(dl), parameter :: low_l_ee_lensing_taper_lmax = 20._dl
     integer, parameter :: default_lensing_extrap_lmax_margin = 750
     integer, parameter :: lensing_extrap_lmax_min = 3000
 
-    ! flat method stores
+    ! Bessel function tables for the flat-sky approximation
     real(dl), parameter :: dbessel = 0.05_dl
     integer, parameter :: maxbessel = 10
     real(dl), dimension(:, :), allocatable :: Bess, ddBess
 
-    ! Gradient-gradient channels (GetFullSkyCGradGrads): spins (u, v) of the remapped derivative fields V and W, and
-    ! the unlensed spectrum <V^*_lm W_lm>/(nu^(1)_l nu^(2)_l): 1 TT, 2 EE-BB, 3 EE+BB, 4 TE (fields T, P^* = -(Q-iU)
-    ! with spin -2 and harmonic coefficients E-iB, and P = -(Q+iU) with spin 2; the first leg is T for TT and P^*
-    ! otherwise, the second T, P, P^* or T by kind).
-    integer, parameter :: n_gradgrad = 12
-    integer, parameter :: gradgrad_u(n_gradgrad) = [1, 1, -1, -3, -1, -1, -1, -3, -1, -1, -3, -3]
-    integer, parameter :: gradgrad_v(n_gradgrad) = [1, -1, -1, -3, -3, 1, 3, 3, -1, 1, -1, 1]
-    integer, parameter :: gradgrad_kind(n_gradgrad) = [1, 1, 3, 3, 3, 2, 2, 2, 4, 4, 4, 4]
-    ! spin of the undifferentiated field on each leg, by kind
-    integer, parameter :: gradgrad_s1(4) = [0, -2, -2, -2], gradgrad_s2(4) = [0, 2, -2, 0]
-    ! at L = 2 the spin +-3 fields have no modes; their channels are set equal to these
-    integer, parameter :: gradgrad_l2(n_gradgrad) = [1, 2, 3, 3, 3, 6, 6, 6, 9, 10, 9, 10]
+    ! Lensed spectra are calculated for channels (u, v, kind): the lensed cross-spectrum <V^*_lm W_lm> of fields V and
+    ! W with spins u and v. The kind is that of the unlensed fields and spectrum: 1 TT, 2 EE-BB, 3 EE+BB, 4 TE (fields
+    ! T, P^* = -(Q-iU) with spin -2 and harmonic coefficients E-iB, and P = -(Q+iU) with spin 2; the first is T for TT
+    ! and P^* otherwise, the second T, P, P^* or T by kind). If u or v is not the spin of the unlensed field below, V or
+    ! W is the remapped spin-raised or lowered derivative of the field.
+    integer, parameter :: channel_s1(4) = [0, -2, -2, -2], channel_s2(4) = [0, 2, -2, 0]
+    integer, parameter :: n_lensed = 4, n_grad = 9, n_gradgrad = 12
+    integer, parameter :: lensed_channels(3, n_lensed) = reshape( &
+        [0, 0, 1, -2, -2, 3, -2, 2, 2, -2, 0, 4], [3, n_lensed])
+    integer, parameter :: grad_channels(3, n_grad) = reshape( &
+        [1, 0, 1, -1, 2, 2, -3, 2, 2, -1, -2, 3, -3, -2, 3, -1, 0, 4, -3, 0, 4, 1, 1, 1, 1, -1, 1], [3, n_grad])
+    integer, parameter :: gradgrad_channels(3, n_gradgrad) = reshape( &
+        [1, 1, 1, 1, -1, 1, -1, -1, 3, -3, -3, 3, -1, -3, 3, -1, 1, 2, -1, 3, 2, -3, 3, 2, &
+        -1, -1, 4, -1, 1, 4, -3, -1, 4, -3, 1, 4], [3, n_gradgrad])
 
-    ! Harmonic method stores
-    integer :: lmax_donelnfa = 0
-    real(dl), dimension(:), allocatable :: lnfa
-
-    public lens_Cls, lensing_includes_tensors, lensing_method, lensing_method_flat_corr, &
+    public lens_Cls, lensing_method, lensing_method_flat_corr, &
         lensing_method_curv_corr, lensing_method_harmonic, lensing_method_curv_corr_full, lensing_method_optimized, &
-        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, &
-        GetFlatSkyCGrads, GetFlatSkyCGradsWithSpectrum, GetFullSkyCGrads, GetFullSkyCGradsWithSpectrum, &
-        GetFlatSkyCGradGrads, GetFlatSkyCGradGradsWithSpectrum, GetFullSkyCGradGrads, GetFullSkyCGradGradsWithSpectrum
+        ALens_Fiducial, lensing_sanity_check_amplitude, lensClsWithSpectrum, SetLensingPotentialSpectrum, &
+        GetLensedCGrads, GetLensedCGradGrads
 
     contains
+
+    subroutine lens_Cls(State)
+    class(CAMBdata) :: State
+    real(dl) CPP(0:State%CP%Max_l)
+
+    call SetLensingPotentialSpectrum(State, CPP)
+    call CalcLensedCls(State, CPP, State%CLdata%lmax_lensed, State%CLdata%Cl_lensed)
+
+    end subroutine lens_Cls
+
+    subroutine lensClsWithSpectrum(State, CPP, lensedCls, lmax_lensed)
+    ! Get lensed CL using CPP as the lensing spectrum
+    ! CPP is [L(L+1)]^2C_phi_phi/2/pi
+    type(CAMBdata) :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
+    real(dl) :: lensedCls(4, 0:State%CP%Max_l)
+    integer :: lmax_lensed
+    real(dl), allocatable :: Cl_lensed(:, :)
+
+    lmax_lensed = 0
+    if (.not. allocated(State%CLdata%Cl_scalar)) then
+        call GlobalError('CMB power spectra have not been calculated', error_unsupported_params)
+        return
+    end if
+    call CalcLensedCls(State, CPP, lmax_lensed, Cl_lensed)
+    if (global_error_flag == 0) lensedCls(:, State%CP%Min_l:lmax_lensed) = transpose(Cl_lensed)
+
+    end subroutine lensClsWithSpectrum
+
+    subroutine CalcLensedCls(State, CPP, lmax_lensed, Cl_lensed)
+    ! Lensed TT, EE, BB, TE for lensing potential [L(L+1)]^2 C_L_phi_phi/2pi = CPP, and the largest L calculated
+    class(CAMBdata) :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
+    integer, intent(out) :: lmax_lensed
+    real(dl), allocatable, intent(inout) :: Cl_lensed(:, :)
+    integer :: ix, lmin, l
+    real(dl), allocatable :: corr(:, :)
+    type(lSamples) :: lSamp
+
+    select case (lensing_method)
+    case (lensing_method_curv_corr, lensing_method_flat_corr, lensing_method_curv_corr_full, lensing_method_optimized)
+    case (lensing_method_harmonic)
+        call GlobalError('lensing_method 3 (harmonic) has been removed as inaccurate, use the default method', &
+            error_unsupported_params)
+        return
+    case default
+        call GlobalError('Unknown lensing_method', error_unsupported_params)
+        return
+    end select
+
+    ! (the samples of the CMB spectra, not those only added for redshift windows)
+    lSamp = State%CLdata%CTransScal%ls%CMBSamples()
+    associate(CP => State%CP, Cl_scalar => State%CLdata%Cl_scalar)
+        ix = lSamp%nl - 1
+        do while (lSamp%l(ix) > CP%Max_l - (CP%lens_output_margin - lens_convolution_gap))
+            ix = ix - 1
+        end do
+        lmax_lensed = max(lSamp%l(ix), CP%Max_l - CP%lens_output_margin)
+        lmin = CP%Min_l
+        if (allocated(Cl_lensed)) deallocate(Cl_lensed)
+        allocate(Cl_lensed(lmin:lmax_lensed, 4), corr(0:lmax_lensed, n_lensed))
+        call LensedChannelSpectra(State, CPP, lensed_channels, lensing_method == lensing_method_flat_corr, &
+            lmax_lensed, corr)
+        do l = lmin, lmax_lensed
+            Cl_lensed(l, CT_Temp) = Cl_scalar(l, C_Temp) + corr(l, 1)
+            Cl_lensed(l, CT_E) = Cl_scalar(l, C_E) + (corr(l, 2) + corr(l, 3))/2
+            Cl_lensed(l, CT_B) = (corr(l, 2) - corr(l, 3))/2
+            Cl_lensed(l, CT_Cross) = Cl_scalar(l, C_Cross) + corr(l, 4)
+        end do
+    end associate
+
+    end subroutine CalcLensedCls
+
+    subroutine LensedChannelSpectra(State, CPP, channels, flat_sky, lmax_out, corr)
+    ! Lensed-minus-unlensed spectra corr(L, c) (with L(L+1)/2pi factor) of each channel c, divided by the product of
+    ! the harmonic weights of its derivatives (zero if that is zero)
+    class(CAMBdata) :: State
+    real(dl), intent(in) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
+    integer, intent(in) :: channels(:, :), lmax_out
+    logical, intent(in) :: flat_sky
+    real(dl), intent(out) :: corr(0:lmax_out, size(channels, 2))
+    integer :: l, c, lmin, lmax, lmax_phi, nchannels
+    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:), spectra(:, :), weights(:, :), source(:, :)
+
+    corr = 0
+    nchannels = size(channels, 2)
+    lmin = State%CP%Min_l
+    lmax = LensingExtrapLmax(State)
+    ! The lensing potential is needed to larger L than the unlensed spectra, as the deflection variance sigma_>^2 from
+    ! smaller-scale lenses reduces the lensed C_l by a fraction l(l+1) sigma_>^2/2, which decreases slowly with
+    ! lmax_phi (as about 1/lmax_phi^1.6, 1e-3 at l = 3500 for lmax_phi = 7000).
+    lmax_phi = max(lmax, lmax_extrap_lensing)
+    allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax))
+    call PrepareLensedCLSpectra(State, State%CLdata, lmin, lmax, lmax_phi, flat_sky, CPP, Cphil3, CTT, CEE, CTE)
+    if (global_error_flag /= 0) return
+
+    allocate(spectra(0:lmax, 4), source=0._dl)
+    spectra(lmin:, 1) = CTT
+    do l = max(2, lmin), lmax
+        spectra(l, 2:4) = [CEE(l), CEE(l), CTE(l)]
+    end do
+    allocate(weights(0:lmax, nchannels), source(nchannels, 0:lmax))
+    do c = 1, nchannels
+        weights(:, c) = SpinWeight(channel_s1(channels(3, c)), channels(1, c))* &
+            SpinWeight(channel_s2(channels(3, c)), channels(2, c))
+        source(c, :) = weights(:, c)*spectra(:, channels(3, c))
+    end do
+    call LensedSpinCorrelationTransforms(State, nchannels, channels(1, :), channels(2, :), flat_sky, source, Cphil3, &
+        lmin, lmax, lmax_phi, lmax_out, corr)
+    do c = 1, nchannels
+        do l = 0, lmax_out
+            if (weights(l, c) /= 0) &
+                corr(l, c) = corr(l, c)*(l*(l + 1)*(const_twopi/OutputDenominator))/weights(l, c)
+        end do
+    end do
+
+    contains
+
+    function SpinWeight(s, u) result(w)
+    ! Harmonic weights of the derivative taking spin s to spin u = s +- 1: sqrt(l(l+1) - s(s+1)) (eth) and
+    ! -sqrt(l(l+1) - s(s-1)) (ethbar), or +-l on the flat sky. One if there is no derivative (u = s).
+    integer, intent(in) :: s, u
+    real(dl) :: w(0:lmax)
+    integer :: l
+
+    if (u == s) then
+        w = 1
+    else
+        do l = 0, lmax
+            w(l) = (u - s)*sqrt(max(0._dl, LFactor(l, flat_sky) - merge(0, s*u, flat_sky)))
+        end do
+    end if
+
+    end function SpinWeight
+
+    end subroutine LensedChannelSpectra
+
+    pure real(dl) function LFactor(l, flat_sky)
+    integer, intent(in) :: l
+    logical, intent(in) :: flat_sky
+
+    LFactor = real(l, dl)*merge(l, l + 1, flat_sky)
+
+    end function LFactor
 
     pure function LowLEELensingTaper(l) result(taper)
     integer, intent(in) :: l
@@ -105,69 +228,6 @@
     taper = taper**2*(3._dl - 2._dl*taper)
 
     end function LowLEELensingTaper
-
-    integer function effective_lensing_method(CP) result(method)
-    use model, only: CAMBParams
-    type(CAMBParams), intent(in) :: CP
-
-    method = lensing_method
-    if (method == lensing_method_optimized) method = lensing_method_curv_corr_full
-
-    end function effective_lensing_method
-
-    subroutine lens_Cls(State)
-    class(CAMBdata) :: State
-    integer :: method
-
-    method = effective_lensing_method(State%CP)
-
-    if (method == lensing_method_curv_corr .or. method == lensing_method_curv_corr_full) then
-        call LensClsWithDefaultSpectrum(State, method == lensing_method_curv_corr_full)
-    else if (method == lensing_method_flat_corr) then
-        call CorrFuncFlatSky(State)
-    else if (method == lensing_method_harmonic) then
-        call BadHarmonic(State)
-    else
-        error stop 'Unknown lensing method'
-    end if
-
-    end subroutine lens_Cls
-
-    subroutine LensClsWithDefaultSpectrum(State, full_range)
-    class(CAMBdata) :: State
-    logical, intent(in) :: full_range
-    real(dl) CPP(0:State%CP%Max_l)
-
-    call SetLensingPotentialSpectrum(State, CPP)
-    call CorrFuncFullSkyWithSpectrum(State, State%CLdata, CPP, full_range)
-
-    end subroutine LensClsWithDefaultSpectrum
-
-    subroutine lensClsWithSpectrum(State, CPP, lensedCls, lmax_lensed)
-    ! Get lensed CL using CPP as the lensing spectrum
-    ! CPP is [L(L+1)]^2C_phi_phi/2/pi
-    type(CAMBdata) :: State
-    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
-    real(dl) :: lensedCls(4, 0:State%CP%Max_l)
-    integer :: lmax_lensed
-    type(TCLdata) :: CLout
-    integer :: l, method
-
-    lmax_lensed = 0
-    if (.not. allocated(State%CLdata%Cl_scalar)) then
-        call GlobalError('CMB power spectra have not been calculated', error_unsupported_params)
-        return
-    end if
-    method = effective_lensing_method(State%CP)
-    call CorrFuncFullSkyWithSpectrum(State, CLout, CPP, method == lensing_method_curv_corr_full)
-    if (global_error_flag /= 0) return
-    lmax_lensed = CLout%lmax_lensed
-
-    do l = State%CP%Min_l, lmax_lensed
-        lensedCls(:, l) = CLout%Cl_lensed(l, :)
-    end do
-
-    end subroutine lensClsWithSpectrum
 
     integer function LensingExtrapLmax(State) result(lmax)
     class(CAMBdata), intent(in) :: State
@@ -185,27 +245,6 @@
 
     end function LensingExtrapLmax
 
-    integer function LensingSampleLmax(State) result(lmax)
-    ! L that sets the angular sampling when summing spectra up to LensingExtrapLmax: at least lensing_extrap_lmax_min if
-    ! they are extended that far
-    class(CAMBdata), intent(in) :: State
-
-    lmax = max(State%CP%Max_l, min(LensingExtrapLmax(State), lensing_extrap_lmax_min))
-
-    end function LensingSampleLmax
-
-    integer function LensingPhiLmax(lmax_sum) result(lmax_phi)
-    ! Largest L of the lensing potential for the deflection correlations sigma^2 and C_gl,2 in the curved-sky
-    ! correlation-function methods. This is larger than the lmax_sum of the unlensed spectra, as the deflection
-    ! variance sigma_>^2 from smaller-scale lenses reduces the lensed C_l by a fraction l(l+1) sigma_>^2/2, which
-    ! decreases slowly with lmax_phi (as about 1/lmax_phi^1.6, 1e-3 at l = 3500 for lmax_phi = 7000).
-    ! LensedSpinCorrelationTransforms only uses the total variance from the highest L.
-    integer, intent(in) :: lmax_sum
-
-    lmax_phi = max(lmax_sum, lmax_extrap_lensing)
-
-    end function LensingPhiLmax
-
     subroutine SetLensingPotentialSpectrum(State, CPP)
     class(CAMBdata), intent(in) :: State
     real(dl), intent(out) :: CPP(0:State%CP%Max_l)
@@ -218,49 +257,6 @@
 
     end subroutine SetLensingPotentialSpectrum
 
-    subroutine CorrFuncFullSkyWithSpectrum(State, CLout, CPP, full_range)
-    class(CAMBdata), target :: State
-    type(TCLdata) :: CLout
-    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
-    logical, intent(in) :: full_range
-
-    if (full_range) then
-        call CorrFuncFullSky(State, State%CLdata, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
-    else
-        call CorrFuncFullSkyApodized(State, State%CLdata, CLout, CPP, State%CP%Min_l, LensingExtrapLmax(State))
-    end if
-
-    end subroutine CorrFuncFullSkyWithSpectrum
-
-    subroutine AmplitudeError
-
-    call GlobalError('You need to normalize realistically to use lensing. ' &
-        // 'See https://cosmocoffee.info/viewtopic.php?t=94')
-
-    end subroutine AmplitudeError
-
-    subroutine InitLensedClArrays(State, CLout, lmin)
-    ! Set CLout%lmax_lensed from the l sampling and allocate the lensed output array
-    class(CAMBdata), target :: State
-    type(TCLdata) :: CLout
-    integer, intent(in) :: lmin
-    integer :: max_lensed_ix
-    type(lSamples) :: lSamp
-
-    ! (the samples of the CMB spectra, not those only added for redshift windows)
-    lSamp = State%CLdata%CTransScal%ls%CMBSamples()
-    associate(CP => State%CP)
-        max_lensed_ix = lSamp%nl - 1
-        do while (lSamp%l(max_lensed_ix) > CP%Max_l - (CP%lens_output_margin - lens_convolution_gap))
-            max_lensed_ix = max_lensed_ix - 1
-        end do
-        CLout%lmax_lensed = max(lSamp%l(max_lensed_ix), CP%Max_l - CP%lens_output_margin)
-    end associate
-    if (allocated(CLout%Cl_lensed)) deallocate(CLout%Cl_lensed)
-    allocate(CLout%Cl_lensed(lmin:CLout%lmax_lensed, 1:4), source=0._dl)
-
-    end subroutine InitLensedClArrays
-
     pure function LensingClWeight(l, flat_sky) result(sc)
     ! Weight of each l in the correlation function integrands: sum_l (2l+1)/4pi on the
     ! curved sky, int l dl/2pi in the flat-sky approximation. The 2pi/(l(l+1)) undoes the
@@ -269,11 +265,7 @@
     logical, intent(in) :: flat_sky
     real(dl) :: sc
 
-    if (flat_sky) then
-        sc = l/const_twopi*const_twopi/(l*(l + 1))
-    else
-        sc = (2*l + 1)/const_fourpi*const_twopi/(l*(l + 1))
-    end if
+    sc = merge(real(l, dl), l + 0.5_dl, flat_sky)/(l*(l + 1))
 
     end function LensingClWeight
 
@@ -292,16 +284,14 @@
 
     end function LensingPhiWeight
 
-    subroutine PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, ee_taper, flat_sky, CPP, Cphil3, CTT, &
-        CEE, CTE)
+    subroutine PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, flat_sky, CPP, Cphil3, CTT, CEE, CTE)
     ! Weighted unlensed spectra and lensing potential entering the correlation function
     ! integrands, extended above CP%Max_l using the (rescaled) high-L template. The unlensed spectra are for l <= lmax,
-    ! the lensing potential for l <= lmax_phi, where lmax_phi >= lmax (see LensingPhiLmax).
-    ! Sets global error (via AmplitudeError) if the lensing spectrum is unrealistically large.
+    ! the lensing potential for l <= lmax_phi, where lmax_phi >= lmax.
+    ! Sets global error if the lensing spectrum is unrealistically large.
     class(CAMBdata), target :: State
     type(TCLdata), intent(in) :: CL
     integer, intent(in) :: lmin, lmax, lmax_phi
-    logical, intent(in) :: ee_taper
     logical, intent(in) :: flat_sky ! use the flat-sky rather than curved-sky l weights
     real(dl), intent(in) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
     real(dl), intent(out) :: Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax)
@@ -319,13 +309,14 @@
             fac = LensingClWeight(l, flat_sky)
             CTT(l) = CL%Cl_scalar(l, C_Temp)*fac
             CEE(l) = CL%Cl_scalar(l, C_E)*fac
-            ! In the short-range convolution, reionization-bump EE has negligible
-            ! impact but makes the lowest-L polarization correction window-sensitive.
-            if (ee_taper) CEE(l) = CEE(l)*LowLEELensingTaper(l)
+            ! When only integrating small angles, taper out the reionization-bump EE: its low-L lensed BB contribution
+            ! is otherwise window-sensitive (does not converge with the integration range for high tau)
+            if (.not. CP%Accuracy%AccurateBB) CEE(l) = CEE(l)*LowLEELensingTaper(l)
             CTE(l) = CL%Cl_scalar(l, C_Cross)*fac
         end do
         if (CP%Max_l >= 10 .and. Cphil3(10) > lensing_sanity_check_amplitude) then
-            call AmplitudeError()
+            call GlobalError('You need to normalize realistically to use lensing. ' &
+                // 'See https://cosmocoffee.info/viewtopic.php?t=94')
             return
         end if
         if (lmax_phi > CP%Max_l) then
@@ -474,7 +465,7 @@
     real(dl), intent(in) :: s
     real(dl), intent(inout) :: tail(lcut + 1:, :)
     logical, intent(out) :: fitted
-    integer, parameter :: fit_window = 600, min_fit_l = 200, max_shift = 40
+    integer, parameter :: fit_window = 600, min_fit_l = 200, max_shift = 40, cols(2) = [C_Temp, C_E]
     real(dl), parameter :: blend_l = 150._dl, max_slope = 3e-3_dl
     integer :: l0, l, i, k
     real(dl) :: c0(2), b(2), jump(2), shift(2), rss(-1:1), best, den, w, r_jump, r_pred
@@ -497,7 +488,7 @@
     allocate(log_cl(l0:lcut), log_template(l0 - max_shift:lcut + max_shift))
     log_cl = log(CL%Cl_scalar(l0:lcut, C_E))
     do l = l0 - max_shift, lcut + max_shift
-        log_template(l) = log(TemplateCl(l/s, 2))
+        log_template(l) = log(HighLTemplateAt(l/s, C_E))
     end do
     best = huge(1._dl)
     shift(2) = -max_shift
@@ -518,7 +509,7 @@
     end if
     do k = 1, 2
         do l = l0, lcut
-            log_cl(l) = log(CL%Cl_scalar(l, merge(C_Temp, C_E, k == 1))/TemplateCl((l - shift(k))/s, k))
+            log_cl(l) = log(CL%Cl_scalar(l, cols(k))/HighLTemplateAt((l - shift(k))/s, cols(k)))
         end do
         call LineFit(log_cl, c0(k), b(k), rss(0))
         jump(k) = log_cl(lcut) - c0(k)
@@ -544,7 +535,7 @@
     do l = lcut + 1, ubound(tail, 1)
         w = exp(-(l - lcut)/blend_l)
         do k = 1, 2
-            tail(l, k) = TemplateCl((l - shift(k))/s, k)*exp(c0(k) + b(k)*(l - lcut) + jump(k)*w)
+            tail(l, k) = HighLTemplateAt((l - shift(k))/s, cols(k))*exp(c0(k) + b(k)*(l - lcut) + jump(k)*w)
         end do
         call TEBasis((l - shift(2))/s, basis)
         r_pred = dot_product(basis, coef) + r_jump*w
@@ -554,18 +545,6 @@
     !$OMP END PARALLEL DO
 
     contains
-
-    real(dl) function TemplateCl(lt, k)
-    real(dl), intent(in) :: lt
-    integer, intent(in) :: k
-
-    if (k == 1) then
-        TemplateCl = HighLTemplateAt(lt, C_Temp)
-    else
-        TemplateCl = HighLTemplateAt(lt, C_E)
-    end if
-
-    end function TemplateCl
 
     subroutine LineFit(y, c0, b, rss)
     ! least-squares straight line c0 + b*(l - lcut) for y = log(C_l/template), l = l0..lcut
@@ -648,784 +627,6 @@
 
     end subroutine FitTemplateTail
 
-    subroutine CorrFuncFullSkyApodized(State, CL, CLout, CPP, lmin, lmax)
-    ! Accurate curved sky correlation function method
-    ! Uses non-perturbative isotropic term with 2nd order expansion in C_{gl,2}
-    ! Neglects C_{gl}(theta) terms (very good approx)
-    class(CAMBdata), target :: State
-    type(TCLdata) :: CL, CLout
-    real(dl) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
-    integer, intent(in) :: lmin, lmax
-    integer l, i
-    integer :: npoints
-    real(dl) corr(4), Cg2, sigmasq, theta
-    real(dl) dtheta
-    real(dl) llp1, fac, fac1, fac2, fac3, rootllp1, rootfac1, rootfac2, rootfac3
-    real(dl), allocatable :: P(:), dP(:)
-    real(dl) sinth, halfsinth, x, T2, T4
-    real(dl), allocatable :: roots(:), lfacs(:), lfacs2(:), lrootfacs(:)
-    real(dl), allocatable :: d_11(:), d_m11(:)
-    real(dl), allocatable :: d_22(:), d_2m2(:), d_20(:)
-    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:)
-    integer, allocatable :: ls(:)
-    real(dl), allocatable :: lens_contrib(:, :, :)
-    integer thread_ix
-    real(dl) pmm, pmmp1
-    real(dl) d4m4, d11, dm11, d2m2, d22, d20, d23, d2m3, d33, d3m3, d04, d1m2, d12, d13, d1m3, d2m4
-    real(dl) sinfac, Cg2sq
-    real(dl) X000, X022, X220, X121, X132, X242
-    real(dl) dX000, dX022
-    integer interp_fac
-    integer j, jmax
-    real(dl) sc, taper
-    integer apodize_point_width
-    logical :: short_integral_range
-    real(dl) range_fac, apodize_width
-    logical, parameter :: approx = .false.
-    real(dl), allocatable :: theta_cut(:)
-    real(dl) :: LensAccuracyBoost, ThetaSampleBoost, LensRangeBoost
-    real(dl) high_l_lensed_lmax, high_l_ramp
-    type(TTimer) :: Timer
-
-    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
-    allocate(roots(-1:lmax + 4), lfacs(lmax), lfacs2(lmax), lrootfacs(lmax), theta_cut(lmax))
-    allocate(Cphil3(lmin:lmax), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax), ls(lmax))
-    associate(CP => State%CP)
-
-        high_l_lensed_lmax = real(CP%Max_l - CP%lens_output_margin, dl)
-        high_l_ramp = min(1._dl, max(0._dl, (high_l_lensed_lmax - 2500._dl)/1000._dl))
-        high_l_ramp = high_l_ramp**2*(3._dl - 2._dl*high_l_ramp)
-        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
-        LensRangeBoost = LensAccuracyBoost
-        ThetaSampleBoost = LensAccuracyBoost*(1.6_dl + 0.6_dl*high_l_ramp)
-        call InitLensedClArrays(State, CLout, lmin)
-
-        npoints = LensingSampleLmax(State)*2*ThetaSampleBoost
-        short_integral_range = .not. CP%Accuracy%AccurateBB
-        dtheta = const_pi/npoints
-        apodize_width = 0.012_dl
-        apodize_point_width = nint(apodize_width/dtheta)
-        npoints = int(const_pi/dtheta)
-        if (short_integral_range) then
-            range_fac = max(1._dl, 32/LensRangeBoost) ! fraction of range to integrate
-            npoints = int(npoints/range_fac)
-            ! OK for TT, EE, TE but inaccurate for low l BB
-            ! this induces high frequency ringing on very small scales
-            ! which is then mitigated by the apodization below
-        else
-            range_fac = 1
-        end if
-
-        if (DebugMsgs) call Timer%Start()
-
-        interp_fac = max(1, min(nint(10/LensRangeBoost), int(range_fac*2) - 1))
-
-        jmax = 0
-        do l = lmin, lmax
-            if (l <= 15 .or. mod(l - 15, interp_fac) == interp_fac/2) then
-                jmax = jmax + 1
-                ls(jmax) = l
-            end if
-            lfacs(l) = real(l*(l + 1), dl)
-            lfacs2(l) = real((l + 2)*(l - 1), dl)
-            lrootfacs(l) = sqrt(lfacs(l)*lfacs2(l))
-        end do
-        do l = 2, lmax
-            ! Equivalent to the Python correlations.py indser threshold, but written
-            ! as a per-l cutoff in theta rather than a per-x split in l.
-            theta_cut(l) = 0.244949_dl/sqrt(3._dl*lfacs(l) - 8._dl)
-        end do
-
-        roots(-1) = 0 ! just so dipole doesn't screw up
-        do l = 0, lmax + 4
-            roots(l) = sqrt(real(l, dl))
-        end do
-
-        thread_ix = 1
-        !$ thread_ix = OMP_GET_MAX_THREADS()
-        allocate(lens_contrib(4, CLout%lmax_lensed, thread_ix))
-
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax, .true., .false., CPP, Cphil3, CTT, CEE, CTE)
-        if (global_error_flag /= 0) return
-
-        lens_contrib = 0
-
-        !$OMP PARALLEL DEFAULT(PRIVATE), &
-        !$OMP SHARED(lfacs, lfacs2, lrootfacs, Cphil3, CTT, CTE, CEE, lens_contrib, theta_cut), &
-        !$OMP SHARED(lmin, lmax, dtheta, CL, CLout, roots, npoints, interp_fac), &
-        !$OMP SHARED(jmax, ls, short_integral_range, apodize_point_width)
-        thread_ix = 1
-        !$ thread_ix = OMP_GET_THREAD_NUM() + 1
-        allocate(P(lmax), dP(lmax), d_11(lmax), d_m11(lmax), d_22(lmax), d_2m2(lmax), d_20(lmax))
-        !$OMP DO
-        do i = 1, npoints - 1
-
-            theta = i*dtheta
-            x = cos(theta)
-            sinth = sin(theta)
-            halfsinth = sinth/2
-
-            pmm = 1
-            pmmp1 = x
-
-            Cg2 = 0
-            sigmasq = 0
-            if (lmin == 1) then
-                d_11(1) = cos(theta/2)**2
-                d_m11(1) = sin(theta/2)**2
-                sigmasq = sigmasq + (1 - d_11(1))*Cphil3(lmin)
-                Cg2 = Cg2 + d_m11(1)*Cphil3(lmin)
-                P(1) = x
-                d_22(1) = 0
-                d_2m2(1) = 0
-                d_20(1) = 0
-            end if
-            do l = 2, lmax
-
-                P(l) = ((2*l - 1)*x*pmmp1 - (l - 1)*pmm)/l
-                dP(l) = l*(pmmp1 - x*P(l))/sinth**2
-                pmm = pmmp1
-                pmmp1 = P(l)
-                llp1 = lfacs(l)
-
-                fac1 = (1 - x)
-                fac2 = (1 + x)
-                fac = fac1/fac2
-
-                d_11(l) = fac1*dP(l)/llp1 + P(l)
-                d_m11(l) = fac2*dP(l)/llp1 - P(l)
-
-                sigmasq = sigmasq + (1 - d_11(l))*Cphil3(l)
-                Cg2 = Cg2 + d_m11(l)*Cphil3(l)
-
-                d_22(l) = (((4*x - 8)/fac2 + llp1)*P(l) &
-                    + 4*fac*(fac2 + (x - 2)/llp1)*dP(l))/lfacs2(l)
-
-                ! For small theta use Taylor expansion for better stability (thanks Pavel Motloch)
-                if (theta > theta_cut(l)) then
-                    d_2m2(l) = ((llp1 - (4*x + 8)/fac1)*P(l) &
-                        + 4/fac*(-fac1 + (x + 2)/llp1)*dP(l))/lfacs2(l)
-                else
-                    d_2m2(l) = lfacs(l)*lfacs2(l)*theta**4*(1._dl/384._dl &
-                        - (3._dl*lfacs(l) - 8._dl)/23040._dl*theta**2)
-                end if
-
-                d_20(l) = (2*x*dP(l) - llp1*P(l))/lrootfacs(l)
-
-            end do
-
-            corr = 0._dl
-            do j = 1, jmax
-                l = ls(j)
-
-                fac1 = (1 - x)
-                fac2 = (1 + x)
-                llp1 = lfacs(l)
-
-                rootllp1 = roots(l)*roots(l + 1)
-                rootfac1 = roots(l + 2)*roots(l - 1)
-                rootfac2 = roots(l + 3)*roots(l - 2)
-
-                llp1 = lfacs(l)
-                dm11 = d_m11(l)
-                d11 = d_11(l)
-                if (l < 2) then
-                    d2m2 = 0
-                    d22 = 0
-                    d20 = 0
-                    d1m2 = 0
-                    d12 = 0
-                else
-                    d2m2 = d_2m2(l)
-                    d22 = d_22(l)
-                    d20 = d_20(l)
-                    d1m2 = sinth/rootfac1*(dP(l) - 2/fac1*dm11)
-                    d12 = sinth/rootfac1*(dP(l) - 2/fac2*d11)
-                end if
-                if (l < 3) then
-                    d1m3 = 0
-                    d2m3 = 0
-                    d3m3 = 0
-                    d13 = 0
-                    d23 = 0
-                    d33 = 0
-                else
-                    sinfac = 4/sinth
-                    d1m3 = (-(x + 0.5_dl)*d1m2*sinfac - lfacs2(l)*dm11/rootfac1)/rootfac2
-                    d2m3 = (-fac2*d2m2*sinfac - rootfac1*d1m2)/rootfac2
-                    d3m3 = (-(x + 1.5_dl)*d2m3*sinfac - rootfac1*d1m3)/rootfac2
-                    d13 = ((x - 0.5_dl)*d12*sinfac - lfacs2(l)*d11/rootfac1)/rootfac2
-                    d23 = (-fac1*d22*sinfac + rootfac1*d12)/rootfac2
-                    d33 = (-(x - 1.5_dl)*d23*sinfac - rootfac1*d13)/rootfac2
-                end if
-                if (l < 4) then
-                    d04 = 0
-                    d2m4 = 0
-                    d4m4 = 0
-                    rootfac3 = 0
-                else
-                    rootfac3 = roots(l - 3)*roots(l + 4)
-                    d04 = ((-llp1 + (18*x**2 + 6)/sinth**2)*d20 - &
-                        6*x*lfacs2(l)*dP(l)/lrootfacs(l))/(rootfac2*rootfac3)
-                    d2m4 = (-(6*x + 4)*d2m3/sinth - rootfac2*d2m2)/rootfac3
-                    d4m4 = (-7/5._dl*(llp1 - 6)*d2m2 + &
-                        12/5._dl*(-llp1 + (9*x + 26)/fac1)*d3m3)/(llp1 - 12)
-                end if
-
-                ! Non perturbative isotropic integrals
-                ! these are approx, but extremely good approximations
-                X000 = exp(-llp1*sigmasq/4)
-                if (approx) then
-
-                    X022 = X000
-                    X220 = rootllp1**2/4*X000
-                    X121 = -0.5_dl*rootllp1*X000
-                    X132 = -0.5_dl*rootllp1*X000
-                    X242 = 0.25_dl*rootllp1**2*X022
-
-                    dX000 = -llp1/4*X000
-                    dX022 = -llp1/4*X022
-                else
-                    X022 = X000*(1 + sigmasq) ! exp(-(llp1-4)*sigmasq/4)
-                    X220 = lrootfacs(l)/4*X000
-                    X121 = -0.5_dl*rootfac1*X000
-                    X132 = -0.5_dl*rootfac2*X000
-                    X242 = 0.25_dl*rootfac2*rootfac3*X022
-
-                    dX000 = -llp1/4*X000
-                    dX022 = (1 - llp1/4)*X022
-                end if
-                ! second order
-                ! TT
-                fac1 = dX000**2
-                fac3 = X220**2
-                Cg2sq = Cg2**2
-
-                ! Here we drop terms in Cgt which are down by powers of l
-                ! Approx good to 1e-4 level
-                fac = ((X000**2 - 1) + Cg2sq*fac1)*P(l) + Cg2sq*fac3*d2m2 &
-                    + 8/llp1*fac1*Cg2*dm11
-
-                if (l > 15) then
-                    sc = real(interp_fac, dl)
-                else
-                    sc = 1._dl
-                end if
-                corr(1) = corr(1) + sc*CTT(l)*fac
-
-                fac2 = (Cg2*dX022)**2 + (X022**2 - 1)
-                ! Q+U
-                fac = 2*Cg2*X121*X132*d13 + fac2*d22 + Cg2sq*X242*X220*d04
-
-                corr(2) = corr(2) + sc*CEE(l)*fac
-
-                ! Q-U
-                fac = (fac3*P(l) + X242**2*d4m4)*Cg2sq/2 &
-                    + Cg2*(X121**2*dm11 + X132**2*d3m3) + fac2*d2m2
-
-                corr(3) = corr(3) + sc*CEE(l)*fac
-
-                ! TE
-                fac = (X000*X022 - 1)*d20 + &
-                    2*dX000*Cg2*(X121*d11 + X132*d1m3)/rootllp1 &
-                    + Cg2sq*(X220/2*d2m4*X242 + (fac3/2 + dX022*dX000)*d20)
-
-                corr(4) = corr(4) + sc*CTE(l)*fac
-
-            end do
-
-            if (short_integral_range .and. i > npoints - apodize_point_width) then
-                ! taper the end to help prevent ringing
-                taper = real(npoints - i, dl)/real(apodize_point_width, dl)
-                taper = max(0._dl, min(1._dl, taper))
-                taper = taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
-                corr = corr*taper
-            end if
-
-            do l = lmin, CLout%lmax_lensed
-                ! theta factors were put in earlier (already in corr)
-
-                lens_contrib(C_Temp, l, thread_ix) = lens_contrib(C_Temp, l, thread_ix) + &
-                    corr(1)*P(l)*sinth
-
-                T2 = corr(2)*d_22(l)
-                T4 = corr(3)*d_2m2(l)
-
-                lens_contrib(CT_E, l, thread_ix) = lens_contrib(CT_E, l, thread_ix) + &
-                    (T2 + T4)*halfsinth
-                lens_contrib(CT_B, l, thread_ix) = lens_contrib(CT_B, l, thread_ix) + &
-                    (T2 - T4)*halfsinth
-
-                lens_contrib(CT_Cross, l, thread_ix) = lens_contrib(CT_Cross, l, thread_ix) + &
-                    corr(4)*d_20(l)*sinth
-
-            end do
-
-        end do
-        !$OMP END DO
-        !$OMP END PARALLEL
-
-        do l = lmin, CLout%lmax_lensed
-            corr = 0._dl
-            do thread_ix = 1, size(lens_contrib, 3)
-                corr = corr + lens_contrib(:, l, thread_ix)
-            end do
-            ! sign from d(cos theta) = -sin theta dtheta
-            fac = l*(l + 1)/OutputDenominator*dtheta*const_twopi
-            CLout%Cl_lensed(l, CT_Temp) = corr(CT_Temp)*fac + CL%Cl_scalar(l, C_Temp)
-            CLout%Cl_lensed(l, CT_E) = corr(CT_E)*fac + CL%Cl_scalar(l, C_E)
-            CLout%Cl_lensed(l, CT_B) = corr(CT_B)*fac
-            CLout%Cl_lensed(l, CT_Cross) = corr(CT_Cross)*fac + CL%Cl_scalar(l, C_Cross)
-
-        end do
-
-        if (DebugMsgs) call Timer%WriteTime('Time for corr lensing')
-    end associate
-
-    end subroutine CorrFuncFullSkyApodized
-
-    subroutine CorrFuncFullSky(State, CL, CLout, CPP, lmin, lmax)
-    ! Full Gauss-Legendre implementation matching camb.correlations.lensed_cls,
-    ! with the same high-L template extension used by the standard Fortran code.
-    ! Uses the non-perturbative isotropic term with 2nd order expansion in C_{gl,2},
-    ! with no interpolation or sub-sampling in theta or l (unlike CorrFuncFullSkyApodized).
-    ! The correlation functions are xi_TT (spins 0,0), xi_+ and xi_- (2,2 and 2,-2, from EE) and xi_TE (2,0),
-    ! computed by LensedSpinCorrelationTransforms.
-    class(CAMBdata), target :: State
-    type(TCLdata) :: CL, CLout
-    real(dl) :: CPP(0:State%CP%Max_l) ! [L(L+1)]^2 C_L_phi_phi/2pi
-    integer, intent(in) :: lmin, lmax
-    integer, parameter :: nchannels = 4
-    integer, parameter :: channel_u(nchannels) = [0, 2, 2, 2], channel_v(nchannels) = [0, 2, -2, 0]
-    integer :: l, lmax_phi
-    real(dl) :: fac
-    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:), source(:, :), transforms(:, :)
-
-    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
-    lmax_phi = LensingPhiLmax(lmax)
-    allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax), CTE(lmin:lmax), CEE(lmin:lmax))
-    call InitLensedClArrays(State, CLout, lmin)
-
-    ! Taper the reionization-bump EE out of the kernel in the truncated mode: its
-    ! low-L lensed BB contribution is otherwise window-sensitive (does not converge
-    ! with the integration range for high tau). The full-range AccurateBB=T mode
-    ! keeps it. Matches python lensed_cls with low_l_ee_taper=True.
-    call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax_phi, .not. State%CP%Accuracy%AccurateBB, .false., &
-        CPP, Cphil3, CTT, CEE, CTE)
-    if (global_error_flag /= 0) return
-
-    allocate(source(nchannels, 0:lmax), source=0._dl)
-    source(1, lmin:) = CTT
-    do l = max(2, lmin), lmax
-        source(2:3, l) = CEE(l)
-        source(4, l) = CTE(l)
-    end do
-    allocate(transforms(0:CLout%lmax_lensed, nchannels))
-    call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, lmax, &
-        lmax_phi, CLout%lmax_lensed, transforms)
-
-    if (lmin <= 1 .and. CLout%lmax_lensed >= 1) then
-        CLout%Cl_lensed(1, CT_Temp) = transforms(1, 1)*2._dl*const_twopi/OutputDenominator &
-            + CL%Cl_scalar(1, C_Temp)
-        CLout%Cl_lensed(1, CT_E) = CL%Cl_scalar(1, C_E)
-        CLout%Cl_lensed(1, CT_B) = 0._dl
-        CLout%Cl_lensed(1, CT_Cross) = CL%Cl_scalar(1, C_Cross)
-    end if
-    do l = max(2, lmin), CLout%lmax_lensed
-        fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
-        CLout%Cl_lensed(l, CT_Temp) = transforms(l, 1)*fac + CL%Cl_scalar(l, C_Temp)
-        CLout%Cl_lensed(l, CT_E) = (transforms(l, 2) + transforms(l, 3))/2*fac + CL%Cl_scalar(l, C_E)
-        CLout%Cl_lensed(l, CT_B) = (transforms(l, 2) - transforms(l, 3))/2*fac
-        CLout%Cl_lensed(l, CT_Cross) = transforms(l, 4)*fac + CL%Cl_scalar(l, C_Cross)
-    end do
-
-    end subroutine CorrFuncFullSky
-
-    subroutine CorrFuncFlatSky(State)
-    ! Do flat sky approx partially non-perturbative lensing, lensing_method=2
-    class(CAMBdata), target :: State
-    integer l, i
-    integer :: npoints, lmax
-    real(dl) Cgl2, sigmasq, theta
-    real(dl) dtheta
-    real(dl) dbessfac, fac, fac1, fac2, C2term, expsig, corr(4)
-    real(dl), allocatable :: Bessel(:, :)
-    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:), lfacs(:)
-    real(dl) CPP(0:State%CP%Max_l)
-    integer b_lo, ix
-    real(dl) T2, T4, a0, b0
-    real(dl) LensAccuracyBoost
-    real(dl), allocatable, dimension(:, :, :) :: lens_contrib(:, :, :)
-    integer, parameter :: bess_need(4) = [0, 2, 4, 6]
-    integer thread_ix
-    type(TTimer) :: Timer
-
-    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
-
-    associate(CP => State%CP, CL => State%CLdata, lmin => State%CP%Min_l)
-
-        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
-
-        ! Extend the l sums above CP%Max_l using the high-L template, as in the curved-sky
-        ! routines, so lmax_lensed can use the same margin as the curved-sky methods
-        lmax = LensingExtrapLmax(State)
-        call InitLensedClArrays(State, CL, lmin)
-        allocate(Cphil3(lmin:lmax), CTT(lmin:lmax), CEE(lmin:lmax), CTE(lmin:lmax), lfacs(lmin:lmax))
-
-        npoints = LensingSampleLmax(State)*2
-        if (CP%Accuracy%AccurateBB) npoints = npoints*2
-
-        dtheta = const_pi/npoints
-        if (.not. CP%Accuracy%AccurateBB) then
-            npoints = int(npoints/32*min(32._dl, LensAccuracyBoost))
-            ! OK for TT, EE, TE but inaccurate for low l BB
-            ! this induces high frequency ringing on very small scales
-        end if
-
-        call GetBessels(npoints*dtheta*lmax)
-
-        if (DebugMsgs) call Timer%Start()
-
-        dbessfac = dbessel**2/6
-
-        thread_ix = 1
-        !$  thread_ix = OMP_GET_MAX_THREADS()
-        allocate(lens_contrib(4, CL%lmax_lensed, thread_ix), source=0._dl)
-
-        call SetLensingPotentialSpectrum(State, CPP)
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax, lmax, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
-        if (global_error_flag /= 0) return
-
-        do l = lmin, lmax
-            lfacs(l) = l**2*0.5_dl
-        end do
-
-        !$OMP PARALLEL DEFAULT(SHARED), &
-        !$OMP PRIVATE(theta, sigmasq, cgl2, b_lo, a0, b0, fac, fac1, fac2), &
-        !$OMP PRIVATE(Bessel, ix, corr, expsig, C2term, T2, T4, i, l, thread_ix)
-        thread_ix = 1
-        !$ thread_ix = OMP_GET_THREAD_NUM() + 1
-        allocate(Bessel(lmin:lmax, 0:maxbessel))
-        !$OMP DO
-        do i = 1, npoints - 1
-
-            theta = i*dtheta
-            sigmasq = 0
-            Cgl2 = 0
-            fac = theta/dbessel
-
-            do l = lmin, lmax
-
-                ! Interpolate the Bessel functions, and compute sigma^2 and C_{gl,2}
-                b0 = l*fac
-                b_lo = int(b0) + 1
-                a0 = b_lo - b0
-                b0 = 1._dl - a0
-                fac1 = a0*b0*dbessfac
-                fac2 = fac1*(a0 - 2)
-                fac1 = fac1*(b0 - 2)
-
-                do ix = 1, size(bess_need)
-                    Bessel(l, bess_need(ix)) = a0*Bess(b_lo, bess_need(ix)) + b0*Bess(b_lo + 1, bess_need(ix)) &
-                        + fac1*ddBess(b_lo, bess_need(ix)) + fac2*ddBess(b_lo + 1, bess_need(ix))
-                end do
-                sigmasq = sigmasq + (1 - Bessel(l, 0))*Cphil3(l)
-                Cgl2 = Cgl2 + Bessel(l, 2)*Cphil3(l)
-
-            end do
-
-            ! Get difference between lensed and unlensed correlation function
-            corr = 0
-            do l = lmin, lmax
-                ! For 2nd order perturbative result use
-                !         expsig = 1 -sigmasq*l**2/2._dl
-                !         C2term = l**2*Cgl2/2._dl
-                fac = sigmasq*lfacs(l)
-                expsig = exp(-fac)
-                C2term = Cgl2*lfacs(l)
-                ! Put theta factor later  in here
-                fac1 = expsig*theta
-                fac2 = C2term*fac1
-                fac1 = fac1 - theta ! we want expsig-1 to get lensing difference
-
-                fac = fac1*Bessel(l, 0) + fac2*Bessel(l, 2)
-
-                ! TT
-                corr(1) = corr(1) + CTT(l)*fac
-
-                ! Q + U
-                corr(2) = corr(2) + CEE(l)*fac
-                fac2 = fac2*0.5_dl
-                ! Q-U
-                corr(3) = corr(3) + CEE(l)* &
-                    (fac1*Bessel(l, 4) + fac2*(Bessel(l, 2) + Bessel(l, 6)))
-                ! Cross
-                corr(4) = corr(4) + CTE(l)* &
-                    (fac1*Bessel(l, 2) + fac2*(Bessel(l, 0) + Bessel(l, 4)))
-
-            end do
-
-            do l = lmin, CL%lmax_lensed
-                ! theta factors were put in earlier (already in corr)
-                lens_contrib(C_Temp, l, thread_ix) = lens_contrib(C_Temp, l, thread_ix) + &
-                    corr(1)*Bessel(l, 0)
-                T2 = corr(2)*Bessel(l, 0)
-                T4 = corr(3)*Bessel(l, 4)
-                lens_contrib(CT_E, l, thread_ix) = lens_contrib(CT_E, l, thread_ix) + T2 + T4
-                lens_contrib(CT_B, l, thread_ix) = lens_contrib(CT_B, l, thread_ix) + T2 - T4
-                lens_contrib(CT_Cross, l, thread_ix) = lens_contrib(CT_Cross, l, thread_ix) + &
-                    corr(4)*Bessel(l, 2)
-            end do
-
-        end do
-        !$OMP END DO
-        deallocate(Bessel)
-        !$OMP END PARALLEL
-
-        do l = lmin, CL%lmax_lensed
-            corr = 0._dl
-            do thread_ix = 1, size(lens_contrib, 3)
-                corr = corr + lens_contrib(:, l, thread_ix)
-            end do
-            fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator*dtheta
-            CL%Cl_lensed(l, CT_Temp) = corr(CT_Temp)*fac + CL%Cl_scalar(l, CT_Temp)
-            CL%Cl_lensed(l, CT_Cross) = corr(CT_Cross)*fac + CL%Cl_scalar(l, C_Cross)
-            fac = fac/2 ! (factor of 1/2 should have been in T2+/-T4 above
-            CL%Cl_lensed(l, CT_E) = corr(CT_E)*fac + CL%Cl_scalar(l, CT_E)
-            CL%Cl_lensed(l, CT_B) = corr(CT_B)*fac
-        end do
-
-        deallocate(lens_contrib)
-
-        if (DebugMsgs) call Timer%WriteTime('Time for corr lensing')
-    end associate
-
-    end subroutine CorrFuncFlatSky
-
-    subroutine GetFlatSkyCGrads(State, lmax, CGrads)
-    type(CAMBdata) :: State
-    integer, intent(in) :: lmax
-    integer, parameter :: ncorr = 8
-    real(dl) :: CGrads(ncorr, 0:lmax)
-    real(dl) CPP(0:State%CP%Max_l)
-
-    call SetLensingPotentialSpectrum(State, CPP)
-    call GetFlatSkyCGradsWithSpectrum(State, CPP, lmax, CGrads)
-
-    end subroutine GetFlatSkyCGrads
-
-    subroutine GetFlatSkyCGradsWithSpectrum(State, CPP, lmax, CGrads)
-    ! Do flat sky approx calculation of gradient spectra C^(T\grad T) etc.
-    ! See Appendix C of https://arxiv.org/abs/1101.2234 for the first six spectra, and
-    ! Appendix B of https://arxiv.org/abs/1906.08760 for the last two.
-    ! Accurate to O(C_{gl,2}^2) for the first four spectra, O(C_{gl,2}) for the others
-    !
-    ! Sign convention for the transverse ("perp") spectra: the perpendicular parts of
-    ! (C16) and (C17) are defined with the transverse covector eps_{ji} l^j (eps_{12}=+1).
-    ! Projecting (C13) and (C14) on that direction gives an overall -2pi in both (C20) and
-    ! (C22); the printed (C20) has +2pi, which is a typo (it is inconsistent with (C22),
-    ! which is derived identically). Both perp outputs here follow the corrected
-    ! Appendix C definitions. Before CAMB 2.1.0 both columns had the opposite overall sign: PP\perp
-    ! followed the printed (C20), and TP\perp had an extra minus sign in the code (corr(5), corr(6) below).
-    type(CAMBdata), target :: State
-    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
-    integer, intent(in) :: lmax
-    integer, parameter :: ncorr = 8
-    real(dl) :: CGrads(ncorr, 0:lmax)
-    integer l, i
-    integer :: npoints, lmax_sum
-    real(dl) Cgl2, sigmasq, theta
-    real(dl) dtheta
-    real(dl) dbessfac, fac, fac1, fac2, C2term, expsig, corr(ncorr)
-    real(dl), allocatable :: Bessel(:, :)
-    real(dl), allocatable :: Cphil3(:), CTT(:), CTE(:), CEE(:), lfacs(:)
-    integer b_lo, ix
-    real(dl) T2, T4, a0, b0
-    real(dl) LensAccuracyBoost
-    real(dl), allocatable, dimension(:, :, :) :: lens_contrib(:, :, :)
-    integer, parameter :: bess_need(8) = [0, 1, 2, 3, 4, 5, 7, 9]
-    integer thread_ix
-    type(TTimer) :: Timer
-
-    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
-
-    associate(CP => State%CP, CL => State%CLdata, lmin => State%CP%Min_l)
-
-        CGrads = 0
-        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
-
-        ! Extend the l sums above CP%Max_l using the high-L template, as in the curved-sky
-        ! routines, so results near CL%lmax_lensed are not sensitive to Max_l
-        lmax_sum = LensingExtrapLmax(State)
-        allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), &
-            CTE(lmin:lmax_sum), lfacs(lmin:lmax_sum))
-
-        npoints = nint(LensingSampleLmax(State)*4*LensAccuracyBoost)
-
-        dtheta = const_pi/npoints
-
-        call GetBessels(npoints*dtheta*lmax_sum)
-
-        if (DebugMsgs) call Timer%Start()
-
-        dbessfac = dbessel**2/6
-
-        thread_ix = 1
-        !$  thread_ix = OMP_GET_MAX_THREADS()
-        allocate(lens_contrib(ncorr, CL%lmax_lensed, thread_ix), source=0._dl)
-
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_sum, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
-        if (global_error_flag /= 0) return
-
-        do l = lmin, lmax_sum
-            lfacs(l) = l**2*0.5_dl
-        end do
-
-        !$OMP PARALLEL DEFAULT(SHARED), &
-        !$OMP PRIVATE(theta, sigmasq, cgl2, b_lo, a0, b0, fac, fac1, fac2), &
-        !$OMP PRIVATE(Bessel, ix, corr, expsig, C2term, T2, T4, i, l, thread_ix)
-        thread_ix = 1
-        !$ thread_ix = OMP_GET_THREAD_NUM() + 1
-        allocate(Bessel(lmin:lmax_sum, 0:maxbessel))
-        !$OMP DO
-        do i = 1, npoints - 1
-
-            theta = i*dtheta
-            sigmasq = 0
-            Cgl2 = 0
-            fac = theta/dbessel
-
-            do l = lmin, lmax_sum
-
-                ! Interpolate the Bessel functions, and compute sigma^2 and C_{gl,2}
-                b0 = l*fac
-                b_lo = int(b0) + 1
-                a0 = b_lo - b0
-                b0 = 1._dl - a0
-                fac1 = a0*b0*dbessfac
-                fac2 = fac1*(a0 - 2)
-                fac1 = fac1*(b0 - 2)
-
-                do ix = 1, size(bess_need)
-                    Bessel(l, bess_need(ix)) = a0*Bess(b_lo, bess_need(ix)) + b0*Bess(b_lo + 1, bess_need(ix)) &
-                        + fac1*ddBess(b_lo, bess_need(ix)) + fac2*ddBess(b_lo + 1, bess_need(ix))
-                end do
-                sigmasq = sigmasq + (1 - Bessel(l, 0))*Cphil3(l)
-                Cgl2 = Cgl2 + Bessel(l, 2)*Cphil3(l)
-
-            end do
-
-            ! Get difference between lensed and unlensed correlation function
-            corr = 0
-            do l = lmin, lmax_sum
-                ! For 2nd order perturbative result use
-                !         expsig = 1 -sigmasq*l**2/2._dl
-                !         C2term = l**2*Cgl2/2._dl
-                fac = sigmasq*lfacs(l)
-                expsig = exp(-fac)
-                C2term = Cgl2*lfacs(l)
-                ! Put theta factor later  in here
-                fac1 = expsig*theta
-                fac2 = C2term*fac1
-                fac1 = fac1 - theta ! we want expsig-1 to get lensing difference
-
-                fac = -(l*theta)*(fac1*Bessel(l, 1) + fac2*(Bessel(l, 3) - Bessel(l, 1))/2 &
-                    + (Bessel(l, 5) - Bessel(l, 3) + 2*Bessel(l, 1))/8*fac2*C2term)
-
-                ! Tgrad T
-                corr(1) = corr(1) + CTT(l)*fac
-
-                ! \gradT\cdot\grad T
-                corr(7) = corr(7) + CTT(l)*l**2*(fac1*Bessel(l, 0) + fac2*Bessel(l, 2))
-                ! \gradT_{<a}\grad T_{b>}
-                corr(8) = corr(8) + CTT(l)*l**2*(fac1*Bessel(l, 2) + fac2/2*(Bessel(l, 0) + Bessel(l, 4)))
-
-                ! chi_+, from <grad P P^*>; C^EE + C^BB, with unlensed B zero here
-                corr(2) = corr(2) + CEE(l)*fac
-                fac2 = fac2*0.5_dl
-
-                corr(3) = corr(3) - CEE(l)*(l*theta)*(fac1*(Bessel(l, 5)) + &
-                    fac2*(Bessel(l, 3) + Bessel(l, 7)) + fac2*C2term*(Bessel(l, 1) + Bessel(l, 9) + 2*Bessel(l, 5))/4)
-
-                corr(4) = corr(4) + CEE(l)*(l*theta)*(fac1*(Bessel(l, 3)) + &
-                    fac2*(Bessel(l, 1) + Bessel(l, 5)) + fac2*C2term*(-Bessel(l, 1) + Bessel(l, 7) + 2*Bessel(l, 3))/4)
-
-                corr(5) = corr(5) + CTE(l)*(l*theta)*(fac1*(Bessel(l, 3)) + &
-                    fac2*(Bessel(l, 5) + Bessel(l, 1)))
-
-                corr(6) = corr(6) - CTE(l)*(l*theta)*(fac1*(Bessel(l, 1)) + &
-                    fac2*(Bessel(l, 3) - Bessel(l, 1)))
-
-            end do
-
-            do l = lmin, CL%lmax_lensed
-                ! theta factors were put in earlier (already in corr)
-
-                lens_contrib(1, l, thread_ix) = lens_contrib(1, l, thread_ix) - &
-                    corr(1)*Bessel(l, 1)/(l*theta)
-
-                lens_contrib(7, l, thread_ix) = lens_contrib(7, l, thread_ix) + &
-                    corr(7)*Bessel(l, 0)/(l**2)
-
-                lens_contrib(8, l, thread_ix) = lens_contrib(8, l, thread_ix) + &
-                    corr(8)*Bessel(l, 2)/(l**2)
-
-                T2 = -corr(2)*Bessel(l, 1)/(l*theta)
-                T4 = (corr(4)*(Bessel(l, 3)) - corr(3)*(Bessel(l, 5)))/(l*theta)/2
-                lens_contrib(2, l, thread_ix) = lens_contrib(2, l, thread_ix) + (T2 + T4)/2
-                lens_contrib(3, l, thread_ix) = lens_contrib(3, l, thread_ix) + (T2 - T4)/2
-
-                ! PP\perp, corrected (C20) (printed sign is a typo, see header)
-                lens_contrib(4, l, thread_ix) = lens_contrib(4, l, thread_ix) - &
-                    (corr(4)*(Bessel(l, 3)) + corr(3)*(Bessel(l, 5)))/(l*theta)/2
-
-                ! T\grad E, (C21)
-                lens_contrib(5, l, thread_ix) = lens_contrib(5, l, thread_ix) + &
-                    (corr(5)*Bessel(l, 3) - corr(6)*(Bessel(l, 1)))/(l*theta)/2
-                ! TP\perp, (C22); corr(5), corr(6) already carry the minus sign of (C14)
-                lens_contrib(6, l, thread_ix) = lens_contrib(6, l, thread_ix) + &
-                    (corr(5)*Bessel(l, 3) + corr(6)*(Bessel(l, 1)))/(l*theta)/2
-            end do
-
-        end do
-        !$OMP END DO
-        deallocate(Bessel)
-        !$OMP END PARALLEL
-
-        do l = lmin, min(CL%lmax_lensed, lmax)
-            corr = 0._dl
-            do thread_ix = 1, size(lens_contrib, 3)
-                corr = corr + lens_contrib(:, l, thread_ix)
-            end do
-            fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator*dtheta
-            CGrads(1, l) = corr(1)*fac + CL%Cl_scalar(l, CT_Temp)
-            CGrads(2, l) = corr(2)*fac + CL%Cl_scalar(l, CT_E)
-            CGrads(3, l) = corr(3)*fac ! BB
-            CGrads(4, l) = corr(4)*fac ! PP_perp, no unlensed part
-            CGrads(5, l) = corr(5)*fac + CL%Cl_scalar(l, C_Cross)
-            CGrads(6, l) = corr(6)*fac ! TP_perp, no unlensed part
-            CGrads(7, l) = corr(7)*fac + CL%Cl_scalar(l, CT_Temp)
-            CGrads(8, l) = corr(8)*fac + CL%Cl_scalar(l, CT_Temp)
-        end do
-
-        deallocate(lens_contrib)
-
-        if (DebugMsgs) call Timer%WriteTime('Time for GetFlatSkyCGrads')
-    end associate
-
-    end subroutine GetFlatSkyCGradsWithSpectrum
-
-    subroutine GetFullSkyCGrads(State, lmax, CGrads)
-    type(CAMBdata) :: State
-    integer, intent(in) :: lmax
-    real(dl) :: CGrads(8, 0:lmax)
-    real(dl) CPP(0:State%CP%Max_l)
-
-    call SetLensingPotentialSpectrum(State, CPP)
-    call GetFullSkyCGradsWithSpectrum(State, CPP, lmax, CGrads)
-
-    end subroutine GetFullSkyCGrads
-
     pure subroutine CanonicalWignerIndices(m, mp, a, b, phase)
     ! d^l_{m mp} = phase * d^l_{a b} with a = max(|m|,|mp|) >= 0, using
     ! d_{m mp} = (-1)^(m-mp) d_{mp m} = (-1)^(m-mp) d_{-m,-mp} = d_{-mp,-m}
@@ -1453,10 +654,8 @@
 
     end subroutine CanonicalWignerIndices
 
-    subroutine LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, &
-        lmax_sum, lmax_phi, lmax_out, transforms)
-    ! Shared kernel of the curved-sky correlation-function lensing (CorrFuncFullSky, GetFullSkyCGrads,
-    ! GetFullSkyCGradGrads).
+    subroutine LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, flat_sky, source, Cphil3, &
+        lmin, lmax_sum, lmax_phi, lmax_out, transforms)
     ! For each channel c with spins (u, v) = (channel_u(c), channel_v(c)) the lensed-minus-unlensed correlation
     ! function is
     !   chi_c(beta) = sum_l source(c, l) [ (exp(-l(l + 1) sigma^2/2) (1 + A^2/4) - 1) d^l_{uv}
@@ -1468,9 +667,11 @@
     ! Returns transforms(L, c) = sum_i w_i chi_c(beta_i) d^L_{uv}(beta_i) over the
     ! Gauss-Legendre points (with weights w_i), for beta < pi/32 with a taper unless AccurateBB.
     ! The Wigner d^l_{ab} are generated by three-term recurrences in l, for blocks of points at once.
+    ! The flat-sky limit is the same with d^l_{ab}(beta) -> J_{b-a}(l beta), l(l+1) -> l^2 and sin(beta) -> beta.
     type(CAMBdata), target :: State
     integer, intent(in) :: nchannels, lmin, lmax_sum, lmax_phi, lmax_out
     integer, intent(in) :: channel_u(nchannels), channel_v(nchannels)
+    logical, intent(in) :: flat_sky
     real(dl), intent(in) :: source(nchannels, 0:lmax_sum), Cphil3(lmin:lmax_phi)
     real(dl), intent(out) :: transforms(0:lmax_out, nchannels)
     integer, parameter :: nblock = 32 ! integration points processed together (vectorized)
@@ -1483,8 +684,9 @@
     integer, allocatable :: pair_a(:), pair_b(:)
     real(dl) :: pair_phase(nchannels, -2:2), phase, w(-2:2)
     real(dl) :: LensAccuracyBoost, sampling_factor, range_fac, theta_max, xmin, xtaper_start, apodize_theta_width
-    real(dl) :: theta, taper, fac, sigma2_highl
-    real(dl), dimension(nblock) :: x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2
+    real(dl) :: taper, fac, sigma2_highl
+    real(dl), dimension(nblock) :: x, theta, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso
+    real(dl), dimension(nblock) :: k0, k1, k2
     real(dl), allocatable :: xvals(:), weights(:)
     real(dl), allocatable :: lfacs(:), pair_norm(:), rec_x(:, :), rec_c(:, :), rec_b(:, :), d(:, :, :), chi(:, :)
     real(dl), allocatable :: defl_x(:), defl_c(:), defl_b(:)
@@ -1524,7 +726,7 @@
 
     allocate(lfacs(0:lmax_sum))
     do l = 0, lmax_sum
-        lfacs(l) = real(l, dl)*(l + 1)
+        lfacs(l) = LFactor(l, flat_sky)
     end do
 
     ! The kernel needs d^l_{u+n,v-n}, |n| <= 2, for each channel; map these to distinct canonical d^l_{ab}, a >= |b|,
@@ -1535,6 +737,10 @@
     do c = 1, nchannels
         do n = -2, 2
             call CanonicalWignerIndices(channel_u(c) + n, channel_v(c) - n, a, b, phase)
+            if (flat_sky) then
+                a = a - b ! only the difference matters, see FlatRow
+                b = 0
+            end if
             pair_phase(c, n) = phase
             call AddPair(a, b, pair_ix(c, n))
         end do
@@ -1572,6 +778,8 @@
     lmax_defl = min(lmax_phi, npoints)
     sigma2_highl = sum(Cphil3(lmax_defl + 1:lmax_phi))
 
+    if (flat_sky) call GetBessels(theta_max*max(lmax_sum, lmax_defl))
+
     ! The same recurrence for d^l_{11} (and d^l_{1,-1}, with defl_c -> -defl_c), for sigma^2 and C_gl,2
     allocate(defl_x(1:lmax_defl), defl_c(1:lmax_defl), defl_b(1:lmax_defl))
     do l = 1, lmax_defl
@@ -1602,7 +810,7 @@
     !$OMP PRIVATE(l, i, j, c, p, k, s, ib, group, w, ix, theta, taper, fac, d, chi, d11, dm11), &
     !$OMP PRIVATE(x, weight, cos_half, sin_half, sigma2, Cg2, expsig, expl, facexp, aniso, k0, k1, k2), &
     !$OMP SHARED(nchannels, lmin, lmax_sum, lmax_defl, lmax_out, imin, npoints, nblocks, ngroups, xvals, weights), &
-    !$OMP SHARED(Cphil3, sigma2_highl, lfacs, source, defl_x, defl_c, defl_b), &
+    !$OMP SHARED(flat_sky, Cphil3, sigma2_highl, lfacs, source, defl_x, defl_c, defl_b), &
     !$OMP SHARED(npairs, amax, pair_a, pair_b, pair_ix, pair_phase, pair_norm, rec_x, rec_c, rec_b), &
     !$OMP SHARED(nout, out_pair, lens_contrib, theta_max, apodize_theta_width, xtaper_start)
     ! d(:, p, mod(l, 2)) holds d^l_{ab}(x) for pair p, the other slot d^{l-1}_{ab}
@@ -1616,9 +824,10 @@
                 x(j) = xvals(i)
                 weight(j) = weights(i)
                 if (imin + (ib - 1)*nblock + j - 1 > npoints) weight(j) = 0._dl
+                theta(j) = acos(x(j))
+                if (flat_sky) weight(j) = weight(j)*theta(j)/sin(theta(j))
                 if (apodize_theta_width > 0._dl .and. x(j) < xtaper_start) then
-                    theta = acos(x(j))
-                    taper = max(0._dl, min(1._dl, (theta_max - theta)/apodize_theta_width))
+                    taper = max(0._dl, min(1._dl, (theta_max - theta(j))/apodize_theta_width))
                     weight(j) = weight(j)*taper**3*(10._dl + taper*(-15._dl + 6._dl*taper))
                 end if
             end do
@@ -1634,7 +843,10 @@
             Cg2 = 0._dl
             do l = 1, lmax_defl
                 s = mod(l, 2)
-                if (l > 1) then
+                if (flat_sky) then
+                    call BesselRow(0, l*theta, d11(:, s))
+                    call BesselRow(2, l*theta, dm11(:, s))
+                else if (l > 1) then
                     do j = 1, nblock
                         d11(j, s) = (defl_x(l - 1)*x(j) + defl_c(l - 1))*d11(j, 1 - s) + defl_b(l - 1)*d11(j, s)
                         dm11(j, s) = (defl_x(l - 1)*x(j) - defl_c(l - 1))*dm11(j, 1 - s) + defl_b(l - 1)*dm11(j, s)
@@ -1651,11 +863,20 @@
             d = 0._dl
             chi = 0._dl
             expsig = exp(-sigma2)
+            facexp = 1._dl ! exp(-l(l+1) sigma^2/2) (or exp(-l^2 sigma^2/2)) by recurrence
             expl = 1._dl
-            facexp = 1._dl ! exp(-l(l+1) sigma^2/2) by recurrence
+            if (flat_sky) expl = exp(sigma2/2)
             do l = 0, lmax_sum
                 s = mod(l, 2)
                 if (l > 0) then
+                    expl = expl*expsig
+                    facexp = facexp*expl
+                end if
+                if (flat_sky) then
+                    do p = 1, npairs
+                        call FlatRow(p, l, theta, d(:, p, s))
+                    end do
+                else if (l > 0) then
                     ! rec_* vanish for l <= a, so this keeps d^l_{ab} = 0 until it is seeded at l = a
                     ! (explicit loops over j: array syntax with d on both sides is several times slower)
                     do p = 1, npairs
@@ -1664,10 +885,8 @@
                                 + rec_b(p, l - 1)*d(j, p, s)
                         end do
                     end do
-                    expl = expl*expsig
-                    facexp = facexp*expl
                 end if
-                if (l <= amax) then
+                if (l <= amax .and. .not. flat_sky) then
                     do p = 1, npairs
                         if (l == pair_a(p)) d(:, p, s) = &
                             pair_norm(p)*cos_half**(l + pair_b(p))*sin_half**(l - pair_b(p))
@@ -1701,6 +920,10 @@
                 s = mod(l, 2)
                 do k = 1, nout
                     p = out_pair(k)
+                    if (flat_sky) then
+                        call FlatRow(p, l, theta, d(:, p, s))
+                        cycle
+                    end if
                     if (l > 0) then
                         do j = 1, nblock
                             d(j, p, s) = (rec_x(p, l - 1)*x(j) + rec_c(p, l - 1))*d(j, p, 1 - s) &
@@ -1748,580 +971,108 @@
 
     end subroutine AddPair
 
+    subroutine FlatRow(p, l, theta, row)
+    ! Flat-sky limit J_{b-a}(l theta) = (-1)^(a-b) J_{a-b}(l theta) of d^l_{ab} for pair p
+    integer, intent(in) :: p, l
+    real(dl), intent(in) :: theta(nblock)
+    real(dl), intent(out) :: row(nblock)
+
+    call BesselRow(pair_a(p) - pair_b(p), l*theta, row)
+    if (mod(pair_a(p) - pair_b(p), 2) /= 0) row = -row
+
+    end subroutine FlatRow
+
     end subroutine LensedSpinCorrelationTransforms
 
-    subroutine GetFullSkyCGradsWithSpectrum(State, CPP, lmax, CGrads)
-    ! Full-sky lensed gradient spectra: the eight spectra of GetFlatSkyCGradsWithSpectrum (same order, units and
-    ! sign conventions) from the curved-sky correlation-function method of CorrFuncFullSky (deflection variance
-    ! kept non-perturbatively, anisotropic deflection correlation C_{gl,2} to second order, exact Wigner d).
+    subroutine GetLensedCGrads(State, CPP, lmax, full_sky, CGrads)
+    ! Lensed gradient spectra C^(T\grad T) etc. for lensing potential CPP = [L(L+1)]^2 C_L_phi_phi/2pi.
+    ! See Appendix C of https://arxiv.org/abs/1101.2234 for the first six spectra, and Appendix B of
+    ! https://arxiv.org/abs/1906.08760 for the last two. Curved sky if full_sky, otherwise the flat-sky limit.
     !
     ! For a spin-s field X, the spin-raised and lowered derivatives eth X and ethbar X have spins s+1 and s-1 and
     ! harmonic coefficients kappa^+_{l,s} X_lm and kappa^-_{l,s} X_lm, with kappa^+_{l,s} = sqrt(l(l+1)-s(s+1)) and
     ! kappa^-_{l,s} = -sqrt(l(l+1)-s(s-1)). Remapped by the deflection of X, their lensed cross-spectra with Y,
     ! divided by kappa_L, give C^+_L and C^-_L, for X = T and the spin -2 polarization P^* = -(Q-iU) (harmonic
     ! coefficients E-iB; eth P^* has spin -1, ethbar P^* spin -3). Then C_par = (C^+ + C^-)/2 and
-    ! C_perp = (C^- - C^+)/2 are the full-sky versions of the Appendix C spectra of 1101.2234 (C_perp with the sign
-    ! of the printed Eq. C20 corrected, as in GetFlatSkyCGradsWithSpectrum). The last two columns are the lensed
+    ! C_perp = (C^- - C^+)/2 are the full-sky versions of the Appendix C spectra. The last two columns are the lensed
     ! spectra of eth T with eth T (trace) and with ethbar T (symmetric trace-free part), divided by L(L+1) and
-    ! -L(L+1) respectively, as in Appendix B of 1906.08760.
+    ! -L(L+1) respectively.
     !
-    ! Each lensed spectrum is a lensed spin correlation function chi_uv (u, v the spins of the two fields with
-    ! the sign convention of CorrFuncFullSky) transformed with d^L_{uv}; the lensed-minus-unlensed part is
-    ! integrated by Gauss-Legendre quadrature, over small angles only (with a taper) unless AccurateBB.
-    ! At L = 2 the spin -3 field ethbar P^* has no modes (kappa^-_2 = 0 for s = -2), so its channels are set
+    ! Sign convention for the transverse ("perp") spectra: the perpendicular parts of
+    ! (C16) and (C17) are defined with the transverse covector eps_{ji} l^j (eps_{12}=+1).
+    ! Projecting (C13) and (C14) on that direction gives an overall -2pi in both (C20) and
+    ! (C22); the printed (C20) has +2pi, which is a typo (it is inconsistent with (C22),
+    ! which is derived identically). Before CAMB 2.1.0 both columns had the opposite overall sign.
+    !
+    ! At L = 2 the full-sky spin -3 field ethbar P^* has no modes (kappa^-_2 = 0 for s = -2), so its channels are set
     ! equal to those of eth P^*: C_par = C^+ and C_perp = 0 there (C^- always enters responses times kappa^-_2).
     ! Polarization columns are zero at L < 2.
-    type(CAMBdata), target :: State
+    type(CAMBdata) :: State
     real(dl), intent(in) :: CPP(0:State%CP%Max_l)
     integer, intent(in) :: lmax
-    integer, parameter :: ncorr = 8, nchannels = 9
-    ! Channel spins (u, v) of the derivative field and the undifferentiated field
-    integer, parameter :: channel_u(nchannels) = [1, -1, -3, -1, -3, -1, -3, 1, 1]
-    integer, parameter :: channel_v(nchannels) = [0, 2, 2, -2, -2, 0, 0, 1, -1]
-    real(dl) :: CGrads(ncorr, 0:lmax)
-    integer :: lmin, l, lmax_sum, lmax_phi, lmax_out
-    real(dl) :: fac, corr(nchannels)
-    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CTE(:), lfacs(:), source(:, :), kappa_out(:, :)
-    real(dl), allocatable :: transforms(:, :)
-
-    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
-
-    associate(CP => State%CP, CL => State%CLdata)
-
-        lmin = CP%Min_l
-        CGrads = 0
-        lmax_sum = LensingExtrapLmax(State)
-        lmax_phi = LensingPhiLmax(lmax_sum)
-        lmax_out = min(CL%lmax_lensed, lmax)
-        allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_phi, .not. CP%Accuracy%AccurateBB, .false., &
-            CPP, Cphil3, CTT, CEE, CTE)
-        if (global_error_flag /= 0) return
-
-        ! Unlensed source spectra of the derivative fields, kappa_l C_l, and output normalization kappa_L
-        allocate(lfacs(0:lmax_sum), source(nchannels, 0:lmax_sum), kappa_out(nchannels, 0:lmax_out))
-        source = 0._dl
-        do l = 0, lmax_sum
-            lfacs(l) = real(l, dl)*(l + 1)
-        end do
-        do l = lmin, lmax_sum
-            source(1, l) = sqrt(lfacs(l))*CTT(l)
-            source(2, l) = sqrt(max(0._dl, lfacs(l) - 2))*CEE(l)
-            source(3, l) = -sqrt(max(0._dl, lfacs(l) - 6))*CEE(l)
-            source(4:5, l) = source(2:3, l)
-            source(6, l) = sqrt(max(0._dl, lfacs(l) - 2))*CTE(l)
-            source(7, l) = -sqrt(max(0._dl, lfacs(l) - 6))*CTE(l)
-            source(8, l) = lfacs(l)*CTT(l)
-            source(9, l) = -lfacs(l)*CTT(l)
-        end do
-        do l = 0, lmax_out
-            kappa_out(1, l) = sqrt(lfacs(l))
-            kappa_out([2, 4, 6], l) = sqrt(max(0._dl, lfacs(l) - 2))
-            kappa_out([3, 5, 7], l) = -sqrt(max(0._dl, lfacs(l) - 6))
-            kappa_out(8, l) = lfacs(l)
-            kappa_out(9, l) = -lfacs(l)
-        end do
-
-        allocate(transforms(0:lmax_out, nchannels))
-        call LensedSpinCorrelationTransforms(State, nchannels, channel_u, channel_v, source, Cphil3, lmin, &
-            lmax_sum, lmax_phi, lmax_out, transforms)
-
-        do l = max(1, lmin), lmax_out
-            corr = transforms(l, :)
-            fac = lfacs(l)*const_twopi/OutputDenominator
-            where (kappa_out(:, l) /= 0._dl)
-                corr = corr*fac/kappa_out(:, l)
-            else where
-                corr = 0._dl
-            end where
-            CGrads(1, l) = corr(1) + CL%Cl_scalar(l, C_Temp)
-            CGrads(7, l) = corr(8) + CL%Cl_scalar(l, C_Temp)
-            CGrads(8, l) = corr(9) + CL%Cl_scalar(l, C_Temp)
-            if (l == 2) corr([3, 5, 7]) = corr([2, 4, 6])
-            if (l >= 2) then
-                CGrads(2, l) = (corr(2) + corr(3) + corr(4) + corr(5))/4 + CL%Cl_scalar(l, C_E)
-                CGrads(3, l) = (corr(4) + corr(5) - corr(2) - corr(3))/4
-                CGrads(4, l) = (corr(3) - corr(2))/2
-                CGrads(5, l) = (corr(6) + corr(7))/2 + CL%Cl_scalar(l, C_Cross)
-                CGrads(6, l) = (corr(7) - corr(6))/2
-            end if
-        end do
-
-    end associate
-
-    end subroutine GetFullSkyCGradsWithSpectrum
-
-    pure real(dl) function SpinDerivativeWeight(lfac, s, u) result(w)
-    ! Harmonic weight of the derivative taking spin s to spin u = s +- 1, for lfac = l(l+1):
-    ! nu^+_{l,s} = sqrt(l(l+1) - s(s+1)) (eth) and nu^-_{l,s} = -sqrt(l(l+1) - s(s-1)) (ethbar)
-    real(dl), intent(in) :: lfac
-    integer, intent(in) :: s, u
-
-    w = (u - s)*sqrt(max(0._dl, lfac - s*u))
-
-    end function SpinDerivativeWeight
-
-    pure real(dl) function GradGradWeight(c, lfac) result(w)
-    ! nu^(1)_l nu^(2)_l of gradient-gradient channel c
-    integer, intent(in) :: c
-    real(dl), intent(in) :: lfac
-
-    w = SpinDerivativeWeight(lfac, gradgrad_s1(gradgrad_kind(c)), gradgrad_u(c)) &
-        *SpinDerivativeWeight(lfac, gradgrad_s2(gradgrad_kind(c)), gradgrad_v(c))
-
-    end function GradGradWeight
-
-    subroutine GradGradOutput(CL, l, corr, full_sky, CGG)
-    ! Add the unlensed spectra to the lensed-minus-unlensed channel spectra corr (D_l units) at l; on the full sky
-    ! at l = 2 replace the channels of the spin +-3 fields, which have no modes; zero polarization at l < 2
-    type(TCLdata), intent(in) :: CL
-    integer, intent(in) :: l
     logical, intent(in) :: full_sky
-    real(dl), intent(in) :: corr(n_gradgrad)
-    real(dl), intent(out) :: CGG(n_gradgrad)
-    real(dl) :: unlensed(4)
-    integer :: c
+    real(dl), intent(out) :: CGrads(8, 0:lmax)
+    integer :: l, lmax_out
+    real(dl), allocatable :: corr(:, :)
 
-    unlensed = [CL%Cl_scalar(l, C_Temp), CL%Cl_scalar(l, C_E), CL%Cl_scalar(l, C_E), CL%Cl_scalar(l, C_Cross)]
-    do c = 1, n_gradgrad
-        if (l == 2 .and. full_sky) then
-            CGG(c) = corr(gradgrad_l2(c)) + unlensed(gradgrad_kind(c))
-        else
-            CGG(c) = corr(c) + unlensed(gradgrad_kind(c))
-        end if
-    end do
-    if (l < 2) CGG(3:) = 0
+    CGrads = 0
+    lmax_out = min(State%CLdata%lmax_lensed, lmax)
+    allocate(corr(0:lmax_out, n_grad))
+    call LensedChannelSpectra(State, CPP, grad_channels, .not. full_sky, lmax_out, corr)
+    if (global_error_flag /= 0) return
+    if (full_sky .and. lmax_out >= 2) corr(2, [3, 5, 7]) = corr(2, [2, 4, 6])
 
-    end subroutine GradGradOutput
+    associate(Cl_scalar => State%CLdata%Cl_scalar)
+        do l = max(1, State%CP%Min_l), lmax_out
+            CGrads(1, l) = corr(l, 1) + Cl_scalar(l, C_Temp)
+            CGrads(7:8, l) = corr(l, 8:9) + Cl_scalar(l, C_Temp)
+            if (l >= 2) then
+                CGrads(2, l) = sum(corr(l, 2:5))/4 + Cl_scalar(l, C_E)
+                CGrads(3, l) = (corr(l, 4) + corr(l, 5) - corr(l, 2) - corr(l, 3))/4
+                CGrads(4, l) = (corr(l, 3) - corr(l, 2))/2
+                CGrads(5, l) = (corr(l, 6) + corr(l, 7))/2 + Cl_scalar(l, C_Cross)
+                CGrads(6, l) = (corr(l, 7) - corr(l, 6))/2
+            end if
+        end do
+    end associate
 
-    subroutine GetFullSkyCGradGrads(State, lmax, CGG)
-    type(CAMBdata) :: State
-    integer, intent(in) :: lmax
-    real(dl) :: CGG(n_gradgrad, 0:lmax)
-    real(dl) CPP(0:State%CP%Max_l)
+    end subroutine GetLensedCGrads
 
-    call SetLensingPotentialSpectrum(State, CPP)
-    call GetFullSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
-
-    end subroutine GetFullSkyCGradGrads
-
-    subroutine GetFullSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
-    ! Full-sky lensed gradient-gradient spectra: lensed cross-spectra <V^*_LM W_LM> of the remapped spin-raised and
-    ! lowered derivatives V and W of the unlensed fields on both legs (channels in gradgrad_u, gradgrad_v), divided
-    ! by the product nu^(1)_L nu^(2)_L of their harmonic derivative weights so that each is the unlensed TT, EE-BB,
+    subroutine GetLensedCGradGrads(State, CPP, lmax, full_sky, CGG)
+    ! Lensed gradient-gradient spectra: lensed cross-spectra <V^*_LM W_LM> of the remapped spin-raised and
+    ! lowered derivatives V and W of the unlensed fields on both legs (gradgrad_channels), divided
+    ! by the product of their harmonic derivative weights so that each is the unlensed TT, EE-BB,
     ! EE+BB or TE spectrum without lensing. They give the non-perturbative response of the lensed covariance to
-    ! two lens modes; channels 1 and 2 are the last two columns of GetFullSkyCGradsWithSpectrum.
-    ! Same curved-sky method and accuracy as GetFullSkyCGradsWithSpectrum.
-    type(CAMBdata), target :: State
-    real(dl), intent(in) :: CPP(0:State%CP%Max_l)
-    integer, intent(in) :: lmax
-    real(dl) :: CGG(n_gradgrad, 0:lmax)
-    integer :: lmin, l, c, lmax_sum, lmax_phi, lmax_out
-    real(dl) :: fac, spec(4), corr(n_gradgrad), weight(n_gradgrad)
-    real(dl), allocatable :: Cphil3(:), CTT(:), CEE(:), CTE(:), source(:, :), transforms(:, :)
-
-    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
-
-    associate(CP => State%CP, CL => State%CLdata)
-
-        lmin = CP%Min_l
-        CGG = 0
-        lmax_sum = LensingExtrapLmax(State)
-        lmax_phi = LensingPhiLmax(lmax_sum)
-        lmax_out = min(CL%lmax_lensed, lmax)
-        allocate(Cphil3(lmin:lmax_phi), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_phi, .not. CP%Accuracy%AccurateBB, .false., &
-            CPP, Cphil3, CTT, CEE, CTE)
-        if (global_error_flag /= 0) return
-
-        allocate(source(n_gradgrad, 0:lmax_sum), transforms(0:lmax_out, n_gradgrad))
-        source = 0._dl
-        do l = lmin, lmax_sum
-            spec = [CTT(l), CEE(l), CEE(l), CTE(l)]
-            do c = 1, n_gradgrad
-                source(c, l) = GradGradWeight(c, real(l, dl)*(l + 1))*spec(gradgrad_kind(c))
-            end do
-        end do
-        call LensedSpinCorrelationTransforms(State, n_gradgrad, gradgrad_u, gradgrad_v, source, Cphil3, lmin, &
-            lmax_sum, lmax_phi, lmax_out, transforms)
-
-        do l = max(1, lmin), lmax_out
-            fac = real(l, dl)*(l + 1)*const_twopi/OutputDenominator
-            do c = 1, n_gradgrad
-                weight(c) = GradGradWeight(c, real(l, dl)*(l + 1))
-                if (weight(c) /= 0._dl) then
-                    corr(c) = transforms(l, c)*fac/weight(c)
-                else
-                    corr(c) = 0._dl
-                end if
-            end do
-            call GradGradOutput(CL, l, corr, .true., CGG(:, l))
-        end do
-
-    end associate
-
-    end subroutine GetFullSkyCGradGradsWithSpectrum
-
-    subroutine GetFlatSkyCGradGrads(State, lmax, CGG)
+    ! two lens modes; channels 1 and 2 are the last two columns of GetLensedCGrads.
+    ! Curved sky if full_sky, otherwise the flat-sky limit, where channels with the same v - u and unlensed spectrum
+    ! (3 and 4, 10 and 11) are equal.
     type(CAMBdata) :: State
-    integer, intent(in) :: lmax
-    real(dl) :: CGG(n_gradgrad, 0:lmax)
-    real(dl) CPP(0:State%CP%Max_l)
-
-    call SetLensingPotentialSpectrum(State, CPP)
-    call GetFlatSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
-
-    end subroutine GetFlatSkyCGradGrads
-
-    subroutine GetFlatSkyCGradGradsWithSpectrum(State, CPP, lmax, CGG)
-    ! Flat-sky lensed gradient-gradient spectra, the flat-sky limit of GetFullSkyCGradGradsWithSpectrum (same
-    ! columns). There d^l_{ab}(beta) -> J_{b-a}(l beta) and the derivative weights -> +-l, so each channel is
-    ! the lensed spectrum of l^2 C_l with Bessel functions of order M = v - u, divided by L^2:
-    !   xi(theta) = int l dl/2pi l^2 C_l [(e^{-l^2 sigma^2/2}(1 + A^2/4) - 1) J_M
-    !               + e^{-l^2 sigma^2/2}(A/2 (J_{M-2} + J_{M+2}) + A^2/8 (J_{M-4} + J_{M+4}))](l theta),
-    !   with A = l^2 C_gl,2(theta)/2, and C_L = 2pi int theta dtheta xi(theta) J_M(L theta)/L^2 + unlensed,
-    ! keeping sigma^2 non-perturbatively and C_gl,2 to second order. Channels with the same M and unlensed
-    ! spectrum (3 and 4, 10 and 11) are equal.
-    type(CAMBdata), target :: State
     real(dl), intent(in) :: CPP(0:State%CP%Max_l)
     integer, intent(in) :: lmax
-    real(dl) :: CGG(n_gradgrad, 0:lmax)
-    integer :: l, i, c, n, ix, b_lo, npoints, lmax_sum, lmax_out, thread_ix, lmin
-    integer :: border(n_gradgrad, -2:2)
-    real(dl) :: bsign(n_gradgrad, -2:2)
-    real(dl) :: theta, dtheta, sigmasq, Cgl2, fac, fac1, fac2, a0, b0, dbessfac, expsig, aniso, k0, k1, k2
-    real(dl) :: LensAccuracyBoost, spec(4), corr(n_gradgrad), jb(-2:2)
-    real(dl), allocatable :: Bessel(:, :), Cphil3(:), CTT(:), CEE(:), CTE(:), source(:, :), lens_contrib(:, :, :)
-    type(TTimer) :: Timer
+    logical, intent(in) :: full_sky
+    real(dl), intent(out) :: CGG(n_gradgrad, 0:lmax)
+    integer :: l, lmax_out
+    real(dl) :: unlensed(4)
+    real(dl), allocatable :: corr(:, :)
 
-    if (lensing_includes_tensors) call MpiStop('Haven''t implemented tensor lensing')
+    CGG = 0
+    lmax_out = min(State%CLdata%lmax_lensed, lmax)
+    allocate(corr(0:lmax_out, n_gradgrad))
+    call LensedChannelSpectra(State, CPP, gradgrad_channels, .not. full_sky, lmax_out, corr)
+    if (global_error_flag /= 0) return
+    ! at L = 2 the full-sky spin +-3 fields have no modes, so set their channels equal to those with spin +-1
+    if (full_sky .and. lmax_out >= 2) corr(2, [4, 5, 7, 8, 11, 12]) = corr(2, [3, 3, 6, 6, 9, 10])
 
-    associate(CP => State%CP, CL => State%CLdata)
+    do l = max(1, State%CP%Min_l), lmax_out
+        unlensed = State%CLdata%Cl_scalar(l, [C_Temp, C_E, C_E, C_Cross])
+        CGG(:, l) = corr(l, :) + unlensed(gradgrad_channels(3, :))
+        if (l < 2) CGG(3:, l) = 0
+    end do
 
-        lmin = CP%Min_l
-        CGG = 0
-        LensAccuracyBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%LensingBoost
-        lmax_sum = LensingExtrapLmax(State)
-        lmax_out = min(CL%lmax_lensed, lmax)
-        allocate(Cphil3(lmin:lmax_sum), CTT(lmin:lmax_sum), CEE(lmin:lmax_sum), CTE(lmin:lmax_sum))
-        call PrepareLensedCLSpectra(State, CL, lmin, lmax_sum, lmax_sum, .false., .true., CPP, Cphil3, CTT, CEE, CTE)
-        if (global_error_flag /= 0) return
-
-        ! orders |M - 2n| and signs of J_{M-2n} = (-1)^(M-2n) J_{|M-2n|} for negative order
-        do c = 1, n_gradgrad
-            do n = -2, 2
-                border(c, n) = abs(gradgrad_v(c) - gradgrad_u(c) - 2*n)
-                bsign(c, n) = 1._dl
-                if (gradgrad_v(c) - gradgrad_u(c) - 2*n < 0 .and. mod(border(c, n), 2) == 1) bsign(c, n) = -1._dl
-            end do
-        end do
-        if (maxval(border) > maxbessel) call MpiStop('GetFlatSkyCGradGrads: maxbessel too small')
-
-        allocate(source(n_gradgrad, lmin:lmax_sum))
-        do l = lmin, lmax_sum
-            spec = [CTT(l), CEE(l), CEE(l), CTE(l)]*real(l, dl)**2
-            source(:, l) = spec(gradgrad_kind)
-        end do
-
-        npoints = nint(LensingSampleLmax(State)*4*LensAccuracyBoost)
-        dtheta = const_pi/npoints
-        call GetBessels(npoints*dtheta*lmax_sum)
-        dbessfac = dbessel**2/6
-        if (DebugMsgs) call Timer%Start()
-
-        thread_ix = 1
-        !$ thread_ix = OMP_GET_MAX_THREADS()
-        allocate(lens_contrib(n_gradgrad, lmin:lmax_out, thread_ix), source=0._dl)
-
-        !$OMP PARALLEL DEFAULT(NONE), &
-        !$OMP PRIVATE(i, l, c, n, ix, theta, sigmasq, Cgl2, fac, fac1, fac2, a0, b0, b_lo, expsig, aniso), &
-        !$OMP PRIVATE(k0, k1, k2, corr, jb, Bessel, thread_ix), &
-        !$OMP SHARED(npoints, dtheta, lmin, lmax_sum, lmax_out, dbessfac, Bess, ddBess, Cphil3, source), &
-        !$OMP SHARED(border, bsign, lens_contrib)
-        thread_ix = 1
-        !$ thread_ix = OMP_GET_THREAD_NUM() + 1
-        allocate(Bessel(0:maxbessel, lmin:lmax_sum))
-        !$OMP DO SCHEDULE(STATIC)
-        do i = 1, npoints - 1
-            theta = i*dtheta
-            sigmasq = 0
-            Cgl2 = 0
-            fac = theta/dbessel
-            do l = lmin, lmax_sum
-                ! Interpolate the Bessel functions, and compute sigma^2 and C_{gl,2}
-                b0 = l*fac
-                b_lo = int(b0) + 1
-                a0 = b_lo - b0
-                b0 = 1._dl - a0
-                fac1 = a0*b0*dbessfac
-                fac2 = fac1*(a0 - 2)
-                fac1 = fac1*(b0 - 2)
-                do ix = 0, maxbessel, 2  ! v - u is even for all channels, so only even orders are needed
-                    Bessel(ix, l) = a0*Bess(b_lo, ix) + b0*Bess(b_lo + 1, ix) &
-                        + fac1*ddBess(b_lo, ix) + fac2*ddBess(b_lo + 1, ix)
-                end do
-                sigmasq = sigmasq + (1 - Bessel(0, l))*Cphil3(l)
-                Cgl2 = Cgl2 + Bessel(2, l)*Cphil3(l)
-            end do
-
-            ! lensed-minus-unlensed correlation functions (times theta)
-            corr = 0
-            do l = lmin, lmax_sum
-                expsig = exp(-sigmasq*l**2*0.5_dl)
-                aniso = Cgl2*l**2*0.5_dl
-                k0 = expsig*(1 + aniso**2/4) - 1
-                k1 = expsig*aniso/2
-                k2 = expsig*aniso**2/8
-                do c = 1, n_gradgrad
-                    do n = -2, 2
-                        jb(n) = bsign(c, n)*Bessel(border(c, n), l)
-                    end do
-                    corr(c) = corr(c) + source(c, l)*(k0*jb(0) + k1*(jb(-1) + jb(1)) + k2*(jb(-2) + jb(2)))
-                end do
-            end do
-            corr = corr*theta
-
-            do l = lmin, lmax_out
-                do c = 1, n_gradgrad
-                    lens_contrib(c, l, thread_ix) = lens_contrib(c, l, thread_ix) + &
-                        corr(c)*bsign(c, 0)*Bessel(border(c, 0), l)
-                end do
-            end do
-        end do
-        !$OMP END DO
-        deallocate(Bessel)
-        !$OMP END PARALLEL
-
-        do l = max(1, lmin), lmax_out
-            corr = sum(lens_contrib(:, l, :), dim=2)*real(l + 1, dl)/l*const_twopi/OutputDenominator*dtheta
-            call GradGradOutput(CL, l, corr, .false., CGG(:, l))
-        end do
-
-        if (DebugMsgs) call Timer%WriteTime('Time for GetFlatSkyCGradGrads')
-    end associate
-
-    end subroutine GetFlatSkyCGradGradsWithSpectrum
-
-    subroutine BadHarmonic(State)
-    use MathUtils
-    class(CAMBdata) :: State
-    integer maxl, i, almin, max_lensed_ix, maxl_phi
-    real(dl), dimension(:, :), allocatable :: bare_cls
-    real(dl) pp(State%CP%Max_l)
-    real(dl) asum, RR, roots(State%CP%Max_l)
-    real(dl) asum_TE, asum_EE, asum_BB
-    integer l1, l2, al, j, j1, k, hk, llp_1, llp_al, g1
-    real(dl) F, fct
-    real(dl) g2l, g2l1, norm
-    real(dl) a3j(State%CP%Max_l*2 + 1), tF, expF
-    logical DoPol
-    real(dl), allocatable :: iContribs(:, :), intcontrib(:)
-    real(dl), dimension(:, :), allocatable :: iCl_lensed
-    integer max_j_contribs
-    type(lSamples) :: lSamp
-
-    ! Otherwise use second order perturbative harmonic method
-
-    lSamp = State%CLdata%CTransScal%ls%CMBSamples()
-    associate(CP => State%CP, CL => State%CLdata, lmin => State%CP%Min_l)
-
-        DoPol = CP%Accuracy%AccuratePolarization
-
-        maxl = CP%Max_l
-
-        if (allocated(CL%Cl_lensed)) deallocate(CL%Cl_lensed)
-
-        allocate(iContribs(lSamp%nl, 1:4), intcontrib(lmin:lSamp%l(lSamp%nl)))
-
-        allocate(bare_cls(maxl, 1:4))
-
-        RR = 0
-        do j = lmin, maxl
-            norm = OutputDenominator/(j*(j + 1))
-            if (lensing_includes_tensors .and. CP%WantTensors .and. j <= CP%Max_l_tensor) then ! Use total Cls
-                bare_cls(j, CT_Temp:CT_E) = (CL%Cl_scalar(j, C_Temp:C_E) + &
-                    CL%Cl_tensor(j, CT_Temp:CT_E))*norm
-                bare_cls(j, CT_B) = CL%Cl_tensor(j, CT_B)*norm
-                bare_cls(j, CT_Cross) = (CL%Cl_scalar(j, C_Cross) + &
-                    CL%Cl_tensor(j, CT_Cross))*norm
-            else
-                bare_cls(j, CT_Temp:CT_E) = CL%Cl_scalar(j, C_Temp:C_E)*norm
-                bare_cls(j, CT_B) = 0
-                bare_cls(j, CT_Cross) = CL%Cl_scalar(j, C_Cross)*norm
-            end if
-            pp(j) = CL%Cl_scalar(j, C_Phi)/real(j**2, dl)**2
-            RR = RR + j*(j + 1)*real(2*j + 1, dl)*pp(j)
-            roots(j) = sqrt(real(2*j + 1, dl))
-        end do
-
-        RR = RR/2/const_fourpi
-        if (RR > 1e-5) then
-            write(*, *) 'You need to normalize realistically to use lensing.'
-            write(*, *) 'see http://cosmocoffee.info/viewtopic.php?t=94'
-            call MpiStop('Lensing error')
-        end if
-        if (maxl > lmax_donelnfa) then
-            ! Get ln factorials
-            if (allocated(lnfa)) deallocate(lnfa)
-            allocate(lnfa(0:maxl*3 + 1))
-            lmax_donelnfa = maxl
-            lnfa(0) = 0
-            do i = 1, CP%Max_l*3 + 1
-                lnfa(i) = lnfa(i - 1) + log(real(i, dl))
-            end do
-        end if
-
-        max_lensed_ix = lSamp%nl - 1
-        do while (lSamp%l(max_lensed_ix) > maxl - (CP%lens_output_margin - lens_convolution_gap))
-            max_lensed_ix = max_lensed_ix - 1
-        end do
-        CL%lmax_lensed = lSamp%l(max_lensed_ix)
-
-        allocate(iCl_lensed(max_lensed_ix, 1:4))
-
-        max_j_contribs = lSamp%nl - 1
-        if (.not. DoPol) then
-            maxl_phi = min(maxl, nint(max(600, (maxl*2)/5)*State%scale*CP%Accuracy%AccuracyBoost))
-            do while (lSamp%l(max_j_contribs) > maxl_phi)
-                max_j_contribs = max_j_contribs - 1
-            end do
-        end if
-
-        !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(DYNAMIC), SHARED(max_j_contribs) &
-        !$OMP PRIVATE(al, g1, llp_al, llp_1, g2l, asum, l1, g2l1, l2, k, hk, F, fct, almin), &
-        !$OMP PRIVATE(asum_EE, asum_BB, asum_TE, expF, tF, a3j, iContribs, intcontrib)
-        do j = max_lensed_ix, 1, -1
-            ! Only compute lensed spectra at lSamp%l(j). Start with slow ones.
-
-            al = lSamp%l(j)
-
-            llp_al = al*(al + 1)
-            g2l = sqrt((2*al + 1)/const_fourpi)
-
-            asum = 0
-            asum_EE = 0
-            asum_BB = 0
-            asum_TE = 0
-
-            do j1 = 1, max_j_contribs
-                ! Contributions to C_al are a smooth function of l_1 - so interpolate
-                l1 = lSamp%l(j1)
-
-                llp_1 = l1*(l1 + 1)
-                g2l1 = roots(l1)
-
-                almin = max(abs(al - l1), 2)
-
-                if (DoPol) then
-                    call GetThreeJs(a3j(almin), l1, al, 0, 2)
-                    do l2 = almin, min(maxl, al + l1)
-                        g1 = llp_1 + l2*(l2 + 1) - llp_al
-                        if (g1 == 0) cycle
-
-                        k = al + l1 + l2
-                        fct = g1*g2l*g2l1*roots(l2)/2
-                        tF = fct*a3j(l2)
-
-                        if (mod(k, 2) == 0) then
-
-                            hk = k/2
-                            F = lnfa(hk) - lnfa(hk - al) - lnfa(hk - l1) - lnfa(hk - l2) + &
-                                (lnfa(k - 2*al) + lnfa(k - 2*l1) + lnfa(k - 2*l2) - lnfa(k + 1))/2
-
-                            expF = exp(F)
-
-                            asum = asum + bare_cls(l2, C_Temp)*(expF*fct)**2
-
-                            asum_EE = asum_EE + bare_cls(l2, CT_E)*tF**2
-                            asum_BB = asum_BB + bare_cls(l2, CT_B)*tF**2
-                            if (mod(hk, 2) /= 0) tF = -tF
-                            asum_TE = asum_TE + bare_cls(l2, CT_Cross)*expF*fct*tF
-
-                        else
-
-                            asum_BB = asum_BB + bare_cls(l2, CT_E)*tF**2
-                            asum_EE = asum_EE + bare_cls(l2, CT_B)*tF**2
-
-                        end if
-
-                    end do
-
-                else ! No polarization
-                    do l2 = almin + mod(al + l1 + almin, 2), min(maxl, al + l1), 2
-                        ! Only do lSamp%l's where al + l1 + l2 is even
-
-                        g1 = llp_1 + l2*(l2 + 1) - llp_al
-
-                        if (g1 == 0) cycle ! Contribution is zero
-
-                        k = al + l1 + l2
-                        hk = k/2
-
-                        fct = g1*g2l*g2l1*roots(l2)/2
-                        expF = exp(2*(lnfa(hk) - lnfa(hk - al) - lnfa(hk - l1) - lnfa(hk - l2)) + lnfa(k - 2*al) + &
-                            lnfa(k - 2*l1) + lnfa(k - 2*l2) - lnfa(k + 1))
-                        asum = asum + bare_cls(l2, CT_Temp)*expF*fct**2
-
-                    end do
-                end if ! No polarization
-
-                iContribs(j1, CT_Temp) = asum*pp(l1)
-                if (DoPol) then
-                    iContribs(j1, CT_E) = asum_EE*pp(l1)
-                    iContribs(j1, CT_B) = asum_BB*pp(l1)
-                    iContribs(j1, CT_Cross) = asum_TE*pp(l1)
-                end if
-                asum = 0
-                asum_EE = 0
-                asum_BB = 0
-                asum_TE = 0
-
-            end do
-
-            ! Interpolate contributions to sum and add up
-
-            call InterpolateClArr(lSamp, iContribs(1, CT_Temp), intcontrib, max_j_contribs)
-            asum = sum(intcontrib(lmin:lSamp%l(max_j_contribs)))
-            if (DoPol) then
-                call lSamp%InterpolateClArr(iContribs(1, CT_E), intcontrib, max_j_contribs)
-                asum_EE = sum(intcontrib(lmin:lSamp%l(max_j_contribs)))
-                call lSamp%InterpolateClArr(iContribs(1, CT_B), intcontrib, max_j_contribs)
-                asum_BB = sum(intcontrib(lmin:lSamp%l(max_j_contribs)))
-                call lSamp%InterpolateClArr(iContribs(1, CT_Cross), intcontrib, max_j_contribs)
-                asum_TE = sum(intcontrib(lmin:lSamp%l(max_j_contribs)))
-            end if
-
-            iCl_lensed(j, CT_Temp) = ((1 - al*(al + 1)*RR)*bare_cls(al, CT_Temp) & ! Linear part
-                + asum/(2*al + 1))*llp_al/OutputDenominator ! add quadratic part and *l(l+1)/2pi
-            if (DoPol) then
-                iCl_lensed(j, CT_E) = ((1 - (al**2 + al - 4)*RR)*bare_cls(al, CT_E) &
-                    + asum_EE/(2*al + 1))*llp_al/OutputDenominator
-                iCl_lensed(j, CT_B) = ((1 - (al**2 + al - 4)*RR)*bare_cls(al, CT_B) &
-                    + asum_BB/(2*al + 1))*llp_al/OutputDenominator
-                iCl_lensed(j, CT_Cross) = ((1 - (al**2 + al - 2)*RR)*bare_cls(al, CT_Cross) &
-                    + asum_TE/(2*al + 1))*llp_al/OutputDenominator
-
-            else
-                iCl_lensed(j, CT_E:CT_Cross) = bare_cls(al, CT_E:CT_Cross)
-            end if
-
-        end do
-        !$OMP END PARALLEL DO
-
-        deallocate(bare_cls)
-
-        allocate(CL%Cl_lensed(lmin:CL%lmax_lensed, 1:4))
-
-        ! Interpolate to get final spectrum
-        do j = CT_Temp, CT_Cross
-            call lSamp%InterpolateClArr(iCl_lensed(1, j), CL%Cl_lensed(lmin, j), max_lensed_ix)
-        end do
-
-    end associate
-
-    end subroutine BadHarmonic
+    end subroutine GetLensedCGradGrads
 
     subroutine GetBessels(MaxArg)
+    ! Tables of J_0 to J_maxbessel for BesselRow, for arguments up to MaxArg
     use Interpolation, only: cubic_spline_second_derivs
     real(dl), intent(in) :: MaxArg
     integer i
@@ -2353,5 +1104,23 @@
     end if
 
     end subroutine GetBessels
+
+    pure subroutine BesselRow(n, x, J)
+    ! J_n(x) for an array of arguments, interpolating the tables from GetBessels
+    integer, intent(in) :: n
+    real(dl), intent(in) :: x(:)
+    real(dl), intent(out) :: J(:)
+    integer :: i, lo
+    real(dl) :: a, b
+
+    do i = 1, size(x)
+        lo = int(x(i)/dbessel) + 1
+        a = lo - x(i)/dbessel
+        b = 1._dl - a
+        J(i) = a*Bess(lo, n) + b*Bess(lo + 1, n) &
+            - a*b*dbessel**2/6*((1 + a)*ddBess(lo, n) + (1 + b)*ddBess(lo + 1, n))
+    end do
+
+    end subroutine BesselRow
 
     end module lensing

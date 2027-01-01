@@ -17,7 +17,7 @@
     module Bispectrum
     use results
     use InitialPower
-    use lensing, only: GetFullSkyCGrads
+    use lensing, only: GetLensedCGrads, SetLensingPotentialSpectrum
     use SpherBessels
     use constants
     use MathUtils, only: GetThreeJs
@@ -185,10 +185,11 @@
     class(CAMBdata) :: State
     integer l
     real(dl) fac
-    real(dl), allocatable :: CGrads(:, :)
+    real(dl), allocatable :: CGrads(:, :), CPP(:)
 
-    allocate(CGrads(8, 0:this%lmax))
-    call GetFullSkyCGrads(State, this%lmax, CGrads)
+    allocate(CGrads(8, 0:this%lmax), CPP(0:State%CP%Max_l))
+    call SetLensingPotentialSpectrum(State, CPP)
+    call GetLensedCGrads(State, CPP, this%lmax, .true., CGrads)
     if (global_error_flag /= 0) return
 
     associate(lmin => this%lmin, lmax => this%lmax)

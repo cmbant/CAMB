@@ -1399,10 +1399,7 @@ class CambTest(unittest.TestCase):
         cls_lensed2 = data.get_partially_lensed_cls(0, lmax=2500)
         np.testing.assert_allclose(cls_lensed2[2:, :], cls_unlensed[2:, :], rtol=1e-4, atol=1e-18)
 
-        full_method = camb.lensing_method_curv_corr_full
-
         # Check lensed CL against python, including the same high-L template extension
-        # used by the full Fortran curved-sky path.
         unlensed_scalar = data.get_unlensed_scalar_cls(data.Params.max_l)
         clpp = data.get_lens_potential_cls(data.Params.max_l)[:, 0]
         boost = data.Params.Accuracy.AccuracyBoost * data.Params.Accuracy.LensingBoost
@@ -1420,7 +1417,7 @@ class CambTest(unittest.TestCase):
             low_l_ee_taper=True,  # the Fortran short-range (AccurateBB=F) path tapers the kernel
             template_l_scale=data.lensing_template_l_scale(),
         )
-        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=3000, lensing_method=full_method)
+        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=3000)
         np.testing.assert_allclose(cls_lensed2[2:3000, 2], cls_lensed_full[2:3000, 2], rtol=1e-6, atol=1e-18)
         np.testing.assert_allclose(cls_lensed2[2:3000, 1], cls_lensed_full[2:3000, 1], rtol=1e-6, atol=1e-18)
         np.testing.assert_allclose(cls_lensed2[2:3000, 0], cls_lensed_full[2:3000, 0], rtol=1e-6, atol=1e-18)
@@ -1434,38 +1431,16 @@ class CambTest(unittest.TestCase):
             )
         )
 
-        optimized_method = camb.lensing_method_optimized
-        pars = new_def_params()
-        pars.set_cosmology(H0=67)
-        pars.set_for_lmax(2500, lens_potential_accuracy=1)
-        pars.Accuracy.AccurateBB = True
-        data = camb.get_results(pars)
-        clpp = data.get_lens_potential_cls()[:, 0]
-        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
-        cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-10)
-
-        pars = new_def_params()
-        pars.set_cosmology(H0=67)
-        pars.set_for_lmax(2500, lens_potential_accuracy=1)
-        pars.Accuracy.AccurateBB = False
-        data = camb.get_results(pars)
-        clpp = data.get_lens_potential_cls()[:, 0]
+        # flat-sky approximation, using a temporary change of the global lensing method
         original_method = camb.config.lensing_method
-        cls_lensed_curv = data.get_lensed_cls_with_spectrum(
-            clpp, lmax=2500, lensing_method=camb.lensing_method_curv_corr
-        )
-        cls_lensed_optimized = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=optimized_method)
-        cls_lensed_full = data.get_lensed_cls_with_spectrum(clpp, lmax=2500, lensing_method=full_method)
-        # the default uses the Gauss-Legendre method also without AccurateBB; the old method 1
-        # neglects smaller-scale lenses, so is up to about 7e-4 higher in TT and EE
-        np.testing.assert_allclose(cls_lensed_optimized[2:, :], cls_lensed_full[2:, :], rtol=1e-10)
-        np.testing.assert_allclose(cls_lensed_optimized[2:, :2], cls_lensed_curv[2:, :2], rtol=1e-3)
-        # method 1 neglects smaller-scale lenses, so BB is about 1% too low near lmax
-        np.testing.assert_allclose(cls_lensed_optimized[2:, 2], cls_lensed_curv[2:, 2], rtol=1.5e-2)
-        te_scale = np.sqrt(cls_lensed_curv[2:, 0] * cls_lensed_curv[2:, 1])
-        self.assertLess(np.max(np.abs(cls_lensed_optimized[2:, 3] - cls_lensed_curv[2:, 3]) / te_scale), 1e-3)
+        cls_flat = data.get_lensed_cls_with_spectrum(clpp, lmax=3000, lensing_method=camb.lensing_method_flat_corr)
+        self.assertGreater(np.max(np.abs(cls_flat[100:, :2] / cls_lensed_full[100:, :2] - 1)), 1e-4)
+        np.testing.assert_allclose(cls_flat[100:, :2], cls_lensed_full[100:, :2], rtol=5e-3)
+        np.testing.assert_allclose(cls_flat[100:, 2], cls_lensed_full[100:, 2], rtol=2e-2)
         self.assertEqual(camb.config.lensing_method, original_method)
+        for method, message in ((camb.lensing_method_harmonic, "removed"), (6, "Unknown")):
+            with self.assertRaisesRegex(camb.CAMBError, message):
+                data.get_lensed_cls_with_spectrum(clpp, lensing_method=method)
 
         lensed_cls = cls["lensed_scalar"][:1001]
         corr, xvals, weights = correlations.gauss_legendre_correlation(lensed_cls)
@@ -1774,7 +1749,7 @@ class CambTest(unittest.TestCase):
         )
         data = camb.get_results(pars)
         full = data.get_lensed_gradient_cls(1800, full_sky=True)
-        flat = data.get_lensed_gradient_cls(1800)
+        flat = data.get_lensed_gradient_cls(1800, full_sky=False)
         ell = np.arange(100, 1801)
         # flat sky is accurate to a few 1e-3 where there is an unlensed part; about 1% for the lensing-only spectra
         for i in (0, 1, 6, 7):
@@ -1794,7 +1769,7 @@ class CambTest(unittest.TestCase):
         unlensed_raw = data.get_unlensed_scalar_cls(data.Params.max_l, raw_cl=True)
         phi_raw = data.get_lens_potential_cls(data.Params.max_l, raw_cl=True)[:, 0]
         full_raw = data.get_lensed_gradient_cls(1800, raw_cl=True, full_sky=True)
-        flat_raw = data.get_lensed_gradient_cls(1800, raw_cl=True)
+        flat_raw = data.get_lensed_gradient_cls(1800, raw_cl=True, full_sky=False)
         l1, dl1 = np.linspace(1, 1950, 800, retstep=True)
         phi, dphi = np.linspace(0, 2 * np.pi, 256, endpoint=False, retstep=True)
         l1, phi = np.meshgrid(l1, phi, indexing="ij")
@@ -1890,7 +1865,7 @@ class CambTest(unittest.TestCase):
         )
         data = camb.get_results(pars)
         full = data.get_lensed_gradient_gradient_cls(1800, full_sky=True)
-        flat = data.get_lensed_gradient_gradient_cls(1800)
+        flat = data.get_lensed_gradient_gradient_cls(1800, full_sky=False)
         grads = data.get_lensed_gradient_cls(1800, full_sky=True)
         # the temperature columns are those of the gradient spectra
         np.testing.assert_allclose(full[1:, :2], grads[1:, 6:8], rtol=1e-12)
@@ -2075,13 +2050,14 @@ class CambTest(unittest.TestCase):
     def testLensingTemplateTailPhase(self):
         # Low omch2 moves the acoustic peaks by ~5% relative to the Planck 2018 high-L template. Unless the template
         # is shifted by the peak-scale ratio, the TE tail above max_l jumps and the short-range lensing correlation
-        # rings into the top output L; the full-range result is insensitive to that step.
+        # rings into the top output L; the full-range result (AccurateBB) is insensitive to that step.
         pars = def_set_params(H0=67, ombh2=0.0226, omch2=0.08, As=2.1e-9, ns=0.96, lmax=2800, lens_potential_accuracy=1)
         data = camb.get_results(pars)
         self.assertAlmostEqual(data.scale, 1.0528, places=3)
         clpp = data.get_lens_potential_cls()[:, 0]
-        fast = data.get_lensed_cls_with_spectrum(clpp, lmax=2800, lensing_method=camb.lensing_method_curv_corr)
-        full = data.get_lensed_cls_with_spectrum(clpp, lmax=2800, lensing_method=camb.lensing_method_curv_corr_full)
+        fast = data.get_lensed_cls_with_spectrum(clpp, lmax=2800)
+        data.Params.Accuracy.AccurateBB = True
+        full = data.get_lensed_cls_with_spectrum(clpp, lmax=2800)
         ell = np.arange(2000, 2801)
         te_diff = np.abs(fast[ell, 3] - full[ell, 3]) / np.sqrt(full[ell, 0] * full[ell, 1])
         self.assertLess(np.max(te_diff), 5e-4)
@@ -3676,7 +3652,6 @@ class CambTest(unittest.TestCase):
             BB = camb.get_results(pars).get_lensed_scalar_cls(1000)[:, 2]
             for method, rtol in (
                 (camb.lensing_method_optimized, 5e-3),
-                (camb.lensing_method_curv_corr, 5e-3),
                 (camb.lensing_method_flat_corr, 0.03),
             ):
                 camb.config.lensing_method = method

@@ -1,6 +1,6 @@
 # High-L accuracy stability follow-up
 
-**Later changes:** the lensing sampling settings below only apply to `lensing_method_curv_corr`, which is no longer the default
+**Later changes:** the lensing sampling settings below only apply to the old `lensing_method_curv_corr`, which is now the same as the default method
 ([2026-12-18-lensing-shared-kernel-default.md](2026-12-18-lensing-shared-kernel-default.md)), and the hierarchy lengths were replaced
 ([2026-12-23-hierarchy-closure.md](2026-12-23-hierarchy-closure.md)).
 

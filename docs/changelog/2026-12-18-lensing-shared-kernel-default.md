@@ -2,6 +2,10 @@
 
 ## Summary
 
+(Later, all the lensing calculations were changed to use this kernel, including the lensed gradient spectra and the
+flat-sky approximation. Methods 1 and 4 below are now the same as the default, method 3 is removed, and `GetFullSkyCGrads`
+is `GetLensedCGrads`.)
+
 `LensedSpinCorrelationTransforms` in `fortran/lensing.f90` is a shared kernel for curved-sky
 correlation-function lensing of any set of spin channels (u, v): Gauss-Legendre quadrature, the
 truncation and taper used without `AccurateBB`, Wigner-d recurrences on blocks of 32 points (so they
