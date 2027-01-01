@@ -90,7 +90,7 @@
     real(dl) :: d
 
     use_endpoint = .false.
-    if (K /= 1) return
+    if (K /= 1 .or. abs(nu - nint(nu)) > 1e-5_dl) return ! (only for integer nu)
     d = nu - real(l, dl)
     if (d < CLOSED_ENDPOINT_D_MIN) then
         use_endpoint = .true.

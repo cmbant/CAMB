@@ -506,6 +506,8 @@ class CAMBparams(F2003Class):
                               sampling, etc.
         :param lSampleBoost: increase lSampleBoost to increase density of L sampling for CMB
         :param lAccuracyBoost: increase lAccuracyBoost to increase the maximum L included in the Boltzmann hierarchies
+                               (scalar modes use an approximation for L > 3 instead, which is more accurate
+                               above 1, unless lAccuracyBoost > 2)
         :param DoLateRadTruncation: If True, use approximation to radiation perturbation evolution at late times
         :param min_l_logl_sampling: at L>min_l_logl_sampling uses sparser log sampling for L interpolation;
                                     increase above 5000 for better accuracy at L > 5000

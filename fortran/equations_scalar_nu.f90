@@ -2,32 +2,43 @@
     ! This file is not compiled on its own: it is included (Fortran include) as internal procedures of routines
     ! that define the integer parameter W, the number of modes; y(m, i) is variable i of mode m.
 
-    subroutine HierarchyTail(nmode, all_modes, kv, scatter, coupling, y, yprime)
-    ! Effect of the multipoles l > 3 on l = 3, from nmode damped modes u_j. y(:, 0) is l = 3 and is followed by the real and
-    ! imaginary parts of each u_j. all_modes is tail_modes_T or tail_modes_E (see equations.f90).
-    integer, intent(in) :: nmode
-    real(dl), intent(in) :: all_modes(4, *), kv(W), scatter, coupling(W)
-    real(dl), intent(in) :: y(W, 0:2*nmode)
-    real(dl), intent(inout) :: yprime(W, 0:2*nmode)
-    real(dl) :: sum_u(W), kv_y0(W), damp(W), freq(W), u_re(W), u_im(W)
-    integer j
+    subroutine HigherMultipoles(nmode, modes, lmax, down, up, v, scatter, cot, spin, y, yprime)
+    ! Derivatives of the l >= 3 multipoles, where y starts at l = 2 and yprime at l = 3. If nmode > 0, l > 3 is replaced
+    ! by nmode damped modes u_j (see equations.f90), with y the real and imaginary parts of each u_j after l = 3, and
+    ! constants modes = EV%tail_modes for this species. Otherwise the hierarchy up to lmax, truncated using the
+    ! free-streaming solution. down and up are the coefficients of the l - 1 and l + 1 multipoles, v the velocity (1 if
+    ! massless), scatter the scattering rate, cot is 1/tau in flat models, and spin is 2 for polarization.
+    integer, intent(in) :: nmode, lmax, spin
+    real(dl), intent(in) :: modes(W, 4, *), down(W, *), up(W, *), v, scatter, cot
+    real(dl), intent(in) :: y(W, 2:lmax)
+    real(dl), intent(inout) :: yprime(W, 3:lmax)
+    real(dl) :: sum_u(W), damp(W), freq(W)
+    integer j, l
+
+    if (nmode == 0) then
+        do l = 3, lmax - 1
+            yprime(:, l) = v*(down(:, l)*y(:, l - 1) - up(:, l)*y(:, l + 1)) - scatter*y(:, l)
+        end do
+        ! (exact without truncation if there are no higher multipoles in a closed model)
+        yprime(:, lmax) = v*down(:, lmax)*y(:, lmax - 1) - scatter*y(:, lmax) + merge(0._dl, &
+            (lmax + 1 + spin)*(v*down(:, lmax)*y(:, lmax - 1)/(lmax - spin) - cot*y(:, lmax)), &
+            up(:, lmax) < 1e-6_dl*down(:, lmax))
+        return
+    end if
 
     sum_u = 0
-    kv_y0 = kv*y(:, 0)
-    associate(modes => all_modes(:, nmode*(nmode - 1)/2:(nmode + 2)*(nmode - 1)/2))
-        do j = 1, nmode
-            u_re = y(:, 2*j - 1)
-            u_im = y(:, 2*j)
+    do j = 1, nmode
+        associate(u_re => y(:, 2*j + 2), u_im => y(:, 2*j + 3))
             sum_u = sum_u + u_re
-            damp = kv*modes(1, j) - scatter
-            freq = kv*modes(2, j)
-            yprime(:, 2*j - 1) = damp*u_re - freq*u_im + modes(3, j)*kv_y0
-            yprime(:, 2*j) = damp*u_im + freq*u_re + modes(4, j)*kv_y0
-        end do
-    end associate
-    yprime(:, 0) = yprime(:, 0) - coupling*sum_u
+            damp = v*modes(:, 1, j) - scatter
+            freq = v*modes(:, 2, j)
+            yprime(:, 2*j + 2) = damp*u_re - freq*u_im + v*modes(:, 3, j)*y(:, 3)
+            yprime(:, 2*j + 3) = damp*u_im + freq*u_re + v*modes(:, 4, j)*y(:, 3)
+        end associate
+    end do
+    yprime(:, 3) = v*(down(:, 3)*y(:, 2) - up(:, 3)*sum_u) - scatter*y(:, 3)
 
-    end subroutine HierarchyTail
+    end subroutine HigherMultipoles
 
     subroutine MassiveNuVars(EV, y, a, grho, gpres, dgrho, dgq, wnu_arr)
     implicit none

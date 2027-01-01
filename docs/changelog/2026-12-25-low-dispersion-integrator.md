@@ -234,7 +234,7 @@ The neutrino hierarchy is now evolved to `l = 10` rather than 6 by default, whic
 8e-4 rather than 3e-3. Errors from the photon hierarchies and from the sampling in `k` are up to 5e-3 at low `L` and where the spectra are
 small.
 
-The [damped modes](2026-12-23-hierarchy-closure.md) used to close the scalar polarization hierarchy (`tail_modes_E`) could also be used for the
+The [damped modes](2026-12-23-hierarchy-closure.md) used to close the scalar polarization hierarchy (`tail_E3`) could also be used for the
 tensor intensity and neutrinos, which have the same couplings for `l >= 2` in flat models. With three modes for each this makes errors from the
 hierarchy at least 10 times smaller in TT and 2 to 4 times in EE and BB for `L < 100`. This is not used, as it takes no less time (there are as
 many variables), other errors are as large, and truncated hierarchies would still be needed for non-flat models.

@@ -149,6 +149,14 @@
     real(dl), dimension(:), allocatable :: curved_step2, curved_angular_step2
     real(dl) :: curved_max_step2
     integer :: curved_late_start
+    ! For skipping late times at high k, see GetLateTimeSkip
+    real(dl) :: curved_k_radial
+    integer :: curved_n_skip
+
+    ! Largest step of q*tau0 to integrate the C_l of the CMB. The integrand has period at least pi/tau0, and the
+    ! integral is accurate for any smaller step (aliasing starts at the period), so this is 0.84 of it.
+    ! (primordial power oscillating in k faster than cos(6000*k), for k in 1/Mpc, needs IntkAccuracyBoost > 1)
+    real(dl), parameter :: max_dk_tau0 = 2.625_dl
     ! x for each multipole sample below which j_l(x) is negligible
     real(dl), dimension(:), allocatable :: nonflat_x_start
 
@@ -1360,65 +1368,27 @@
 
         call Evolve_q%GetArray(.false.)
 
-        if (State%closed) call SetClosedkValuesFromArr(Evolve_q, .false.)
+        if (State%closed) call SetClosedkValuesFromArr(Evolve_q)
     end associate
 
     end subroutine SetkValuesForSources
 
-    subroutine SetClosedkValuesFromArr(R, forInt)
+    subroutine SetClosedkValuesFromArr(R)
+    ! In closed models nu = 3, 4, 5..., so use the nearest integers
     type(TRanges), intent(inout) :: R
     integer i, nu, lastnu, nmax
-    ! nu = 3,4,5... in State%closed case, so set nearest integers from arr array
-    logical, intent(in) :: forInt
-    integer ix
-    real(dl) dnu
-    integer, allocatable :: nu_array(:)
 
-    if (forInt .and. nint(R%points(1)*State%curvature_radius) <= 3) then
-        ! quantization is important
-        call R%Getdpoints(half_ends=.false.)
-        R%dpoints = max(1, int(R%dpoints*State%curvature_radius + 0.02))
-        lastnu = 2
-        ix = 1
-        dnu = R%dpoints(ix)
-        nmax = 0
-        lastnu = 2
-        allocate(nu_array(R%npoints*2))
-        do
-            do while (R%dpoints(ix) == dnu .and. ix < R%npoints)
-                ix = ix + 1
-            end do
-            do nu = lastnu + 1, nint(R%points(ix)*State%curvature_radius), nint(dnu)
-                nmax = nmax + 1
-                nu_array(nmax) = nu
-            end do
-            lastnu = nu_array(nmax) + nint(dnu) - 1
-            if (ix == R%npoints) exit
-            dnu = R%dpoints(ix)
-        end do
-        if (nint(R%points(R%npoints)*State%curvature_radius) > nu_array(nmax)) then
+    lastnu = max(3, nint(R%points(1)*State%curvature_radius))
+    nmax = 1
+    R%points(1) = lastnu/State%curvature_radius
+    do i = 2, R%npoints
+        nu = nint(R%points(i)*State%curvature_radius)
+        if (nu > lastnu) then
             nmax = nmax + 1
-            nu_array(nmax) = nint(R%points(R%npoints)*State%curvature_radius)
+            lastnu = nu
+            R%points(nmax) = nu/State%curvature_radius
         end if
-        deallocate(R%points)
-        allocate(R%points(nmax))
-        R%points = nu_array(1:nmax)/State%curvature_radius
-        deallocate(nu_array)
-    else
-        lastnu = max(3, nint(R%points(1)*State%curvature_radius))
-        nmax = 1
-        R%points(1) = lastnu/State%curvature_radius
-
-        do i = 2, R%npoints
-            nu = nint(R%points(i)*State%curvature_radius)
-            if (nu > lastnu) then
-                nmax = nmax + 1
-                lastnu = nu
-                R%points(nmax) = nu/State%curvature_radius
-            end if
-        end do
-    end if
-
+    end do
     R%Lowest = R%points(1)
     R%Highest = R%points(nmax)
     R%npoints = nmax
@@ -1901,10 +1871,10 @@
 
     ! Accurate-reionization polarization needs denser CMB integration sampling at low q (reionization bump
     ! is at low l), as do tensors at low l. Only the log block (lognum) and the first linear block step (dk0)
-    ! are scaled here.
+    ! are scaled here. In closed models every integer nu is needed at low nu (see SetClosedGrid).
     LowQIntBoost = IntSampleBoost
-    if (CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. &
-        CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization) then
+    if (CP%Want_CMB .and. (CP%WantScalars .or. CP%WantTensors) .and. (State%closed .or. &
+        CP%Accuracy%AccuratePolarization .and. CP%Accuracy%AccurateReionization)) then
         LowQIntBoost = LowQIntBoost*1.8_dl
         if (State%closed) then
             LowQCurvBoost = min(1._dl, abs(State%curv_flat_DM_ratio - 1._dl)/0.01_dl)
@@ -1918,17 +1888,9 @@
     lognum = nint(10*LowQIntBoost)
     dlnk1 = 1._dl/lognum
     no = nint(400*IntSampleBoost)
-    ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed). In closed models nu = q*R are
-    ! integers, for curvature radius R: SetClosedkValuesFromArr rounds steps down, so uses every nu if dk*R < 2.
+    ! Transfer functions oscillate in k with period 2*pi/tau0 (tau0 > DMt0 if closed)
     dk0 = 1.8_dl/max(State%tau0, State%DMt0)/LowQIntBoost
-    if (State%closed) then
-        dk = 1.875_dl/max(State%tau0, State%DMt0)/IntSampleBoost
-    else
-        ! The C_l integrand has period at least pi/tau0. The integral is accurate for any smaller step (aliasing starts
-        ! at the period), so use 0.84 of it. Changes of integer step in closed models need shorter steps.
-        ! (primordial power oscillating in k faster than cos(6000*k), for k in 1/Mpc, needs IntkAccuracyBoost > 1)
-        dk = 2.625_dl/State%tau0/IntSampleBoost
-    end if
+    dk = max_dk_tau0/State%tau0/IntSampleBoost
 
     k_max_log = lognum*dk0
     k_max_0 = no*dk0
@@ -1968,6 +1930,7 @@
         k_max_0 = k_ramp
     end if
 
+    max_k_dk = qmax_int
     if (qmax_int > k_max_0) then
         min_dist = min(State%tau0, State%DMt0) ! multipole l is from q > l/min_dist
         max_k_dk = max(3000, 2*maximum_l)/min_dist
@@ -1998,24 +1961,55 @@
         end if
     end if
 
-    call Init_ClTransfer(ThisCT)
-
     if (State%closed) then
-        call SetClosedkValuesFromArr(ThisCT%q, .true.)
+        call ThisCT%q%GetArray(.false.)
+        call SetClosedGrid(ThisCT%q, dlnk1, dk0, no*dk0, dk, min(qmax_int, max_k_dk))
         ! half end at top for consistency with flat if tail not converged
         call ThisCT%q%Getdpoints(half_ends=.true.)
         if (nint(ThisCT%q%points(1)*State%curvature_radius) == 3) &
             ThisCT%q%dpoints(1) = 1/State%curvature_radius
-        deallocate(ThisCT%Delta_p_l_k) ! Re-do this from Init_ClTransfer because number of points changed
-        allocate(ThisCT%Delta_p_l_k(ThisCT%NumSources, &
-            min(ThisCT%max_index_nonlimber, ThisCT%ls%nl), ThisCT%q%npoints))
-        ThisCT%Delta_p_l_k = 0
+    else
+        call ThisCT%q%GetArray(.true.)
     end if
+    call Init_ClTransfer(ThisCT)
     if (CP%WantScalars .and. State%num_redshiftwindows > 0 .and. CP%SourceTerms%limber_windows) &
         allocate(ThisCT%Delta_lens_cmb(size(ThisCT%Delta_p_l_k, 2), ThisCT%q%npoints), source=0._dl)
     call CorrectIntegrationWeights(ThisCT%q)
 
     end subroutine SetkValuesForInt
+
+    subroutine SetClosedGrid(R, dlnk, dk0, k_ramp, dk, q_max)
+    ! Replace the points R up to q_max for closed models, where C_l is a sum over integer nu = q*(curvature radius),
+    ! nu >= 3. All of these are used where other models have smaller steps than that. The larger steps then increase
+    ! smoothly as in other models, and need not be integers: transfer functions oscillate as cos(nu*chi) with
+    ! chi < pi/2, so the sum is the same as the integral over nu.
+    type(TRanges), intent(inout) :: R
+    real(dl), intent(in) :: dlnk, dk0, k_ramp, dk, q_max
+    real(dl), parameter :: max_chi = 1.35_dl ! only use integers in more closed models, with sources near chi = pi/2
+    real(dl), allocatable :: q(:), tail(:)
+    real(dl) :: q_last, step, radius
+    integer :: n
+
+    radius = State%curvature_radius
+    tail = pack(R%points(:R%npoints), R%points(:R%npoints) > q_max + 0.5_dl/radius)
+    allocate(q(int(q_max*radius) + 1))
+    n = 0
+    q_last = 2/radius
+    do
+        step = 1/radius
+        if (State%tau0 < max_chi*radius) &
+            step = max(step, min(dlnk*q_last, dk0*max(1._dl, q_last/k_ramp), dk))
+        q_last = q_last + step
+        if (q_last > q_max) exit
+        n = n + 1
+        q(n) = q_last
+    end do
+    R%points = [q(:n), nint(tail*radius)/radius]
+    R%npoints = size(R%points)
+    R%Lowest = R%points(1)
+    R%Highest = R%points(R%npoints)
+
+    end subroutine SetClosedGrid
 
     subroutine CorrectIntegrationWeights(R)
     ! Correct the trapezoidal weights R%dpoints for changes of step. The leading error of the trapezoidal rule is
@@ -2225,6 +2219,7 @@
     curved_step2 = (State%TimeSteps%dpoints/const_pi)**2
     curved_late_start = State%TimeSteps%IndexOf(State%taurend)
     curved_max_step2 = maxval(curved_step2(curved_late_start:))
+    call GetLateTimeSkip(curved_k_radial, curved_n_skip)
     do n = 1, State%TimeSteps%npoints
         chi = (State%tau0 - State%TimeSteps%points(n))/State%curvature_radius
         curved_chi(n) = chi
@@ -2491,6 +2486,22 @@
 
     end function IntegrateBlock
 
+    subroutine GetLateTimeSkip(k_radial, n_skip)
+    ! The late-time sources vary slowly, so where the Bessel function oscillates with a large radial wavenumber
+    ! sqrt(q**2 - (l/D_M)**2) the integral cancels. At high k only integrate T and E from recombination to the end of
+    ! the early ISW (time step n_skip), and then near the peak of the Bessel function at D_M ~ l/q, where the radial
+    ! wavenumber is less than k_radial (for the correlation of the ISW with lensing).
+    ! (scaling with TimeStepBoost for convergence with very sharp reionization, where the cancellation is less complete)
+    real(dl), intent(out) :: k_radial
+    integer, intent(out) :: n_skip
+
+    k_radial = 0.1_dl*max(1._dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%BessIntBoost)* &
+        max(1._dl, CP%Accuracy%TimeStepBoost)
+    n_skip = State%TimeSteps%IndexOf(max(1000._dl, 1.5_dl*State%taurend))
+    if (full_bessel_integration) n_skip = State%TimeSteps%npoints
+
+    end subroutine GetLateTimeSkip
+
     subroutine FlatSourceTransfers(ThisCT, q_first, nq)
     ! Flat line of sight integration for nq consecutive wavenumbers, for all types of source.
     ! Sources 1 and 2 are the scalar temperature and E polarization, or tensor/vector sources, and source 3 if present
@@ -2566,13 +2577,7 @@
     end do
     if (full_bessel_integration) x_end = 1e30_dl
 
-    ! The late-time sources vary slowly, so where j_l oscillates with a large radial wavenumber
-    ! sqrt(k**2 - (l/chi)**2) the integral cancels. At high k only integrate T and E from recombination to the end of
-    ! the early ISW, and then near the peak of j_l at chi ~ l/k (for the correlation of the ISW with lensing).
-    ! (scaling with TimeStepBoost for convergence with very sharp reionization, where the cancellation is less complete)
-    k_radial = 0.1_dl*max(1._dl, BessIntBoost)*max(1._dl, CP%Accuracy%TimeStepBoost)
-    n_skip = State%TimeSteps%IndexOf(max(1000._dl, 1.5_dl*State%taurend))
-    if (full_bessel_integration) n_skip = State%TimeSteps%npoints
+    call GetLateTimeSkip(k_radial, n_skip)
 
     allocate(bes_index(State%TimeSteps%npoints, nq), left_weight(State%TimeSteps%npoints, nq))
     allocate(IV%Source_q(State%TimeSteps%npoints, nsource), src3(3, State%TimeSteps%npoints, nq))
@@ -3000,32 +3005,41 @@
     end function in_range
 
     subroutine AddRange(n, x, low, delta, steps, horner, chi, weight, src1, src2, src3)
-    ! Add the steps in one range of the table to sums. The explicit array shapes, and indexing horner(4, 0:steps-1)
-    ! as one dimension with a 32-bit index, are needed for efficient vectorization.
+    ! Add the steps in one range of the table to sums
     integer, intent(in) :: n, steps
     real(dl), intent(in) :: x(n), low, delta
-    real(bessel_kind), intent(in) :: horner(4*steps)
+    real(bessel_kind), intent(in) :: horner(4, 0:steps - 1)
     real(dl), intent(in) :: chi(n), weight(n), src1(n), src2(n), src3(n)
+    integer, parameter :: chunk = 64
+    real(bessel_kind) :: w(chunk), c(4, chunk)
     real(dl) :: t, inv_delta, chi2, phi, sum1, sum2, sum3
-    real(bessel_kind) :: w
-    integer :: i, ix
+    integer :: i, i0, nc, ix(chunk)
 
     inv_delta = 1/delta
     sum1 = 0
     sum2 = 0
     sum3 = 0
-    !$OMP SIMD PRIVATE(t, ix, w, chi2, phi), REDUCTION(+: sum1, sum2, sum3)
-    do i = 1, n
-        t = (x(i) - low)*inv_delta
-        ix = min(int(t), steps - 1)
-        w = real((ix + 1) - t, bessel_kind)
-        ix = 4*ix
-        chi2 = chi(i)**2
-        phi = (horner(ix + 1) + w*(horner(ix + 2) + w*(horner(ix + 3) + w*horner(ix + 4))))*weight(i)* &
-            (w_coeff(1) + chi2*(w_coeff(2) + chi2*(w_coeff(3) + chi2*(w_coeff(4) + chi2*w_coeff(5)))))
-        sum1 = sum1 + src1(i)*phi
-        sum2 = sum2 + src2(i)*phi
-        sum3 = sum3 + src3(i)*phi
+    do i0 = 0, n - 1, chunk
+        nc = min(chunk, n - i0)
+        !$OMP SIMD PRIVATE(t)
+        do i = 1, nc
+            t = (x(i0 + i) - low)*inv_delta
+            ix(i) = min(int(t), steps - 1)
+            w(i) = real((ix(i) + 1) - t, bessel_kind)
+        end do
+        ! Copy the four coefficients of each step together first, as this is faster than separate gathers for each
+        do i = 1, nc
+            c(:, i) = horner(:, ix(i))
+        end do
+        !$OMP SIMD PRIVATE(chi2, phi), REDUCTION(+: sum1, sum2, sum3)
+        do i = 1, nc
+            chi2 = chi(i0 + i)**2
+            phi = (c(1, i) + w(i)*(c(2, i) + w(i)*(c(3, i) + w(i)*c(4, i))))*weight(i0 + i)* &
+                (w_coeff(1) + chi2*(w_coeff(2) + chi2*(w_coeff(3) + chi2*(w_coeff(4) + chi2*w_coeff(5)))))
+            sum1 = sum1 + src1(i0 + i)*phi
+            sum2 = sum2 + src2(i0 + i)*phi
+            sum3 = sum3 + src3(i0 + i)*phi
+        end do
     end do
     sums = sums + [sum1, sum2, sum3]
 
@@ -3073,10 +3087,9 @@
     type(ClTransferData) :: ThisCT
     integer, intent(in) :: j, l
     real(dl), intent(in) :: nu
-    integer :: n, n1, n2, i
-    real(dl) :: u, ell2, q2
-    logical :: lensing, limber
-    real(dl) :: x_coeff(olver_x_order), w_coeff(olver_w_order), x_max, qmax_int, sums(3)
+    integer :: n1, n2, n_resume
+    logical :: lensing, limber, only_scalar_T_E
+    real(dl) :: x_coeff(olver_x_order), w_coeff(olver_w_order), x_max, qmax_int, sums(3), sin_chi, tau
 
     sums = 0
     limber = .false.
@@ -3094,34 +3107,58 @@
         if (.not. full_bessel_integration .and. OlverMapX(curved_chi(2), x_coeff) > x_max) &
             n1 = LastStepAbove(x_max) + 1
         n2 = LastStepAbove(nonflat_x_start(j))
-        n = n2 - n1 + 1
-        if (n > 0) then
-            IV%phi_vals(1:n) = curved_time_weight(n1:n2)
-            ! A late-time step spanning a full radial oscillation can alias smooth ISW sources into high-l TT.
-            ! Use the radial wavenumber squared q**2 - l*(l+1)/D_M**2 from the hyperspherical Bessel equation.
-            ! Taper smoothly from the Nyquist limit (pi per step) to zero at 1.5*pi, before the first alias at 2*pi.
-            ! This preserves the turning point. Leave tensor and direct lensing integrals unchanged.
-            q2 = IV%q**2
-            if (CP%WantScalars .and. (limber .or. .not. lensing) .and. q2*curved_max_step2 > 1) then
-                ell2 = real(l, dl)*(l + 1)
-                !$OMP SIMD PRIVATE(u)
-                do i = max(n1, curved_late_start), n2
-                    u = min(1._dl, max(0._dl, (curved_step2(i)*q2 - curved_angular_step2(i)*ell2 - 1)/1.25_dl))
-                    IV%phi_vals(i - n1 + 1) = IV%phi_vals(i - n1 + 1)*(1 - u*u*(3 - 2*u))
-                end do
+        n_resume = 0
+        ! Whether only integrating scalar T and E sources, as lensing uses all times unless using Limber
+        only_scalar_T_E = CP%WantScalars .and. (limber .or. .not. lensing)
+        if (only_scalar_T_E .and. IV%q > curved_k_radial .and. n1 <= curved_n_skip .and. n2 > curved_n_skip) then
+            sin_chi = (l + 0.5_dl)/(sqrt(IV%q**2 - curved_k_radial**2)*State%curvature_radius)
+            if (.not. State%closed .or. sin_chi < 1) then
+                tau = State%tau0 - State%curvature_radius*State%invsinfunc(sin_chi)
+                if (tau > State%TimeSteps%points(curved_n_skip + 1)) n_resume = State%TimeSteps%IndexOf(tau)
             end if
-            ! Always accumulate three sums to keep the SIMD loop branch-free. For two sources, repeat the second
-            ! and discard the last sum. With Limber, replace the last sum below.
-            call OlverMapSums(n, curved_chi(n1), x_coeff, w_coeff, j, IV%x_vals, IV%phi_vals, IV%Source_q(n1, 1), &
-                IV%Source_q(n1, 2), IV%Source_q(n1, ThisSources%SourceNum), sums)
+        end if
+        if (n_resume > 0) then
+            call AddSteps(n1, curved_n_skip)
+            call AddSteps(n_resume, n2)
+        else
+            call AddSteps(n1, n2)
         end if
     end if
     if (limber) sums(3) = NonFlatLimberLensing(IV, l, nu)
 
-    n = ThisSources%SourceNum
-    ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums(1:n)
+    ThisCT%Delta_p_l_k(:, j, IV%q_ix) = ThisCT%Delta_p_l_k(:, j, IV%q_ix) + sums(1:ThisSources%SourceNum)
 
     contains
+
+    subroutine AddSteps(n_first, n_last)
+    ! Add the integral over time steps n_first to n_last to sums
+    integer, intent(in) :: n_first, n_last
+    real(dl) :: u, ell2, q2, range_sums(3)
+    integer :: n, i
+
+    n = n_last - n_first + 1
+    if (n <= 0) return
+    IV%phi_vals(1:n) = curved_time_weight(n_first:n_last)
+    ! A late-time step spanning a full radial oscillation can alias smooth ISW sources into high-l TT.
+    ! Use the radial wavenumber squared q**2 - l*(l+1)/D_M**2 from the hyperspherical Bessel equation.
+    ! Taper smoothly from the Nyquist limit (pi per step) to zero at 1.5*pi, before the first alias at 2*pi.
+    ! This preserves the turning point. Leave tensor and direct lensing integrals unchanged.
+    q2 = IV%q**2
+    if (only_scalar_T_E .and. q2*curved_max_step2 > 1) then
+        ell2 = real(l, dl)*(l + 1)
+        !$OMP SIMD PRIVATE(u)
+        do i = max(n_first, curved_late_start), n_last
+            u = min(1._dl, max(0._dl, (curved_step2(i)*q2 - curved_angular_step2(i)*ell2 - 1)/1.25_dl))
+            IV%phi_vals(i - n_first + 1) = IV%phi_vals(i - n_first + 1)*(1 - u*u*(3 - 2*u))
+        end do
+    end if
+    ! Always accumulate three sums to keep the SIMD loop branch-free. For two sources, repeat the second
+    ! and discard the last sum. With Limber, replace the last sum below.
+    call OlverMapSums(n, curved_chi(n_first), x_coeff, w_coeff, j, IV%x_vals, IV%phi_vals, IV%Source_q(n_first, 1), &
+        IV%Source_q(n_first, 2), IV%Source_q(n_first, ThisSources%SourceNum), range_sums)
+    sums = sums + range_sums
+
+    end subroutine AddSteps
 
     integer function LastStepAbove(x_limit) result(n_lo)
     ! Last time step (from 2) with x > x_limit, or 1 if none, where x decreases with time

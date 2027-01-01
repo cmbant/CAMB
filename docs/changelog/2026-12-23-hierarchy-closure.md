@@ -25,35 +25,36 @@ sourced.
 
 - The constants were fitted once by `scripts/fit_hierarchy_modes.py`, to reproduce the response of `l <= 3` to sources at `l <= 2` for
   all `k*tau` up to 500. There is one set for the intensity and neutrinos, and one for polarization, for each number of modes.
-  The sets of 2 and 3 modes for intensity are mostly used for neutrinos, which by default become a fluid, or non-relativistic, after
+  The sets of up to 4 modes for intensity are used for neutrinos, which by default become a fluid, or non-relativistic, after
   `k*tau = 41`, so they are fitted up to 100. This makes the default errors in TT and EE several times smaller than using 500.
 - For massive neutrinos `k` is multiplied by the velocity, for each momentum. The leading mass correction to nearly relativistic
   neutrinos also uses the same modes.
 - The multipoles of the 21cm line (`line_reionization`) are driven by the corresponding photon ones. The equations are linear, so this
   also applies to the modes.
 
-| Number of variables | Truncation | largest error, `k*tau` up to 300 (100 for 2 and 3 modes, 500 for 5) |
+| Number of variables | Truncation | largest error, `k*tau` up to 300 (100 for 2 to 4 modes, 500 for 5 and 6) |
 |---|---|---|
 | 15 | previous, `l <= 14` | 0.12 (0.66 if sourced `k*tau = 50` after the assumed time) |
 | 25 | previous, `l <= 24` | 0.06 (0.49) |
 | 8 | 2 modes | 0.0074 |
 | 10 | 3 modes | 0.0008 |
+| 12 | 4 modes | 0.00007 |
 | 14 | 5 modes | 0.00013 |
+| 16 | 6 modes | 0.00003 |
 
 These are errors in the response to an instantaneous unit source. For polarization, 3 modes give 0.0001.
 
-By default there are 5 modes for photons and 3 for polarization and neutrinos (7 for neutrinos if transfer functions or time evolution are
-wanted before the end of recombination, when free-streaming neutrino perturbations are larger). Each doubling of `lAccuracyBoost` adds two, up to 7 (5 for
-polarization), when the error of the fit is about `1e-5`. This replaces the hierarchy lengths that depended on `k` and on the accuracy settings.
+By default there are 5 modes for photons and 3 for polarization and neutrinos, and one more of each if `1 < lAccuracyBoost <= 2`. There are
+always 6 for neutrinos if transfer functions or time evolution are wanted before the end of recombination, when free-streaming neutrino
+perturbations are larger. This replaces the hierarchy lengths that depended on `k` and on the accuracy settings.
 `AccuratePolarization` and `AccurateReionization` no longer change them.
 
 The modes neglect curvature, which changes the equations by terms of order `l^2/(k*R)^2`, where `R` is the curvature radius. This
-affects EE at `l < 30`, most for nearly flat models: using the modes for `k*R > 100` gives errors of 1e-3 for `omk = 0.002`. The
-previous truncation is therefore still used for `k*R < 400`. There the neutrino hierarchy is evolved to `l = 26`, so that reflections do not
-return before the neutrinos become a fluid. Massive neutrinos also use it when no more than 4 multipoles
-are needed, starting from `F_4` given by the modes.
+mostly affects the photon intensity, and hence EE at `l < 30`, so in non-flat models that has the previous truncation with `l <= 30` instead.
+Massive neutrinos also use it when no more than 4 multipoles are needed, starting from `F_4` given by the modes. With `lAccuracyBoost > 2`
+all the hierarchies are truncated, except with `line_reionization`. See `perturbation_approximations.tex`.
 
-The massless neutrino fluid approximation is now used after `k*tau = 41` in all cases, rather than 20 without
+The massless neutrino fluid approximation is now used after `k*tau = 41` at default accuracy, rather than 20 without
 `high_precision`. It was the main remaining error in the lensing potential. Tensor modes are not changed.
 
 ## Accuracy
@@ -81,9 +82,8 @@ converged result, and is now within 1%.
 
 Exponentials cannot follow free streaming indefinitely. If photons are evolved to late times on small scales (`get_time_evolution`, or
 `DoLateRadTruncation = False`), their small oscillating perturbations have errors of a few percent by 500/k after they were
-sourced, and are not reliable after about 800/k, whatever the accuracy settings. This does not affect the spectra. The previous truncation
-gave errors of over 10% from 200/k, even with `lAccuracyBoost = 4`. In non-flat models the photon hierarchies used for `k*R < 400` are
-also too short for this at late times (`l = 24`, where up to several times more were used before).
+sourced, and are not reliable after about 800/k. This does not affect the spectra. Truncated hierarchies (`lAccuracyBoost > 2`, and
+the photon intensity in non-flat models) are worse, with errors of 3 to 10% from about `2*l_max/k`.
 
 ## Speed
 

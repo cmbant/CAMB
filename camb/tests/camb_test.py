@@ -3114,12 +3114,13 @@ class CambTest(unittest.TestCase):
                 cls.append(camb.get_results(pars).get_unlensed_scalar_cls(40)[2:, :2])
             np.testing.assert_allclose(cls[0], cls[1], rtol=5e-5, err_msg=f"omk = {omk}")
 
-    def testFlatHighKIntegration(self):
+    def testHighKIntegration(self):
         # Times where the temperature sources cancel are skipped at high k, but not with BessIntBoost=6 for this k range.
         # Without lensing the sources can end before the peak of the Bessel functions.
-        for lensing in (False, True):
+        for omk, lensing in ((0, False), (0, True), (0.05, True), (-0.05, False)):
             pars = camb.set_params(
                 H0=67.5,
+                omk=omk,
                 ombh2=0.0223,
                 omch2=0.12,
                 tau=0.055,
@@ -3168,6 +3169,26 @@ class CambTest(unittest.TestCase):
             pars.Accuracy.TimeStepBoost = time_step_boost
             cls.append(camb.get_results(pars).get_source_cls_dict(lmax=300)["W1xW1"][20:])
         np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
+
+    def testClosedWavenumberGrid(self):
+        # Closed models are a sum over integer nu = q*(curvature radius), but can use steps like flat models at high k
+        k = np.geomspace(1e-6, 10, 40000)
+        power = 2.1e-9 * (k / 0.05) ** (-0.035) * (1 + 0.05 * np.sin(5000 * k) * np.exp(-((k / 0.06) ** 4)))
+        for omk, accurate_pol in ((-0.0075, True), (-0.02, True), (-0.08, False), (-0.15, True)):
+            pars = camb.set_params(
+                H0=67.5, ombh2=0.0224, omch2=0.12, mnu=0, omk=omk, tau=0.054, lmax=1500, DoLensing=False
+            )
+            pars.Accuracy.AccuratePolarization = accurate_pol
+            if omk == -0.0075:
+                # oscillations with a shorter period in k
+                pars.InitPower = initialpower.SplinedInitialPower(ks=k, PK=power)
+            cls, num_q = [], []
+            for pars.Accuracy.IntkAccuracyBoost in (1, 4):
+                results = camb.get_results(pars)
+                cls.append(results.get_unlensed_scalar_cls(1500, CMB_unit="muK")[2:, :2])
+                num_q.append(results.get_cmb_transfer_data().q.size)
+            self.assertLess(num_q[0], num_q[1] * 0.7)
+            np.testing.assert_allclose(*cls, rtol=2e-4, err_msg=str(omk))
 
     def testNonFlatLensingLimber(self):
         # The Limber approximation agrees with direct integration, including if last scattering is at chi > pi/2
@@ -3792,7 +3813,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[[500, 1000]], [1.398e-6, 1.381e-7], rtol=2e-2)
 
     def testHierarchyClosure(self):
-        # Default truncation of the hierarchies against more modes representing the higher multipoles
+        # Damped modes representing the higher multipoles against long truncated hierarchies
         for kwargs in [{"mnu": 0}, {"mnu": 0.3, "num_massive_neutrinos": 3}, {"mnu": 0.06, "omk": -0.05}]:
             transfers = []
             for boost in (1, 2.5):
@@ -3804,22 +3825,31 @@ class CambTest(unittest.TestCase):
                     camb.get_results(pars).get_matter_transfer_data().transfer_data[model.Transfer_tot - 1]
                 )
             np.testing.assert_allclose(transfers[0], transfers[1], rtol=3e-4, err_msg=str(kwargs))
-        # The modes neglect curvature, which matters most for low L polarization in nearly flat models
-        for omk in (0, 0.002):
+        # Changing from damped modes to truncated hierarchies, also at high k
+        pars = camb.set_params(H0=67.5, mnu=0.12, num_massive_neutrinos=3, WantCls=False, redshifts=[0], kmax=5)
+        pars.Accuracy.IntTolBoost = 3
+        power = []
+        for pars.Accuracy.lAccuracyBoost in (2, 2.01):
+            power.append(camb.get_results(pars).get_linear_matter_power_spectrum()[2])
+        np.testing.assert_allclose(*power, rtol=1e-4)
+        # Curvature matters most for low L polarization, and truncation of non-flat photons for a large optical depth
+        for omk, tau in ((0, 0.08), (0.002, 0.08), (-0.05, 0.15)):
             cls = []
             for boost in (1, 2.5):
                 pars = camb.set_params(
-                    H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, omk=omk, tau=0.08, lmax=200, DoLensing=False
+                    H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0, omk=omk, tau=tau, lmax=200, DoLensing=False
                 )
                 pars.Accuracy.lAccuracyBoost = boost
                 pars.Accuracy.IntTolBoost = 2
-                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(200)[2:, 1])
-            np.testing.assert_allclose(cls[0], cls[1], rtol=1.5e-4, err_msg=f"omk = {omk}")
+                cls.append(camb.get_results(pars).get_unlensed_scalar_cls(200)[2:].T)
+            np.testing.assert_allclose(cls[0][1], cls[1][1], rtol=1.5e-4, err_msg=f"omk = {omk}")
+            err_TE = (cls[0][3] - cls[1][3]) / np.sqrt(cls[1][0] * cls[1][1])
+            self.assertLess(np.max(np.abs(err_TE)), 1.5e-4, omk)
 
     def testNeutrinoHierarchyOutputs(self):
         # Neutrino densities while free streaming, which the total matter and C_l are insensitive to. Expected values are
         # from long hierarchies without modes for the higher multipoles.
-        q399 = 399 * 67.5 * np.sqrt(0.05) / 299792.458  # in units where the modes are used above 400
+        q399 = 399 * 67.5 * np.sqrt(0.05) / 299792.458  # q*(curvature radius) = 399
         for omk, mnu, q, eta, boost, var, expected in [
             (0.05, 0.06, 0.075, 788, 4, "delta_nu", 0.1055185),
             (0.05, 0.3, q399, 1765, 1, "delta_neutrino", 0.3816741),
@@ -3869,6 +3899,31 @@ class CambTest(unittest.TestCase):
             data = camb.get_background(pars)
             evolution.append(data.get_redshift_evolution([0.04, 0.1], [249.999])[:, 0, model.Transfer_Tmat - 1])
         np.testing.assert_allclose(*evolution, rtol=5e-4)
+
+    def testFullHierarchy(self):
+        # Default approximations for the scalar multipoles l > 3, and the truncated hierarchies for lAccuracyBoost > 2,
+        # against evolving all multipoles up to l = 120
+        try:
+            for omk in (0, 0.05, -0.05):
+                pars = camb.set_params(
+                    H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, omk=omk, tau=0.054, lmax=250, DoLensing=False
+                )
+                pars.Accuracy.IntTolBoost = 3
+                for pars.Accuracy.lAccuracyBoost, tol_TT, tol_low_EE, tol_EE in (
+                    (1, 1e-4, 3e-4, 1.5e-4),
+                    (2, 1e-5, 2e-4, 3e-5),
+                    (3, 3e-6, 1e-5, 1e-5),
+                ):
+                    cls = []
+                    for camb.config.full_hierarchy_lmax in (0, 120):
+                        cls.append(camb.get_results(pars).get_unlensed_scalar_cls(250, CMB_unit="muK")[2:])
+                    err = np.abs(cls[0][:, :2] / cls[1][:, :2] - 1)
+                    self.assertGreater(err.max(), 0)
+                    self.assertLess(err[:, 0].max(), tol_TT, omk)
+                    self.assertLess(err[:28, 1].max(), tol_low_EE, omk)
+                    self.assertLess(err[28:, 1].max(), tol_EE, omk)
+        finally:
+            camb.config.full_hierarchy_lmax = 0
 
     def testDampedRadiation(self):
         # Photons and massless neutrinos not evolved once diffusion has erased acoustic oscillations, against evolving the
@@ -3999,7 +4054,7 @@ class CambTest(unittest.TestCase):
         pars = camb.set_params(H0=67.5, mnu=0.06, WantCls=False, redshifts=[2], kmax=5)
         pars.Transfer.accurate_massive_neutrinos = True
         pars.Accuracy.neutrino_q_boost = 5
-        pars.Accuracy.lAccuracyBoost = 2
+        pars.Accuracy.lAccuracyBoost = 4
         nu = []
         for method in ("Nu_best", "Nu_int"):
             pars.MassiveNuMethod = method
@@ -4264,6 +4319,10 @@ class CambTest(unittest.TestCase):
         cls = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
         np.testing.assert_allclose(cls["ExE"][[2, 10, 30]], [2.0893e-12, 4.6590e-12, 1.2253e-12], rtol=2e-3)
         np.testing.assert_allclose(cls["ExE"][60], 4.844e-14, rtol=0.02)
+        pars.Accuracy.lAccuracyBoost = 3
+        cls_boost = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
+        np.testing.assert_allclose(cls_boost["ExE"][2:], cls["ExE"][2:], rtol=0.01)
+        pars.Accuracy.lAccuracyBoost = 1
         pars.SourceTerms.line_reionization = False
         cls_noreion = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=60)
         np.testing.assert_allclose(cls["TxT"][2:], cls_noreion["TxT"][2:], rtol=1e-3)

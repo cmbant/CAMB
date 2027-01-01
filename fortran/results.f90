@@ -3126,10 +3126,16 @@
     ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
     class(CAMBdata), intent(in) :: State
     real(dl), parameter :: min_dark_energy_step = 100._dl
+    ! Largest tau0/(curvature radius) for closed and open models. In very closed models the distance to last scattering
+    ! is small, so the CMB is from much higher k, where the late ISW effect can be important. Very open models do not
+    ! use OlverMap (which prevents aliasing with long steps).
+    real(dl), parameter :: max_closed_chi = 1.2_dl, max_open_chi = 2.6_dl
 
-    SmoothLateSources = State%flat .and. State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
+    SmoothLateSources = State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &
         State%num_redshiftwindows == 0 .and. State%CP%CustomSources%num_custom_sources == 0 .and. &
         State%dark_energy_time_step > min_dark_energy_step
+    if (.not. State%flat) SmoothLateSources = SmoothLateSources .and. &
+        State%tau0 < merge(max_closed_chi, max_open_chi, State%closed)*State%curvature_radius
 
     end function SmoothLateSources
 
@@ -3636,13 +3642,12 @@
     end subroutine IonizationFunctionsAtTime
 
     subroutine Init_ClTransfer(CTrans)
-    ! Need to set the Ranges array q before calling this
+    ! Need to set the points of the Ranges array q before calling this
     type(ClTransferData) :: CTrans
     integer st, q_ix
 
     if (allocated(CTrans%Delta_p_l_k)) deallocate(CTrans%Delta_p_l_k)
     if (allocated(CTrans%Delta_lens_cmb)) deallocate(CTrans%Delta_lens_cmb)
-    call CTrans%q%GetArray(.true.)
 
     allocate(CTrans%Delta_p_l_k(CTrans%NumSources, &
         min(CTrans%max_index_nonlimber, CTrans%ls%nl), CTrans%q%npoints), stat=st)
