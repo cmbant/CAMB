@@ -3,7 +3,7 @@
 Longer time steps for the line of sight integral for the CMB in flat models, at times after recombination where the sources are smooth. They are
 only used for scalar modes without tensors, redshift windows or custom sources (`SmoothLateSources` in `results.f90`), and if the dark energy
 is known to be smooth: a cosmological constant, or fluid or PPF with `w, wa`, but not a tabulated `w(a)` or early dark energy fields, which can
-oscillate at late times. (`AxionEffectiveFluid`, and a tabulated `w(a)` without narrow features, are now also included, see the
+oscillate at late times. (`AxionEffectiveFluid`, `EarlyQuintessence`, and a tabulated `w(a)` without narrow features, are now also included, see the
 [integrator note](2026-12-25-low-dispersion-integrator.md).)
 
 ## Time steps

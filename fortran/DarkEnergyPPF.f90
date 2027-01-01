@@ -18,7 +18,6 @@
     procedure :: SupportsBatchedEvolution => TDarkEnergyPPF_SupportsBatchedEvolution
     procedure :: MaxRelaxationRate => TDarkEnergyPPF_MaxRelaxationRate
     procedure, nopass :: SelfPointer => TDarkEnergyPPF_SelfPointer
-    procedure, private :: setcgammappf
     end type TDarkEnergyPPF
 
     ! (c_Gamma k/aH)**2 above which Gamma relaxes to its quasi-static value at a fixed rate relative to aH
@@ -36,7 +35,6 @@
     call this%TDarkEnergyEqnOfState%ReadParams(Ini)
     this%cs2_lam = Ini%Read_Double('cs2_lam', 1.d0)
     if (this%cs2_lam /= 1._dl) error stop 'cs2_lam not supported by PPF model'
-    call this%setcgammappf
 
     end subroutine TDarkEnergyPPF_ReadParams
 
@@ -75,13 +73,6 @@
         call GlobalError('DarkEnergyPPF does not support varying sound speed', error_unsupported_params)
 
     end subroutine TDarkEnergyPPF_Init
-
-    subroutine setcgammappf(this)
-    class(TDarkEnergyPPF) :: this
-
-    this%c_Gamma_ppf = 0.4_dl*sqrt(this%cs2_lam)
-
-    end subroutine setcgammappf
 
     function TDarkEnergyPPF_diff_rhopi_Add_Term(this, dgrhoe, dgqe, grho, gpres, w, grhok, adotoa, &
         Kf1, k, grhov_t, z, k2, yprime, y, w_ix) result(ppiedot)

@@ -321,19 +321,13 @@
     rk%max_relative_step = 0
     ! Perturbations are of order (k*tau)**2 outside the horizon, and are needed accurately relative to that
     rk%error_floor_k = EV%k_buf
-    if (.not. CP%DarkEnergy%SmoothEvolution() .or. &
-        (CP%Scalar_initial_condition /= initial_adiabatic .and. tau <= State%taurend)) then
-        ! Long steps could miss oscillations of a dark energy field. With isocurvature initial conditions, the
-        ! perturbations giving the large-scale C_l can be tiny compared to the initial ones
-        rk%max_step_size = min_dark_energy_step/CP%Accuracy%IntTolBoost
-        if (EV%q < small_step_max_q .and. tau <= State%taurend .and. CP%WantCls) &
-            rk%max_step_size = min(2._dl, rk%max_step_size)
-    else if (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles)) then
-        ! Long steps could also miss features in a tabulated w(a)
+    if (tau > State%taurend .or. (EV%no_phot_multpoles .and. EV%no_nu_multpoles)) then
+        ! Long steps could miss oscillations of a dark energy field or features in a tabulated w(a)
         rk%max_step_size = min(300._dl, max(min_dark_energy_step, State%dark_energy_time_step))/CP%Accuracy%IntTolBoost
         ! Relaxing dark energy and high-k massive neutrino perturbations can be too small for the error estimate to keep
         ! the steps stable, which needs step*rate*aH < 4.7 for any IntTolBoost, where aH is about 2/tau except at late
-        ! times. The neutrino rate is at most 5/4 of its limit
+        ! times. The rate of an early dark energy field is set to resolve its oscillations. The neutrino rate is at most
+        ! 5/4 of its limit
         relaxation_rate = 0
         if (EV%w_ix > 0) relaxation_rate = CP%DarkEnergy%MaxRelaxationRate()
         if (CP%Num_Nu_massive > 0 .and. EV%no_phot_multpoles .and. EV%k_buf > 1) &
@@ -344,6 +338,10 @@
         end if
     else
         rk%max_step_size = 20._dl/CP%Accuracy%IntTolBoost
+        ! A dark energy field can have unstable perturbations while starting to roll. With isocurvature initial
+        ! conditions, the perturbations giving the large-scale C_l can be tiny compared to the initial ones
+        if (EV%q < small_step_max_q .and. CP%WantCls .and. (.not. CP%DarkEnergy%SmoothEvolution() .or. &
+            CP%Scalar_initial_condition /= initial_adiabatic)) rk%max_step_size = min(2._dl, rk%max_step_size)
     end if
     rk%dense_limit = 0
     ! Tight coupling sets EV%pig, EV%pigdot in derivs for use at the switch, so must end on a derivs call

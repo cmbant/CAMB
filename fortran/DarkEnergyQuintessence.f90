@@ -9,13 +9,9 @@
 
     ! Notes at http://antonylewis.com/notes/CAMB.pdf
 
-    ! This module is not well tested, use at your own risk!
-
-    ! Need to specify VofPhi function, and also initial_phi
-    ! You may also need to change other things to get it to work with different types of quintessence model
-
-    ! It works backwards, in that it assumes Omega_de is Omega_Q today, then does a binary search on the
-    ! initial conditions to find what is required to give that Omega_Q today after evolution.
+    ! For a new model define a class with its own VofPhi and Init, evolving the background from the initial conditions
+    ! to make the interpolation tables (see TEarlyQuintessence). A model with the field giving all the dark energy today
+    ! also needs to search for the initial conditions (or potential parameters) that give the required State%Omega_de.
 
     module Quintessence
     use DarkEnergyInterface
@@ -34,6 +30,8 @@
     real(dl), parameter :: ede_H0_shift_warn = 1e-4_dl, ede_H0_shift_error = 1e-2_dl
     ! Range of |n-2| for the warning about resonant perturbations
     real(dl), parameter :: ede_resonance_width = 0.15_dl
+    ! Smallest n for which perturbations are calculated (see TEarlyQuintessence_PerturbationInitial)
+    real(dl), parameter :: ede_min_perturbation_n = 1.8_dl
     ! Errors in the background field evolution are relative to at least this fraction of the oscillation amplitude
     real(dl), parameter :: error_floor_fac = 0.1_dl
 
@@ -80,6 +78,7 @@
     ! The specific parameterization of the potential implemented is the axion model of arXiv:1908.06995
     type, extends(TQuintessence) :: TEarlyQuintessence
         real(dl) :: n = 3._dl
+        ! (f and m are set by Init if use_zc)
         real(dl) :: f = 0.05_dl ! sqrt(8*pi*G)*f
         real(dl) :: m = 5d-54 ! m in reduced Planck mass units
         real(dl) :: theta_i = 3.1_dl ! initial value of phi/f
@@ -94,13 +93,15 @@
         ! The field perturbations oscillate with frequency > k, so are slow to evolve. In matter domination they stop
         ! being evolved once the estimated fractional error in the total perturbations from using the sub-horizon
         ! solution (or neglecting them) is below late_perturbation_tol/AccuracyBoost. Zero to always evolve them.
-        real(dl) :: late_perturbation_tol = 1e-6_dl
+        real(dl) :: late_perturbation_tol = 1e-5_dl
         integer, private :: int_n = 0
         logical, private :: n_is_int = .false.
         ! For scale factor in each log a step, the sub-horizon solution is used for k^2 > k2_perturb_off
         ! (perturbations entirely neglected where this is zero)
         real(dl), private :: a_perturb_off = 2._dl ! always evolved before this
         real(dl), private, dimension(:), allocatable :: k2_perturb_off
+        ! Largest mass a*sqrt(V'') of the field perturbations over aH, while not negligible
+        real(dl), private :: max_mass_aH = huge(1._dl)
     contains
     procedure :: VofPhi => TEarlyQuintessence_VofPhi
     procedure :: Init => TEarlyQuintessence_Init
@@ -117,7 +118,8 @@
     procedure :: LatePerturbationApprox => TEarlyQuintessence_LatePerturbationApprox
     procedure :: LatePerturbationApproxModes => TEarlyQuintessence_LatePerturbationApproxModes
     procedure :: assume_scale_indep_lowz_growth => TEarlyQuintessence_assume_scale_indep_lowz_growth
-
+    procedure :: MaxRelaxationRate => TEarlyQuintessence_MaxRelaxationRate
+    procedure :: PerturbationInitial => TEarlyQuintessence_PerturbationInitial
     end type TEarlyQuintessence
 
     public TQuintessence, TEarlyQuintessence
@@ -531,7 +533,7 @@
     subroutine TEarlyQuintessence_Init(this, State)
     class(TEarlyQuintessence), intent(inout) :: this
     class(TCAMBdata), intent(in), target :: State
-    real(dl) a_c, fde_c, f_in, m_in, phi0, phidot0, H0_shift
+    real(dl) a_c, fde_c, phi0, phidot0, H0_shift
     logical has_peak, OK
     type(TTimer) :: Timer
     character(len=256) :: msg
@@ -562,15 +564,9 @@
             return
         end if
         ! Find underlying parameters m,f to give specified zc and fde_zc (peak early dark energy fraction)
-        ! Input m,f are used as starting values for search
         if (this%DebugLevel > 0) call Timer%Start()
-        f_in = this%f
-        m_in = this%m
         call this%MatchZcFde(OK)
         if (.not. OK) then
-            ! leave the input values, not those of the last trial
-            this%f = f_in
-            this%m = m_in
             call GlobalError('TEarlyQuintessence ERROR finding solution for fde, zc', error_darkenergy)
             return
         end if
@@ -650,7 +646,7 @@
     real(dl) loga, loga_hi, loga_end, loga_last, loga_last2, a, a_lo, a_hi
     real(dl) fde, fde_last, da_osc, last_turn_a, lastsign, nsteps
     real(dl), allocatable :: table(:, :), tmp(:, :)
-    integer ind, bin, j, nsub, ix
+    integer ind, bin, next_bin, j, nsub, ix
 
     OK = .false.
     has_peak = .false.
@@ -678,6 +674,7 @@
     ! the field, or once oscillating to its amplitude, which can decrease by orders of magnitude.
     rk%dense_limit = 0
     rk%max_step_size = 0.5_dl
+    rk%step = this%dloga ! first step, so that the steps do not depend on make_table
     rk%error_floor = error_floor_fac*abs(y(1))
     ind = 1
     da_osc = 0 ! separation in a of the last two turning points of the field; zero if not started oscillating
@@ -689,12 +686,17 @@
     loga_last2 = loga
     fde_last = fde
 
-    do bin = 1, this%nbins
+    bin = 1
+    do while (bin <= this%nbins)
+        next_bin = bin + 1
+        ! Until the field has started to change, before the peak, intermediate points are only needed for the table
+        if (.not. make_table .and. abs(y(1)/(this%theta_i*this%f) - 1) < 0.01_dl) &
+            next_bin = bin + max(1, int(0.03_dl/this%dloga))
         a_lo = a
-        if (bin == this%nbins) then
+        if (next_bin > this%nbins) then
             loga_hi = 0
         else
-            loga_hi = this%log_astart + bin*this%dloga
+            loga_hi = this%log_astart + (next_bin - 1)*this%dloga
         end if
         a_hi = exp(loga_hi)
         nsub = 1
@@ -751,6 +753,7 @@
             loga_last = loga
             fde_last = fde
         end do
+        bin = next_bin
     end do
 
     if (make_table) then
@@ -770,8 +773,8 @@
     end subroutine Evolve
 
     subroutine SetPerturbationSwitch(this)
-    ! Set when evolving the field perturbations can be stopped (in matter domination, where the early dark energy
-    ! density fraction fde is small).
+    ! Set max_mass_aH, and when evolving the field perturbations can be stopped (in matter domination, where the early
+    ! dark energy density fraction fde is small).
     ! The sub-horizon solution has fractional errors of order (rate/k)^2, for rate the larger of the expansion
     ! and background field oscillation rates, giving errors of order fde*(rate/k)^2 in the total perturbations.
     ! Neglecting the field perturbations entirely gives errors of order fde.
@@ -782,15 +785,14 @@
     real(dl), parameter :: rate_fac = 300._dl
     real(dl), parameter :: neglect_fac = 0.01_dl ! safety factor for neglecting perturbations entirely
     real(dl), parameter :: min_a_over_aeq = 10._dl
-    real(dl) tol, a, a_eq, fde_max, err_max, grhov_t, rate2
+    real(dl) tol, a, a_eq, fde_max, err_max, grhov_t, aH2, mass2, mass2_aH2
     integer bin, ix
 
     if (allocated(this%k2_perturb_off)) deallocate(this%k2_perturb_off)
     allocate(this%k2_perturb_off(this%nbins))
     this%a_perturb_off = 2._dl
     tol = this%late_perturbation_tol/this%State%CP%Accuracy%AccuracyBoost
-    if (tol <= 0) return
-
+    mass2_aH2 = 0
     a_eq = 1/(1 + this%State%z_eq)
     fde_max = 0
     err_max = 0
@@ -802,43 +804,36 @@
             fde_max = max(fde_max, this%fde(ix))
             ! (as BackgroundDensityAndPressure, at a table point)
             grhov_t = this%phidot_a(ix)**2/2 + a**2*this%VofPhi(this%phi_a(ix), 0)
-            ! adotoa^2 and mass^2 of the field perturbation
-            rate2 = (this%State%grho_no_de(a)/a**2 + grhov_t)/3 + a**2*abs(this%VofPhi(this%phi_a(ix), 2))
-            err_max = max(err_max, fde_max*rate2)
+            aH2 = (this%State%grho_no_de(a)/a**2 + grhov_t)/3
+            mass2 = a**2*abs(this%VofPhi(this%phi_a(ix), 2))
+            err_max = max(err_max, fde_max*(aH2 + mass2))
+            if (fde_max >= tol*neglect_fac) mass2_aH2 = max(mass2_aH2, mass2/aH2)
             ix = ix - 1
         end do
         if (fde_max < tol*neglect_fac) then
             this%k2_perturb_off(bin) = 0
-        else if (a > min_a_over_aeq*a_eq) then
+        else if (tol > 0 .and. a > min_a_over_aeq*a_eq) then
             this%k2_perturb_off(bin) = rate_fac*err_max/tol
         else
             this%k2_perturb_off(bin) = huge(1._dl)
         end if
         if (this%k2_perturb_off(bin) < huge(1._dl)) this%a_perturb_off = a
     end do
+    this%max_mass_aH = sqrt(mass2_aH2)
 
     end subroutine SetPerturbationSwitch
 
     function TEarlyQuintessence_LatePerturbationApprox(this, a, k) result(approx)
     class(TEarlyQuintessence), intent(in) :: this
     real(dl), intent(in) :: a, k
-    integer :: approx
-    integer bin
+    integer :: approx, approx_k(1)
 
-    approx = perturb_evolve
-    if (a > this%a_perturb_off) then
-        bin = min(int((log(a) - this%log_astart)/this%dloga) + 1, this%nbins)
-        if (this%k2_perturb_off(bin) == 0) then
-            approx = perturb_neglect
-        else if (k**2 > this%k2_perturb_off(bin)) then
-            approx = perturb_subhorizon
-        end if
-    end if
+    call TEarlyQuintessence_LatePerturbationApproxModes(this, a, [k], approx_k)
+    approx = approx_k(1)
 
     end function TEarlyQuintessence_LatePerturbationApprox
 
     subroutine TEarlyQuintessence_LatePerturbationApproxModes(this, a, k, approx)
-    ! As TEarlyQuintessence_LatePerturbationApprox for each k, finding the log a bin once
     class(TEarlyQuintessence), intent(in) :: this
     real(dl), intent(in) :: a, k(:)
     integer, intent(out) :: approx(:)
@@ -925,65 +920,36 @@
 
     subroutine MatchZcFde(this, OK)
     ! Find the m and f that give the required zc and fde_zc (redshift and value of the peak early dark energy
-    ! density fraction), starting from the input values.
-    ! Newton iteration for log(fde_zc/(1-fde_zc)), log(1+zc) as function of log(f), log(m), using a
-    ! finite-difference Jacobian with Broyden updates. Does not assume anything about the form of the potential,
-    ! except for an alternative starting guess if the input values are not close.
+    ! density fraction).
+    ! Newton iteration for log(fde_zc/(1-fde_zc)), log(1+zc) as function of log(f), log(m), using an approximate
+    ! analytic Jacobian with Broyden updates, or a finite-difference one if that fails.
     class(TEarlyQuintessence), intent(inout) :: this
     logical, intent(out) :: OK
-    real(dl), parameter :: tol = 1e-7_dl, fd_step = 1e-2_dl, max_step = 20._dl
-    real(dl), parameter :: max_start_err = 2._dl ! use the starting guess if input values are further off than this
+    real(dl), parameter :: tol = 1e-7_dl, fd_step = 1e-2_dl, max_step = 3._dl
     integer, parameter :: max_evals = 100
-    real(dl) x(2), xnew(2), F(2), Fnew(2), J(2, 2), dx(2), dF(2), det, step, a, H, V, scale
+    real(dl) x(2), xnew(2), F(2), Fnew(2), J(2, 2), dx(2), dF(2), det, step, a, H, V, ratio
     integer i, nevals
-    logical has_J, fresh_J, improved, start_OK
+    logical fresh_J, improved
 
     OK = .false.
     nevals = 0
-    x = [log(this%f), log(this%m)]
-    start_OK = this%ZcFdeResidual(x, F, nevals)
-    if (.not. start_OK .or. maxval(abs(F)) > max_start_err) then
-        ! No peak using the input values, or it is far from that required. Try a guess with mass scale from the
-        ! expansion rate H at zc (when the field starts to roll), and f to give the required density at zc
-        a = 1/(1 + this%zc)
-        H = sqrt(this%State%grho_no_de(a)/3)/a**2
-        xnew = x
-        xnew(2) = log(3*H*Tpl/MPC_in_sec)
-        this%f = 1
-        this%m = exp(xnew(2))
-        V = this%V_early(this%theta_i)
-        if (V > 0) then
-            ! scale m so that the effective mass^2, 2V/phi^2, is (3H)^2: much less than m^2 for small theta_i
-            scale = 2*V/(V_units*(this%m*this%theta_i)**2)
-            xnew(2) = xnew(2) - log(scale)/2
-            xnew(1) = log(H*sqrt(3*this%fde_zc/(1 - this%fde_zc)/(V/scale)))
-        end if
-        if (this%ZcFdeResidual(xnew, Fnew, nevals)) then
-            if (.not. start_OK .or. maxval(abs(Fnew)) < maxval(abs(F))) then
-                x = xnew
-                F = Fnew
-                start_OK = .true.
-            end if
-        end if
-        if (.not. start_OK) return
-    end if
-    has_J = .false.
+    ! Start from a guess with the field starting to roll at zc, where its effective mass^2, 2V/phi^2, is (3H)^2 (much
+    ! less than m^2 for small theta_i), and f giving the required density there
+    a = 1/(1 + this%zc)
+    H = sqrt(this%State%grho_no_de(a)/(1 - this%fde_zc)/3)/a**2
+    this%f = 1
+    this%m = 3*H*Tpl/MPC_in_sec
+    V = this%V_early(this%theta_i)
+    if (.not. V > 0) return
+    x(1) = log(2*this%fde_zc/(3*this%theta_i**2))/2
+    x(2) = log(this%m*3*H*abs(this%theta_i)/sqrt(2*V))
+    if (.not. this%ZcFdeResidual(x, F, nevals)) return
+    ! Assuming H is proportional to m at the peak, the density to (m*f)^2, and radiation domination of everything else
+    ratio = this%fde_zc/(1 - this%fde_zc)
+    J = reshape([2*(1 + ratio), -ratio/2, 0._dl, 0.5_dl], [2, 2])
     fresh_J = .false.
     do while (maxval(abs(F)) > tol)
         if (nevals > max_evals) return
-        if (.not. has_J) then
-            do i = 1, 2
-                xnew = x
-                xnew(i) = x(i) + fd_step
-                if (.not. this%ZcFdeResidual(xnew, Fnew, nevals)) then
-                    xnew(i) = x(i) - fd_step
-                    if (.not. this%ZcFdeResidual(xnew, Fnew, nevals)) return
-                end if
-                J(:, i) = (Fnew - F)/(xnew(i) - x(i))
-            end do
-            has_J = .true.
-            fresh_J = .true.
-        end if
         det = J(1, 1)*J(2, 2) - J(1, 2)*J(2, 1)
         improved = .false.
         if (abs(det) > 1e-30_dl) then
@@ -1012,8 +978,17 @@
         else if (fresh_J) then
             return
         else
-            ! Broyden approximation may have become inaccurate, recalculate
-            has_J = .false.
+            ! The approximate Jacobian is not accurate enough, recalculate
+            do i = 1, 2
+                xnew = x
+                xnew(i) = x(i) + fd_step
+                if (.not. this%ZcFdeResidual(xnew, Fnew, nevals)) then
+                    xnew(i) = x(i) - fd_step
+                    if (.not. this%ZcFdeResidual(xnew, Fnew, nevals)) return
+                end if
+                J(:, i) = (Fnew - F)/(xnew(i) - x(i))
+            end do
+            fresh_J = .true.
         end if
     end do
     this%f = exp(x(1))
@@ -1111,74 +1086,28 @@
 
     end function TEarlyQuintessence_assume_scale_indep_lowz_growth
 
-    ! Old example code for models that need to search for initial conditions giving the required Omega_de today:
-    !
-    ! initial_phi = 10  !  0.3*grhom/m**3
-    ! initial_phi2 = 100 !   6*grhom/m**3
-    !
-    !!           initial_phi  = 65 !  0.3*grhom/m**3
-    !!           initial_phi2 = 65 !   6*grhom/m**3
-    !
-    ! astart = 1d-9
-    !
-    !!See if initial conditions are giving correct omega_de now
-    ! atol = 1d-8
-    ! initial_phidot = astart*this%phidot_start(this%initial_phi)
-    ! om1 = this%GetOmegaFromInitial(astart,initial_phi,initial_phidot, atol)
-    !
-    ! print*, State%omega_de, 'first trial:', om1
-    ! if (abs(om1-State%omega_de > this%omega_tol)) then
-    !    !if not, do binary search in the interval
-    !    OK = .false.
-    !    initial_phidot = astart*this%phidot_start(initial_phi2)
-    !    om2 = this%GetOmegaFromInitial(astart,initial_phi2,initial_phidot, atol)
-    !    if (om1 > State%omega_de .or. om2 < State%omega_de) then
-    !        write (*,*) 'initial phi values must bracket required value.  '
-    !        write (*,*) 'om1, om2 = ', real(om1), real(om2)
-    !        stop
-    !    end if
-    !    do iter=1,100
-    !        deltaphi = initial_phi2-initial_phi
-    !        phi = initial_phi + deltaphi/2
-    !        initial_phidot = astart*Quint_phidot_start(phi)
-    !        om = this%GetOmegaFromInitial(astart,phi,initial_phidot,atol)
-    !        if (om < State%omega_de) then
-    !            om1 = om
-    !            initial_phi = phi
-    !        else
-    !            om2 = om
-    !            initial_phi2 = phi
-    !        end if
-    !        if (om2-om1 < 1d-3) then
-    !            OK = .true.
-    !            initial_phi = (initial_phi2 + initial_phi)/2
-    !            if (FeedbackLevel > 0) write(*,*) 'phi_initial = ',initial_phi
-    !            exit
-    !        end if
-    !
-    !    end do !iterations
-    !    if (.not. OK) stop 'Search for good initial conditions did not converge' !this shouldn't happen
-    !
-    ! end if !Find initial
-    !
-    ! real(dl) function GetOmegaFromInitial(this, astart,phi,phidot,atol)
-    !!Get omega_de today given particular conditions phi and phidot at a=astart
-    ! class(TQuintessence) :: this
-    ! real(dl), intent(IN) :: astart, phi,phidot, atol
-    ! integer, parameter ::  NumEqs=2
-    ! type(TRungeKutta75) :: rk
-    ! real(dl) w(NumEqs, rk75_nwork), y(NumEqs), ast
-    ! integer ind, i
-    !
-    ! ast = astart
-    ! ind = 1
-    ! y(1) = phi
-    ! y(2) = phidot*astart**2
-    ! call RungeKutta75(this, NumEqs, EvolveBackground, ast, y, 1._dl, atol, ind, rk, NumEqs, w)
-    ! call EvolveBackground(this,NumEqs,1._dl,y,w(:,1))
-    !
-    ! GetOmegaFromInitial = (0.5d0*y(2)**2 + VofPhi(y(1),0))/this%State%grhocrit !(3*adot**2)
-    !
-    ! end function GetOmegaFromInitial
+    subroutine TEarlyQuintessence_PerturbationInitial(this, y, a, tau, k)
+    ! For small n the field oscillates increasingly rapidly compared to the expansion, and the perturbations can be
+    ! unstable even with much shorter steps, e.g. giving wrong lensing for n = 1.5 (background results are accurate for
+    ! any n >= 1).
+    class(TEarlyQuintessence), intent(in) :: this
+    real(dl), intent(out) :: y(:)
+    real(dl), intent(in) :: a, tau, k
+
+    y = 0
+    if (this%n < ede_min_perturbation_n) call GlobalError( &
+        'EarlyQuintessence perturbations are only supported for n >= 1.8', error_darkenergy)
+
+    end subroutine TEarlyQuintessence_PerturbationInitial
+
+    real(dl) function TEarlyQuintessence_MaxRelaxationRate(this)
+    ! Nothing relaxes, but gives time steps of at most 2/max_mass_aH relative to 1/aH, to resolve the oscillations of
+    ! the field. A rate of at least 100 is needed for the low multipoles if theta_i is close to pi, where the field
+    ! perturbations are unstable before the field rolls. Typically max_mass_aH is over 100 for n < 2.5, and 2000 for n = 1.8.
+    class(TEarlyQuintessence), intent(in) :: this
+
+    TEarlyQuintessence_MaxRelaxationRate = max(100._dl, 2*this%max_mass_aH)
+
+    end function TEarlyQuintessence_MaxRelaxationRate
 
     end module Quintessence

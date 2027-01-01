@@ -94,6 +94,11 @@ For quintessence models with a different potential, you will need to modify the 
 See :class:`~camb.dark_energy.Quintessence` and the `DarkEnergyQuintessence.f90` Fortran source. This may be a simple change,
 though you may also need more complicated changes to consistently map input parameters into initial conditions for the evolution.
 
+By default the perturbations of a new dark energy class are evolved with short time steps until today, in case it varies quickly.
+If it only varies on the expansion time scale, define `SmoothEvolution` to return true. Otherwise `MaxRelaxationRate` can give its largest
+relaxation or oscillation rate relative to the (conformal) expansion rate, which the time steps then resolve (see `TEarlyQuintessence`).
+Both are usually much faster.
+
 More generally, you will need to modify the equations at both the background and the perturbation level, usually in `equations.f90` and `equations_scalar.f90`.
 The `CAMB notes <https://cosmologist.info/notes/CAMB.pdf>`_ provide some guidance on conventions and variable definitions.
 

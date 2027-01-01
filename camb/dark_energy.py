@@ -266,12 +266,8 @@ class EarlyQuintessence(Quintessence):
 
     _fields_ = (
         ("n", c_double, "power index for potential"),
-        ("f", c_double, r"f/Mpl (sqrt(8\piG)f); only used for initial search value when use_zc is True"),
-        (
-            "m",
-            c_double,
-            "mass parameter in reduced Planck mass units; only used for initial search value when use_zc is True",
-        ),
+        ("f", c_double, r"f/Mpl (sqrt(8\piG)f); output in the results if use_zc is True"),
+        ("m", c_double, "mass parameter in reduced Planck mass units; output in the results if use_zc is True"),
         ("theta_i", c_double, "phi/f initial field value"),
         (
             "frac_lambda0",
@@ -306,11 +302,12 @@ class EarlyQuintessence(Quintessence):
         r"""
         Set the parameters of the potential and initial field value.
 
-        :param n: power index for the potential (:math:`n\ge 1`). Note that perturbations can grow resonantly
+        :param n: power index for the potential (:math:`n\ge 1`, or :math:`n\ge 1.8` to calculate perturbations, as
+                  results are unstable for smaller values). Note that perturbations can grow resonantly
                   for :math:`n` significantly less than 3, especially close to 2, in which case linear results are not
                   reliable (a warning is printed if :math:`n` is within 0.15 of 2).
-        :param f: :math:`f/M_{\rm pl}`; only the starting value for the search if use_zc is True
-        :param m: mass parameter in reduced Planck mass units; only the starting value for the search if use_zc is True
+        :param f: :math:`f/M_{\rm pl}` (not used if use_zc is True)
+        :param m: mass parameter in reduced Planck mass units (not used if use_zc is True)
         :param theta_i: initial field value :math:`\phi/f` (must be non-zero for there to be any early dark energy)
         :param use_zc: solve for f and m to give the required zc and fde_zc
         :param zc: redshift of the first peak of the early dark energy density fraction (if use_zc)
