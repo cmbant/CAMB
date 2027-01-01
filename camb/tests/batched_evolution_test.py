@@ -339,7 +339,7 @@ class BatchedEvolutionTest(unittest.TestCase):
         self._compare_cmb([self._results(b, pars) for b in (False, True)], 2000)
         pars.set_matter_power(redshifts=[0, 30], kmax=2)
         res = [self._results(b, pars) for b in (False, True)]
-        self._compare_cmb(res, 2000, rtol=3e-5)
+        self._compare_cmb(res, 2000, rtol=5e-5)
         pk = [r.get_matter_power_spectrum(minkh=1e-4, maxkh=1.5, npoints=50)[2] for r in res]
         np.testing.assert_allclose(pk[1], pk[0], rtol=3e-5)
 

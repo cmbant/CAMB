@@ -64,7 +64,7 @@
         real(dl) wing_t, wing2_t, winv_t
         real(dl) Tspin, tau_eps, tau_fac, Tb, monopole_fac
         integer lineoff, lineoffpol
-        real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, lenswindow, tau0, ang_dist
+        real(dl) ddopacity, visibility, dvisibility, ddvisibility, exptau, tau0, ang_dist
         real(dl) cs2_de, grhov_nonzero, dgrho_de_m, dgq_de_m
         logical TightCoupling, any_tight, mixed
         logical expand_slip(W) ! modes where the baryon-photon slip is found by expansion in its relaxation time
@@ -736,7 +736,7 @@
 
                 OutputSources = 0
                 call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
-                    visibility, dvisibility, ddvisibility, exptau, lenswindow)
+                    visibility, dvisibility, ddvisibility, exptau)
 
                 tau0 = State%tau0
                 phidot = (1.0d0/2.0d0)*(adotoa*(-dgpi - 2*k2*phi) + dgq*k - &

@@ -1622,7 +1622,7 @@
     real(dl) k, k2
     real(dl), dimension(:), pointer :: E, Bprime, Eprime
     real(dl) opacity, dopacity, ddopacity, &
-        visibility, dvisibility, ddvisibility, exptau, lenswindow
+        visibility, dvisibility, ddvisibility, exptau
 
     call derivst(EV, EV%nvart, tau, yt, ytprime)
 
@@ -1633,7 +1633,7 @@
 
     x = (State%tau0 - tau)/State%curvature_radius
     call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
-        visibility, dvisibility, ddvisibility, exptau, lenswindow)
+        visibility, dvisibility, ddvisibility, exptau)
 
     ! (tight coupling has always ended by the first output)
     pig = yt(EV%g_ix + 2)
@@ -1689,7 +1689,7 @@
     real(dl) k, k2
     real(dl), dimension(:), pointer :: E, Eprime
     real(dl) a, opacity, dopacity, ddopacity, &
-        visibility, dvisibility, ddvisibility, exptau, lenswindow
+        visibility, dvisibility, ddvisibility, exptau
 
     call derivsv(EV, EV%nvarv, tau, yv, yvprime)
 
@@ -1710,7 +1710,7 @@
         polterdot = 9._dl/15._dl*Eprime(2) + 0.1_dl*yvprime(5)
 
         call EV%ThermoData%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
-            visibility, dvisibility, ddvisibility, exptau, lenswindow)
+            visibility, dvisibility, ddvisibility, exptau)
 
         dt = (4*(vb + sigma)*visibility + 15._dl/2/k*(visibility*polterdot + dvisibility*polter) &
             + 4*(exptau*yvprime(2)))/x

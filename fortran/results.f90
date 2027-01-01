@@ -81,8 +81,7 @@
     procedure :: InterpolateClArrTemplated
     end type lSamples
 
-    logical, parameter :: dowinlens = .false. ! not used, test getting CMB lensing using visibility
-    integer, parameter :: thermal_history_def_timesteps = 20000
+    integer, parameter :: thermal_history_def_timesteps = 10000
 
     type TThermoHorner
         real(dl) :: cs2b(4), opacity(4), a(4), dopacity(4)
@@ -97,20 +96,18 @@
         ! e^(-tau) and derivatives
         real(dl), dimension(:), allocatable :: emmu, demmu, ddotmu, dddotmu, ddddotmu
         real(dl), dimension(:), allocatable :: ScaleFactor, adot, dadot
-        real(dl), dimension(:), allocatable :: winlens, dwinlens
         type(TThermoHorner), dimension(:), allocatable :: thermo_horner
         real(dl) tauminn, dlntau
         real(dl) dlntau_inv ! 1/dlntau, to avoid division in the interpolation table lookups
-        real(dl) :: tight_tau, actual_opt_depth
+        real(dl) :: tight_tau
         real(dl) :: matter_verydom_tau
         ! Square of the comoving photon diffusion length, 1/k_D^2, with acoustic oscillations damped by exp(-(k/k_D)^2)
         real(dl), dimension(:), allocatable :: diffusion_length2
         real(dl) :: recombination_saha_tau
         ! sound horizon and recombination redshifts
         real(dl) :: r_drag0 = 0, z_star = 0, z_drag = 0  !!JH for updated BAO likelihood.
-        real(dl), dimension(:), allocatable :: step_redshift, rhos_fac, drhos_fac
-        real(dl) :: tau_start_redshiftwindows, tau_end_redshiftwindows
-        logical :: has_lensing_windows = .false.
+        real(dl), dimension(:), allocatable :: step_redshift, drhos_fac
+        real(dl) :: tau_start_redshiftwindows
         real(dl) recombination_Tgas_tau
         type(TCubicSpline) :: ScaleFactorAtTime
         ! Mapping between redshift and time
@@ -244,11 +241,6 @@
         ! gets sigma_vdelta, like sigma8 but using velocity-density cross power,
         ! in late LCDM f*sigma8 = sigma_vdelta^2/sigma8
 
-        logical :: needs_good_pk_sampling = .false. ! not currently used
-
-        logical :: call_again = .false.
-        ! if being called again with same parameters to get different thing
-
         logical :: resolve_all_transfer_k = .false.
         ! CMB transfer functions finely sampled at all k where they are calculated, not just those needed for the C_l
 
@@ -322,8 +314,7 @@
     procedure :: tanfunc
     procedure :: invsinfunc
     procedure :: GetComputedPKRedshifts
-    procedure :: binary_search
-    procedure, nopass :: PythonClass => CAMBdata_PythonClass
+    procedure :: UnitOpticalDepthRedshift
     procedure, nopass :: SelfPointer => CAMBdata_SelfPointer
 #if defined(__GFORTRAN__) && (( __GNUC__ < 15 ) || ( __GNUC__ == 15 && __GNUC_MINOR__ < 2 ))
     final :: CAMBdata_final ! Workaround for gfortran bug https://gcc.gnu.org/bugzilla/show_bug.cgi?id=120637
@@ -358,7 +349,7 @@
     procedure(state_function), private :: dtauda
 
     ! Small helpers used in the interpolation table lookups; private so they can be inlined
-    private :: Thermo_table_index, cubic_horner
+    private :: Thermo_table_index, cubic_horner, hermite_coefficients
     private :: CheckSupportedParams, DarkEnergyTimeStep
 
     contains
@@ -1094,11 +1085,9 @@
     real(dl), intent(out) :: arr(n)
     real(dl), intent(in) :: z(n)
     integer i
-    real(dl) :: a
 
     do i = 1, n
-        a = 1/(1 + z(i))
-        arr(i) = 1/(a**2*dtauda(this, a))
+        arr(i) = this%Hofz(z(i))
     end do
 
     end subroutine CAMBdata_HofzArr
@@ -1135,6 +1124,8 @@
 
     if (this%ThermoData%ScaleFactorAtTime%n == 0) &
         call GlobalError('RedshiftAtTimeArr: background history not calculated', error_unsupported_params)
+    if (.not. all(tau >= 0 .and. tau <= this%tau0*(1 + 1.e-8_dl))) &
+        call GlobalError('RedshiftAtTimeArr: time is negative, or later than today', error_unsupported_params)
     if (global_error_flag /= 0) return
     !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(om, i), IF(n >= redshift_arr_omp_min_n)
     do i = 1, n
@@ -1143,7 +1134,7 @@
                 sqrt(3*(this%grhog + sum(this%grhormass(1:this%CP%Nu_mass_eigenstates)) + this%grhornomass))
             arr(i) = 1/(this%adotrad*tau(i)*(1 + om*tau(i)/4)) - 1
         else
-            arr(i) = 1/this%ThermoData%ScaleFactorAtTime%Value(tau(i)) - 1
+            arr(i) = 1/this%ThermoData%ScaleFactorAtTime%Value(min(tau(i), this%tau0)) - 1
         end if
     end do
 
@@ -1186,12 +1177,9 @@
     function CAMBdata_get_zstar(this)
     class(CAMBdata) :: this
     real(dl) CAMBdata_get_zstar
-    real(dl) z_scale
 
     call this%CP%Recomb%Init(this)
-    z_scale = COBE_CMBTemp/this%CP%TCMB
-    CAMBdata_get_zstar = this%binary_search(noreion_optdepth, 1.d0, 700.d0*z_scale, &
-        2000.d0*z_scale, 1d-3*z_scale, 100.d0*z_scale, 5000.d0*z_scale)
+    CAMBdata_get_zstar = this%UnitOpticalDepthRedshift(noreion_doptdepth_dz, 1090*COBE_CMBTemp/this%CP%TCMB)
 
     end function CAMBdata_get_zstar
 
@@ -1358,76 +1346,55 @@
             end if
         end if
 
-        if (allocated(this%transfer_redshifts)) then
-            deallocate(this%transfer_redshifts)
-        end if
+        allocate(redshifts(NLL_num_redshifts + P%PK_num_redshifts))
 
-        if (NLL_num_redshifts == 0) then
+        i = 0
+        iPK = 1
+        iNLL = 1
 
-            this%num_transfer_redshifts = P%PK_num_redshifts
+        ! Both input lists are ordered from high to low redshift.
+        do while (iPK <= P%PK_num_redshifts .or. iNLL <= NLL_num_redshifts)
 
-            allocate(this%transfer_redshifts(this%num_transfer_redshifts))
+            if (iPK > P%PK_num_redshifts) then
+                i = i + 1
+                redshifts(i) = NLL_redshifts(iNLL)
+                iNLL = iNLL + 1
+            else if (iNLL > NLL_num_redshifts) then
+                i = i + 1
+                redshifts(i) = P%PK_redshifts(iPK)
+                this%PK_redshifts_index(iPK) = i
+                iPK = iPK + 1
+            else
+                zPK = P%PK_redshifts(iPK)
+                zNLL = NLL_redshifts(iNLL)
 
-            if (this%num_transfer_redshifts > 0) then
-                this%transfer_redshifts = P%PK_redshifts(1:this%num_transfer_redshifts)
-                this%PK_redshifts_index(1:this%num_transfer_redshifts) = &
-                    [(i, i=1, this%num_transfer_redshifts)]
-            end if
-        else
-            allocate(redshifts(NLL_num_redshifts + P%PK_num_redshifts))
+                merge_tol = max(roundoff_tol, NLL_merge_fraction*NLL_spacing(iNLL))
 
-            i = 0
-            iPK = 1
-            iNLL = 1
-
-            ! Both input lists are ordered from high to low redshift.
-            do while (iPK <= P%PK_num_redshifts .or. iNLL <= NLL_num_redshifts)
-
-                if (iPK > P%PK_num_redshifts) then
+                ! Keep the NLL z=0 endpoint to bound the source-time interpolation.
+                if (zPK > zNLL + merge_tol .or. (zNLL == 0._dl .and. zPK > roundoff_tol)) then
                     i = i + 1
-                    redshifts(i) = NLL_redshifts(iNLL)
-                    iNLL = iNLL + 1
-                else if (iNLL > NLL_num_redshifts) then
-                    i = i + 1
-                    redshifts(i) = P%PK_redshifts(iPK)
+                    redshifts(i) = zPK
                     this%PK_redshifts_index(iPK) = i
                     iPK = iPK + 1
+                else if (zNLL > zPK + merge_tol) then
+                    i = i + 1
+                    redshifts(i) = zNLL
+                    iNLL = iNLL + 1
                 else
-                    zPK = P%PK_redshifts(iPK)
-                    zNLL = NLL_redshifts(iNLL)
+                    ! Keep the exact requested PK redshift and discard redundant nearby NLL interpolation node.
+                    ! Very close nodes could generate spurious numerical interpolation errors
+                    i = i + 1
+                    redshifts(i) = zPK
+                    this%PK_redshifts_index(iPK) = i
 
-                    merge_tol = max(roundoff_tol, NLL_merge_fraction*NLL_spacing(iNLL))
-
-                    ! Keep the NLL z=0 endpoint to bound the source-time interpolation.
-                    if (zPK > zNLL + merge_tol .or. (zNLL == 0._dl .and. zPK > roundoff_tol)) then
-                        i = i + 1
-                        redshifts(i) = zPK
-                        this%PK_redshifts_index(iPK) = i
-                        iPK = iPK + 1
-                    else if (zNLL > zPK + merge_tol) then
-                        i = i + 1
-                        redshifts(i) = zNLL
-                        iNLL = iNLL + 1
-                    else
-                        ! Keep the exact requested PK redshift and discard redundant nearby NLL interpolation node.
-                        ! Very close nodes could generate spurious numerical interpolation errors
-                        i = i + 1
-                        redshifts(i) = zPK
-                        this%PK_redshifts_index(iPK) = i
-
-                        iPK = iPK + 1
-                        iNLL = iNLL + 1
-                    end if
+                    iPK = iPK + 1
+                    iNLL = iNLL + 1
                 end if
-            end do
+            end if
+        end do
 
-            this%num_transfer_redshifts = i
-
-            allocate(this%transfer_redshifts(this%num_transfer_redshifts))
-
-            this%transfer_redshifts = redshifts(1:this%num_transfer_redshifts)
-
-        end if
+        this%num_transfer_redshifts = i
+        this%transfer_redshifts = redshifts(1:i)
 
     end associate
 
@@ -1599,15 +1566,6 @@
 
     end function noreion_doptdepth_dz
 
-    function noreion_optdepth(this, z)
-    class(CAMBdata) :: this
-    real(dl) noreion_optdepth
-    real(dl), intent(in) :: z
-
-    noreion_optdepth = Integrate_Romberg(this, noreion_doptdepth_dz, 0.d0, z, 1d-5, 20, 100)
-
-    end function noreion_optdepth
-
     function ddragoptdepth_dz(obj, z)
     class(*) :: obj
     real(dl) :: ddragoptdepth_dz
@@ -1624,15 +1582,6 @@
     end select
 
     end function ddragoptdepth_dz
-
-    function dragoptdepth(this, z)
-    class(CAMBdata) :: this
-    real(dl) dragoptdepth
-    real(dl), intent(in) :: z
-
-    dragoptdepth = Integrate_Romberg(this, ddragoptdepth_dz, 0.d0, z, 1d-5, 20, 100)
-
-    end function dragoptdepth
 
     function reion_doptdepth_dz(obj, z)
     class(*) :: obj
@@ -1679,52 +1628,32 @@
 
     end function GetReionizationOptDepth
 
-    real(dl) function binary_search(this, func, goal, x1, x2, tol, widex1, widex2)
-    ! This is about twice as inefficient as Brent
+    function UnitOpticalDepthRedshift(this, doptdepth_dz, z_start) result(z)
+    ! Redshift where the integral of doptdepth_dz from z=0 is one, starting from the guess z_start.
+    ! Uses Newton iteration for the log of the integral, updating the integral from the previous redshift, so that the
+    ! result varies smoothly with parameters.
     class(CAMBdata) :: this
-    procedure(state_function) :: func
-    real(dl), intent(in) :: goal, x1, x2, tol
-    real(dl), intent(in), optional :: widex1, widex2 ! Wider range in case of failure
-    real(dl) try_t, try_b, avg, D_try, last_bot, last_top, diff
-    integer count
-    logical wide
+    procedure(obj_function) :: doptdepth_dz
+    real(dl), intent(in) :: z_start
+    real(dl) z, dz, optdepth
+    integer i
 
-    try_b = x1
-    try_t = x2
-    diff = tol*2
-    count = 0
-    wide = .false.
-    do while (diff > tol)
-        if (count > 100) then
-            if (.not. wide .and. present(widex1)) then
-                count = 0
-                wide = .true.
-                try_b = widex1
-                try_t = widex2
-            else
-                call GlobalError(FormatString('binary_search (e.g for optical depth) did not converge: ' // &
-                    'Base range %f-%f.', x1, x2), error_reionization)
-                binary_search = 0
-                return
-            end if
-        end if
-        avg = (try_b + try_t)/2
-        D_try = func(this, avg)
-        count = count + 1
-        if (D_try < goal) then
-            try_b = avg
-            last_bot = D_try
-        else
-            try_t = avg
-            last_top = D_try
-        end if
-        diff = abs(D_try - goal)
+    z = z_start
+    optdepth = Integrate_Romberg(this, doptdepth_dz, 0._dl, z, 1e-8_dl, 20, 100)
+    do i = 1, 50
+        if (global_error_flag /= 0) return
+        dz = -optdepth*log(optdepth)/doptdepth_dz(this, z)
+        dz = max(-z/4, min(z/4, dz))
+        if (.not. abs(dz) < z) exit ! NaN
+        optdepth = optdepth + Integrate_Romberg(this, doptdepth_dz, z, z + dz, 1e-9_dl, 20, abs_tol=.true.)
+        z = z + dz
+        if (abs(dz) < 1e-5_dl*z) return ! (convergence is quadratic, so the error is now much smaller)
     end do
-    if (try_b == x1) last_bot = func(this, x1)
-    if (try_t == x2) last_top = func(this, x2)
-    binary_search = (try_t*(goal - last_bot) + try_b*(last_top - goal))/(last_top - last_bot)
+    call GlobalError(FormatString('Redshift of unit optical depth not found, starting from z = %f', z_start), &
+        error_reionization)
+    z = 0
 
-    end function binary_search
+    end function UnitOpticalDepthRedshift
 
     ! Sources
     function WindowKmaxForSteps(W, CP, ell) result(res)
@@ -2200,10 +2129,22 @@
 
     end function cubic_horner
 
+    pure function hermite_coefficients(y, dy, i) result(c)
+    ! Coefficients for cubic_horner to interpolate between points i and i+1 of y, with derivatives dy/di
+    real(dl), intent(in) :: y(*), dy(*)
+    integer, intent(in) :: i
+    real(dl) c(4)
+
+    c(1) = y(i)
+    c(2) = dy(i)
+    c(3) = 3*(y(i + 1) - y(i)) - 2*dy(i) - dy(i + 1)
+    c(4) = dy(i) + dy(i + 1) + 2*(y(i) - y(i + 1))
+
+    end function hermite_coefficients
+
     subroutine Thermo_values(this, tau, a, cs2b, opacity, dopacity)
-    ! Compute unperturbed sound speed squared,
-    ! and ionization fraction by interpolating pre-computed tables.
-    ! If requested also get time derivative of opacity
+    ! Scale factor, unperturbed baryon sound speed squared and opacity (and optionally its time derivative) at time tau,
+    ! by interpolating pre-computed tables
     class(TThermoData) :: this
     real(dl), intent(in) :: tau
     real(dl), intent(out) :: a, cs2b, opacity
@@ -2213,7 +2154,7 @@
 
     call Thermo_table_index(this, tau, i, d)
     if (i < 1) then
-        ! Linear interpolation if out of bounds (should not occur).
+        ! Out of bounds (should not occur)
         write(*, *) 'tau, taumin = ', tau, this%tauminn
         call MpiStop('thermo out of bounds')
     else if (i >= this%nthermo) then
@@ -2252,10 +2193,8 @@
         associate(horner => this%thermo_horner(i))
             a = cubic_horner(horner%a, d)*tau
             opacity = cubic_horner(horner%opacity, d)
-            adot = (this%adot(i) + d*(this%dadot(i) + d*(3*(this%adot(i + 1) - this%adot(i)) &
-                - 2*this%dadot(i) - this%dadot(i + 1) + d*(this%dadot(i) + this%dadot(i + 1) &
-                + 2*(this%adot(i) - this%adot(i + 1))))))
         end associate
+        adot = cubic_horner(hermite_coefficients(this%adot, this%dadot, i), d)
     end if
 
     end subroutine Thermo_expansion_values
@@ -2321,9 +2260,9 @@
     real(dl) dtbdla, vfi, cf1, maxvis, vis, z_scale
     integer ncount, i, j1, iv, ns
     real(dl), allocatable :: spline_data(:)
-    real(dl) last_dotmu, om
+    real(dl) om
     real(dl) a_verydom
-    real(dl) awin_lens1p, awin_lens2p, dwing_lens, rs, DA
+    real(dl) rs, DA
     real(dl) da_lin ! linear scale factor step used when inverting tau(a)
     real(dl) a_eq, rs_eq, tau_eq, rstar
     integer noutput
@@ -2333,23 +2272,20 @@
     integer RW_i, j2
     real(dl) Tb21cm, z, background_boost
     character(len=:), allocatable :: outstr
-    real(dl), allocatable :: taus(:), dcs2(:)
-    real(dl), allocatable :: xe_a(:), sdotmu(:), opts(:)
-    real(dl) dSF1, dSF2, delta, sf1, sf2
+    real(dl), allocatable :: taus(:), dcs2(:), dscale(:)
+    real(dl), allocatable :: xe_a(:), sdotmu(:), dtau_opt(:), ddtau_opt(:)
     real(dl), allocatable :: scale_factors(:), times(:), dt(:)
-    ! Thermodynamic sound-speed temporaries.
-    real(dl) :: T_reion, denom, yheat, Tg, muinv, cs2_orig, cs2_heat, Tb_orig, xe_HHeI
+    real(dl) :: yheat, cs2_heat
     logical :: thermo_use_omp
-    type(TCubicSpline) :: dotmuSp
+    real(dl) d(4), offset
     integer ninverse, nlin, j_maxvis
-    real(dl) dlna, zstar_min, zstar_max
+    real(dl) dlna
     real(dl) reion_z_start, reion_z_complete
     type(CAMBParams), pointer :: CP
 
     CP => State%CP
     thermo_use_omp = .false.
     !$ thermo_use_omp = omp_get_max_threads() > 1
-    this%has_lensing_windows = .false.
 
     ! Allocate memory outside parallel region to keep ifort happy
     background_boost = CP%Accuracy%BackgroundTimeStepBoost*CP%Accuracy%AccuracyBoost
@@ -2364,27 +2300,15 @@
 
     this%nthermo = nthermo
     this%dlntau_inv = 1/this%dlntau
-    allocate(spline_data(nthermo), sdotmu(nthermo), dcs2(nthermo))
+    allocate(spline_data(nthermo), sdotmu(nthermo), dtau_opt(nthermo), ddtau_opt(nthermo), dcs2(nthermo))
 
     if (allocated(this%tb)) then
-        ! nested: .and. does not short-circuit, and size() of an unallocated array is invalid
-        if (this%nthermo /= size(this%tb)) then
-            deallocate(this%ScaleFactor, this%cs2, this%ddotmu)
-            deallocate(this%adot, this%dadot)
-            deallocate(this%tb, this%xe, this%emmu, this%dotmu)
-            deallocate(this%demmu, this%dddotmu, this%ddddotmu)
-            deallocate(this%thermo_horner)
-            if (dowinlens .and. allocated(this%winlens)) deallocate(this%winlens, this%dwinlens)
-        end if
+        deallocate(this%ScaleFactor, this%adot, this%dadot, this%tb, this%xe, this%cs2, this%emmu, this%demmu)
+        deallocate(this%dotmu, this%ddotmu, this%dddotmu, this%ddddotmu, this%diffusion_length2, this%thermo_horner)
     end if
-    if (.not. allocated(this%tb)) then
-        allocate(this%ScaleFactor(nthermo), this%cs2(nthermo), this%ddotmu(nthermo))
-        allocate(this%adot(nthermo), this%dadot(nthermo))
-        allocate(this%tb(nthermo), this%xe(nthermo), this%emmu(nthermo), this%dotmu(nthermo))
-        allocate(this%demmu(nthermo), this%dddotmu(nthermo), this%ddddotmu(nthermo))
-        allocate(this%thermo_horner(nthermo))
-        if (dowinlens) allocate(this%winlens(nthermo), this%dwinlens(nthermo))
-    end if
+    allocate(this%ScaleFactor(nthermo), this%adot(nthermo), this%dadot(nthermo), this%tb(nthermo), this%xe(nthermo), &
+        this%cs2(nthermo), this%emmu(nthermo), this%demmu(nthermo), this%dotmu(nthermo), this%ddotmu(nthermo), &
+        this%dddotmu(nthermo), this%ddddotmu(nthermo), this%diffusion_length2(nthermo), this%thermo_horner(nthermo))
 
     if (State%num_redshiftwindows > 0) then
         allocate(this%redshift_time(nthermo), this%dredshift_time(nthermo))
@@ -2432,12 +2356,10 @@
     call init_unit_grid_pade_derivative(spline_data, nthermo)
 
     this%tight_tau = 0
-    this%actual_opt_depth = 0
     ncount = 0
     this%z_drag = 0.d0
     thomc0 = Compton_CT*CP%TCMB**4
     this%r_drag0 = 3.d0/4.d0*State%grhob/State%grhog
-    last_dotmu = 0
 
     this%matter_verydom_tau = 0
     a_verydom = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost &
@@ -2564,15 +2486,6 @@
                 ncount = i - 1
             end if
             this%xe(i) = CP%Reion%x_e(1/a - 1, tau, this%xe(ncount))
-            if (CP%Accuracy%AccurateReionization .and. CP%WantDerivedParameters) then
-                this%dotmu(i) = (xe_a(i) - this%xe(i))*State%akthom/a2
-
-                if (last_dotmu /= 0) then
-                    this%actual_opt_depth = this%actual_opt_depth &
-                        - 2._dl*(tau - taus(i - 1))/(1._dl/this%dotmu(i) + 1._dl/last_dotmu)
-                end if
-                last_dotmu = this%dotmu(i)
-            end if
         else
             this%xe(i) = xe_a(i)
         end if
@@ -2585,39 +2498,26 @@
             dtbdla = -this%tb(i)
         end if
         barssc = barssc0*(1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*xe_a(i))
-        cs2_orig = barssc*this%tb(i)*(1 - dtbdla/this%tb(i)/3._dl)
 
-        Tb_orig = this%tb(i)
+        !  Approximate Baryon sound speed squared (over c**2).
+        !  Use pre-reionization ionization fraction for cs2-related terms for consistency
+        !  (not correct, but avoids odd behaviour at very high k)
+        !  https://github.com/cmbant/CAMB/issues/171
+        this%cs2(i) = barssc*this%tb(i)*(1 - dtbdla/this%tb(i)/3._dl)
+
         if (CP%Reion%Reionization .and. CP%Reion%include_heating .and. tau > State%reion_tau_start) then
-            ! Reionization heating model: smoothly raise Tb to T_reion following x_e shape
+            ! Reionization heating model: smoothly raise Tb to reion_temperature following x_e shape
             ! and map cs^2 smoothly from the original formula to ideal-gas form.
             ! Use mu^{-1} = (1 - 0.75 Y_He) + (1 - Y_He) x_e.
-            T_reion = CP%Reion%reion_temperature
             ! yheat follows the H + first-He reionization x_e shape: 0 before reionization,
             ! ->1 when x_e reaches 1 + fHe (hydrogen and first helium fully ionized). These are
             ! assumed to track each other in the default model, so heating completes together
             ! with them rather than partway through (when x_e~1) as it would if normalized to 1.
-            xe_HHeI = 1._dl + State%fHe
-            denom = max(1.0d-12, xe_HHeI - xe_a(i))
-            yheat = (this%xe(i) - xe_a(i))/denom
-            if (yheat < 0) yheat = 0
-            if (yheat > 1) yheat = 1
-            if (yheat > 0) then
-                Tg = Tb_orig + yheat*(T_reion - Tb_orig)
-                this%tb(i) = Tg
-                muinv = (1._dl - 0.75d0*CP%Yhe + (1._dl - CP%Yhe)*this%xe(i))
-                cs2_heat = (5._dl/3._dl)*barssc0*muinv*Tg
-                ! Smooth mapping
-                this%cs2(i) = (1._dl - yheat)*cs2_orig + yheat*cs2_heat
-            else
-                this%cs2(i) = cs2_orig
-            end if
-        else
-            !  Approximate Baryon sound speed squared (over c**2).
-            !  Use pre-reionization ionization fraction for cs2-related terms for consistency
-            !  (not correct, but avoids odd behaviour at very high k)
-            !  https://github.com/cmbant/CAMB/issues/171
-            this%cs2(i) = cs2_orig
+            yheat = (this%xe(i) - xe_a(i))/max(1.e-12_dl, 1 + State%fHe - xe_a(i))
+            yheat = min(1._dl, max(0._dl, yheat))
+            this%tb(i) = this%tb(i) + yheat*(CP%Reion%reion_temperature - this%tb(i))
+            cs2_heat = 5._dl/3*barssc0*(1 - 0.75_dl*CP%Yhe + (1 - CP%Yhe)*this%xe(i))*this%tb(i)
+            this%cs2(i) = (1 - yheat)*this%cs2(i) + yheat*cs2_heat
         end if
 
         ! Calculation of the visibility function
@@ -2628,8 +2528,6 @@
             this%tight_tau = tau
     end do
 
-    if (allocated(this%diffusion_length2)) deallocate(this%diffusion_length2)
-    allocate(this%diffusion_length2(nthermo))
     this%diffusion_length2(1) = 0
     do i = 2, nthermo
         ! d(1/k_D^2)/dtau = [R^2 + 16/15*(1 + R)]/[6*opacity*(1 + R)^2], R = 3*rho_b/(4*rho_g)
@@ -2644,36 +2542,21 @@
         write(*, *) 'function in the Reionization module'
     end if
 
-    ! Integrate for optical depth
-    call dotmuSp%Init(taus(nthermo:1:-1), this%dotmu(nthermo:1:-1))
-    allocate(opts(nthermo))
-    call dotmuSp%IntegralArray(opts)
-    sdotmu = opts(nthermo:1:-1)
+    ! Integrate for (minus the) optical depth, using cubics matching the derivatives at each step
+    dtau_opt = this%dotmu*taus*this%dlntau
+    call unit_grid_pade_derivative(dtau_opt, ddtau_opt, nthermo, spline_data)
+    sdotmu(nthermo) = 0
+    do i = nthermo - 1, 1, -1
+        sdotmu(i) = sdotmu(i + 1) - (dtau_opt(i) + dtau_opt(i + 1))/2 - (ddtau_opt(i) - ddtau_opt(i + 1))/12
+    end do
     do j1 = 1, nthermo
         if (sdotmu(j1) < -69) then
             this%emmu(j1) = 1.d-30
         else
             this%emmu(j1) = exp(sdotmu(j1))
-            if (CP%Reion%Reionization .and. .not. CP%Accuracy%AccurateReionization .and. &
-                this%actual_opt_depth == 0 .and. this%xe(j1) < 1e-3) then
-                this%actual_opt_depth = -sdotmu(j1)
-            end if
         end if
     end do
     z_scale = COBE_CMBTemp/CP%TCMB
-    zstar_min = 700._dl*z_scale
-    zstar_max = 2000._dl*z_scale
-    if ((.not. CP%Reion%Reionization .or. CP%Accuracy%AccurateReionization) .and. CP%WantDerivedParameters) then
-        do j1 = nint(log(100/this%tauminn)/this%dlntau), nthermo
-            if (-sdotmu(j1) - this%actual_opt_depth < 1) then
-                ! Bracket z_star
-                zstar_min = 1/this%ScaleFactor(j1 + 1) - 1
-                zstar_max = 1/this%ScaleFactor(j1 - 2) - 1
-                exit
-            end if
-        end do
-    end if
-
     if (CP%WantTransfer .and. CP%Do21cm .and. CP%transfer_21cm_cl) then
         if (allocated(State%optical_depths_for21cm)) deallocate(State%optical_depths_for21cm)
         allocate(State%optical_depths_for21cm(CP%Transfer%PK_num_redshifts))
@@ -2686,9 +2569,8 @@
         end do
     end if
 
-    if (CP%Reion%Reionization .and. CP%Accuracy%AccurateReionization &
-        .and. FeedbackLevel > 0 .and. CP%WantDerivedParameters) then
-        write(*, '("Reion opt depth      = ",f7.4)') this%actual_opt_depth
+    if (CP%Reion%Reionization .and. FeedbackLevel > 0 .and. CP%WantDerivedParameters) then
+        write(*, '("Reion opt depth      = ",f7.4)') State%GetReionizationOptDepth()
     end if
 
     iv = 0
@@ -2728,30 +2610,18 @@
         return
     end if
 
-    ! Interpolate the peak with a parabola in log(tau), so that it varies smoothly with parameters: it is used as the
-    ! source distance for CMB lensing
-    associate(v => this%emmu(j_maxvis - 1:j_maxvis + 1)*this%dotmu(j_maxvis - 1:j_maxvis + 1))
-        State%tau_maxvis = taus(j_maxvis)*exp(this%dlntau*(v(1) - v(3))/(2*(v(1) - 2*v(2) + v(3))))
+    ! Interpolate the peak in log(tau), so that it varies smoothly with parameters: it is used as the source distance for
+    ! CMB lensing. Derivatives d at the maximum of the table are those of a quartic, giving the peak by Newton's method.
+    associate(v => this%emmu(j_maxvis - 2:j_maxvis + 2)*this%dotmu(j_maxvis - 2:j_maxvis + 2))
+        d = [(v(1) - 8*v(2) + 8*v(4) - v(5))/12, (-v(1) + 16*v(2) - 30*v(3) + 16*v(4) - v(5))/12, &
+            (-v(1) + 2*v(2) - 2*v(4) + v(5))/2, v(1) - 4*v(2) + 6*v(3) - 4*v(4) + v(5)]
     end associate
-
-    if (dowinlens) then
-        vfi = 0
-        awin_lens1p = 0
-        awin_lens2p = 0
-        this%winlens = 0
-        do j1 = 1, nthermo - 1
-            vis = this%emmu(j1)*this%dotmu(j1)
-            tau = taus(j1)
-            vfi = vfi + vis*cf1*this%dlntau*tau
-            if (vfi < 0.995) then
-                dwing_lens = vis*cf1*this%dlntau*tau/0.995
-
-                awin_lens1p = awin_lens1p + dwing_lens
-                awin_lens2p = awin_lens2p + dwing_lens/(State%tau0 - tau)
-            end if
-            this%winlens(j1) = awin_lens1p/(State%tau0 - tau) - awin_lens2p
-        end do
-    end if
+    offset = 0
+    do i = 1, 2
+        offset = offset - (d(1) + offset*(d(2) + offset*(d(3)/2 + offset*d(4)/6))) &
+            /(d(2) + offset*(d(3) + offset*d(4)/2))
+    end do
+    State%tau_maxvis = taus(j_maxvis)*exp(this%dlntau*offset)
 
     ! Calculating the timesteps during recombination.
 
@@ -2767,42 +2637,23 @@
         write(*, *) 'taurst, taurend = ', State%taurst, State%taurend
     end if
 
-    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2, sf1, sf2, dSF1, dSF2, delta), IF(thermo_use_omp)
+    !$OMP PARALLEL SECTIONS DEFAULT(SHARED), PRIVATE(j2), IF(thermo_use_omp)
     !$OMP SECTION
     call unit_grid_pade_derivative(this%dotmu, this%ddotmu, nthermo, spline_data)
     call unit_grid_pade_derivative(this%ddotmu, this%dddotmu, nthermo, spline_data)
     call unit_grid_pade_derivative(this%dddotmu, this%ddddotmu, nthermo, spline_data)
     do j2 = 1, nthermo - 1
         associate(horner => this%thermo_horner(j2))
-            horner%opacity(1) = this%dotmu(j2)
-            horner%opacity(2) = this%ddotmu(j2)
-            horner%opacity(3) = 3*(this%dotmu(j2 + 1) - this%dotmu(j2)) - 2*this%ddotmu(j2) - this%ddotmu(j2 + 1)
-            horner%opacity(4) = this%ddotmu(j2) + this%ddotmu(j2 + 1) + 2*(this%dotmu(j2) - this%dotmu(j2 + 1))
-
-            horner%dopacity(1) = this%ddotmu(j2)
-            horner%dopacity(2) = this%dddotmu(j2)
-            horner%dopacity(3) = 3*(this%ddotmu(j2 + 1) - this%ddotmu(j2)) - 2*this%dddotmu(j2) - this%dddotmu(j2 + 1)
-            horner%dopacity(4) = this%dddotmu(j2) + this%dddotmu(j2 + 1) + 2*(this%ddotmu(j2) - this%ddotmu(j2 + 1))
+            horner%opacity = hermite_coefficients(this%dotmu, this%ddotmu, j2)
+            horner%dopacity = hermite_coefficients(this%ddotmu, this%dddotmu, j2)
         end associate
     end do
     if (CP%want_zstar .or. CP%WantDerivedParameters .or. CP%WantCls) &
-        this%z_star = State%binary_search(noreion_optdepth, 1.d0, zstar_min, zstar_max, &
-        1d-3/background_boost, 100._dl*z_scale, 4000._dl*z_scale)
+        this%z_star = State%UnitOpticalDepthRedshift(noreion_doptdepth_dz, 1090*z_scale)
     this%ScaleFactor(:) = this%ScaleFactor/taus ! a/tau for dynamic range
-    sf1 = this%ScaleFactor(1)
-    dSF1 = (this%adot(1) - sf1)*this%dlntau
+    dscale = (this%adot - this%ScaleFactor)*this%dlntau
     do j2 = 1, nthermo - 1
-        sf2 = this%ScaleFactor(j2 + 1)
-        dSF2 = (this%adot(j2 + 1) - sf2)*this%dlntau
-        delta = sf2 - sf1
-        associate(a => this%thermo_horner(j2)%a)
-            a(1) = sf1
-            a(2) = dSF1
-            a(3) = 3*delta - 2*dSF1 - dSF2
-            a(4) = dSF1 + dSF2 - 2*delta
-        end associate
-        sf1 = sf2
-        dSF1 = dSF2
+        this%thermo_horner(j2)%a = hermite_coefficients(this%ScaleFactor, dscale, j2)
     end do
     if (State%num_redshiftwindows > 0) then
         call unit_grid_pade_derivative(this%redshift_time, this%dredshift_time, nthermo, spline_data)
@@ -2820,23 +2671,16 @@
     call unit_grid_pade_derivative(this%emmu, this%demmu, nthermo, spline_data)
     call unit_grid_pade_derivative(this%adot, this%dadot, nthermo, spline_data)
     do j2 = 1, nthermo - 1
-        associate(horner => this%thermo_horner(j2))
-            horner%cs2b(1) = this%cs2(j2)
-            horner%cs2b(2) = dcs2(j2)
-            horner%cs2b(3) = 3*(this%cs2(j2 + 1) - this%cs2(j2)) - 2*dcs2(j2) - dcs2(j2 + 1)
-            horner%cs2b(4) = dcs2(j2) + dcs2(j2 + 1) + 2*(this%cs2(j2) - this%cs2(j2 + 1))
-        end associate
+        this%thermo_horner(j2)%cs2b = hermite_coefficients(this%cs2, dcs2, j2)
     end do
-    if (dowinlens) call unit_grid_pade_derivative(this%winlens, this%dwinlens, nthermo, spline_data)
     if (CP%want_zdrag .or. CP%WantDerivedParameters .or. CP%WantCls) &
-        this%z_drag = State%binary_search(dragoptdepth, 1.d0, 800*z_scale, &
-        max(zstar_max*1.1_dl, 1200._dl*z_scale), 2d-3/background_boost, 100.d0*z_scale, 4000._dl*z_scale)
+        this%z_drag = State%UnitOpticalDepthRedshift(ddragoptdepth_dz, 1060*z_scale)
     if (this%z_drag > 0) rs = State%sound_horizon(this%z_drag)
     if (this%z_drag > 0 .and. State%DMt0 > 0) State%scale = planck2018_drag_angle/(rs/State%DMt0)
     !$OMP END PARALLEL SECTIONS
 
     if (global_error_flag /= 0) then
-        ! e.g. binary_search for z_star or z_drag failed, so rs and z_star are not usable below
+        ! e.g. finding z_star or z_drag failed, so rs and z_star are not usable below
         call free_window_temps
         return
     end if
@@ -2911,8 +2755,7 @@
 
     ! Sources
     if (State%num_redshiftwindows > 0) then
-        deallocate(RW, this%arhos_fac, this%darhos_fac, this%ddarhos_fac)
-        deallocate(this%redshift_time, this%dredshift_time)
+        call free_window_temps
         do RW_i = 1, State%num_redshiftwindows
             associate(RedWin => State%Redshift_W(RW_i))
                 if (RedWin%kind == window_21cm .and. FeedbackLevel > 0) then
@@ -2925,7 +2768,7 @@
         end do
     end if
 
-    if (CP%Do21cm .and. CP%transfer_21cm_cl) then
+    if (CP%Do21cm .and. CP%transfer_21cm_cl .and. FeedbackLevel > 0) then
         do RW_i = 1, CP%Transfer%PK_num_redshifts
             a = 1._dl/(1 + CP%Transfer%PK_redshifts(RW_i))
             Tspin = CP%Recomb%T_s(a)
@@ -2933,11 +2776,9 @@
             adot = 1/dtauda(State, a)
             tau_eps = a**2*line21_const*State%Nnow/a**3/adot/Tspin/1000
             Tb21cm = 1000*(1 - exp(-tau_eps))*a*(Tspin - Trad)
-            if (FeedbackLevel > 0) then
-                outstr = 'z= ' // trim(RealToStr(real(CP%Transfer%PK_redshifts(RW_i)))) // ': tau_21cm = ' // &
-                    trim(RealToStr(real(tau_eps), 5)) // '; T_b = ' // trim(RealToStr(real(Tb21cm), 6)) // 'mK'
-                write(*, *) trim(outstr)
-            end if
+            outstr = 'z= ' // trim(RealToStr(real(CP%Transfer%PK_redshifts(RW_i)))) // ': tau_21cm = ' // &
+                trim(RealToStr(real(tau_eps), 5)) // '; T_b = ' // trim(RealToStr(real(Tb21cm), 6)) // 'mK'
+            write(*, *) trim(outstr)
         end do
     end if
 
@@ -3023,7 +2864,6 @@
     end do
     if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', ix, RedWin%tau_start, RedWin%tau_end)
     if (lens .and. norm /= 0) then
-        this%has_lensing_windows = .true.
         RedWin%has_lensing_window = .true.
         if (FeedbackLevel > 0) write(*, '(I1," Int W              = ",f9.6)') ix, norm
         win%awin_lens = win%awin_lens/norm
@@ -3032,7 +2872,7 @@
     end subroutine SampleWindow
 
     subroutine free_window_temps
-    ! Free the temporary window arrays allocated above, when returning early
+    ! Free the temporary window arrays allocated above
 
     if (State%num_redshiftwindows > 0) then
         deallocate(this%arhos_fac, this%darhos_fac, this%ddarhos_fac)
@@ -3200,7 +3040,6 @@
     ! Sources
 
     this%tau_start_redshiftwindows = State%tau0
-    this%tau_end_redshiftwindows = 0
     if (State%CP%WantScalars .or. State%CP%SourceTerms%line_reionization) then
         do ix = 1, State%num_redshiftwindows
             associate(win => State%Redshift_W(ix))
@@ -3209,7 +3048,6 @@
 
                 if (win%kind /= window_lensing) then
                     ! Have to be careful to integrate dwinV as the window tails off
-                    this%tau_end_redshiftwindows = max(win%tau_end, this%tau_end_redshiftwindows)
                     nwindow = nint(150*TimeSampleBoost)
                     win_end = win%tau_end
                 else ! lensing
@@ -3278,8 +3116,8 @@
     nstep = TimeSteps%npoints
 
     if (State%num_redshiftwindows > 0) then
-        if (allocated(this%step_redshift)) deallocate(this%step_redshift, this%rhos_fac, this%drhos_fac)
-        allocate(this%step_redshift(nstep), this%rhos_fac(nstep), this%drhos_fac(nstep))
+        if (allocated(this%step_redshift)) deallocate(this%step_redshift, this%drhos_fac)
+        allocate(this%step_redshift(nstep), this%drhos_fac(nstep))
         do i = 1, State%num_redshiftwindows
             associate(win => State%Redshift_W(i))
                 ! Thermo_Init can run again on the same State (time evolution starting before tauminn)
@@ -3288,12 +3126,10 @@
                     win%dwingtau, win%ddwingtau)
                 if (allocated(win%comoving_density_ev)) deallocate(win%comoving_density_ev)
                 allocate(win%winF(nstep), win%wing(nstep), win%dwing(nstep), win%ddwing(nstep), &
-                    win%winV(nstep), win%dwinV(nstep), win%ddwinV(nstep))
-                allocate(win%win_lens(nstep), win%wing2(nstep), win%dwing2(nstep), win%ddwing2(nstep))
-                allocate(win%wingtau(nstep), win%dwingtau(nstep), win%ddwingtau(nstep))
-                if (win%kind == window_counts) then
-                    allocate(win%comoving_density_ev(nstep))
-                end if
+                    win%winV(nstep), win%dwinV(nstep), win%ddwinV(nstep), source=0._dl)
+                allocate(win%win_lens(nstep), win%wing2(nstep), win%dwing2(nstep), win%ddwing2(nstep), source=0._dl)
+                allocate(win%wingtau(nstep), win%dwingtau(nstep), win%ddwingtau(nstep), source=0._dl)
+                if (win%kind == window_counts) allocate(win%comoving_density_ev(nstep), source=0._dl)
             end associate
         end do
     end if
@@ -3324,26 +3160,6 @@
 
     jstart = TimeSteps%IndexOf(this%tau_start_redshiftwindows)
     ninterp = TimeSteps%npoints - jstart + 1
-
-    do i = 1, State%num_redshiftwindows
-        associate(RedWin => State%Redshift_W(i))
-            RedWin%wing = 0
-            RedWin%winV = 0
-            RedWin%winF = 0
-            RedWin%wing2 = 0
-            RedWin%dwing = 0
-            RedWin%dwinV = 0
-            RedWin%dwing2 = 0
-            RedWin%ddwing = 0
-            RedWin%ddwinV = 0
-            RedWin%ddwing2 = 0
-            RedWin%wingtau = 0
-            RedWin%dwingtau = 0
-            RedWin%ddwingtau = 0
-            RedWin%Fq = 0
-            if (RedWin%kind == window_counts) RedWin%comoving_density_ev = 0
-        end associate
-    end do
 
     allocate(int_tmp(jstart:TimeSteps%npoints, State%num_redshiftwindows))
     int_tmp = 0
@@ -3552,59 +3368,27 @@
     real(dl) d, tau
     type(CalWins) :: RW(:)
 
-    ! Cubic-spline interpolation.
     call Thermo_table_index(this, tau, i, d)
     if (i < this%nthermo) then
-
-        this%step_redshift(j2) = this%redshift_time(i) + &
-            d*(this%dredshift_time(i) + &
-            d*(3._dl*(this%redshift_time(i + 1) - this%redshift_time(i)) - 2._dl*this%dredshift_time(i) - &
-            this%dredshift_time(i + 1) + &
-            d*(this%dredshift_time(i) + this%dredshift_time(i + 1) + &
-            2._dl*(this%redshift_time(i) - this%redshift_time(i + 1)))))
-
-        this%rhos_fac(j2) = this%arhos_fac(i) + &
-            d*(this%darhos_fac(i) + d* &
-            (3._dl*(this%arhos_fac(i + 1) - this%arhos_fac(i)) - 2._dl*this%darhos_fac(i) - this%darhos_fac(i + 1) + &
-            d*(this%darhos_fac(i) + this%darhos_fac(i + 1) + 2._dl*(this%arhos_fac(i) - this%arhos_fac(i + 1)))))
-        this%drhos_fac(j2) = (this%darhos_fac(i) + d*(this%ddarhos_fac(i) + d*(3._dl*(this%darhos_fac(i + 1) &
-            - this%darhos_fac(i)) - 2._dl*this%ddarhos_fac(i) - this%ddarhos_fac(i + 1) + d*(this%ddarhos_fac(i) &
-            + this%ddarhos_fac(i + 1) + 2._dl*(this%darhos_fac(i) - this%darhos_fac(i + 1))))))/(tau &
-            *this%dlntau)
-
+        this%step_redshift(j2) = cubic_horner(hermite_coefficients(this%redshift_time, this%dredshift_time, i), d)
+        this%drhos_fac(j2) = cubic_horner(hermite_coefficients(this%darhos_fac, this%ddarhos_fac, i), d)/ &
+            (tau*this%dlntau)
         do RW_i = 1, State%num_redshiftwindows
-            if (State%Redshift_W(RW_i)%has_lensing_window .and. tau < State%tau0) then
-                associate(w => State%Redshift_W(RW_i), C => RW(RW_i))
-
-                    w%win_lens(j2) = (C%awin_lens(i) + &
-                        d*(C%dawin_lens(i) + d* &
-                        (3._dl*(C%awin_lens(i + 1) - C%awin_lens(i)) - 2._dl*C%dawin_lens(i) - C%dawin_lens(i + 1) + &
-                        d*(C%dawin_lens(i) + C%dawin_lens(i + 1) + 2._dl*(C%awin_lens(i) - C%awin_lens(i + 1)))))) &
-                        /(State%tau0 - tau)
-                end associate
-            else
-                State%Redshift_W(RW_i)%win_lens(j2) = 0
-            end if
+            if (State%Redshift_W(RW_i)%has_lensing_window .and. &
+                tau < State%tau0) State%Redshift_W(RW_i)%win_lens(j2) = &
+                cubic_horner(hermite_coefficients(RW(RW_i)%awin_lens, RW(RW_i)%dawin_lens, i), d)/(State%tau0 - tau)
         end do
-
     else
         this%step_redshift(j2) = 0
-        this%rhos_fac(j2) = 0
         this%drhos_fac(j2) = 0
-        do RW_i = 1, State%num_redshiftwindows
-            associate(w => State%Redshift_W(RW_i))
-                w%win_lens(j2) = 0
-            end associate
-        end do
     end if
 
     end subroutine DoWindowSpline
 
-    subroutine IonizationFunctionsAtTime(this, tau, a, opac, dopac, ddopac, &
-        vis, dvis, ddvis, expmmu, lenswin)
+    subroutine IonizationFunctionsAtTime(this, tau, a, opac, dopac, ddopac, vis, dvis, ddvis, expmmu)
     class(TThermoData) :: this
     real(dl), intent(in) :: tau
-    real(dl), intent(out) :: a, opac, dopac, ddopac, vis, dvis, ddvis, expmmu, lenswin
+    real(dl), intent(out) :: a, opac, dopac, ddopac, vis, dvis, ddvis, expmmu
     real(dl) d, cs2
     integer i
 
@@ -3613,31 +3397,17 @@
     call Thermo_table_index(this, tau, i, d)
 
     if (i < this%nthermo) then
-        ddopac = (this%dddotmu(i) + d*(this%ddddotmu(i) + d*(3._dl*(this%dddotmu(i + 1) &
-            - this%dddotmu(i)) - 2._dl*this%ddddotmu(i) - this%ddddotmu(i + 1) &
-            + d*(this%ddddotmu(i) + this%ddddotmu(i + 1) + 2._dl*(this%dddotmu(i) &
-            - this%dddotmu(i + 1))))) - (this%dlntau**2)*tau*dopac) &
-            /(tau*this%dlntau)**2
-        expmmu = this%emmu(i) + d*(this%demmu(i) + d*(3._dl*(this%emmu(i + 1) - this%emmu(i)) &
-            - 2._dl*this%demmu(i) - this%demmu(i + 1) + d*(this%demmu(i) + this%demmu(i + 1) &
-            + 2._dl*(this%emmu(i) - this%emmu(i + 1)))))
-
-        if (dowinlens) then
-            lenswin = this%winlens(i) + d*(this%dwinlens(i) + d*(3._dl*(this%winlens(i + 1) - this%winlens(i)) &
-                - 2._dl*this%dwinlens(i) - this%dwinlens(i + 1) + d*(this%dwinlens(i) + this%dwinlens(i + 1) &
-                + 2._dl*(this%winlens(i) - this%winlens(i + 1)))))
-        end if
-        vis = opac*expmmu
-        dvis = expmmu*(opac**2 + dopac)
-        ddvis = expmmu*(opac**3 + 3*opac*dopac + ddopac)
+        ddopac = cubic_horner(hermite_coefficients(this%dddotmu, this%ddddotmu, i), d)
+        expmmu = cubic_horner(hermite_coefficients(this%emmu, this%demmu, i), d)
     else
-        ! Same conversion from d/di to d/dtau derivatives as above, at the end of the table
-        ddopac = (this%dddotmu(this%nthermo) - (this%dlntau**2)*tau*dopac)/(tau*this%dlntau)**2
+        ddopac = this%dddotmu(this%nthermo)
         expmmu = this%emmu(this%nthermo)
-        vis = opac*expmmu
-        dvis = expmmu*(opac**2 + dopac)
-        ddvis = expmmu*(opac**3 + 3._dl*opac*dopac + ddopac)
     end if
+    ! Convert from d/di to d/dtau
+    ddopac = (ddopac - this%dlntau**2*tau*dopac)/(tau*this%dlntau)**2
+    vis = opac*expmmu
+    dvis = expmmu*(opac**2 + dopac)
+    ddvis = expmmu*(opac**3 + 3*opac*dopac + ddopac)
 
     end subroutine IonizationFunctionsAtTime
 
@@ -4041,10 +3811,6 @@
         real(dl) chi
     end type Cl21cmVars
 
-    interface Transfer_GetMatterPower
-    module procedure Transfer_GetMatterPowerD, Transfer_GetMatterPowerS
-    end interface
-
     contains
 
     subroutine Transfer_GetUnsplinedPower(State, M, PK, var1, var2, hubble_units)
@@ -4055,8 +3821,8 @@
     integer, intent(in), optional :: var1
     integer, intent(in), optional :: var2
     logical, intent(in), optional :: hubble_units
-    real(dl) :: h, k
-    integer :: nz, nk, zix, ik, s1, s2
+    real(dl) :: h, k, power
+    integer :: nz, nk, zix, ik, itf, s1, s2
     logical :: hnorm
 
     s1 = PresentDefault (transfer_power_var, var1)
@@ -4078,10 +3844,10 @@
 
         do ik = 1, nk
             k = M%TransferData(Transfer_kh, ik, 1)*h
+            power = k*const_pi*const_twopi*State%CP%InitPower%ScalarPower(k)
             do zix = 1, nz
-                PK(ik, zix) = M%TransferData(s1, ik, State%PK_redshifts_index(nz - zix + 1))* &
-                    M%TransferData(s2, ik, State%PK_redshifts_index(nz - zix + 1))*k* &
-                    const_pi*const_twopi*State%CP%InitPower%ScalarPower(k)
+                itf = State%PK_redshifts_index(nz - zix + 1)
+                PK(ik, zix) = power*M%TransferData(s1, ik, itf)*M%TransferData(s2, ik, itf)
             end do
         end do
 
@@ -4135,9 +3901,8 @@
     end if
     if (.not. allocated(State%CAMB_PK)) then
         allocate(State%CAMB_PK)
-        State%CAMB_PK%var = Transfer_nonlinear_var()
         call Transfer_GetMatterPowerData(State, State%MT, State%CAMB_PK, &
-            var1=State%CAMB_PK%var, var2=State%CAMB_PK%var)
+            var1=Transfer_nonlinear_var(), var2=Transfer_nonlinear_var())
         if (global_error_flag /= 0) then
             deallocate(State%CAMB_PK)
             return
@@ -4213,7 +3978,7 @@
     ! spectrum is generated to beyond the CMB k_max
     class(CAMBdata) :: State
     type(MatterTransferData), intent(in) :: MTrans
-    type(MatterPowerData) :: PK_data
+    type(MatterPowerData), intent(out) :: PK_data
     integer, intent(in), optional :: itf_only
     integer, intent(in), optional :: var1, var2
     real(dl) :: h, kh, k, power
@@ -4231,6 +3996,7 @@
         nz = size(MTrans%TransferData, 3)
         itf_end = nz
     end if
+    if (s1 == s2) PK_data%var = s1
     PK_data%num_k = MTrans%num_q_trans
     PK_data%num_z = nz
 
@@ -4248,10 +4014,7 @@
         k = kh*h
         PK_data%log_kh(ik) = log(kh)
         power = State%CP%InitPower%ScalarPower(k)
-        if (global_error_flag /= 0) then
-            call MatterPowerdata_Free(PK_data)
-            return
-        end if
+        if (global_error_flag /= 0) return
         do itf = 1, nz
             PK_data%matpower(ik, itf) = &
                 log(MTrans%TransferData(s1, ik, itf_start + itf - 1)* &
@@ -4264,46 +4027,6 @@
     call MatterPowerData_SetTail(PK_data, State%CP%InitPower, h)
 
     end subroutine Transfer_GetMatterPowerData
-
-    subroutine MatterPowerData_Load(PK_data, fname)
-    ! Loads in kh, P_k from file for one redshiftr and one initial power spectrum
-    ! Not redshift is not stored in file, so not set correctly
-    ! Also note that output _matterpower file is already interpolated, so re-interpolating is probs not a good idea
-
-    ! Get total matter power spectrum in units of (h Mpc^{-1})^3 ready for interpolation.
-    ! Here there definition is < Delta^2(x) > = 1/(2 pi)^3 int d^3k P_k(k)
-    use FileUtils
-    character(len=*) :: fname
-    type(MatterPowerData) :: PK_data
-    type(TTextFile) :: F
-    real(dl) kh, PK
-    integer ik
-    integer nz
-
-    nz = 1
-    call F%Open(fname)
-
-    PK_data%num_k = F%Lines()
-    PK_data%num_z = 1
-
-    allocate(PK_data%matpower(PK_data%num_k, nz))
-    allocate(PK_data%ddmat(PK_data%num_k, nz))
-    allocate(PK_data%nonlin_ratio(PK_data%num_k, nz))
-    allocate(PK_data%log_kh(PK_data%num_k))
-
-    allocate(PK_data%redshifts(nz))
-    PK_data%redshifts = 0
-
-    do ik = 1, PK_data%num_k
-        read(F%unit, *) kh, PK
-        PK_data%matpower(ik, 1) = log(PK)
-        PK_data%log_kh(ik) = log(kh)
-    end do
-
-    call MatterPowerdata_getsplines(PK_data)
-    call F%Close()
-
-    end subroutine MatterPowerData_Load
 
     subroutine MatterPowerData_SetTail(PK_data, InitPower, h)
     ! Tabulate the power on smaller scales than calculated, using matter perturbations proportional to log(k) + constant
@@ -4380,27 +4103,6 @@
     end do
 
     end subroutine MatterPowerdata_getsplines21cm
-
-    subroutine MatterPowerdata_Free(PK_data)
-    type(MatterPowerData) :: PK_data
-    integer i
-    ! this shouldn't be needed when releasing the object.
-    deallocate(PK_data%log_kh, stat=i)
-    deallocate(PK_data%matpower, stat=i)
-    deallocate(PK_data%ddmat, stat=i)
-    deallocate(PK_data%tail, stat=i)
-    deallocate(PK_data%nonlin_ratio, stat=i)
-    deallocate(PK_data%redshifts, stat=i)
-    ! Sources
-    deallocate(PK_data%log_k, stat=i)
-    deallocate(PK_data%nonlin_ratio_vv, stat=i)
-    deallocate(PK_data%nonlin_ratio_vd, stat=i)
-    deallocate(PK_data%vvpower, stat=i)
-    deallocate(PK_data%ddvvpower, stat=i)
-    deallocate(PK_data%vdpower, stat=i)
-    deallocate(PK_data%ddvdpower, stat=i)
-
-    end subroutine MatterPowerdata_Free
 
     function MatterPowerData_k(PK, kh, itf, index_cache) result(outpower)
     ! Get matter power spectrum at particular k/h by interpolation (zero if there is an error)
@@ -4524,22 +4226,6 @@
     vd = exp(max(-30._dl, vd))
 
     end subroutine MatterPower21cm_k
-
-    subroutine Transfer_GetMatterPowerS(state, MTrans, outpower, itf, minkh, dlnkh, npoints, var1, var2)
-    class(CAMBdata) :: state
-    type(MatterTransferData), intent(in) :: MTrans
-    integer, intent(in) :: itf, npoints
-    integer, intent(in), optional :: var1, var2
-    real, intent(out) :: outpower(*)
-    real, intent(in) :: minkh, dlnkh
-    real(dl) :: outpowerd(npoints)
-    real(dl) :: minkhd, dlnkhd
-
-    minkhd = minkh; dlnkhd = dlnkh
-    call Transfer_GetMatterPowerD(state, MTrans, outpowerd, itf, minkhd, dlnkhd, npoints, var1, var2)
-    outpower(1:npoints) = outpowerd(1:npoints)
-
-    end subroutine Transfer_GetMatterPowerS
 
     ! JD 08/13 for nonlinear lensing of CMB + LSS compatibility
     ! Changed input variable from itf to itf_PK because we are looking for the itf_PK'th
@@ -4673,68 +4359,6 @@
 
     end subroutine Transfer_GetMatterPowerD
 
-    subroutine Transfer_Get_SigmaR(State, MTrans, R, outvals, var1, var2, root)
-    ! Calculate MTrans%sigma_8^2 = int dk/k win**2 T_k**2 P(k), where win is the FT of a spherical top hat
-    ! of radius R h^{-1} Mpc, for all requested redshifts
-    ! set va1, var2 e.g. to get the value from some combination of transfer functions rather than total
-    class(CAMBdata) :: State
-    type(MatterTransferData) :: MTrans
-    real(dl), intent(in) :: R
-    integer, intent(in), optional :: var1, var2
-    logical, intent(in), optional :: root ! if true, give sigma8, otherwise sigma8^2
-    real(dl), intent(out) :: outvals(:)
-    real(dl) :: kh, k, h, x, win, lnk, dlnk, lnko, powers
-    real(dl), dimension(State%CP%Transfer%PK_num_redshifts) :: dsig8, dsig8o, sig8, sig8o
-    integer :: s1, s2, ik
-
-    s1 = PresentDefault(transfer_power_var, var1)
-    s2 = PresentDefault(transfer_power_var, var2)
-    h = State%CP%H0/100._dl
-    lnko = 0
-    dsig8o = 0
-    sig8 = 0
-    sig8o = 0
-    do ik = 1, MTrans%num_q_trans
-        kh = MTrans%TransferData(Transfer_kh, ik, 1)
-        if (kh == 0) cycle
-        k = kh*h
-
-        dsig8 = MTrans%TransferData(s1, ik, State%PK_redshifts_index(1:State%CP%Transfer%PK_num_redshifts))
-        if (s1 == s2) then
-            dsig8 = dsig8**2
-        else
-            dsig8 = dsig8*MTrans%TransferData(s2, ik, State%PK_redshifts_index(1:State%CP%Transfer%PK_num_redshifts))
-        end if
-        x = kh*R
-        if (x < 1e-2_dl) then
-            win = 1._dl - x**2/10
-        else
-            win = 3*(sin(x) - x*cos(x))/x**3
-        end if
-        lnk = log(k)
-        if (ik == 1) then
-            dlnk = 0.5_dl
-            ! Approx for 2._dl/(Params%InitPower%an(in)+3)  [From int_0^k_1 dk/k k^4 P(k)]
-            ! Contribution should be very small in any case
-        else
-            dlnk = lnk - lnko
-        end if
-        powers = State%CP%InitPower%ScalarPower(k)
-        dsig8 = (win*k**2)**2*powers*dsig8
-        sig8 = sig8 + (dsig8 + dsig8o)*dlnk/2
-        dsig8o = dsig8
-        lnko = lnk
-    end do
-
-    if (present(root)) then
-        if (root) sig8 = sqrt(sig8)
-    else
-        sig8 = sqrt(sig8)
-    end if
-    outvals(1:State%CP%Transfer%PK_num_redshifts) = sig8
-
-    end subroutine Transfer_Get_SigmaR
-
     subroutine Transfer_GetSigmaRArray(State, MTrans, R, SigmaR, redshift_ix, var1, var2)
     ! Get array of SigmaR at (by default) redshift zero, for all values of R (in h^{-1}Mpc units)
     class(CAMBdata), target :: State
@@ -4824,24 +4448,6 @@
     SigmaR = sqrt(sig8/(const_pi*const_twopi*h**3))
 
     end subroutine Transfer_GetSigmaRArray
-
-    subroutine Transfer_Get_sigma8(State, MTrans, R, var1, var2)
-    ! Calculate MTrans%sigma_8^2 = int dk/k win**2 T_k**2 P(k), where win is the FT of a spherical top hat
-    ! of radius R h^{-1} Mpc
-    ! set va1, var2 e.g. to get the value from some combination of transfer functions rather than total
-    class(CAMBdata) :: State
-    type(MatterTransferData) :: MTrans
-    real(dl), intent(in), optional :: R
-    integer, intent(in), optional :: var1, var2
-    real(dl) :: radius
-
-    if (global_error_flag /= 0) return
-
-    radius = PresentDefault (8._dl, R)
-
-    call Transfer_Get_SigmaR(State, MTrans, radius, MTrans%sigma_8, var1, var2)
-
-    end subroutine Transfer_Get_sigma8
 
     subroutine Transfer_Get_sigmas(State, MTrans, R, var_delta, var_v)
     ! Get sigma8 and sigma_{delta v} (for growth, like f sigma8 in LCDM)
@@ -4980,8 +4586,8 @@
     real(dl), pointer :: ratio(:, :)
     integer itf, i, unit
     integer points
-    real, dimension(:, :), allocatable :: outpower
-    real minkh, dlnkh
+    real(dl), allocatable :: outpower(:, :)
+    real(dl), parameter :: minkh = 1.e-4_dl, dlnkh = 0.02_dl
     type(MatterPowerData) :: PK_data
     integer ncol
     logical, intent(in), optional :: all21cm
@@ -5032,7 +4638,6 @@
                     outpower(:, 3) = outpower(:, 3)/1d10*const_pi*const_twopi/MTrans%TransferData(Transfer_kh, :, 1)**3
                 end if
 
-                call MatterPowerdata_Free(PK_data)
                 columns = ['P   ', 'P_vd', 'P_vv']
                 unit = open_file_header(FileNames(itf), 'k/h', columns(:ncol), 15)
                 do i = 1, points
@@ -5041,12 +4646,9 @@
                 close(unit)
             else
                 if (all21) stop 'Transfer_SaveMatterPower: if output all assume not interpolated'
-                minkh = 1e-4
-                dlnkh = 0.02
                 points = log(MTrans%TransferData(Transfer_kh, MTrans%num_q_trans, itf)/minkh)/dlnkh + 1
-                ! dlnkh = log(MTrans%TransferData(Transfer_kh,MTrans%num_q_trans,itf)/minkh)/(points-0.999)
                 allocate(outpower(points, 1))
-                call Transfer_GetMatterPowerS(State, MTrans, outpower(1, 1), itf, minkh, dlnkh, points)
+                call Transfer_GetMatterPowerD(State, MTrans, outpower(:, 1), itf, minkh, dlnkh, points)
                 if (global_error_flag /= 0) return
 
                 columns(1) = 'P'
@@ -5068,7 +4670,7 @@
     ! In terms of k, not k/h, and k^3 P_k /2pi rather than P_k
     type(MatterTransferData), intent(in) :: MTrans
     type(CAMBdata) :: State
-    type(MatterPowerData) :: PK_data
+    type(MatterPowerData), intent(out) :: PK_data
     real(dl) h, k, pow
     integer ik
     integer z_ix, nz
@@ -5254,11 +4856,6 @@
 
                         if (l > 2e6) then
                             ! In baryon damping
-                            !                     Vars%logs = .false.
-                            !                     atol = tol/10
-                            !                     k_min = max(exp(PK_data%log_k(1)), k*(1-10/chi) )
-                            !                     k_max = k*(1 + 100/chi)
-
                             k_max = min(log(5*k), PK_data%log_k(points))
 
                         else if (l > 1e4) then
@@ -5287,8 +4884,6 @@
             end do
 
             close(unit)
-
-            call MatterPowerdata_Free(PK_data)
         end if
     end do
 

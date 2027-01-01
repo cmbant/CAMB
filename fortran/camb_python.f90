@@ -938,7 +938,7 @@
     real(dl) :: outputs(9, ntimes)
     type(TLogRegularCubicSpline) :: xe_spline, Tb_spline
     real(dl) :: a, tau, tau_max, tau_spline, cs2b, opacity, Tbaryon, dopacity, ddopacity, &
-        visibility, dvisibility, ddvisibility, exptau, lenswindow
+        visibility, dvisibility, ddvisibility, exptau
     integer ix
 
     global_error_flag = 0
@@ -956,7 +956,7 @@
             tau_spline = min(tau, tau_max)
             call T%Values(tau, a, cs2b, opacity)
             call T%IonizationFunctionsAtTime(tau, a, opacity, dopacity, ddopacity, &
-                visibility, dvisibility, ddvisibility, exptau, lenswindow)
+                visibility, dvisibility, ddvisibility, exptau)
 
             outputs(1, ix) = xe_spline%Value(tau_spline)
             Tbaryon = Tb_spline%Value(tau_spline)

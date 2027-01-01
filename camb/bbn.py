@@ -100,20 +100,19 @@ class BBN_table_interpolator(BBNPredictor):
         DeltaN_i = columns.index(function_of[1])
 
         table = np.loadtxt(interpolation_table)
-        deltans = list(np.unique(table[:, DeltaN_i]))
-        ombh2s = list(np.unique(table[:, ombh2_i]))
+        ombh2s, ombh2_ix = np.unique(table[:, ombh2_i], return_inverse=True)
+        deltans, DeltaN_ix = np.unique(table[:, DeltaN_i], return_inverse=True)
         assert table.shape[0] == len(ombh2s) * len(deltans)
         self.interpolators = {}
         for i, col in enumerate(columns):
             if i not in (ombh2_i, DeltaN_i) and np.count_nonzero(table[:, i]):
                 grid = np.zeros((len(ombh2s), len(deltans)))
-                for ix in range(table.shape[0]):
-                    grid[ombh2s.index(table[ix, ombh2_i]), deltans.index(table[ix, DeltaN_i])] = table[ix, i]
+                grid[ombh2_ix, DeltaN_ix] = table[:, i]
                 self.interpolators[col] = BBNIterpolator(ombh2s, deltans, grid)
                 self.interpolators[col].grid = grid
 
-        self.ombh2s = ombh2s
-        self.deltans = deltans
+        self.ombh2s = list(ombh2s)
+        self.deltans = list(deltans)
 
     def Y_p(self, ombh2, delta_neff=0.0, grid=False):
         r"""
@@ -192,7 +191,7 @@ class BBN_fitting_parthenope(BBNPredictor):
             + delta_neff * delta_neff * (-0.0009795 - 0.001370 * ombh2 + 0.01746 * ombh2 * ombh2)
         ) * pow((tau_neutron or self.taun) / 880.3, 0.728)
 
-    def DH(self, ombh2, delta_neff, tau_neutron=None):
+    def DH(self, ombh2, delta_neff=0.0, tau_neutron=None):
         delta_neff = default_nnu + delta_neff - 3.046
         return (
             (
