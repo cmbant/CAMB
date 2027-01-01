@@ -324,6 +324,8 @@ class CambSlowTest(unittest.TestCase):
         conditions = [s.K < 0, s.K > 0, s.K_fac > 1, s.a < sympy.Rational(1, 31), 1 / s.a - 1 <= 30]
         sources = [sympy.Piecewise((s.Delta_g, condition), (0, True)) for condition in conditions]
         ev = data.get_time_evolution(0.05, [300, 5000], [s.Delta_g, *sources])
+        pressure = data.get_time_evolution(0.05, [300, 5000], [s.Delta_P_b, s.csq_b * s.Delta_b])
+        np.testing.assert_allclose(pressure[:, 0], pressure[:, 1], rtol=1e-6)
         for i, expected in enumerate([[1, 1], [0, 0], [1, 1], [1, 0], [0, 1]]):
             np.testing.assert_allclose(ev[:, i + 1], ev[:, 0] * expected, rtol=1e-6, err_msg=str(conditions[i]))
 

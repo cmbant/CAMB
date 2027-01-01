@@ -1,7 +1,16 @@
 from ctypes import POINTER, byref, c_double, c_int
 
 from . import constants
-from .baseconfig import CAMBValueError, F2003Class, fortran_class, np, numpy_1d, numpy_1d_or_null, numpy_2d
+from .baseconfig import (
+    CAMBValueError,
+    F2003Class,
+    check_strictly_increasing,
+    fortran_class,
+    np,
+    numpy_1d,
+    numpy_1d_or_null,
+    numpy_2d,
+)
 
 
 class SourceWindow(F2003Class):
@@ -90,19 +99,19 @@ class SplinedSourceWindow(SourceWindow):
                         Must ensure range of k is large enough to cover required values.
 
         """
-        if len(W) != len(z) or z[-1] < z[1] or len(z) < 5:
-            raise ValueError(
-                "Redshifts must be well sampled and in ascending order, with window function the same length as z"
-            )
+        check_strictly_increasing("z", z, min_points=5)
+        if len(W) != len(z):
+            raise ValueError("Window function must be the same length as z")
         z = np.ascontiguousarray(z, dtype=np.float64)
         W = np.ascontiguousarray(W, dtype=np.float64)
         if bias_z is not None:
             if bias_kz is not None:
-                raise ValueError("set bias_k or bias_zk")
+                raise ValueError("set only one of bias_z and bias_kz")
             bias_z = np.ascontiguousarray(bias_z, dtype=np.float64)
             if len(bias_z) != len(z):
                 raise ValueError("bias array must be same size as the redshift array")
         if bias_kz is not None:
+            check_strictly_increasing("k_bias", k_bias)
             k = np.ascontiguousarray(k_bias, dtype=np.float64)
             bias_kz = np.ascontiguousarray(bias_kz, dtype=np.float64)
             if bias_kz.shape[0] != len(k) or bias_kz.shape[1] != len(z):

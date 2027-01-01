@@ -1,3 +1,4 @@
+import copy
 import itertools
 import os
 import pickle
@@ -472,6 +473,18 @@ class CambTest(unittest.TestCase):
             with self.assertRaises(CAMBValueError):
                 camb.read_ini(both_ini)
 
+            # closed models can have errors for large H0, including the default starting point
+            closed = def_set_params(omk=-0.65, cosmomc_theta=0.0104)
+            self.assertAlmostEqual(camb.get_background(closed, no_thermo=True).cosmomc_theta(), 0.0104, 8)
+            closed = def_set_params(omk=-0.4, thetastar=0.0104)
+            self.assertAlmostEqual(camb.get_background(closed).get_derived_params()["thetastar"] / 100, 0.0104, 8)
+            closed.write_ini(theta_ini, validate=False)
+            ini = inifile.IniFile(theta_ini)
+            ini.delete_keys(["hubble"])
+            ini.params["thetastar"] = 0.0104
+            ini.saveFile()
+            self.assertAlmostEqual(camb.read_ini(theta_ini).H0, closed.H0, places=5)
+
     def testBackground(self):
         pars = new_def_params()
         pars.set_cosmology(H0=68.5, ombh2=0.022, omch2=0.122, YHe=0.2453, mnu=0.07, omk=0)
@@ -518,6 +531,7 @@ class CambTest(unittest.TestCase):
             {"WantVectors": True, "omk": -0.05},
             {"SourceWindows": [sources.GaussianSourceWindow(redshift=0.5, source_type="counts", sigma=0.0)]},
             {"omk": -0.05, "SourceWindows": [sources.GaussianSourceWindow(redshift=0.5, source_type="counts")]},
+            {"SourceWindows": [sources.SplinedSourceWindow(source_type="counts")]},  # no table set
         ):
             bad = pars.copy()
             for name, value in settings.items():
@@ -1373,6 +1387,7 @@ class CambTest(unittest.TestCase):
         PKnonlin2 = results.get_matter_power_interpolator(nonlinear=True, extrap_kmax=500)
         pk_interp2 = PKnonlin2.P(z, kh)
         self.assertTrue(np.sum((pk_interp / pk_interp2 - 1) ** 2) < 0.005)
+        np.testing.assert_array_equal(pickle.loads(pickle.dumps(PKnonlin2)).P(z, kh), pk_interp2)
 
         # The nonlinear matter grid can move when CMB source sampling changes; compare at a fixed physical k/h.
         def pk_at_fixed_kh(halofit_version, kh_value=0.44223076105117803):
@@ -2145,6 +2160,13 @@ class CambTest(unittest.TestCase):
             for err, tol in zip(errors(**params), tols):
                 self.assertLess(err, tol, params)
 
+        # increasing lSampleBoost must not reduce the range of L with small steps (this gave 8e-4 error in TT at L = 76)
+        pars = def_set_params(lmax=500, DoLensing=False, **standard)
+        spectra = []
+        for pars.Accuracy.lSampleBoost in (2, 50):
+            spectra.append(camb.get_results(pars).get_unlensed_scalar_cls(500)[30:, 0])
+        np.testing.assert_allclose(*spectra, rtol=2e-4)
+
     def testUnlensedIndependentOfLensing(self):
         # Including lensing limits the wavenumbers integrated at each L, which must still cover the CMB damping tail.
         # In open models this is at larger k*D_M.
@@ -2382,6 +2404,7 @@ class CambTest(unittest.TestCase):
         pars2.set_initial_power(sp)
         self.assertAlmostEqual(pars2.scalar_power(1.1), pars.scalar_power(1.1), delta=As * 1e-4)
         self.assertFalse(sp.has_tensors())
+        self.assertEqual(copy.deepcopy(pars2).scalar_power(1.1), pars2.scalar_power(1.1))
         self.assertFalse(pars2.InitPower.has_tensors())
         tensor_power = initialpower.InitialPowerLaw()
         tensor_power.tensor_parameterization = "tensor_param_AT"
@@ -3765,7 +3788,8 @@ class CambTest(unittest.TestCase):
         for boost in (1, 3):
             pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, tau=0.06, lmax=500)
             redshift = 1 / symbolic.a - 1
-            source = symbolic.sympy.exp(-(((redshift - 0.35) / 0.1) ** 2) / 2) * symbolic.Delta_c
+            norm = symbolic.sympy.sqrt(2 * symbolic.sympy.pi)
+            source = symbolic.sympy.exp(-(((redshift - 0.35) / 0.1) ** 2) / 2) / norm * symbolic.Delta_c
             pars.set_custom_scalar_sources([source], source_names=["narrow"], source_ell_scales={"narrow": 0})
             pars.Accuracy.TimeStepBoost = boost
             cl = camb.get_results(pars).get_cmb_unlensed_scalar_array_dict(lmax=500, raw_cl=True)
@@ -4646,6 +4670,14 @@ class CambTest(unittest.TestCase):
                 data.cosmomc_theta() if "cosmomc_theta" in theta else data.get_derived_params()["thetastar"] / 100
             )
             self.assertAlmostEqual(theta_out, 0.0104, delta=1e-6)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                ini_file = os.path.join(temp_dir, "theta.ini")
+                pars.write_ini(ini_file, validate=False)
+                ini = inifile.IniFile(ini_file)
+                ini.delete_keys(["hubble"])
+                ini.params.update(theta)
+                ini.saveFile()
+                self.assertAlmostEqual(camb.read_ini(ini_file, no_validate=True).H0, pars.H0, delta=1e-5)
 
         # early dark energy left today breaks the input H0; more than 1% is an error
         ede_args = {
@@ -4710,13 +4742,11 @@ class CambTest(unittest.TestCase):
         for omk in (0.05, -0.05):
             pars = camb.set_params(H0=67, ombh2=0.022, omch2=0.12, mnu=0, As=2e-9, ns=0.965, r=0.1, lmax=350, omk=omk)
             cls = []
-            for olver_map in (True, False):
-                config.enable_olver_map_integration = olver_map
-                config.enable_olver_source_integration = not olver_map
+            for direct in (False, True):
+                config.enable_olver_source_integration = direct
                 try:
                     results = camb.get_results(pars)
                 finally:
-                    config.enable_olver_map_integration = True
                     config.enable_olver_source_integration = False
                 cls.append([f(350) for f in (results.get_unlensed_scalar_cls, results.get_tensor_cls)])
                 cls[-1].append(results.get_lens_potential_cls(350)[:, :1])

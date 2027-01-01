@@ -53,8 +53,6 @@
     ! SelfPointer must be overridden for each class to be referenced from python.
     ! Gets a class pointer from an untyped pointer.
     procedure, nopass :: SelfPointer
-    ! PythonClass gets string of python class name; not actually used internally
-    procedure, nopass :: PythonClass
     ! Replace is for copying over this type with an instance of the same type
     ! It must be defined for any class used as a non-allocatable python structure field that can be assigned to
     procedure :: Replace
@@ -107,7 +105,6 @@
     procedure :: xe_Tm => TRecombinationModel_xe_Tm ! ionization fraction and baryon temperature
     procedure :: T_m => TRecombinationModel_tm ! baryon temperature
     procedure :: T_s => TRecombinationModel_ts ! Spin temperature
-    procedure :: Version => TRecombinationModel_version
     procedure :: dDeltaxe_dtau => TRecombinationModel_dDeltaxe_dtau
     procedure :: get_Saha_z => TRecombinationModel_Get_Saha_z
     end type
@@ -135,14 +132,6 @@
     logical, intent(inout) :: OK
 
     end subroutine TCambComponent_Validate
-
-    function PythonClass()
-    character(len=:), allocatable :: PythonClass
-
-    PythonClass = ''
-    error stop 'PythonClass Not implemented'
-
-    end function PythonClass
 
     subroutine SelfPointer(cptr, P)
     use iso_c_binding
@@ -256,7 +245,6 @@
 
     function TRecombinationModel_ts(this, a)
     class(TRecombinationModel) :: this
-    ! zrec(1) is zinitial-delta_z
     real(dl), intent(in) :: a
     real(dl) TRecombinationModel_ts
 
@@ -286,14 +274,6 @@
 
     end subroutine TRecombinationModel_xe_Tm
 
-    function TRecombinationModel_version(this) result(version)
-    class(TRecombinationModel) :: this
-    character(len=:), allocatable :: version
-
-    version = ''
-
-    end function TRecombinationModel_version
-
     subroutine TRecombinationModel_init(this, State, WantTSpin)
     class(TRecombinationModel), target :: this
     class(TCAMBdata), target :: State
@@ -321,7 +301,7 @@
     end function
 
     function TReionizationModel_xe(this, z, tau, xe_recomb)
-    ! a and time tau and redundant, both provided for convenience
+    ! z and time tau are redundant, both provided for convenience
     ! xe_recomb is xe(tau_start) from recombination (typically very small, ~2e-4)
     ! xe should map smoothly onto xe_recomb
     class(TReionizationModel) :: this

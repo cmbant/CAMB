@@ -55,7 +55,6 @@ In Fortran, the corresponding class is defined as::
         real(dl), private :: a_c, pow, om, omL, acpow, freq, n ! Cached internally
     contains
     procedure :: ReadParams =>  TAxionEffectiveFluid_ReadParams
-    procedure, nopass :: PythonClass => TAxionEffectiveFluid_PythonClass
     procedure, nopass :: SelfPointer => TAxionEffectiveFluid_SelfPointer
     procedure :: Init => TAxionEffectiveFluid_Init
     procedure :: w_de => TAxionEffectiveFluid_w_de
@@ -83,7 +82,7 @@ All Fortran classes that map to Python must have a `SelfPointer` function as def
 and hence can be trivially modified for any new classes. The function is essential so that the Python wrapper can
 map Python and strongly typed Fortran classes consistently (not something that is supported by standard `iso_c_binding`).
 The `ReadParams` function is only needed if you want to also be able to load parameters from `.ini` files, rather than just
-using them via Python. The `PythonClass` method is not strictly needed.
+using them via Python.
 
 There are separate `fortran code docs <https://camb.info/doc/>`_.
 

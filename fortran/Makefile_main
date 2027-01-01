@@ -133,14 +133,14 @@ python: libforutils_so directories_so
 	@mkdir -p $(PYCAMB_OUTPUT_DIR)
 	cp $(DLL_DIR)/camblib.so $(PYCAMB_OUTPUT_DIR)
 
-$(SOURCE_DIR)/camb: $(CAMBLIB) $(DRIVER).o | silent
+$(SOURCE_DIR)/camb: $(CAMBLIB) $(DRIVER).o $(FORUTILS_DIR)/libforutils.a | silent
 	+@$(MAKE) -C $(SOURCE_DIR) $(MAKEOPT) -f Makefile_main camb_exe
 
 camb_exe:
 	$(F90C) $(F90FLAGS) $(MODOUT) $(IFLAG)$(OUTPUT_DIR)/ $(IFLAG)"$(FORUTILS_DIR)" \
 		$(OUTPUT_DIR)/$(DRIVER).o $(OUTPUT_DIR)/$(CAMBLIB) $(F90CRLINK) $(LIBLINK) -o camb
 
-camblib.so: $(CAMBOBJ)
+camblib.so: $(CAMBOBJ) $(FORUTILS_DIR)/libforutils.a
 	+@$(MAKE) -C $(SOURCE_DIR) $(MAKEOPT) -f Makefile_main $(DLL_DIR)/camblib.so
 
 libcambobj:

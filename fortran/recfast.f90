@@ -147,7 +147,7 @@
     ! CH              Jan 2010 (added fitting function to modify K to match x_e(z) for new H physics)
     ! AL              June 2012 updated fudge parameters to match HyRec and CosmoRec (AML)
     ! AL              Sept 2012 changes now in public recfast, version number changed to match Recfast 1.5.2.
-    ! AL              Apr 2026 updated to use variable nZ and interpolate a*T_m,
+    ! AL              Apr 2026 (version 2.0.0) updated to use variable nZ and interpolate a*T_m,
     ! AL                      and added optional HeI recombination rate correction fit. New CosmoRec fudges.
     ! AL              Dec 2026 algebraic tight-coupling T_m from the actual H(z), bounded first-order lag
     ! AL                      corrections to the H and He Saha solutions, explicit Runge-Kutta integration only.
@@ -237,14 +237,11 @@
     procedure :: xe_Tm => TRecfast_xe_Tm ! ionization fraction and baryon temperature
     procedure :: T_m => TRecfast_tm ! baryon temperature
     procedure :: T_s => TRecfast_ts ! Spin temperature
-    procedure :: Version => TRecfast_version
     procedure :: dDeltaxe_dtau => TRecfast_dDeltaxe_dtau
     procedure :: get_Saha_z => TRecfast_Get_Saha_z
     procedure, nopass :: SelfPointer => TRecfast_SelfPointer
 
     end type TRecfast
-
-    character(len=*), parameter :: Recfast_Version = 'Recfast_2.0.0'
 
     integer, parameter :: n_eq = 3
 
@@ -408,14 +405,6 @@
     end if
 
     end subroutine TRecfast_xe_Tm
-
-    function TRecfast_version(this) result(this_version)
-    class(TRecfast) :: this
-    character(len=:), allocatable :: this_version
-
-    this_version = Recfast_Version
-
-    end function TRecfast_version
 
     subroutine TRecfast_init(this, State, WantTSpin)
     use MiscUtils

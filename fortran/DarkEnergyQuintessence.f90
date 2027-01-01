@@ -2,8 +2,6 @@
     !
     ! by Antony Lewis (http://cosmologist.info/)
 
-    !!FIX March 2005: corrected update to next treatment of tight coupling
-    !!Fix Oct 2011: a^2 factor in ayprime(EV%w_ix+1) [thanks Raphael Flauger]
     ! Oct 2013: update for latest CAMB, thanks Nelson Lima, Martina Schwind
     ! May 2020: updated for CAMB 1.x+
 
@@ -59,7 +57,6 @@
     procedure :: ValsAta ! get phi and phi' at scale factor a, e.g. by interpolation in precomputed table
     procedure :: Init => TQuintessence_Init
     procedure :: PerturbedStressEnergy => TQuintessence_PerturbedStressEnergy
-    procedure :: PerturbationEvolve => TQuintessence_PerturbationEvolve
     procedure :: PerturbedStressEnergyModes => TQuintessence_PerturbedStressEnergyModes
     procedure :: PerturbationEvolveModes => TQuintessence_PerturbationEvolveModes
     procedure :: BackgroundDensityAndPressure => TQuintessence_BackgroundDensityAndPressure
@@ -106,7 +103,6 @@
     procedure :: VofPhi => TEarlyQuintessence_VofPhi
     procedure :: Init => TEarlyQuintessence_Init
     procedure :: ReadParams => TEarlyQuintessence_ReadParams
-    procedure, nopass :: PythonClass => TEarlyQuintessence_PythonClass
     procedure, nopass :: SelfPointer => TEarlyQuintessence_SelfPointer
     procedure, private :: V_early
     procedure, private :: fdeOf
@@ -138,16 +134,6 @@
 
     call MpiStop('Quintessence classes must override to provide VofPhi')
     VofPhi = 0
-    ! if (deriv==0) then
-    !    VofPhi = norm*this%m*exp(-this%sigma_model*phi)
-    ! else if (deriv ==1) then
-    !    VofPhi = -norm*this%m*sigma_model*exp(-this%sigma_model*phi)
-    ! else if (deriv ==2) then
-    !    VofPhi = norm*this%m*sigma_model**2*exp(-this%sigma_model*phi)
-    ! else
-    !    stop 'Invalid deriv in VofPhi'
-    ! end if
-    ! VofPhi = VofPhi* MPC_in_sec**2 /Tpl**2  !convert to units of 1/Mpc^2
 
     end function VofPhi
 
@@ -404,18 +390,8 @@
 
     end subroutine QuintessenceModePerturbation
 
-    subroutine TQuintessence_PerturbationEvolve(this, ayprime, w, w_ix, &
-        a, adotoa, k, z, y)
-    ! Conformal time derivatives are set in PerturbedStressEnergy
-    class(TQuintessence), intent(in) :: this
-    real(dl), intent(inout) :: ayprime(:)
-    real(dl), intent(in) :: a, adotoa, w, k, z, y(:)
-    integer, intent(in) :: w_ix
-
-    end subroutine TQuintessence_PerturbationEvolve
-
     subroutine TQuintessence_PerturbationEvolveModes(this, ayprime, w, w_ix, a, adotoa, k, z, y)
-    ! Nothing to do (as TQuintessence_PerturbationEvolve)
+    ! Nothing to do: the derivatives are set in PerturbedStressEnergy (PerturbationEvolve is not overridden)
     class(TQuintessence), intent(in) :: this
     real(dl), intent(inout) :: ayprime(:, :)
     real(dl), intent(in) :: a, adotoa, k(:), z(:), y(:, :), w
@@ -1048,13 +1024,6 @@
     call Ini%Read('EarlyQuintessence_DebugLevel', this%DebugLevel)
 
     end subroutine TEarlyQuintessence_ReadParams
-
-    function TEarlyQuintessence_PythonClass()
-    character(len=:), allocatable :: TEarlyQuintessence_PythonClass
-
-    TEarlyQuintessence_PythonClass = 'EarlyQuintessence'
-
-    end function TEarlyQuintessence_PythonClass
 
     subroutine TEarlyQuintessence_SelfPointer(cptr, P)
     use iso_c_binding

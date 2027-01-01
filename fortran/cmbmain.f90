@@ -470,7 +470,7 @@
         call State%CLdata%InitCls(State)
         ! Calculating Cls for every l.
         call InterpolateCls()
-        if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'InterplolateCls'
+        if (DebugMsgs .and. FeedbackLevel > 0) write(*, *) 'InterpolateCls'
     end if
 
     if (CP%WantScalars .and. allocated(iCl_scalar)) deallocate(iCl_scalar)
@@ -2072,7 +2072,7 @@
     pure logical function UseOlverMap()
     ! Whether to use the table of flat Bessel functions for non-flat models (not for very open ones)
 
-    UseOlverMap = enable_olver_map_integration .and. .not. enable_olver_source_integration .and. OlverMap%chi_max > 0
+    UseOlverMap = .not. enable_olver_source_integration .and. OlverMap%chi_max > 0
 
     end function UseOlverMap
 
@@ -3093,7 +3093,7 @@
 
     subroutine CalcScalCls(CTrans)
     type(ClTransferData) :: CTrans
-    integer, parameter :: l_block = 8
+    integer, parameter :: l_block = 32
     integer j, j1, j2, m, n, q_ix, w_ix, w_ix2, nout
     real(dl) weight, ell, ctnorm, dbletmp
     real(dl), allocatable :: ks(:), dlnks(:), pows(:)
@@ -3232,7 +3232,7 @@
     ! Total transfer function of output source w_ix for n multipoles from index j1
     integer, intent(in) :: w_ix, j1, n, q_ix
     real(dl), intent(inout) :: delta(l_block)
-    integer :: s_ix
+    integer :: s_ix, nu
 
     ! Custom sources are after any magnification sources
     s_ix = w_ix
@@ -3249,7 +3249,8 @@
     end if
     if (State%closed) then
         ! cut off at nu = l + 1
-        where (nint(CTrans%q%points(q_ix)*State%curvature_radius) <= CTrans%ls%l(j1:j1 + n - 1)) delta(1:n) = 0
+        nu = nint(CTrans%q%points(q_ix)*State%curvature_radius)
+        if (nu <= CTrans%ls%l(j1 + n - 1)) where (nu <= CTrans%ls%l(j1:j1 + n - 1)) delta(1:n) = 0
     end if
 
     end subroutine GetSourceDelta

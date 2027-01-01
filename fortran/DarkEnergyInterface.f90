@@ -77,7 +77,7 @@
 
     TDarkEnergyModel_w_de = -1._dl
 
-    end function TDarkEnergyModel_w_de ! equation of state of the PPF DE
+    end function TDarkEnergyModel_w_de
 
     function TDarkEnergyModel_grho_de(this, a) ! relative density (8 pi G a^4 rho_de /grhov)
     class(TDarkEnergyModel) :: this
@@ -385,6 +385,7 @@
         call File%LoadTxt(Ini%Read_String('wafile'), table)
         call this%SetwTable(table(:, 1), table(:, 2), size(table(:, 1)))
     end if
+    call Ini%Read('cs2_lam', this%cs2_lam)
 
     end subroutine TDarkEnergyEqnOfState_ReadParams
 

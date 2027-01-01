@@ -20,8 +20,8 @@
     end type TSourceWindow
 
     type, extends(TSourceWindow) :: TGaussianSourceWindow
-        real(dl) :: redshift
-        real(dl) :: sigma ! for 21cm, width in a, otherwise width in z
+        real(dl) :: redshift = 0._dl
+        real(dl) :: sigma = 0._dl ! width in a for 21cm, otherwise in z (must be set)
     contains
     procedure, nopass :: SelfPointer => TGaussianSourceWindow_SelfPointer
     procedure :: count_obs_window_z => TGaussianSourceWindow_count_obs_window_z
@@ -225,24 +225,20 @@
     real(dl) z
     integer error
 
-    if (allocated(this%Bias_zk)) then
-        z = 1/a - 1
-        if (z > this%Window%X(this%Window%n) .or. z < this%Window%X(1)) then
-            TSplinedSourceWindow_GetBias = 0
-        else
-            error = 0
-            TSplinedSourceWindow_GetBias = this%Bias_zk%Value(z, k, error)
-            if (error /= 0) TSplinedSourceWindow_GetBias = 0
-        end if
-    else if (allocated(this%Bias_z)) then
-        z = 1/a - 1
-        if (z > this%Window%X(this%Window%n) .or. z < this%Window%X(1)) then
-            TSplinedSourceWindow_GetBias = 0
-        else
-            TSplinedSourceWindow_GetBias = this%Bias_z%Value(z)
-        end if
-    else
+    if (.not. allocated(this%Bias_zk) .and. .not. allocated(this%Bias_z)) then
         TSplinedSourceWindow_GetBias = this%bias ! Simplest scale-independent and time independent model
+        return
+    end if
+
+    z = 1/a - 1
+    TSplinedSourceWindow_GetBias = 0
+    if (z > this%Window%X(this%Window%n) .or. z < this%Window%X(1)) return
+    if (allocated(this%Bias_zk)) then
+        error = 0
+        TSplinedSourceWindow_GetBias = this%Bias_zk%Value(z, k, error)
+        if (error /= 0) TSplinedSourceWindow_GetBias = 0
+    else
+        TSplinedSourceWindow_GetBias = this%Bias_z%Value(z)
     end if
 
     end function

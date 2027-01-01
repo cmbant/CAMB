@@ -17,6 +17,7 @@
         type(CAMBdata) :: Data
         real(dl) :: theta = 0._dl
         real(dl) :: zstar = 0._dl
+        real(dl) :: est_H0 = 0._dl ! a value for which the model has no errors
         logical :: cosmomc_approx = .false.
     end type TCAMBThetaH0Solver
 
@@ -135,13 +136,7 @@
         P%Transfer%high_precision = .false.
         P%WantScalars = .false.
         P%WantVectors = .false.
-        call OutData%SetParams(P, call_again=call_again)
-        if (global_error_flag == 0) call cmbmain
-        if (global_error_flag /= 0) then
-            if (present(error)) error = global_error_flag
-            return
-        end if
-        call_again = .true.
+        call CalculateModes
     end if
 
     if (Params%WantCls .and. Params%WantVectors) then
@@ -150,13 +145,7 @@
         P%Transfer%high_precision = .false.
         P%WantScalars = .false.
         P%WantTensors = .false.
-        call OutData%SetParams(P, call_again=call_again)
-        if (global_error_flag == 0) call cmbmain
-        if (global_error_flag /= 0) then
-            if (present(error)) error = global_error_flag
-            return
-        end if
-        call_again = .true.
+        call CalculateModes
     end if
 
     if (Params%WantCls .and. Params%WantScalars) then
@@ -171,13 +160,8 @@
             max(850, min(P%Max_l, 2000))*3*1.2_dl*P%Accuracy%AccuracyBoost*P%Accuracy%BessIntBoost)
         if ((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. &
             P%WantLateTimeSources()) P%WantTransfer = .true.
-        call OutData%SetParams(P)
-        if (global_error_flag == 0) call cmbmain
-        if (global_error_flag /= 0) then
-            if (present(error)) error = global_error_flag
-            return
-        end if
-        call_again = .true.
+        call_again = .false.
+        call CalculateModes
     end if
 
     if (Params%WantTransfer .and. .not. (Params%WantCls .and. Params%WantScalars)) then
@@ -186,13 +170,11 @@
         P%WantScalars = .false.
         P%WantTensors = .false.
         P%WantVectors = .false.
-        call OutData%SetParams(P, call_again=call_again)
-        if (global_error_flag == 0) call cmbmain
-        if (global_error_flag /= 0) then
-            if (present(error)) error = global_error_flag
-            return
-        end if
+        call CalculateModes
     end if
+    if (present(error)) error = global_error_flag
+    if (global_error_flag /= 0) return
+
     OutData%CP%WantCls = Params%WantCls
     OutData%CP%WantScalars = Params%WantScalars
     OutData%CP%WantTensors = Params%WantTensors
@@ -204,50 +186,24 @@
     OutData%CP%WantDerivedParameters = Params%WantDerivedParameters
 
     if (.not. OutData%OnlyTransfer .and. Params%WantCls .and. Params%WantScalars) then
-        if (Params%DoLensing .and. global_error_flag == 0) then
-            call lens_Cls(OutData)
-        end if
-
+        if (Params%DoLensing) call lens_Cls(OutData)
         if (present(BispectrumConfig) .and. global_error_flag == 0) &
             call GetBispectrum(OutData, OutData%CLdata%CTransScal, BispectrumConfig, BispectrumResult, &
             bispectrum_output_root, bispectrum_slices)
     end if
     if (present(error)) error = global_error_flag
 
+    contains
+
+    subroutine CalculateModes
+
+    if (global_error_flag == 0) call OutData%SetParams(P, call_again=call_again)
+    if (global_error_flag == 0) call cmbmain
+    call_again = .true.
+
+    end subroutine CalculateModes
+
     end subroutine CAMB_GetResults
-
-    ! Return real (NOT double precision) arrays of the computed CMB  Cls
-    ! Output is l(l+1)C_l/2pi
-    ! If GC_Conventions = .false. use E-B conventions (as the rest of CAMB does)
-    ! Used by WriteFits only
-    subroutine CAMB_GetCls(OutData, Cls, lmax, GC_conventions)
-    type(CAMBdata) :: OutData
-    integer, intent(in) :: lmax
-    logical, intent(in) :: GC_conventions
-    real, intent(out) :: Cls(2:lmax, 1:4)
-    integer l
-
-    Cls = 0
-    do l = 2, lmax
-        if (OutData%CP%WantScalars .and. l <= OutData%CP%Max_l) then
-            if (OutData%CP%DoLensing) then
-                if (l <= OutData%CLdata%lmax_lensed) &
-                    Cls(l, 1:4) = OutData%CLdata%Cl_lensed(l, CT_Temp:CT_Cross)
-            else
-                Cls(l, 1:2) = OutData%CLdata%Cl_scalar(l, C_Temp:C_E)
-                Cls(l, 4) = OutData%CLdata%Cl_scalar(l, C_Cross)
-            end if
-        end if
-        if (OutData%CP%WantTensors .and. l <= OutData%CP%Max_l_tensor) then
-            Cls(l, 1:4) = Cls(l, 1:4) + OutData%CLdata%Cl_tensor(l, CT_Temp:CT_Cross)
-        end if
-    end do
-    if (GC_conventions) then
-        Cls(:, 2:3) = Cls(:, 2:3)/2
-        Cls(:, 4) = Cls(:, 4)/sqrt(2.0)
-    end if
-
-    end subroutine CAMB_GetCls
 
     function CAMB_GetAge(P)
     ! Return age in Julian gigayears, returns -1 on error
@@ -273,11 +229,6 @@
     type(CAMBParams) :: emptyP
 
     P = emptyP ! Set default values set in type definitions
-    P%Nu_mass_numbers = 0
-    P%Nu_mass_degeneracies = 0
-    P%Nu_mass_fractions = 0
-    P%lens_output_margin = 200
-
     allocate(THalofit :: P%NonLinearModel)
     allocate(TDarkEnergyFluid :: P%DarkEnergy)
     allocate(TInitialPowerLaw :: P%InitPower)
@@ -296,7 +247,8 @@
         solver%Params%H0 = H0
         call solver%Data%SetParams(solver%Params, error=error, background_only=.true.)
         if (error /= 0) then
-            CAMB_ThetaH0Difference = huge(1._dl)
+            ! Search closer to est_H0. Models can have errors for small H0 (e.g. EarlyQuintessence) or large (closed)
+            CAMB_ThetaH0Difference = sign(solver%theta, H0 - solver%est_H0)
             return
         end if
         if (solver%cosmomc_approx) then
@@ -311,27 +263,17 @@
 
     end function CAMB_ThetaH0Difference
 
-    logical function CAMB_SetH0ForTheta(P, theta, ErrMsg, cosmomc_approx, theta_H0_range, est_H0, iteration_threshold)
+    logical function CAMB_SetH0ForTheta(P, theta, cosmomc_approx, ErrMsg)
     type(CAMBParams), intent(inout) :: P
     real(dl), intent(in) :: theta
+    logical, intent(in) :: cosmomc_approx
     character(len=*), intent(out) :: ErrMsg
-    logical, intent(in), optional :: cosmomc_approx
-    real(dl), intent(in), optional :: theta_H0_range(2)
-    real(dl), intent(in), optional :: est_H0, iteration_threshold
     type(TCAMBThetaH0Solver) :: solver
-    real(dl) :: H0_range(2), initial_H0, H0_iteration_threshold
-    real(dl) :: xzero, fzero
-    integer :: error, iflag
+    real(dl) :: H0, theta_error
+    integer :: error, iflag, i
 
     CAMB_SetH0ForTheta = .false.
     ErrMsg = ''
-
-    H0_range = [10._dl, 100._dl]
-    if (present(theta_H0_range)) H0_range = theta_H0_range
-    initial_H0 = 67._dl
-    if (present(est_H0)) initial_H0 = est_H0
-    H0_iteration_threshold = 8._dl
-    if (present(iteration_threshold)) H0_iteration_threshold = iteration_threshold
 
     if (.not. (theta > 0.001_dl .and. theta < 0.1_dl)) then
         ErrMsg = 'theta looks wrong (parameter is just theta, not 100*theta)'
@@ -340,39 +282,27 @@
 
     solver%Params = P
     solver%theta = theta
-    solver%cosmomc_approx = PresentDefault(.false., cosmomc_approx)
-    if (.not. solver%cosmomc_approx) solver%Params%H0 = initial_H0
-
-    call solver%Data%SetParams(solver%Params, error=error, background_only=.true.)
-    if (error /= 0) then
-        ErrMsg = trim(global_error_message)
-        return
-    end if
-
-    if (.not. solver%cosmomc_approx) solver%zstar = solver%Data%get_zstar()
-
-    call brentq(solver, CAMB_ThetaH0Difference, H0_range(1), H0_range(2), 5e-5_dl, xzero, fzero, iflag)
-    if (iflag /= 0) then
-        ErrMsg = 'No solution for H0 inside of theta_H0_range'
-        return
-    end if
-
-    solver%Params%H0 = xzero
-    if (.not. solver%cosmomc_approx .and. abs(xzero - initial_H0) > H0_iteration_threshold) then
+    solver%cosmomc_approx = cosmomc_approx
+    H0 = 67._dl
+    do i = 1, 2
+        solver%est_H0 = H0
+        solver%Params%H0 = H0
         call solver%Data%SetParams(solver%Params, error=error, background_only=.true.)
         if (error /= 0) then
             ErrMsg = trim(global_error_message)
             return
         end if
-        solver%zstar = solver%Data%get_zstar()
-        call brentq(solver, CAMB_ThetaH0Difference, H0_range(1), H0_range(2), 5e-5_dl, xzero, fzero, iflag)
-        if (iflag /= 0) then
-            ErrMsg = 'No solution for H0 inside of theta_H0_range'
+        if (.not. cosmomc_approx) solver%zstar = solver%Data%get_zstar()
+        call brentq(solver, CAMB_ThetaH0Difference, 10._dl, 100._dl, 1e-6_dl, H0, theta_error, iflag)
+        if (iflag /= 0 .or. abs(theta_error) > 1e-5_dl*theta) then
+            ErrMsg = 'No solution for H0 from theta between 10 and 100'
             return
         end if
-    end if
+        ! Only need to recalculate zstar if H0 is very different
+        if (cosmomc_approx .or. abs(H0 - solver%est_H0) <= 8) exit
+    end do
 
-    P%H0 = xzero
+    P%H0 = H0
     CAMB_SetH0ForTheta = .true.
 
     end function CAMB_SetH0ForTheta
@@ -416,7 +346,7 @@
     real(dl) nmassive, theta
     character(len=*), intent(out) :: ErrMsg
     character(len=:), allocatable :: NumStr, S, DarkEneryModel, RecombinationModel
-    logical :: DoCounts, has_hubble, has_thetastar, has_cosmomc_theta
+    logical :: has_hubble, has_thetastar, has_cosmomc_theta
 
     ErrMsg = ''
     global_error_flag = 0
@@ -444,15 +374,9 @@
         num_redshiftwindows = 0
     end if
     call Ini%Read('limber_windows', P%SourceTerms%limber_windows)
-    if (P%SourceTerms%limber_windows) call Ini%Read('limber_phiphi', P%SourceTerms%limber_phi_lmin)
-    if (num_redshiftwindows > 0) then
-        allocate(P%SourceWindows(num_redshiftwindows))
-        P%SourceTerms%counts_lensing = Ini%Read_Logical('DoRedshiftLensing', .false.)
-        call ReadAccuracyReal(P%Accuracy%KmaxBoost, 'KmaxBoost', 'Kmax_Boost')
-        if (ErrMsg /= '') return
-    end if
+    call Ini%Read('limber_phiphi', P%SourceTerms%limber_phi_lmin)
+    if (num_redshiftwindows > 0) allocate(P%SourceWindows(num_redshiftwindows))
     P%Do21cm = Ini%Read_Logical('Do21cm', .false.)
-    DoCounts = .false.
     do i = 1, num_redshiftwindows
         allocate(TGaussianSourceWindow :: P%SourceWindows(i)%Window)
         select type (RedWin => P%SourceWindows(i)%Window)
@@ -483,7 +407,6 @@
                 if (FeedbackLevel > 0) write(*, *) i, 'delta_z = ', RedWin%sigma*(1 + RedWin%redshift)**2
             end if
             if (RedWin%source_type == window_counts) then
-                DoCounts = .true.
                 RedWin%bias = Ini%Read_Double_Array('redshift_bias', i)
                 RedWin%dlog10Ndm = Ini%Read_Double_Array('redshift_dlog10Ndm', i, 0.d0)
             end if
@@ -492,57 +415,45 @@
         end select
     end do
 
-    if (P%Do21cm) then
-        call Ini%Read('line_basic', P%SourceTerms%line_basic)
-        call Ini%Read('line_distortions', P%SourceTerms%line_distortions)
-        call Ini%Read('line_extra', P%SourceTerms%line_extra)
-        call Ini%Read('line_phot_dipole', P%SourceTerms%line_phot_dipole)
-        call Ini%Read('line_phot_quadrupole', P%SourceTerms%line_phot_quadrupole)
-        call Ini%Read('line_reionization', P%SourceTerms%line_reionization)
-
-        call Ini%Read('use_mK', P%SourceTerms%use_21cm_mK)
-        if (DebugMsgs) then
-            write(*, *) 'Doing 21cm'
-            write(*, *) 'dipole = ', P%SourceTerms%line_phot_dipole, ' quadrupole =', P%SourceTerms%line_phot_quadrupole
-        end if
-    else
-        P%SourceTerms%line_extra = .false.
-    end if
-
-    if (DoCounts) then
-        call Ini%Read('counts_density', P%SourceTerms%counts_density)
-        call Ini%Read('counts_redshift', P%SourceTerms%counts_redshift)
-        call Ini%Read('counts_radial', P%SourceTerms%counts_radial)
-        call Ini%Read('counts_evolve', P%SourceTerms%counts_evolve)
-        call Ini%Read('counts_timedelay', P%SourceTerms%counts_timedelay)
-        call Ini%Read('counts_ISW', P%SourceTerms%counts_ISW)
-        call Ini%Read('counts_potential', P%SourceTerms%counts_potential)
-        call Ini%Read('counts_velocity', P%SourceTerms%counts_velocity)
-    end if
-
-    P%OutputNormalization = outNone
+    call Ini%Read('line_basic', P%SourceTerms%line_basic)
+    call Ini%Read('line_distortions', P%SourceTerms%line_distortions)
+    call Ini%Read('line_extra', P%SourceTerms%line_extra)
+    call Ini%Read('line_phot_dipole', P%SourceTerms%line_phot_dipole)
+    call Ini%Read('line_phot_quadrupole', P%SourceTerms%line_phot_quadrupole)
+    call Ini%Read('line_reionization', P%SourceTerms%line_reionization)
+    call Ini%Read('use_mK', P%SourceTerms%use_21cm_mK)
+    call Ini%Read('DoRedshiftLensing', P%SourceTerms%counts_lensing)
+    call Ini%Read('counts_density', P%SourceTerms%counts_density)
+    call Ini%Read('counts_redshift', P%SourceTerms%counts_redshift)
+    call Ini%Read('counts_radial', P%SourceTerms%counts_radial)
+    call Ini%Read('counts_evolve', P%SourceTerms%counts_evolve)
+    call Ini%Read('counts_timedelay', P%SourceTerms%counts_timedelay)
+    call Ini%Read('counts_ISW', P%SourceTerms%counts_ISW)
+    call Ini%Read('counts_potential', P%SourceTerms%counts_potential)
+    call Ini%Read('counts_velocity', P%SourceTerms%counts_velocity)
 
     P%WantCls = P%WantScalars .or. P%WantTensors .or. P%WantVectors
 
     PK_WantTransfer = Ini%Read_Logical('get_transfer')
 
-    call ReadAccuracyReal(P%Accuracy%AccuracyBoost, 'AccuracyBoost', 'accuracy_boost')
-    call ReadAccuracyReal(P%Accuracy%lAccuracyBoost, 'lAccuracyBoost', 'l_accuracy_boost')
-    call ReadAccuracyReal(P%Accuracy%TimeStepBoost, 'TimeStepBoost')
-    call ReadAccuracyReal(P%Accuracy%BackgroundTimeStepBoost, 'BackgroundTimeStepBoost')
-    call ReadAccuracyReal(P%Accuracy%TimeSwitchBoost, 'TimeSwitchBoost')
-    call ReadAccuracyReal(P%Accuracy%IntTolBoost, 'IntTolBoost')
-    call ReadAccuracyReal(P%Accuracy%SourcekAccuracyBoost, 'SourcekAccuracyBoost')
-    call ReadAccuracyReal(P%Accuracy%IntkAccuracyBoost, 'IntkAccuracyBoost')
-    call ReadAccuracyReal(P%Accuracy%TransferkBoost, 'TransferkBoost')
-    call ReadAccuracyReal(P%Accuracy%NonFlatIntAccuracyBoost, 'NonFlatIntAccuracyBoost')
-    call ReadAccuracyReal(P%Accuracy%BessIntBoost, 'BessIntBoost')
-    call ReadAccuracyReal(P%Accuracy%LensingBoost, 'LensingBoost')
-    call ReadAccuracyReal(P%Accuracy%NonlinSourceBoost, 'NonlinSourceBoost')
-    call ReadAccuracyReal(P%Accuracy%BesselBoost, 'BesselBoost')
-    call ReadAccuracyReal(P%Accuracy%LimberBoost, 'LimberBoost')
-    call ReadAccuracyReal(P%Accuracy%SourceLimberBoost, 'SourceLimberBoost')
-    call ReadAccuracyReal(P%Accuracy%neutrino_q_boost, 'neutrino_q_boost')
+    call Ini%Read(AccuracyKey('AccuracyBoost', 'accuracy_boost'), P%Accuracy%AccuracyBoost)
+    call Ini%Read(AccuracyKey('lAccuracyBoost', 'l_accuracy_boost'), P%Accuracy%lAccuracyBoost)
+    call Ini%Read('TimeStepBoost', P%Accuracy%TimeStepBoost)
+    call Ini%Read('BackgroundTimeStepBoost', P%Accuracy%BackgroundTimeStepBoost)
+    call Ini%Read('TimeSwitchBoost', P%Accuracy%TimeSwitchBoost)
+    call Ini%Read('IntTolBoost', P%Accuracy%IntTolBoost)
+    call Ini%Read('SourcekAccuracyBoost', P%Accuracy%SourcekAccuracyBoost)
+    call Ini%Read('IntkAccuracyBoost', P%Accuracy%IntkAccuracyBoost)
+    call Ini%Read('TransferkBoost', P%Accuracy%TransferkBoost)
+    call Ini%Read('NonFlatIntAccuracyBoost', P%Accuracy%NonFlatIntAccuracyBoost)
+    call Ini%Read('BessIntBoost', P%Accuracy%BessIntBoost)
+    call Ini%Read('LensingBoost', P%Accuracy%LensingBoost)
+    call Ini%Read('NonlinSourceBoost', P%Accuracy%NonlinSourceBoost)
+    call Ini%Read('BesselBoost', P%Accuracy%BesselBoost)
+    call Ini%Read('LimberBoost', P%Accuracy%LimberBoost)
+    call Ini%Read('SourceLimberBoost', P%Accuracy%SourceLimberBoost)
+    call Ini%Read(AccuracyKey('KmaxBoost', 'Kmax_Boost'), P%Accuracy%KmaxBoost)
+    call Ini%Read('neutrino_q_boost', P%Accuracy%neutrino_q_boost)
     if (ErrMsg /= '') return
 
     P%NonLinear = Ini%Read_Int('do_nonlinear', NonLinear_none)
@@ -710,7 +621,7 @@
     end if
 
     if (has_thetastar .or. has_cosmomc_theta) then
-        if (.not. CAMB_SetH0ForTheta(P, theta, ErrMsg, cosmomc_approx=has_cosmomc_theta)) return
+        if (.not. CAMB_SetH0ForTheta(P, theta, has_cosmomc_theta, ErrMsg)) return
     end if
 
     if (((P%NonLinear == NonLinear_Lens .or. P%NonLinear == NonLinear_both) .and. P%DoLensing) .or. &
@@ -811,9 +722,9 @@
 
     ! optional parameters controlling the computation
 
-    call ReadAccuracyLogical(P%Accuracy%AccuratePolarization, 'AccuratePolarization', 'accurate_polarization')
-    call ReadAccuracyLogical(P%Accuracy%AccurateReionization, 'AccurateReionization', 'accurate_reionization')
-    call ReadAccuracyLogical(P%Accuracy%AccurateBB, 'AccurateBB', 'accurate_BB')
+    call Ini%Read(AccuracyKey('AccuratePolarization', 'accurate_polarization'), P%Accuracy%AccuratePolarization)
+    call Ini%Read(AccuracyKey('AccurateReionization', 'accurate_reionization'), P%Accuracy%AccurateReionization)
+    call Ini%Read(AccuracyKey('AccurateBB', 'accurate_BB'), P%Accuracy%AccurateBB)
     if (ErrMsg /= '') return
     if (print_fortran_warnings .and. P%Accuracy%AccurateBB .and. P%WantCls .and. (P%Max_l < 3500 .or. &
         (P%NonLinear /= NonLinear_Lens .and. P%NonLinear /= NonLinear_both) .or. P%Max_eta_k < 18000)) &
@@ -829,7 +740,7 @@
     end if
     P%MassiveNuMethod = Ini%Read_Int('massive_nu_approx', Nu_best)
 
-    call ReadAccuracyReal(P%Accuracy%lSampleBoost, 'lSampleBoost', 'l_sample_boost')
+    call Ini%Read(AccuracyKey('lSampleBoost', 'l_sample_boost'), P%Accuracy%lSampleBoost)
     call Ini%Read('min_l_logl_sampling', P%min_l_logl_sampling)
     if (ErrMsg /= '') return
 
@@ -837,45 +748,19 @@
 
     contains
 
-    subroutine ReadAccuracyReal(Value, Name, IniName)
-    real(dl), intent(inout) :: Value
-    character(len=*), intent(in) :: Name
-    character(len=*), intent(in), optional :: IniName
-
-    if (present(IniName)) then
-        if (Ini%HasKey(Name) .and. Ini%HasKey(IniName)) then
-            ErrMsg = 'Cannot set both ' // trim(Name) // ' and ' // trim(IniName)
-            return
-        end if
-    end if
+    function AccuracyKey(Name, IniName)
+    ! Accuracy parameters can be set using either the python name or the older .ini name
+    character(len=*), intent(in) :: Name, IniName
+    character(len=:), allocatable :: AccuracyKey
 
     if (Ini%HasKey(Name)) then
-        call Ini%Read(Name, Value)
-    else if (present(IniName)) then
-        call Ini%Read(IniName, Value)
+        if (Ini%HasKey(IniName)) ErrMsg = 'Cannot set both ' // Name // ' and ' // IniName
+        AccuracyKey = Name
+    else
+        AccuracyKey = IniName
     end if
 
-    end subroutine ReadAccuracyReal
-
-    subroutine ReadAccuracyLogical(Value, Name, IniName)
-    logical, intent(inout) :: Value
-    character(len=*), intent(in) :: Name
-    character(len=*), intent(in), optional :: IniName
-
-    if (present(IniName)) then
-        if (Ini%HasKey(Name) .and. Ini%HasKey(IniName)) then
-            ErrMsg = 'Cannot set both ' // trim(Name) // ' and ' // trim(IniName)
-            return
-        end if
-    end if
-
-    if (Ini%HasKey(Name)) then
-        call Ini%Read(Name, Value)
-    else if (present(IniName)) then
-        call Ini%Read(IniName, Value)
-    end if
-
-    end subroutine ReadAccuracyLogical
+    end function AccuracyKey
 
     end function CAMB_ReadParams
 
@@ -897,7 +782,6 @@
     character(len=Ini_max_string_len), allocatable :: TransferFileNames(:), &
         MatterPowerFileNames(:), TransferClFileNames(:)
     real(dl) :: output_factor
-    logical PK_WantTransfer
     type(CAMBdata) :: ActiveState
     type(TBispectrumParams) :: BispectrumConfig
 
@@ -909,8 +793,7 @@
     outroot = Ini%Read_String('output_root')
     if (outroot /= '') outroot = trim(outroot) // '_'
 
-    PK_WantTransfer = Ini%Read_Logical('get_transfer')
-    if (PK_WantTransfer) then
+    if (P%WantTransfer) then
         allocate(TransferFileNames(P%Transfer%PK_num_redshifts))
         allocate(MatterPowerFileNames(P%Transfer%PK_num_redshifts))
         allocate(TransferClFileNames(P%Transfer%PK_num_redshifts))
@@ -1032,7 +915,7 @@
         return
     end if
 
-    if (PK_WantTransfer) then
+    if (P%WantTransfer) then
         call Transfer_SaveToFiles(State%MT, State, TransferFileNames)
         call Transfer_SaveMatterPower(State%MT, State, MatterPowerFileNames)
         if (global_error_flag == 0) call Transfer_output_Sig8(State%MT, State)

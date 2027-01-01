@@ -287,7 +287,7 @@ Delta_b = LinearPerturbation(
 )
 Delta_P_b = LinearPerturbation(
     "Delta_P_b",
-    camb_sub="delta_p_b",
+    camb_var="delta_p_b",
     description="fractional baryon pressure perturbation",
     frame_dependence=-diff(p_b, t) / rho_b * delta_frame / k,
 )
@@ -856,20 +856,11 @@ def camb_fortran(expr, name="camb_function", frame="CDM", expand=False):
     res = res.collect(
         [Symbol(str(x.func)) for x in [k, sigma, opacity, visibility, dopacity, dvisibility, ddvisibility]]
     )
-    res = sympy.fcode(
+    # use values rather than named constants like pi, which would need declarations before any executable statements
+    res = res.xreplace({constant: constant.evalf(17) for constant in res.atoms(sympy.NumberSymbol)})
+    return sympy.fcode(
         res, source_format="free", standard=95, assign_to=name, contract=False, allow_unknown_functions=True
     )
-    import textwrap
-
-    if "if " not in res:
-        lines = res.split("\n")
-        for i, line in enumerate(lines):
-            if "=" in line:
-                res = "\n".join(lines[i:])
-                break
-        res = "".join([x.strip() for x in res.split("&")])
-        res = " &\n    ".join(textwrap.wrap(res))
-    return res
 
 
 _func_cache: dict[str, Any] = {}
@@ -964,7 +955,8 @@ def compile_source_function_code(code_body, file_path="", compiler=None, fflags=
 
     from ._compilers import check_gfortran, compiler_environ, is_windows
 
-    compiler = compiler or get_default_compiler()
+    default_compiler = get_default_compiler()  # (also sets _default_flags, used with any compiler)
+    compiler = compiler or default_compiler
     fflags = fflags or _default_flags
 
     if is_windows:

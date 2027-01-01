@@ -76,30 +76,14 @@ class BispectrumParams(CAMB_Structure):
     def __init__(self, **kwargs):
         super().__init__()
         self.do_lensing_bispectrum = True
-        self.do_primordial_bispectrum = False
-        self.do_equilateral_bispectrum = False
-        self.do_orthogonal_bispectrum = False
         self.nfields = 2
-        self.Slice_Base_L = 0
-        self.deltas = []
-        self.do_parity_odd = False
-        self.DoFisher = False
-        self.export_alpha_beta = False
-        self.FisherNoise = 0
-        self.FisherNoisePol = 0
         self.FisherNoiseFwhmArcmin = 7
         self.full_output_file = ""
-        self.SparseFullOutput = False
         self._write_slices = True
         for name, value in kwargs.items():
-            if name in {"full_output_file", "FullOutputFile"}:
-                self.full_output_file = value
-            elif name == "deltas":
-                self.deltas = value
-            elif name in self.get_valid_field_names():
-                setattr(self, name, value)
-            else:
+            if name != "full_output_file" and name not in self.get_valid_field_names():
                 raise CAMBValueError(f"Unknown BispectrumParams argument: {name}")
+            setattr(self, name, value)
 
     @property
     def full_output_file(self) -> str:

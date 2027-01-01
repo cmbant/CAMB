@@ -868,6 +868,9 @@ class F2003Class(CAMB_Structure):
 
     __copy__ = copy
 
+    def __deepcopy__(self, memo):
+        return self.copy()
+
     @classmethod
     def import_method(cls, tag, extra_args=(), restype=None, nopass=False, allow_inherit=True):
         func = cls._class_imports.get(tag, None)

@@ -8,8 +8,7 @@
     !
     ! P_s = A_s (k/k_0_scalar)^(n_s-1)
     !
-    ! for the scalar spectrum, when n_s=an(in) is the in'th spectral index. k_0_scalar
-    ! is a pivot scale, fixed here to 0.05/Mpc (change it below as desired or via .ini file).
+    ! for the scalar spectrum, where k_0_scalar is the pivot scale (pivot_scalar, default 0.05/Mpc).
     !
     ! The tensor spectrum has three different supported parameterizations giving
     !
@@ -56,7 +55,6 @@
         real(dl), private :: curv = 0._dl ! curvature parameter
     contains
     procedure :: Init => TInitialPowerLaw_Init
-    procedure, nopass :: PythonClass => TInitialPowerLaw_PythonClass
     procedure, nopass :: SelfPointer => TInitialPowerLaw_SelfPointer
     procedure :: ScalarPower => TInitialPowerLaw_ScalarPower
     procedure :: TensorPower => TInitialPowerLaw_TensorPower
@@ -78,19 +76,12 @@
     procedure :: TensorPower => TSplinedInitialPower_TensorPower
     procedure :: HasTensors => TSplinedInitialPower_HasTensors
     procedure :: Effective_ns => TSplinedInitialPower_Effective_ns
-    procedure, nopass :: PythonClass => TSplinedInitialPower_PythonClass
     procedure, nopass :: SelfPointer => TSplinedInitialPower_SelfPointer
     end type TSplinedInitialPower
 
     public TInitialPowerLaw, TSplinedInitialPower
 
     contains
-
-    function TInitialPowerLaw_PythonClass()
-    character(len=:), allocatable :: TInitialPowerLaw_PythonClass
-    TInitialPowerLaw_PythonClass = 'InitialPowerLaw'
-
-    end function TInitialPowerLaw_PythonClass
 
     subroutine TInitialPowerLaw_SelfPointer(cptr, P)
     use iso_c_binding
@@ -131,7 +122,6 @@
     ! -chi = \Phi + 2/3*\Omega^{-1} \frac{H^{-1}\Phi' - \Psi}{1+w}
     ! (w=p/\rho), so < |\chi(x)|^2 > = \int dk/k ScalarPower(k).
     ! Near the end of inflation chi is equal to 3/2 Psi.
-    ! Here nu^2 = (k^2 + curv)/|curv|
 
     ! This power spectrum is also used for isocurvature modes where
     ! < |\Delta(x)|^2 > = \int dk/k ScalarPower(k)
@@ -291,13 +281,6 @@
     end if
 
     end function TSplinedInitialPower_TensorPower
-
-    function TSplinedInitialPower_PythonClass()
-    character(len=:), allocatable :: TSplinedInitialPower_PythonClass
-
-    TSplinedInitialPower_PythonClass = 'SplinedInitialPower'
-
-    end function TSplinedInitialPower_PythonClass
 
     subroutine TSplinedInitialPower_SetScalarTable(this, n, k, PK)
     class(TSplinedInitialPower) :: this

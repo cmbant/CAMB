@@ -523,7 +523,13 @@ def get_matter_power_interpolator(
     if k_per_logint is None and not isinstance(pars.InitPower, InitialPowerLaw):
         # the optimized sampling has only a few points per log k on large scales (where transfer functions are smooth)
         k_per_logint = 30
-    pars.set_matter_power(redshifts=zs, kmax=kmax_calc, k_per_logint=k_per_logint, silent=True)
+    pars.set_matter_power(
+        redshifts=zs,
+        kmax=kmax_calc,
+        k_per_logint=k_per_logint,
+        accurate_massive_neutrino_transfers=pars.Transfer.accurate_massive_neutrinos,
+        silent=True,
+    )
     pars.NonLinear = model.NonLinear_none
     # only the matter transfer functions are needed: calculating the CMB as well would take most of the time
     pars.WantCls = False

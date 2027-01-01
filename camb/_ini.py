@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import numbers
 import os
 import re
 from ctypes import c_double
@@ -13,15 +12,6 @@ from .inifile import IniFile
 from .initialpower import InitialPowerLaw
 from .nonlinear import PTHalofit, SecondOrderPK
 
-_initial_condition_names = [
-    "initial_vector",
-    "initial_adiabatic",
-    "initial_iso_CDM",
-    "initial_iso_baryon",
-    "initial_iso_neutrino",
-    "initial_iso_neutrino_vel",
-]
-_massive_nu_method_names = ["Nu_int", "Nu_trunc", "Nu_approx", "Nu_best"]
 # AccuracyParams written under legacy ini names; other boosts are read by field name in camb.f90
 _legacy_accuracy_names = {"AccuracyBoost", "lAccuracyBoost", "lSampleBoost", "KmaxBoost"}
 # Parameters saved in different units (without array indices)
@@ -63,43 +53,17 @@ def format_value(value) -> str:
     return str(value)
 
 
-def _nonlinear_mode_value(mode_name: str) -> int:
-    return model.NonLinear_names.index(mode_name)
-
-
-def _massive_nu_method_value(mode_name: str) -> int:
-    return _massive_nu_method_names.index(mode_name)
-
-
-def _scalar_initial_condition_value(condition_name: str) -> int:
-    return _initial_condition_names.index(condition_name)
-
-
 def _update_source_terms_ini(params: model.CAMBparams, state: CambIniFile) -> None:
-    state.set("limber_windows", params.SourceTerms.limber_windows)
-    state.set("limber_phiphi", params.SourceTerms.limber_phi_lmin)
     state.set("Do21cm", params.Do21cm)
-    state.set("counts_density", params.SourceTerms.counts_density)
-    state.set("counts_redshift", params.SourceTerms.counts_redshift)
-    state.set("DoRedshiftLensing", params.SourceTerms.counts_lensing)
-    state.set("counts_velocity", params.SourceTerms.counts_velocity)
-    state.set("counts_radial", params.SourceTerms.counts_radial)
-    state.set("counts_timedelay", params.SourceTerms.counts_timedelay)
-    state.set("counts_ISW", params.SourceTerms.counts_ISW)
-    state.set("counts_potential", params.SourceTerms.counts_potential)
-    state.set("counts_evolve", params.SourceTerms.counts_evolve)
-    state.set("line_basic", params.SourceTerms.line_basic)
-    state.set("line_distortions", params.SourceTerms.line_distortions)
-    state.set("line_extra", params.SourceTerms.line_extra)
-    state.set("line_phot_dipole", params.SourceTerms.line_phot_dipole)
-    state.set("line_phot_quadrupole", params.SourceTerms.line_phot_quadrupole)
-    state.set("line_reionization", params.SourceTerms.line_reionization)
-    state.set("use_mK", params.SourceTerms.use_21cm_mK)
+    state.write_fields(
+        params.SourceTerms,
+        rename={
+            "limber_phi_lmin": "limber_phiphi",
+            "counts_lensing": "DoRedshiftLensing",
+            "use_21cm_mK": "use_mK",
+        },
+    )
     state.set("Kmax_Boost", params.Accuracy.KmaxBoost)
-
-    if not params.SourceWindows:
-        state.set("num_redshiftwindows", 0)
-        return
 
     state.set("num_redshiftwindows", len(params.SourceWindows))
     for index, window in enumerate(params.SourceWindows, start=1):
@@ -114,7 +78,7 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
     state.set("want_CMB_lensing", params.Want_CMB_lensing)
     state.set("lensing_method", config.lensing_method)
     state.set("get_transfer", params.WantTransfer)
-    state.set("do_nonlinear", _nonlinear_mode_value(params.NonLinear))
+    state.set("do_nonlinear", params._NonLinear)
     state.set("evolve_baryon_cs", params.Evolve_baryon_cs)
     state.set("evolve_delta_xe", params.Evolve_delta_xe)
     state.set("evolve_delta_ts", params.Evolve_delta_Ts)
@@ -151,7 +115,7 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
             state.set(name, getattr(params.Accuracy, name))
     state.set("min_l_logl_sampling", params.min_l_logl_sampling)
     state.set("do_late_rad_truncation", params.DoLateRadTruncation)
-    state.set("massive_nu_approx", _massive_nu_method_value(params.MassiveNuMethod))
+    state.set("massive_nu_approx", params._MassiveNuMethod)
 
     if params.WantCls and (params.WantScalars or params.WantVectors):
         state.set("l_max_scalar", params.max_l)
@@ -190,7 +154,7 @@ def _update_ini_state_from_params(params: model.CAMBparams, state: CambIniFile) 
         if params.NonLinear != model.NonLinear_none:
             raise
 
-    state.set("initial_condition", _scalar_initial_condition_value(params.scalar_initial_condition))
+    state.set("initial_condition", params._scalar_initial_condition)
     if params.scalar_initial_condition == "initial_vector":
         state.set_sequence("initial_vector", params.InitialConditionVector)
     state.set("use_cl_spline_template", params.use_cl_spline_template)
@@ -253,18 +217,9 @@ def _roundtrip_mismatch(actual, expected, path: str = "params") -> str | None:
         return None
     if isinstance(actual, CAMB_Structure) and isinstance(expected, CAMB_Structure):
         return _roundtrip_mismatch(actual.__getstate__(), expected.__getstate__(), path)
-    if (
-        isinstance(actual, numbers.Real)
-        and isinstance(expected, numbers.Real)
-        and not isinstance(actual, (bool, numbers.Integral))
-        and not isinstance(expected, (bool, numbers.Integral))
+    if re.sub(r"\[\d+\]", "", path) in _roundtrip_float_tolerance_paths and math.isclose(
+        actual, expected, rel_tol=1e-12
     ):
-        if re.sub(r"\[\d+\]", "", path) in _roundtrip_float_tolerance_paths:
-            if not math.isclose(float(actual), float(expected), rel_tol=1e-12, abs_tol=1e-14):
-                return f"{path} differs: {actual!r} != {expected!r}"
-            return None
-        if actual != expected:
-            return f"{path} differs: {actual!r} != {expected!r}"
         return None
     if actual != expected:
         return f"{path} differs: {actual!r} != {expected!r}"
