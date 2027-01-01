@@ -419,24 +419,8 @@
             if (EV%high_ktau_neutrino_approx) then
                 ! ufa approximation for k*tau>>1, more accurate when there are reflections from lmax
                 ! Method from arXiv:1104.2933
-                !                if (.not. EV%TightCoupling) then
-                !                 gpres = gpres + (grhog_t + grhor_t)/3 + grhov_t*w_lam
-                !                 adotdota = (adotoa*adotoa-gpres)/2
-                !                end if
-                !                ddz = (2*adotoa**2 - adotdota)*z  &
-                !                  + adotoa/(2*k)*( 6*(grhog_t*clxg+grhor_t*clxr) + 2*(grhoc_t*clxc+grhob_t*clxb) ) &
-                !                   - 1._dl/(2*k)*( 2*(grhog_t*clxgdot+grhor_t*clxrdot)
-                !                       + grhoc_t*clxcdot + grhob_t*clxbdot )
-                !                dz = -adotoa*z - 0.5_dl*dgrho/k
-                !                pirdot = -3*pir*cothxor + k*(qr + 4._dl/3*z)
                 pirdot = -3*pir*cothxor - clxrdot
                 ayprime(:, EV%r_ix + 2) = pirdot
-
-                !                pirdot = k*(0.4_dl*qr-0.6_dl*ay(EV%lmaxg + 10) + 8._dl/15._dl*sigma)
-                !                ayprime(EV%lmaxg + 9) = pirdot
-                !                ayprime(3 + EV%lmaxg + 7) = k*ay(3 + EV%lmaxg + 6)- &
-                !                                      (3+1)*cothxor*ay(3+EV%lmaxg+7)
-                !               ayprime(3 + EV%lmaxg + 7 + 1:EV%lmaxnr + EV%lmaxg + 7) = 0
             else
                 ix = EV%r_ix + 2
                 pirdot = denlk(:, 2)*qr - denlk2(:, 2)*ay(:, ix + 1) + 8._dl/15._dl*k*sigma
@@ -684,8 +668,8 @@
             pidot_sum = grhog_t*pigdot + grhor_t*pirdot
             clxnu = 0
             if (State%CP%Num_Nu_massive /= 0) then
-                ! clxnu only needed for transfer, window and custom source outputs
-                if (associated(OutputTransfer) .or. windows .or. custom_sources) then
+                ! clxnu only needed for transfer and custom source outputs
+                if (associated(OutputTransfer) .or. custom_sources) then
                     call MassiveNuVarsOut(EV, ay, ayprime, a, adotoa, dgpi, dgpi_diff, pidot_sum, clxnu)
                 else
                     call MassiveNuVarsOut(EV, ay, ayprime, a, adotoa, dgpi, dgpi_diff, pidot_sum)
@@ -807,12 +791,11 @@
                     ! (mode by mode: the window terms are not written for W modes)
                     do m = 1, W
                         call output_window_sources(EV, OutputSources(m, :), ay(m, :), ayprime(m, :), tau, a, adotoa, &
-                            grho, gpres, k(m), (etak(m)), (z(m)), ayprime(m, ix_etak), (phi(m)), (phidot(m)), &
-                            (sigma(m)), (sigmadot(m)), (dgrho(m)), (clxg(m)), (clxb(m)), (clxc(m)), (clxnu(m)), &
-                            (Delta_TM(m)), (Delta_xe(m)), (dgq(m)), (qg(m)), (vb(m)), (qgdot(m)), (vbdot(m)), &
-                            (dgpi(m)), (pig(m)), (pigdot(m)), (diff_rhopi(m)), (polter(m)), (polterdot(m)), &
-                            (polterddot(m)), (octg(m)), (octgdot(m)), (E(m, :)), (Edot(m, :)), opacity, dopacity, &
-                            ddopacity, visibility, dvisibility, ddvisibility, exptau, Kf(m, 1), Kf(m, 2))
+                            grho, gpres, k(m), (etak(m)), (z(m)), (phi(m)), (phidot(m)), (sigma(m)), (dgrho(m)), &
+                            (clxg(m)), (clxb(m)), (clxc(m)), (Delta_TM(m)), (Delta_xe(m)), (dgq(m)), (qg(m)), &
+                            (vb(m)), (vbdot(m)), (dgpi(m)), (pig(m)), (pigdot(m)), (diff_rhopi(m)), (octg(m)), &
+                            (octgdot(m)), (E(m, :)), (polter(m)), opacity, dopacity, visibility, dvisibility, &
+                            ddvisibility, exptau, Kf(m, 1), Kf(m, 2))
                     end do
                 end if
                 if (custom_sources) then

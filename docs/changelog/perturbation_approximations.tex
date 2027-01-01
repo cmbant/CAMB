@@ -855,7 +855,7 @@ as reflections from an intermediate length change the matter power at $k\gtrsim1
 the truncation of the photon hierarchies is the time since last scattering. This makes errors several times smaller for a large optical depth. The truncation is independent of the damped modes, so increasing \code{lAccuracyBoost} tests their accuracy. (The damped modes are still used with \code{line\_reionization}, as the 21cm line is emitted long after last scattering.) With enough multipoles
 the reflections are not important. For $|\Omega_K|\le0.15$ the errors of the truncation compared to $l_{\rm max}=255$ are up to 9e-5 (EE) and 6e-6 (TT) with
 $l_{\rm max}=30$, 3e-5 and 2e-6 with 40, and 2e-6 and 5e-7 with 60. Setting $J_{l_{\rm max}+1}=0$ instead gives errors of 3e-3 in EE with 47. For testing the length alone it can be set
-with \code{camb.config.full\_hierarchy\_lmax}, which does not change when neutrinos become a fluid.
+with \code{camb.config.full\_hierarchy\_lmax}, which also replaces the short massive neutrino hierarchies, but does not change when neutrinos become a fluid.
 
 The modes neglect curvature, which multiplies the coefficient of the $l+1$ multipole by $1-l(l+2)K/k^2$. This matters for the photon
 intensity. Most of the effect is on the quadrupole at reionization, giving errors in EE at $l<30$ of 4e-3 for $|\Omega_K|=0.01$ and 2e-2 for 0.05. In
@@ -867,7 +867,7 @@ zero for $l=\nu-1$, so this needs no separate treatment unless $l_{\rm max}=\nu-
 
 The damped modes cannot follow free streaming for ever. If the photon multipoles are requested at late times on small scales, they
 have errors of a few percent (of a very small perturbation) at $k\Delta\tau\approx500$, and are not reliable after about 800. The spectra are
-not sensitive to them there.
+not sensitive to them there. Truncated photon hierarchies are longer for \code{get\_time\_evolution}, if needed to avoid reflections before the latest time requested (up to $l_{\rm max}=255$).
 
 \section{Tight coupling and the baryon-photon slip}\label{sec:tight}
 
@@ -1465,7 +1465,7 @@ fewer wavenumbers in the final integral (3078 rather than 4982) from a more accu
 \item \textbf{Lensing.} The correlation function integral is vectorized.
 \item \textbf{Tensors and vectors.} These use the new integrator, but the same approximations as before (apart from an earlier end of
 tight coupling, which was used too late for vectors and in models with a large opacity, and different hierarchy lengths:
-$l=9$ and 5 for the tensor temperature and polarization, rather than 8 and 4, and $l=10$ rather than 6 for tensor neutrinos). Tight coupling is to leading order, as the results do not depend on the quadrupole at such early times.
+$l=9$ and 5 for the tensor temperature and polarization, rather than 8 and 4, and $l=10$ rather than 6 for tensor neutrinos). Massive neutrinos too light to need a tensor hierarchy have the anisotropic stress of massless ones times their mean velocity. Tight coupling is to leading order, as the results do not depend on the quadrupole at such early times.
 \end{itemize}
 
 \section{Accuracy of the results}

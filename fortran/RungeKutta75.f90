@@ -194,6 +194,7 @@
             err_floor = min(1._dl, max(rk%error_floor_min, 0.3_dl*(rk%error_floor_k*x)**2))
         err = 0
         err_sum = 0
+        !$OMP SIMD PRIVATE(err_i), REDUCTION(MAX:err), REDUCTION(+:err_sum)
         do i = 1, n
             err_i = abs(e1*w(i, 1) + e4*w(i, 4) + e5*w(i, 5) + e6*w(i, 6) + e7*w(i, 7) + e8*w(i, 8)) &
                 /max(err_floor, abs(y(i)))
