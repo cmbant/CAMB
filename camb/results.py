@@ -195,6 +195,50 @@ class ClTransferData:
         return self.L[ix], self.q, self.delta_p_l_k[source, ix, :]
 
 
+# P(z,k) interpolators returned by CAMBdata.get_matter_power_interpolator (at module level so they can be pickled)
+class PKInterpolator(RectBivariateSpline):
+    islog: bool
+    logsign: int
+    kmin: float
+    kmax: float
+    zmin: float
+    zmax: float
+
+    def P(self, z, kh, grid=None):
+        if grid is None:
+            grid = not np.isscalar(z) and not np.isscalar(kh)
+        if self.islog:
+            return self.logsign * np.exp(self(z, np.log(kh), grid=grid))
+        else:
+            return self(z, np.log(kh), grid=grid)
+
+
+class PKInterpolatorSingleZ(interp1d):
+    islog: bool
+    logsign: int
+
+    def __init__(self, *args, **kwargs):
+        self._single_z = np.array(args[0])
+        super().__init__(*(args[1:]), kind=kwargs.get("ky"))
+
+    def check_z(self, z):
+        if not np.allclose(z, self._single_z):
+            raise CAMBError(f"P(z,k) requested at z={z}, but only computed for z={self._single_z}. Cannot extrapolate!")
+
+    def __call__(self, *args):
+        self.check_z(args[0])
+        # Preserve the 2D interpolator's dimensionality for array z; return 1D for scalar z.
+        result = super().__call__(*(args[1:]))
+        return result[0] if np.isscalar(args[0]) else result
+
+    def P(self, z, kh, **_kwargs):
+        # grid kwarg is ignored
+        if self.islog:
+            return self.logsign * np.exp(self(z, np.log(kh)))
+        else:
+            return self(z, np.log(kh))
+
+
 @fortran_class
 class CAMBdata(F2003Class):
     """
@@ -445,11 +489,7 @@ class CAMBdata(F2003Class):
         if params is not None:
             self.calc_transfers(params, only_transfers=False)
         else:
-            self._check_powers()
-            if self.Params.NonLinear != model.NonLinear_none:
-                self._check_nonlinear_model()
-            CAMBdata_transferstopowers(byref(self))
-            config.check_global_error()
+            self.power_spectra_from_transfer(silent=True)
 
     def power_spectra_from_transfer(self, initial_power_params=None, silent=False):
         r"""
@@ -900,17 +940,11 @@ class CAMBdata(F2003Class):
         CAMBdata_mattertransferdata(byref(self), byref(cdata))
         data = MatterTransferData()
         data.nq = cdata.num_q_trans
-        from numpy import ctypeslib as nplib
-
-        data.q = nplib.as_array(cdata.q_trans, shape=(data.nq,)).copy()
-        if cdata.sigma_8_size and not self.OnlyTransfers:  # sigma8 only calculated with the power spectra
-            data.sigma_8 = nplib.as_array(cdata.sigma_8, shape=(cdata.sigma_8_size,)).copy()
-        else:
-            data.sigma_8 = None
-        if cdata.sigma2_vdelta_8_size and not self.OnlyTransfers:
-            data.sigma2_vdelta_8 = nplib.as_array(cdata.sigma2_vdelta_8, shape=(cdata.sigma2_vdelta_8_size,)).copy()
-        else:
-            data.sigma2_vdelta_8 = None
+        data.q = fortran_array(cdata.q_trans, data.nq)
+        # sigma8 is only calculated with the power spectra
+        for name in ("sigma_8", "sigma2_vdelta_8"):
+            size = 0 if self.OnlyTransfers else getattr(cdata, name + "_size")
+            setattr(data, name, fortran_array(getattr(cdata, name), size) if size else None)
         data.transfer_data = fortran_array(cdata.TransferData, cdata.TransferData_size, dtype=np.float32)
         data.transfer_redshifts = np.array(self.transfer_redshifts)
         data.PK_redshifts_index = np.array(self.PK_redshifts_index[: self.Params.Transfer.PK_num_redshifts]) - 1
@@ -1256,49 +1290,6 @@ class CAMBdata(F2003Class):
                  If return_z_k=True, instead return interpolator, z, k where z, k are the grid used.
         """
 
-        class PKInterpolator(RectBivariateSpline):
-            islog: bool
-            logsign: int
-            kmin: float
-            kmax: float
-            zmin: float
-            zmax: float
-
-            def P(self, z, kh, grid=None):
-                if grid is None:
-                    grid = not np.isscalar(z) and not np.isscalar(kh)
-                if self.islog:
-                    return self.logsign * np.exp(self(z, np.log(kh), grid=grid))
-                else:
-                    return self(z, np.log(kh), grid=grid)
-
-        class PKInterpolatorSingleZ(interp1d):
-            islog: bool
-            logsign: int
-
-            def __init__(self, *args, **kwargs):
-                self._single_z = np.array(args[0])
-                super().__init__(*(args[1:]), kind=kwargs.get("ky"))
-
-            def check_z(self, z):
-                if not np.allclose(z, self._single_z):
-                    raise CAMBError(
-                        f"P(z,k) requested at z={z}, but only computed for z={self._single_z}. Cannot extrapolate!"
-                    )
-
-            def __call__(self, *args):
-                self.check_z(args[0])
-                # Preserve the 2D interpolator's dimensionality for array z; return 1D for scalar z.
-                result = super().__call__(*(args[1:]))
-                return result[0] if np.isscalar(args[0]) else result
-
-            def P(self, z, kh, **_kwargs):
-                # grid kwarg is ignored
-                if self.islog:
-                    return self.logsign * np.exp(self(z, np.log(kh)))
-                else:
-                    return self(z, np.log(kh))
-
         self._check_transfers()
         khs, zs, pk = self.get_linear_matter_power_spectrum(var1, var2, hubble_units, nonlinear=nonlinear)
         kh_max = khs[-1]
@@ -1314,7 +1305,6 @@ class CAMBdata(F2003Class):
         logkh = np.log(khs)
         deg_z = min(len(zs) - 1, 3)
         kmax = khs[-1]
-        PKInterpolator = PKInterpolator if deg_z else PKInterpolatorSingleZ  # type: ignore
         if extrap_kmax and extrap_kmax > kmax:
             # extrapolate to ultimate power law
             # TODO: use more physical extrapolation function for linear case
@@ -1325,7 +1315,7 @@ class CAMBdata(F2003Class):
                 )
             if not log_interp:
                 raise CAMBValueError(
-                    f"Cannot use extrap_kmax with log_inter=False (e.g. PK crossing zero for {var1}, {var2}.)"
+                    f"Cannot use extrap_kmax with log_interp=False (e.g. PK crossing zero for {var1}, {var2}.)"
                 )
 
             logextrap = np.log(extrap_kmax)
@@ -1340,7 +1330,8 @@ class CAMBdata(F2003Class):
             p_or_log_p = log_p_new
 
         deg_k = min(len(logkh) - 1, 3)
-        res = PKInterpolator(zs, logkh, p_or_log_p, kx=deg_z, ky=deg_k)
+        interpolator = PKInterpolator if deg_z else PKInterpolatorSingleZ
+        res = interpolator(zs, logkh, p_or_log_p, kx=deg_z, ky=deg_k)
         res.kmin = np.min(khs)
         res.kmax = kmax
         res.islog = log_interp
@@ -1352,6 +1343,12 @@ class CAMBdata(F2003Class):
         else:
             return res
 
+    def _get_cls(self, function, lmax, CMB_unit, raw_cl, lens_potential=False):
+        res = np.empty((lmax + 1, 3 if lens_potential else 4))
+        function(byref(self), byref(c_int(lmax)), res)
+        config.check_global_error("getting C_L")
+        return self._scale_cls(res, CMB_unit, raw_cl, lens_potential)
+
     def get_total_cls(self, lmax=None, CMB_unit=None, raw_cl=False):
         r"""
         Get lensed-scalar + tensor CMB power spectra. Must have already calculated power spectra.
@@ -1362,12 +1359,7 @@ class CAMBdata(F2003Class):
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE
         """
         lmax = self._lmax_setting(lmax)
-        res = np.empty((lmax + 1, 4))
-        opt = c_int(lmax)
-        CAMB_SetTotCls(byref(self), byref(opt), res)
-        config.check_global_error("get_total_cls")
-        self._scale_cls(res, CMB_unit, raw_cl)
-        return res
+        return self._get_cls(CAMB_SetTotCls, lmax, CMB_unit, raw_cl)
 
     def get_tensor_cls(self, lmax=None, CMB_unit=None, raw_cl=False):
         r"""
@@ -1385,12 +1377,7 @@ class CAMBdata(F2003Class):
 
         if lmax is None:
             lmax = self.Params.max_l_tensor
-        res = np.empty((lmax + 1, 4))
-        opt = c_int(lmax)
-        CAMB_SetTensorCls(byref(self), byref(opt), res)
-        config.check_global_error("get_tensor_cls")
-        self._scale_cls(res, CMB_unit, raw_cl)
-        return res
+        return self._get_cls(CAMB_SetTensorCls, lmax, CMB_unit, raw_cl)
 
     def get_unlensed_scalar_cls(self, lmax=None, CMB_unit=None, raw_cl=False):
         r"""
@@ -1402,12 +1389,7 @@ class CAMBdata(F2003Class):
         :return: numpy array CL[0:lmax+1,0:4], where 0..3 indexes TT, EE, BB, TE. CL[:,2] will be zero.
         """
         lmax = self._lmax_setting(lmax, unlensed=True)
-        res = np.empty((lmax + 1, 4))
-        opt = c_int(lmax)
-        CAMB_SetUnlensedScalCls(byref(self), byref(opt), res)
-        config.check_global_error("get_unlensed_scalar_cls")
-        self._scale_cls(res, CMB_unit, raw_cl)
-        return res
+        return self._get_cls(CAMB_SetUnlensedScalCls, lmax, CMB_unit, raw_cl)
 
     def get_unlensed_total_cls(self, lmax=None, CMB_unit=None, raw_cl=False):
         r"""
@@ -1432,12 +1414,7 @@ class CAMBdata(F2003Class):
         """
 
         lmax = self._lmax_setting(lmax)
-        res = np.empty((lmax + 1, 4))
-        opt = c_int(lmax)
-        CAMB_SetLensedScalCls(byref(self), byref(opt), res)
-        config.check_global_error("get_lensed_scalar_cls")
-        self._scale_cls(res, CMB_unit, raw_cl)
-        return res
+        return self._get_cls(CAMB_SetLensedScalCls, lmax, CMB_unit, raw_cl)
 
     def get_lens_potential_cls(self, lmax=None, CMB_unit=None, raw_cl=False):
         r"""
@@ -1453,12 +1430,7 @@ class CAMBdata(F2003Class):
         """
 
         lmax = self._lmax_setting(lmax, unlensed=True)
-        res = np.empty((lmax + 1, 3))
-        opt = c_int(lmax)
-        CAMB_SetLensPotentialCls(byref(self), byref(opt), res)
-        config.check_global_error("get_lens_potential_cls")
-        self._scale_cls(res, CMB_unit, raw_cl, lens_potential=True)
-        return res
+        return self._get_cls(CAMB_SetLensPotentialCls, lmax, CMB_unit, raw_cl, lens_potential=True)
 
     def get_unlensed_scalar_array_cls(self, lmax=None):
         r"""
@@ -1529,8 +1501,7 @@ class CAMBdata(F2003Class):
                                 fac *= np.sqrt(fac)
                             cls[1:] /= fac / (2 * np.pi)
 
-                        if CMB_unit is not None:
-                            cls *= CMB_units[i] * CMB_units[j]
+                        cls *= CMB_units[i] * CMB_units[j]
                         result[tag] = cls
         finally:
             if old_val is not None:
@@ -1770,7 +1741,7 @@ class CAMBdata(F2003Class):
             else:
                 z2 = np.ascontiguousarray(z2, dtype=np.float64)
                 if len(z1) != len(z2):
-                    raise CAMBError("z1 nand z2 must be scalar or same-length 1D arrays")
+                    raise CAMBError("z1 and z2 must be scalar or same-length 1D arrays")
         return z1, z2
 
     @overload
@@ -2130,7 +2101,6 @@ CAMBdata_CalcBackgroundTheory.argtypes = [POINTER(CAMBdata), POINTER(model.CAMBp
 CAMBdata_CalcBackgroundTheory.restype = c_int
 
 CAMB_SetTotCls = camblib.__handles_MOD_camb_settotcls
-CAMB_SetUnlensedCls = camblib.__handles_MOD_camb_setunlensedcls
 CAMB_SetLensPotentialCls = camblib.__handles_MOD_camb_setlenspotentialcls
 CAMB_SetUnlensedScalCls = camblib.__handles_MOD_camb_setunlensedscalcls
 CAMB_SetLensedScalCls = camblib.__handles_MOD_camb_setlensedscalcls
@@ -2139,7 +2109,6 @@ CAMB_SetTensorCls = camblib.__handles_MOD_camb_settensorcls
 _set_cl_args = [POINTER(CAMBdata), int_arg, numpy_1d]
 
 CAMB_SetTotCls.argtypes = _set_cl_args
-CAMB_SetUnlensedCls.argtypes = _set_cl_args
 CAMB_SetLensPotentialCls.argtypes = _set_cl_args
 CAMB_SetUnlensedScalCls.argtypes = _set_cl_args
 CAMB_SetTensorCls.argtypes = _set_cl_args
@@ -2156,7 +2125,7 @@ CAMB_SetUnlensedScalarArray.argtypes = [
 del _set_cl_args
 
 CAMB_TimeEvolution = camblib.__handles_MOD_camb_timeevolution
-CAMB_TimeEvolution.restype = c_bool
+CAMB_TimeEvolution.restype = c_int
 CAMB_TimeEvolution.argtypes = [
     POINTER(CAMBdata),
     int_arg,

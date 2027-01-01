@@ -408,7 +408,7 @@ class CAMBparams(F2003Class):
             AllocatableArrayDouble,
             "if scalar_initial_condition is initial_vector, the vector of initial condition amplitudes",
         ),
-        ("OutputNormalization", c_int, "If non-zero, multipole to normalize the C_L at"),
+        ("OutputNormalization", c_int, "If larger than 1, multipole to normalize the C_L at"),
         ("Alens", c_double, "non-physical scaling amplitude for the CMB lensing spectrum power"),
         (
             "MassiveNuMethod",
@@ -619,7 +619,7 @@ class CAMBparams(F2003Class):
         :param cosmomc_approx: if true, use approximate fitting formula for :math:`z_\star`,
                                if false do full numerical calculation
         :param theta_H0_range: min, max interval to search for H0 (in km/s/Mpc)
-        :param est_H0: an initial guess for H0 in km/s/Mpc, used in the case cosmomc_approx=False.
+        :param est_H0: an initial guess for H0 in km/s/Mpc, not used if it is outside theta_H0_range.
         :param iteration_threshold: difference in H0 from est_H0 for which to iterate,
                used for cosmomc_approx=False to correct for small changes in zstar when H0 changes
         :param setter_H0: if specified, a function to call to set H0 for each iteration to find thetstar. It should be
@@ -645,15 +645,34 @@ class CAMBparams(F2003Class):
                 params.H0 = H0
 
         data = camb.CAMBdata()
+        # Start from a model in the range without errors, est_H0 if possible
+        H0_min, H0_max = theta_H0_range
+        guesses = [H0_min + x * (H0_max - H0_min) for x in (0.5, 0.25, 0.75, 0.1, 0.9)]
+        if H0_min <= est_H0 <= H0_max:
+            guesses.insert(0, est_H0)
+        error = None
+        for guess in guesses:
+            _set_H0(self, guess)
+            try:
+                data.calc_background_no_thermo(self)
+                est_H0 = guess
+                break
+            except CAMBError as e:
+                error = error or e
+        else:
+            raise error
         if not cosmomc_approx:
-            _set_H0(self, est_H0)
-            data.calc_background_no_thermo(self)
             # get_zstar initializes the recombination model
             zstar = data.f_get_zstar()
 
         def f(H0):
             _set_H0(self, H0)
-            data.calc_background_no_thermo(self)
+            try:
+                data.calc_background_no_thermo(self)
+            except CAMBError:
+                # Search closer to est_H0. Models can have errors for small H0 (e.g. EarlyQuintessence, if its density
+                # today is too large a fraction of the total) or large H0 (closed models)
+                return -theta if H0 < est_H0 else theta
             if cosmomc_approx:
                 theta_test = data.cosmomc_theta()
             else:
@@ -661,29 +680,11 @@ class CAMBparams(F2003Class):
                 theta_test = rs / (data.angular_diameter_distance(zstar) * (1 + zstar))
             return theta_test - theta
 
-        def raise_lower_limit(H0_min, H0_max):
-            # When the model gives an error for small H0, bisect for a larger H0 that works and has too small a theta
-            # (e.g. EarlyQuintessence has an error if its density today is too large a fraction of the total)
-            f(H0_max)
-            for _ in range(20):
-                H0 = (H0_min + H0_max) / 2
-                try:
-                    if f(H0) <= 0:
-                        return H0, H0_max
-                    H0_max = H0
-                except CAMBError:
-                    H0_min = H0
-            return None
-
         try:
             # noinspection PyTypeChecker
-            try:
-                H0 = brentq(f, *theta_H0_range, rtol=1e-8)
-            except CAMBError:
-                H0_range = raise_lower_limit(*theta_H0_range)
-                if H0_range is None:
-                    raise
-                H0 = brentq(f, *H0_range, rtol=1e-8)
+            H0 = brentq(f, *theta_H0_range, rtol=1e-8)
+            if abs(f(H0)) > 1e-5 * theta:
+                raise ValueError("No solution for models without errors")
             # use _set_H0 so any model state updated by setter_H0 matches the final H0
             _set_H0(self, H0)
             if not cosmomc_approx and abs(self.H0 - est_H0) > iteration_threshold:
@@ -1024,13 +1025,7 @@ class CAMBparams(F2003Class):
                            (default: from values passed to :meth:`set_cosmology`)
         :return:  :math:`Y_p^{\rm BBN}` helium nucleon fraction predicted by BBN.
         """
-        try:
-            ombh2 = ombh2 if ombh2 is not None else self.ombh2
-            ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
-            delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
-            return self.bbn_predictor.Y_p(ombh2, delta_neff)
-        except AttributeError:
-            raise CAMBError("Not able to compute Y_p: not using an interpolation table for BBN abundances.")
+        return self._bbn_prediction("Y_p", ombh2, delta_neff)
 
     def get_DH(self, ombh2=None, delta_neff=None):
         r"""
@@ -1043,13 +1038,16 @@ class CAMBparams(F2003Class):
                            (default: from values passed to :meth:`set_cosmology`)
         :return: BBN deuterium ratio D/H
         """
+        return self._bbn_prediction("DH", ombh2, delta_neff)
+
+    def _bbn_prediction(self, name, ombh2, delta_neff):
         try:
             ombh2 = ombh2 if ombh2 is not None else self.ombh2
             ombh2 = ombh2 * (constants.COBE_CMBTemp / self.TCMB) ** 3  # depends on the baryon to photon ratio
             delta_neff = delta_neff if delta_neff is not None else self.N_eff - constants.default_nnu
-            return self.bbn_predictor.DH(ombh2, delta_neff)
+            return getattr(self.bbn_predictor, name)(ombh2, delta_neff)
         except AttributeError:
-            raise CAMBError("Not able to compute DH: not using an interpolation table for BBN abundances.")
+            raise CAMBError(f"Not able to compute {name}: not using an interpolation table for BBN abundances.")
 
     def set_matter_power(
         self,
@@ -1085,18 +1083,9 @@ class CAMBparams(F2003Class):
         self.Transfer.kmax = kmax
         zs = sorted(redshifts, reverse=True)
         if nonlinear is not None:
-            if nonlinear:
-                if self.NonLinear in [NonLinear_lens, NonLinear_both]:
-                    self.NonLinear = NonLinear_both
-                else:
-                    self.NonLinear = NonLinear_pk
-                if not silent and (kmax < 5 or kmax < 20 and np.max(zs) > 4):
-                    logger.warning(f"Using kmax={kmax} with Halofit non-linear models may give inaccurate results")
-            else:
-                if self.NonLinear in [NonLinear_lens, NonLinear_both]:
-                    self.NonLinear = NonLinear_lens
-                else:
-                    self.NonLinear = NonLinear_none
+            self._set_nonlinear(pk=bool(nonlinear))
+            if nonlinear and not silent and (kmax < 5 or kmax < 20 and np.max(zs) > 4):
+                logger.warning(f"Using kmax={kmax} with Halofit non-linear models may give inaccurate results")
         self.Transfer.k_per_logint = k_per_logint if k_per_logint else 0
         if not silent and np.any(np.array(zs) - np.array(redshifts) != 0):
             print("Note: redshifts have been re-sorted (earliest first)")
@@ -1112,16 +1101,15 @@ class CAMBparams(F2003Class):
 
         :param nonlinear: true to use non-linear corrections
         """
-        if nonlinear:
-            if self.NonLinear in [NonLinear_pk, NonLinear_both]:
-                self.NonLinear = NonLinear_both
-            else:
-                self.NonLinear = NonLinear_lens
-        else:
-            if self.NonLinear in [NonLinear_pk, NonLinear_both]:
-                self.NonLinear = NonLinear_pk
-            else:
-                self.NonLinear = NonLinear_none
+        self._set_nonlinear(lens=bool(nonlinear))
+
+    def _set_nonlinear(self, pk=None, lens=None):
+        # set whether non-linear corrections are used for P(k) and/or lensing, keeping the current setting if None
+        if pk is None:
+            pk = self.NonLinear in [NonLinear_pk, NonLinear_both]
+        if lens is None:
+            lens = self.NonLinear in [NonLinear_lens, NonLinear_both]
+        self.NonLinear = NonLinear_names[pk + 2 * lens]
 
     def set_for_lmax(
         self,
@@ -1247,12 +1235,8 @@ class CAMBparams(F2003Class):
             assert not source_names
             if source_ell_scales and not isinstance(source_ell_scales, dict):
                 raise CAMBValueError("source_ell_scales must be a dictionary if custom_sources is")
-            lst = []
-            source_names = []
-            for name in custom_sources:
-                source_names.append(name)
-                lst.append(custom_sources[name])
-            custom_sources = lst
+            source_names = list(custom_sources)
+            custom_sources = list(custom_sources.values())
         elif not isinstance(custom_sources, (list, tuple)):
             custom_sources = [custom_sources]
             if source_names:

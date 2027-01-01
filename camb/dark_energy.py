@@ -242,9 +242,6 @@ class Quintessence(DarkEnergyModel):
     )
     _fortran_class_module_ = "Quintessence"
 
-    def write_ini(self, state) -> None:
-        raise CAMBValueError(f"write_ini does not support dark energy class {self.__class__.__name__}")
-
     def __getstate__(self):
         raise TypeError("Cannot save class with splines")
 

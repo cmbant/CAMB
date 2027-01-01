@@ -7,7 +7,6 @@
     use DarkEnergyFluid
     use DarkEnergyPPF
     use HypersphericalBesselOlver, only: phi_olver
-    use ObjectLists
     use SpherBessels, only: phi_recurs, phi_derivative, phi_first_peak_chi, phi_first_peak_amplitude
     use classes
     use Interpolation
@@ -197,17 +196,11 @@
     real(c_double), intent(in) :: chi(*)
     integer :: i
 
-    if (n >= OMP_VECTOR_THRESHOLD) then
-        !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(i), SCHEDULE(STATIC)
-        do i = 1, n
-            phi(i) = phi_olver(int(l), int(K), real(nu, dl), real(chi(i), dl))
-        end do
-        !$OMP END PARALLEL DO
-    else
-        do i = 1, n
-            phi(i) = phi_olver(int(l), int(K), real(nu, dl), real(chi(i), dl))
-        end do
-    end if
+    !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(i), SCHEDULE(STATIC), IF(n >= OMP_VECTOR_THRESHOLD)
+    do i = 1, n
+        phi(i) = phi_olver(int(l), int(K), real(nu, dl), real(chi(i), dl))
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine CAMB_GetPhiOlverArray
 
@@ -227,17 +220,11 @@
     real(c_double), intent(in) :: chi(*)
     integer :: i
 
-    if (n >= OMP_VECTOR_THRESHOLD) then
-        !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(i), SCHEDULE(STATIC)
-        do i = 1, n
-            phi(i) = phi_recurs(int(l), int(K), real(nu, dl), real(chi(i), dl))
-        end do
-        !$OMP END PARALLEL DO
-    else
-        do i = 1, n
-            phi(i) = phi_recurs(int(l), int(K), real(nu, dl), real(chi(i), dl))
-        end do
-    end if
+    !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(i), SCHEDULE(STATIC), IF(n >= OMP_VECTOR_THRESHOLD)
+    do i = 1, n
+        phi(i) = phi_recurs(int(l), int(K), real(nu, dl), real(chi(i), dl))
+    end do
+    !$OMP END PARALLEL DO
 
     end subroutine CAMB_GetPhiRecursArray
 
@@ -443,13 +430,11 @@
     real(dl) :: sigma(nR, nz)
     real(dl) :: R(nR)
     integer var1, var2, z_ix(nz)
-    integer i, ix
+    integer i
 
-    !$OMP PARALLEL DO DEFAULT(SHARED), PRIVATE(ix)
+    !$OMP PARALLEL DO DEFAULT(SHARED)
     do i = 1, nz
-        ix = z_ix(i)
-        if (ix == -1) ix = Data%PK_redshifts_index(Data%CP%Transfer%PK_num_redshifts)
-        call Transfer_GetSigmaRArray(Data, Data%MT, R, sigma(:, i), ix, var1, var2)
+        call Transfer_GetSigmaRArray(Data, Data%MT, R, sigma(:, i), z_ix(i), var1, var2)
     end do
 
     end subroutine CAMBdata_GetSigmaRArray
@@ -585,16 +570,12 @@
 
     end subroutine CAMBdata_GetMatterPower
 
-    logical function ClsAvailable(Data, scalar, lensed, tensor, scalar_array) result(OK)
-    ! Whether the requested CMB power spectra have been calculated (else a global error)
-    type(CAMBdata) :: Data
-    logical, intent(in) :: scalar, lensed, tensor, scalar_array
+    logical function ClsAvailable(calculated)
+    ! Global error if the requested CMB power spectra have not been calculated
+    logical, intent(in) :: calculated
 
-    OK = .not. ((scalar .and. .not. allocated(Data%CLdata%Cl_scalar)) .or. &
-        (lensed .and. .not. allocated(Data%CLdata%Cl_lensed)) .or. &
-        (tensor .and. .not. allocated(Data%CLdata%Cl_tensor)) .or. &
-        (scalar_array .and. .not. allocated(Data%CLdata%Cl_Scalar_Array)))
-    if (.not. OK) call GlobalError('CMB power spectra have not been calculated', error_unsupported_params)
+    ClsAvailable = calculated
+    if (.not. calculated) call GlobalError('CMB power spectra have not been calculated', error_unsupported_params)
 
     end function ClsAvailable
 
@@ -602,50 +583,15 @@
     type(CAMBdata) Data
     integer, intent(in) :: lmax
     real(dl), intent(out) :: tot_scalar_cls(4, 0:lmax)
-    integer l
 
-    tot_scalar_cls = 0
-    if (.not. ClsAvailable(Data, Data%CP%WantScalars .and. .not. Data%CP%DoLensing, &
-        Data%CP%WantScalars .and. Data%CP%DoLensing, Data%CP%WantTensors, .false.)) return
-    do l = Data%CP%Min_l, lmax
-        if (Data%CP%WantScalars .and. l <= Data%CP%Max_l) then
-            if (Data%CP%DoLensing) then
-                if (l <= Data%CLdata%lmax_lensed) &
-                    tot_scalar_cls(1:4, l) = Data%CLdata%Cl_lensed(l, CT_Temp:CT_Cross)
-            else
-                tot_scalar_cls(1:2, l) = Data%CLdata%Cl_scalar(l, C_Temp:C_E)
-                tot_scalar_cls(4, l) = Data%CLdata%Cl_scalar(l, C_Cross)
-            end if
-        end if
-        if (Data%CP%WantTensors .and. l <= Data%CP%Max_l_tensor) then
-            tot_scalar_cls(1:4, l) = tot_scalar_cls(1:4, l) &
-                + Data%CLdata%Cl_tensor(l, CT_Temp:CT_Cross)
-        end if
-    end do
+    if (Data%CP%DoLensing) then
+        call CAMB_SetlensedScalCls(Data, lmax, tot_scalar_cls)
+    else
+        call CAMB_SetUnlensedScalCls(Data, lmax, tot_scalar_cls)
+    end if
+    call AddTensorCls(Data, lmax, tot_scalar_cls)
 
     end subroutine CAMB_SetTotCls
-
-    subroutine CAMB_SetUnlensedCls(Data, lmax, unlensed_cls)
-    type(CAMBdata) :: Data
-    integer, intent(in) :: lmax
-    real(dl), intent(out) :: unlensed_cls(4, 0:lmax)
-    integer l
-
-    unlensed_cls = 0
-    if (.not. ClsAvailable(Data, Data%CP%WantScalars, .false., Data%CP%WantTensors, .false.)) return
-    do l = Data%CP%Min_l, lmax
-        if (Data%CP%WantScalars .and. l <= Data%CP%Max_l) then
-            unlensed_cls(1:2, l) = Data%CLdata%Cl_scalar(l, C_Temp:C_E)
-            unlensed_cls(4, l) = Data%CLdata%Cl_scalar(l, C_Cross)
-        end if
-        if (Data%CP%WantTensors &
-            .and. l <= Data%CP%Max_l_tensor) then
-            unlensed_cls(1:4, l) = unlensed_cls(1:4, l) &
-                + Data%CLdata%Cl_tensor(l, CT_Temp:CT_Cross)
-        end if
-    end do
-
-    end subroutine CAMB_SetUnlensedCls
 
     subroutine CAMB_SetLensPotentialCls(Data, lmax, cls)
     use constants
@@ -653,18 +599,14 @@
     integer, intent(in) :: lmax
     real(dl), intent(out) :: cls(3, 0:lmax) ! phi-phi, phi-T, phi-E
     integer l
-    logical has_phi
 
     cls = 0
-    has_phi = Data%CP%WantScalars .and. Data%CP%WantLateTimeSources()
-    if (.not. ClsAvailable(Data, has_phi, .false., .false., .false.)) return
-    if (has_phi) then
-        do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
-            cls(1, l) = Data%CLdata%Cl_scalar(l, C_Phi)*(real(l + 1, dl)/l)**2/const_twopi
-            cls(2:3, l) = Data%CLdata%Cl_scalar(l, C_PhiTemp:C_PhiE) &
-                *((real(l + 1, dl)/l)**1.5_dl/const_twopi)
-        end do
-    end if
+    if (.not. (Data%CP%WantScalars .and. Data%CP%WantLateTimeSources())) return
+    if (.not. ClsAvailable(allocated(Data%CLdata%Cl_scalar))) return
+    do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
+        cls(1, l) = Data%CLdata%Cl_scalar(l, C_Phi)*(real(l + 1, dl)/l)**2/const_twopi
+        cls(2:3, l) = Data%CLdata%Cl_scalar(l, C_PhiTemp:C_PhiE)*((real(l + 1, dl)/l)**1.5_dl/const_twopi)
+    end do
 
     end subroutine CAMB_SetLensPotentialCls
 
@@ -675,13 +617,11 @@
     integer lmx
 
     scalar_Cls = 0
-    if (.not. ClsAvailable(Data, Data%CP%WantScalars, .false., .false., .false.)) return
-    if (Data%CP%WantScalars) then
-        lmx = min(Data%CP%Max_l, lmax)
-        scalar_Cls(1:2, Data%CP%Min_l:lmx) = &
-            transpose(Data%CLdata%Cl_scalar(Data%CP%Min_l:lmx, C_Temp:C_E))
-        scalar_Cls(4, Data%CP%Min_l:lmx) = Data%CLdata%Cl_scalar(Data%CP%Min_l:lmx, C_Cross)
-    end if
+    if (.not. Data%CP%WantScalars) return
+    if (.not. ClsAvailable(allocated(Data%CLdata%Cl_scalar))) return
+    lmx = min(Data%CP%Max_l, lmax)
+    scalar_Cls(1:2, Data%CP%Min_l:lmx) = transpose(Data%CLdata%Cl_scalar(Data%CP%Min_l:lmx, C_Temp:C_E))
+    scalar_Cls(4, Data%CP%Min_l:lmx) = Data%CLdata%Cl_scalar(Data%CP%Min_l:lmx, C_Cross)
 
     end subroutine CAMB_SetUnlensedScalCls
 
@@ -692,12 +632,10 @@
     integer lmx
 
     lensed_Cls = 0
-    if (.not. ClsAvailable(Data, .false., Data%CP%WantScalars .and. Data%CP%DoLensing, .false., .false.)) return
-    if (Data%CP%WantScalars .and. Data%CP%DoLensing) then
-        lmx = min(lmax, Data%CLdata%lmax_lensed)
-        lensed_Cls(1:4, Data%CP%Min_l:lmx) = &
-            transpose(Data%CLdata%Cl_lensed(Data%CP%Min_l:lmx, CT_Temp:CT_Cross))
-    end if
+    if (.not. (Data%CP%WantScalars .and. Data%CP%DoLensing)) return
+    if (.not. ClsAvailable(allocated(Data%CLdata%Cl_lensed))) return
+    lmx = min(lmax, Data%CLdata%lmax_lensed)
+    lensed_Cls(1:4, Data%CP%Min_l:lmx) = transpose(Data%CLdata%Cl_lensed(Data%CP%Min_l:lmx, CT_Temp:CT_Cross))
 
     end subroutine CAMB_SetlensedScalCls
 
@@ -705,17 +643,25 @@
     type(CAMBdata) :: Data
     integer, intent(in) :: lmax
     real(dl), intent(out) :: tensor_Cls(4, 0:lmax)
-    integer lmx
 
     tensor_Cls = 0
-    if (.not. ClsAvailable(Data, .false., .false., Data%CP%WantTensors, .false.)) return
-    if (Data%CP%WantTensors) then
-        lmx = min(lmax, Data%CP%Max_l_tensor)
-        tensor_Cls(1:4, Data%CP%Min_l:lmx) = &
-            transpose(Data%CLdata%Cl_tensor(Data%CP%Min_l:lmx, CT_Temp:CT_Cross))
-    end if
+    call AddTensorCls(Data, lmax, tensor_Cls)
 
     end subroutine CAMB_SetTensorCls
+
+    subroutine AddTensorCls(Data, lmax, Cls)
+    type(CAMBdata) :: Data
+    integer, intent(in) :: lmax
+    real(dl), intent(inout) :: Cls(4, 0:lmax)
+    integer l
+
+    if (.not. Data%CP%WantTensors) return
+    if (.not. ClsAvailable(allocated(Data%CLdata%Cl_tensor))) return
+    do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l_tensor)
+        Cls(:, l) = Cls(:, l) + Data%CLdata%Cl_tensor(l, CT_Temp:CT_Cross)
+    end do
+
+    end subroutine AddTensorCls
 
     subroutine CAMB_SetUnlensedScalarArray(Data, lmax, ScalarArray, n)
     type(CAMBdata) :: Data
@@ -724,12 +670,11 @@
     integer l
 
     ScalarArray = 0
-    if (.not. ClsAvailable(Data, .false., .false., .false., Data%CP%WantScalars)) return
-    if (Data%CP%WantScalars) then
-        do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
-            ScalarArray(1:n, 1:n, l) = Data%CLdata%Cl_Scalar_Array(l, 1:n, 1:n)
-        end do
-    end if
+    if (.not. Data%CP%WantScalars) return
+    if (.not. ClsAvailable(allocated(Data%CLdata%Cl_Scalar_Array))) return
+    do l = Data%CP%Min_l, min(lmax, Data%CP%Max_l)
+        ScalarArray(1:n, 1:n, l) = Data%CLdata%Cl_Scalar_Array(l, 1:n, 1:n)
+    end do
 
     end subroutine CAMB_SetUnlensedScalarArray
 

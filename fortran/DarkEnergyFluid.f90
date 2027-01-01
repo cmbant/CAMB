@@ -10,8 +10,6 @@
         ! comoving sound speed is always exactly 1 for quintessence
         ! (otherwise assumed constant, though this is almost certainly unrealistic)
     contains
-    procedure :: ReadParams => TDarkEnergyFluid_ReadParams
-    procedure, nopass :: PythonClass => TDarkEnergyFluid_PythonClass
     procedure, nopass :: SelfPointer => TDarkEnergyFluid_SelfPointer
     procedure :: Init => TDarkEnergyFluid_Init
     procedure :: PerturbedStressEnergy => TDarkEnergyFluid_PerturbedStressEnergy
@@ -34,7 +32,6 @@
         real(dl), private :: a_c, pow, om, omL, acpow, freq, n ! cached internally
     contains
     procedure :: ReadParams => TAxionEffectiveFluid_ReadParams
-    procedure, nopass :: PythonClass => TAxionEffectiveFluid_PythonClass
     procedure, nopass :: SelfPointer => TAxionEffectiveFluid_SelfPointer
     procedure :: Init => TAxionEffectiveFluid_Init
     procedure :: w_de => TAxionEffectiveFluid_w_de
@@ -50,23 +47,6 @@
     end type TAxionEffectiveFluid
 
     contains
-
-    subroutine TDarkEnergyFluid_ReadParams(this, Ini)
-    use IniObjects
-    class(TDarkEnergyFluid) :: this
-    class(TIniFile), intent(in) :: Ini
-
-    call this%TDarkEnergyEqnOfState%ReadParams(Ini)
-    this%cs2_lam = Ini%Read_Double('cs2_lam', 1.d0)
-
-    end subroutine TDarkEnergyFluid_ReadParams
-
-    function TDarkEnergyFluid_PythonClass()
-    character(len=:), allocatable :: TDarkEnergyFluid_PythonClass
-
-    TDarkEnergyFluid_PythonClass = 'DarkEnergyFluid'
-
-    end function TDarkEnergyFluid_PythonClass
 
     subroutine TDarkEnergyFluid_SelfPointer(cptr, P)
     use iso_c_binding
@@ -239,13 +219,6 @@
     call Ini%Read('AxionEffectiveFluid_theta_i', this%theta_i)
 
     end subroutine TAxionEffectiveFluid_ReadParams
-
-    function TAxionEffectiveFluid_PythonClass()
-    character(len=:), allocatable :: TAxionEffectiveFluid_PythonClass
-
-    TAxionEffectiveFluid_PythonClass = 'AxionEffectiveFluid'
-
-    end function TAxionEffectiveFluid_PythonClass
 
     subroutine TAxionEffectiveFluid_SelfPointer(cptr, P)
     use iso_c_binding

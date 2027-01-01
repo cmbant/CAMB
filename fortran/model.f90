@@ -148,9 +148,9 @@
         integer  :: Num_Nu_massive = 0 ! sum of Nu_mass_numbers below
         integer  :: Nu_mass_eigenstates = 0 ! 1 for degenerate masses
         logical  :: share_delta_neff = .false. ! take fractional part to heat all eigenstates the same
-        real(dl) :: Nu_mass_degeneracies(max_nu)
-        real(dl) :: Nu_mass_fractions(max_nu) ! The ratios of the total densities
-        integer  :: Nu_mass_numbers(max_nu) ! physical number per eigenstate
+        real(dl) :: Nu_mass_degeneracies(max_nu) = 0._dl
+        real(dl) :: Nu_mass_fractions(max_nu) = 0._dl ! The ratios of the total densities
+        integer  :: Nu_mass_numbers(max_nu) = 0 ! physical number per eigenstate
 
         class(TInitialPower), allocatable :: InitPower
         class(TRecombinationModel), allocatable :: Recomb
@@ -197,7 +197,6 @@
 
         type(TCustomSourceParams) :: CustomSources
     contains
-    procedure, nopass :: PythonClass => CAMBparams_PythonClass
     procedure, nopass :: SelfPointer => CAMBparams_SelfPointer
     procedure :: Replace => CAMBparams_Replace
     procedure :: SetNeutrinoHierarchy => CAMBparams_SetNeutrinoHierarchy
@@ -210,12 +209,6 @@
     end type CAMBParams
 
     contains
-
-    function CAMBparams_PythonClass()
-    character(len=:), allocatable :: CAMBparams_PythonClass
-    CAMBparams_PythonClass = 'CAMBparams'
-
-    end function CAMBparams_PythonClass
 
     subroutine CAMBparams_SelfPointer(cptr, P)
     use iso_c_binding
@@ -249,31 +242,20 @@
     subroutine CAMBparams_SetNeutrinoHierarchy(this, omnuh2, omnuh2_sterile, nnu, neutrino_hierarchy, &
         num_massive_neutrinos, standard_neutrino_neff)
     use MiscUtils
-    class(CAMBParams), intent(inout) :: this
-    real(dl), intent(in) :: omnuh2, omnuh2_sterile, nnu
-    integer, intent(in) :: neutrino_hierarchy
-    integer, intent(in), optional :: num_massive_neutrinos
-    real(dl), intent(in), optional :: standard_neutrino_neff ! N_eff of standard cosmology, default 3.044
-
-    call CAMBparams_SetNeutrinoHierarchyBase(this, omnuh2, omnuh2_sterile, nnu, &
-        PresentDefault(default_nnu, standard_neutrino_neff), neutrino_hierarchy, num_massive_neutrinos)
-
-    end subroutine CAMBparams_SetNeutrinoHierarchy
-
-    subroutine CAMBparams_SetNeutrinoHierarchyBase(this, omnuh2, omnuh2_sterile, nnu, standard_neutrino_neff, &
-        neutrino_hierarchy, num_massive_neutrinos)
+    use constants
     ! Set neutrino hierarchy in the approximate two-eigenstate model (treating two as exactly degenerate,
     ! and assuming non-relativistic),
     ! or use degenerate mass approximation.
     ! omnuh2 is the massive total neutrino density today, omnuh2_sterile is the component of that due to steriles
     ! omnuh2_sterile is interpreted as in the Planck parameter papers
-    use constants
     class(CAMBParams), intent(inout) :: this
-    real(dl), intent(in) :: omnuh2, omnuh2_sterile, nnu, standard_neutrino_neff
+    real(dl), intent(in) :: omnuh2, omnuh2_sterile, nnu
     integer, intent(in) :: neutrino_hierarchy
     integer, intent(in), optional :: num_massive_neutrinos ! for degenerate hierarchy
-    real(dl) normal_frac, m3, neff_massive_standard, mnu, m1
+    real(dl), intent(in), optional :: standard_neutrino_neff ! N_eff of standard cosmology, default 3.044
+    real(dl) normal_frac, m3, neff_standard, neff_massive_standard, mnu, m1
 
+    neff_standard = PresentDefault(default_nnu, standard_neutrino_neff)
     this%omnuh2 = omnuh2
     this%Num_Nu_massive = 0
     this%Nu_mass_eigenstates = 0
@@ -285,7 +267,7 @@
     if (omnuh2 > omnuh2_sterile) then
         normal_frac = (omnuh2 - omnuh2_sterile)/omnuh2
         if (neutrino_hierarchy == neutrino_hierarchy_degenerate) then
-            neff_massive_standard = num_massive_neutrinos*standard_neutrino_neff/3
+            neff_massive_standard = num_massive_neutrinos*neff_standard/3
             this%Num_Nu_massive = num_massive_neutrinos
             this%Nu_mass_eigenstates = this%Nu_mass_eigenstates + 1
             if (nnu > neff_massive_standard) then
@@ -301,7 +283,7 @@
             ! Use normal or inverted hierarchy, approximated as two eigenstates in physical
             ! regime, 1 at minimum and below
             mnu = (omnuh2 - omnuh2_sterile)*neutrino_mass_fac*(COBE_CMBTemp/this%TCMB)**3/ &
-                (standard_neutrino_neff/3)**0.75_dl
+                (neff_standard/3)**0.75_dl
             if (neutrino_hierarchy == neutrino_hierarchy_normal) then
                 if (mnu > mnu_min_normal + 1e-4_dl) then
                     ! Two eigenstate approximation.
@@ -324,7 +306,7 @@
             else
                 error stop 'Unknown neutrino_hierarchy setting'
             end if
-            neff_massive_standard = this%Num_Nu_massive*standard_neutrino_neff/3
+            neff_massive_standard = this%Num_Nu_massive*neff_standard/3
             if (nnu > neff_massive_standard) then
                 this%Num_Nu_massless = nnu - neff_massive_standard
             else
@@ -352,16 +334,16 @@
         neff_massive_standard = 0
     end if
     if (omnuh2_sterile > 0) then
-        if (nnu < standard_neutrino_neff) call MpiStop('nnu < standard_neutrino_neff with massive sterile')
-        this%Num_Nu_massless = standard_neutrino_neff - neff_massive_standard
+        if (nnu < neff_standard) call MpiStop('nnu < standard_neutrino_neff with massive sterile')
+        this%Num_Nu_massless = neff_standard - neff_massive_standard
         this%Num_Nu_massive = this%Num_Nu_massive + 1
         this%Nu_mass_eigenstates = this%Nu_mass_eigenstates + 1
         this%Nu_mass_numbers(this%Nu_mass_eigenstates) = 1
-        this%Nu_mass_degeneracies(this%Nu_mass_eigenstates) = max(1d-6, nnu - standard_neutrino_neff)
+        this%Nu_mass_degeneracies(this%Nu_mass_eigenstates) = max(1d-6, nnu - neff_standard)
         this%Nu_mass_fractions(this%Nu_mass_eigenstates) = omnuh2_sterile/omnuh2
     end if
 
-    end subroutine CAMBparams_SetNeutrinoHierarchyBase
+    end subroutine CAMBparams_SetNeutrinoHierarchy
 
     subroutine CAMBparams_SetNeutrinoMasses(this, mnu, omnuh2_sterile, nnu, neutrino_hierarchy, &
         num_massive_neutrinos, standard_neutrino_neff)
@@ -380,12 +362,12 @@
 
     neff_standard = PresentDefault(default_nnu, standard_neutrino_neff)
 
-    ! Configure the hierarchy using the non-relativistic density proxy. SetNeutrinoHierarchyBase inverts
+    ! Configure the hierarchy using the non-relativistic density proxy. SetNeutrinoHierarchy inverts
     ! the proxy exactly, so the mass fractions it sets give the requested physical mass splitting.
     omnuh2_active_nr = mnu/neutrino_mass_fac*(this%TCMB/COBE_CMBTemp)**3*(neff_standard/3)**0.75_dl
     omnuh2_total_nr = omnuh2_active_nr + omnuh2_sterile
-    call CAMBparams_SetNeutrinoHierarchyBase(this, omnuh2_total_nr, omnuh2_sterile, nnu, neff_standard, &
-        neutrino_hierarchy, num_massive_neutrinos)
+    call this%SetNeutrinoHierarchy(omnuh2_total_nr, omnuh2_sterile, nnu, neutrino_hierarchy, &
+        num_massive_neutrinos, neff_standard)
     if (omnuh2_active_nr == 0) return ! no massive active neutrinos, nothing to correct
 
     ! Replace the proxy densities by the actual thermal densities of each eigenstate mass
@@ -478,9 +460,7 @@
             write(*, *) 'Maximum ', max_transfer_redshifts, &
                 'redshifts. You have: ', this%Transfer%PK_num_redshifts
         end if
-        if (this%Transfer%kmax < 0.01 .or. this%Transfer%kmax > 50000 .or. &
-            this%Transfer%k_per_logint > 0 .and. this%Transfer%k_per_logint < 1) then
-            ! OK = .false.
+        if (this%Transfer%kmax < 0.01 .or. this%Transfer%kmax > 50000) then
             write(*, *) 'Strange transfer function settings.'
         end if
     end if

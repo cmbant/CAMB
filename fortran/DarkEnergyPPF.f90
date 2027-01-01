@@ -8,8 +8,6 @@
     type, extends(TDarkEnergyEqnOfState) :: TDarkEnergyPPF
         real(dl) :: c_Gamma_ppf = 0.4_dl
     contains
-    procedure :: ReadParams => TDarkEnergyPPF_ReadParams
-    procedure, nopass :: PythonClass => TDarkEnergyPPF_PythonClass
     procedure :: Init => TDarkEnergyPPF_Init
     procedure :: PerturbedStressEnergy => TDarkEnergyPPF_PerturbedStressEnergy
     procedure :: PerturbedStressEnergyModes => TDarkEnergyPPF_PerturbedStressEnergyModes
@@ -26,24 +24,6 @@
     public TDarkEnergyPPF
 
     contains
-
-    subroutine TDarkEnergyPPF_ReadParams(this, Ini)
-    use IniObjects
-    class(TDarkEnergyPPF) :: this
-    class(TIniFile), intent(in) :: Ini
-
-    call this%TDarkEnergyEqnOfState%ReadParams(Ini)
-    this%cs2_lam = Ini%Read_Double('cs2_lam', 1.d0)
-    if (this%cs2_lam /= 1._dl) error stop 'cs2_lam not supported by PPF model'
-
-    end subroutine TDarkEnergyPPF_ReadParams
-
-    function TDarkEnergyPPF_PythonClass()
-    character(len=:), allocatable :: TDarkEnergyPPF_PythonClass
-
-    TDarkEnergyPPF_PythonClass = 'DarkEnergyPPF'
-
-    end function TDarkEnergyPPF_PythonClass
 
     subroutine TDarkEnergyPPF_SelfPointer(cptr, P)
     use iso_c_binding

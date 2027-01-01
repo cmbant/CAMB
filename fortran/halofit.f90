@@ -119,7 +119,6 @@
     procedure :: GetRatiosWithAndWithoutFeedback => THalofit_GetRatiosWithAndWithoutFeedback
     procedure :: halofit
     procedure :: HMcode
-    procedure, nopass :: PythonClass => THalofit_PythonClass
     procedure, nopass :: SelfPointer => THalofit_SelfPointer
     end type
 
@@ -206,13 +205,6 @@
     end type HM_tables
 
     contains
-
-    function THalofit_PythonClass()
-    character(len=:), allocatable :: THalofit_PythonClass
-
-    THalofit_PythonClass = 'Halofit'
-
-    end function THalofit_PythonClass
 
     subroutine THalofit_SelfPointer(cptr, P)
     use iso_c_binding

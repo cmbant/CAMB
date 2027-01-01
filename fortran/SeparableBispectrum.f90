@@ -27,7 +27,7 @@
     use MpiUtils
     implicit none
 
-    integer, parameter :: max_bispectrum_deltas = 5, max_bispectrum_fields = 3, max_bispectra = 4
+    integer, parameter :: max_bispectrum_deltas = 5, max_bispectra = 4
 
     type TBispectrumParams
         logical :: do_lensing_bispectrum = .true.
@@ -50,13 +50,13 @@
     end type
 
     type TBispectrumResult
-        integer nbispectra, nfields, lmax
-        logical has_fisher, has_optimal_fisher, has_lensing_variance
-        real(dl) Fisher(max_bispectra, max_bispectra)
-        real(dl) OptimalFisher(max_bispectra, max_bispectra)
-        real(dl) Sigma(max_bispectra)
-        real(dl) OptimalSigma(max_bispectra)
-        real(dl) LensingFisherWithVariance
+        integer :: nbispectra = 0, nfields = 0, lmax = 0
+        logical :: has_fisher = .false., has_optimal_fisher = .false., has_lensing_variance = .false.
+        real(dl) :: Fisher(max_bispectra, max_bispectra) = 0
+        real(dl) :: OptimalFisher(max_bispectra, max_bispectra) = 0
+        real(dl) :: Sigma(max_bispectra) = 0
+        real(dl) :: OptimalSigma(max_bispectra) = 0
+        real(dl) :: LensingFisherWithVariance = 0
     end type
 
     ! Functions of l and comoving distance r that primordial bispectra are made from, for each field:
@@ -87,7 +87,7 @@
 
     type TBispectrumCalc
         integer :: nfields, lmin, lmax
-        integer :: nbispectra
+        integer :: nbispectra = 0
         ! Index of each type of bispectrum, or zero if not calculated (all but lensing are primordial)
         integer :: local_ix = 0, equil_ix = 0, ortho_ix = 0, lens_ix = 0
         real(dl) :: shape(num_shape_terms, max_bispectra) = 0 ! for each primordial bispectrum
@@ -121,23 +121,6 @@
 
     contains
 
-    subroutine Bispectrum_InitResult(Result)
-    type(TBispectrumResult) :: Result
-
-    Result%nbispectra = 0
-    Result%nfields = 0
-    Result%lmax = 0
-    Result%has_fisher = .false.
-    Result%has_optimal_fisher = .false.
-    Result%has_lensing_variance = .false.
-    Result%Fisher = 0
-    Result%OptimalFisher = 0
-    Result%Sigma = 0
-    Result%OptimalSigma = 0
-    Result%LensingFisherWithVariance = 0
-
-    end subroutine Bispectrum_InitResult
-
     pure logical function HasPrimordial(Params)
     ! Whether any primordial bispectrum is to be calculated
     type(TBispectrumParams), intent(in) :: Params
@@ -161,8 +144,7 @@
     integer, intent(in) :: l1, l2, lmax
     logical, intent(in) :: odd
 
-    CountL3 = max(0, (min(lmax, l1 + l2) - FirstL3(l1, l2, odd))/2 + 1)
-    if (FirstL3(l1, l2, odd) > min(lmax, l1 + l2)) CountL3 = 0
+    CountL3 = (min(lmax, l1 + l2) - FirstL3(l1, l2, odd) + 2)/2
 
     end function CountL3
 
@@ -1080,12 +1062,9 @@
     ThisParams = Params
     root = ''
     if (present(outroot)) root = trim(outroot)
-    call Bispectrum_InitResult(ThisResult)
 
     associate(CP => State%CP, nfields => ThisParams%nfields)
         Calc%nfields = nfields
-        Calc%nbispectra = 0
-        Calc%lens_ix = 0
         if (ThisParams%do_primordial_bispectrum) call AddPrimordial('fnl', shape_local, Calc%local_ix)
         if (ThisParams%do_equilateral_bispectrum) &
             call AddPrimordial('fnl_equil', shape_equilateral, Calc%equil_ix)
@@ -1364,35 +1343,13 @@
 
     end subroutine GetBispectrum
 
-    subroutine Bispectrum_SetDefParams(B)
-    type(TBispectrumParams) :: B
-
-    B%nfields = 2
-    B%Slice_Base_L = 0
-    B%ndelta = 0
-    B%DoFisher = .true.
-    B%FisherNoise = 0 ! 2d-4 !Planckish
-    B%FisherNoisePol = 4*B%FisherNoise
-    B%FisherNoiseFwhmArcmin = 7
-    B%FullOutputFile = '' ! quite large
-    B%SparseFullOutput = .false.
-    B%write_slices = .true.
-    B%do_lensing_bispectrum = .true.
-    B%do_primordial_bispectrum = .true.
-    B%do_equilateral_bispectrum = .false.
-    B%do_orthogonal_bispectrum = .false.
-    B%do_parity_odd = .false.
-    B%export_alpha_beta = .false.
-
-    end subroutine Bispectrum_SetDefParams
-
     subroutine Bispectrum_ReadParams(B, Ini)
     use IniObjects
-    type(TBispectrumParams) :: B
+    type(TBispectrumParams), intent(out) :: B
     type(TIniFile) :: Ini
     integer i
 
-    call Bispectrum_SetDefParams(B)
+    B%DoFisher = .true.
 
     B%do_lensing_bispectrum = Ini%Read_Logical('do_lensing_bispectrum', .false.)
     B%do_primordial_bispectrum = Ini%Read_Logical('do_primordial_bispectrum', .false.)

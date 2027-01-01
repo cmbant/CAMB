@@ -232,9 +232,8 @@
         real(dl), allocatable :: transfer_redshifts(:)
         integer :: PK_redshifts_index(max_transfer_redshifts)
 
-        ! C_L/PK not computed; initial power spectrum data, instead get Delta_q_l array
+        ! C_L, P(k) and sigma_8 not computed (no initial power spectrum needed), only the transfer functions
         logical :: OnlyTransfer = .false.
-        ! If true, sigma_8 is not calculated either]]
         logical :: HasScalarTimeSources = .false. ! No power spectra, only time transfer functions
 
         logical :: get_growth_sigma8 = .true.
@@ -354,12 +353,6 @@
 
     contains
 
-    function CAMBdata_PythonClass()
-    character(len=:), allocatable :: CAMBdata_PythonClass
-    CAMBdata_PythonClass = 'CAMBdata'
-
-    end function CAMBdata_PythonClass
-
     subroutine CAMBdata_SelfPointer(cptr, P)
     use iso_c_binding
     type(c_ptr) :: cptr
@@ -388,7 +381,6 @@
     real(dl) zpeak, sigma_z, zpeakstart, zpeakend
     type(TRedWin), pointer :: Win
     logical back_only
-    ! Constants in SI units
 
     global_error_flag = 0
 
@@ -794,6 +786,11 @@
             select type (Win => P%SourceWindows(i)%Window)
             class is (TGaussianSourceWindow)
                 if (Win%sigma <= 0) call GlobalError('GaussianSourceWindow sigma must be positive', &
+                    error_unsupported_params)
+            class is (TSplinedSourceWindow)
+                ! (either would otherwise stop the process)
+                if (.not. allocated(Win%Window) .or. Win%source_type == window_21cm) call GlobalError( &
+                    'SplinedSourceWindow needs a W(z) table to be set, and does not support 21cm', &
                     error_unsupported_params)
             end select
         end do
@@ -1776,6 +1773,7 @@
 
         ! Each block appends only values up to max_l; top always holds the nominal end of the last block,
         ! so once a block has been cut off at max_l the later blocks are empty.
+        ! lSampleBoost reduces the steps, and increases the number of them so that the ranges with small steps stay the same.
         lind = 0
         call AddRange(lmin, 10, 1)
 
@@ -1793,7 +1791,7 @@
 
             step = max(nint(5*AScale), 2)
             bot = 40
-            top = bot + step*10
+            top = bot + step*nint(10*Accuracy%lSampleBoost)
         else
             if (Accuracy%lSampleBoost > 1) then
                 call AddRange(11, 15, 1)
@@ -1802,7 +1800,7 @@
             end if
             step = max(nint(10*AScale), 3)
             bot = 15 + max(step/2, 2)
-            top = bot + step*7
+            top = bot + step*nint(7*Accuracy%lSampleBoost)
         end if
         call AddRange(bot, top, step)
 
@@ -1822,7 +1820,7 @@
         else
             step = max(nint(20*AScale), 4)
             bot = top + step
-            top = bot + step*2
+            top = bot + step*nint(2*Accuracy%lSampleBoost)
             call AddRange(bot, top, step)
             ! Not in flat case so interpolation table is the same when using lower l_max
             shift_penultimate = .not. State%flat .and. max_l <= lmin_log .and. top < max_l
@@ -1831,7 +1829,7 @@
                 step = max(nint(25*AScale), 4)
                 ! Get EE right around l=200 by putting extra point at 175
                 bot = top + step
-                top = bot + step
+                top = bot + step*nint(Accuracy%lSampleBoost)
                 call AddRange(bot, top, step)
             end if
 
@@ -2866,7 +2864,7 @@
     if (DebugMsgs) call WriteFormat('Window %d: tau1 = %f, tau2 = %f', ix, RedWin%tau_start, RedWin%tau_end)
     if (lens .and. norm /= 0) then
         RedWin%has_lensing_window = .true.
-        if (FeedbackLevel > 0) write(*, '(I1," Int W              = ",f9.6)') ix, norm
+        if (FeedbackLevel > 0) write(*, '(I0," Int W              = ",f9.6)') ix, norm
         win%awin_lens = win%awin_lens/norm
     end if
 
@@ -3832,7 +3830,7 @@
 
     nk = M%num_q_trans
     nz = State%CP%Transfer%PK_num_redshifts
-    if (nk /= size(PK, 1) .or. nz /= size(PK, 2)) call MpiStop('Trasfer_GetUnsplinedPower wrong size')
+    if (nk /= size(PK, 1) .or. nz /= size(PK, 2)) call MpiStop('Transfer_GetUnsplinedPower wrong size')
     h = State%CP%H0/100
 
     if (Transfer_HasCachedPower(State, s1, s2)) then
@@ -4228,20 +4226,14 @@
 
     end subroutine MatterPower21cm_k
 
-    ! JD 08/13 for nonlinear lensing of CMB + LSS compatibility
-    ! Changed input variable from itf to itf_PK because we are looking for the itf_PK'th
-    ! redshift in the PK_redshifts array.  The position of this redshift in the master redshift
-    ! array, itf, is given by itf = CP%Transfer%Pk_redshifts_index(itf_PK)
-    ! Also changed (CP%NonLinear/=NonLinear_None) to
-    ! CP%NonLinear/=NonLinear_none .and. CP%NonLinear/=NonLinear_Lens)
     subroutine Transfer_GetMatterPowerD(state, MTrans, outpower, itf_PK, minkh, dlnkh, npoints, var1, var2)
-    ! Allows for non-smooth priordial spectra
-    ! if CP%Nonlinear/ = NonLinear_none includes non-linear evolution
+    ! itf_PK is the index of the redshift in CP%Transfer%PK_redshifts
+    ! Allows for non-smooth primordial spectra, and includes non-linear evolution if CP%NonLinear is set for P(k)
     ! Get total matter power spectrum at logarithmically equal intervals dlnkh of k/h starting at minkh
     ! in units of (h Mpc^{-1})^3.
-    ! Here there definition is < Delta^2(x) > = 1/(2 pi)^3 int d^3k P_k(k)
+    ! Here the definition is < Delta^2(x) > = 1/(2 pi)^3 int d^3k P_k(k)
     ! We are assuming that Cls are generated so any baryonic wiggles are well sampled and that matter power
-    ! sepctrum is generated to beyond the CMB k_max
+    ! spectrum is generated to beyond the CMB k_max
     class(CAMBdata), target :: state
     type(MatterTransferData), intent(in) :: MTrans
 
@@ -4328,7 +4320,7 @@
 
     if (lastix <= npoints) then
         ! Do linear extrapolation in the log
-        ! Obviouly inaccurate, non-linear etc, but OK if only using in tails of window functions
+        ! Obviously inaccurate, non-linear etc, but OK if only using in tails of window functions
         if (lastix - firstix >= 2) then
             ! Continue the line through the last two output points inside the computed k range
             do il = lastix, npoints
@@ -4577,31 +4569,19 @@
 
     end subroutine Transfer_SaveToFiles
 
-    subroutine Transfer_SaveMatterPower(MTrans, State, FileNames, all21cm)
+    subroutine Transfer_SaveMatterPower(MTrans, State, FileNames)
     use constants
     ! Export files of total  matter power spectra in h^{-1} Mpc units, against k/h.
     type(MatterTransferData), intent(in) :: MTrans
     type(CAMBdata), target :: State
     character(len=Ini_max_string_len), intent(in) :: FileNames(*)
-    character(len=name_tag_len) :: columns(3)
+    character(len=name_tag_len), parameter :: columns(1) = ['P']
     real(dl), pointer :: ratio(:, :)
-    integer itf, i, unit
+    integer itf, i, unit, itf_PK
     integer points
-    real(dl), allocatable :: outpower(:, :)
+    real(dl), allocatable :: outpower(:)
     real(dl), parameter :: minkh = 1.e-4_dl, dlnkh = 0.02_dl
     type(MatterPowerData) :: PK_data
-    integer ncol
-    logical, intent(in), optional :: all21cm
-    logical all21
-    ! JD 08/13 Changes in here to PK arrays and variables
-    integer itf_PK
-
-    all21 = DefaultFalse(all21cm)
-    if (all21) then
-        ncol = 3
-    else
-        ncol = 1
-    end if
 
     do itf = 1, State%CP%Transfer%PK_num_redshifts
         if (FileNames(itf) /= '') then
@@ -4609,54 +4589,31 @@
                 itf_PK = State%PK_redshifts_index(itf)
 
                 points = MTrans%num_q_trans
-                allocate(outpower(points, ncol))
+                allocate(outpower(points))
 
-                ! Sources
-                if (all21) then
-                    call Transfer_Get21cmPowerData(MTrans, State, PK_data, itf_PK)
+                call Transfer_GetMatterPowerData(State, MTrans, PK_data, itf_PK)
+                if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
+                    ratio => Transfer_GetNonLinRatios(State, transfer_power_var, transfer_power_var)
                     if (global_error_flag /= 0) return
-                else
-                    call Transfer_GetMatterPowerData(State, MTrans, PK_data, itf_PK)
-                    ! JD 08/13 for nonlinear lensing of CMB + LSS compatibility
-                    ! Changed (CP%NonLinear/=NonLinear_None) to CP%NonLinear/=NonLinear_none
-                    ! .and. CP%NonLinear/=NonLinear_Lens)
-                    if (State%CP%NonLinear /= NonLinear_none .and. State%CP%NonLinear /= NonLinear_Lens) then
-                        ratio => Transfer_GetNonLinRatios(State, transfer_power_var, transfer_power_var)
-                        if (global_error_flag /= 0) return
-                        PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + 2*log(ratio(:, itf_PK))
-                        call MatterPowerdata_getsplines(PK_data)
-                    end if
+                    PK_data%matpower(:, 1) = PK_data%matpower(:, 1) + 2*log(ratio(:, itf_PK))
+                    call MatterPowerdata_getsplines(PK_data)
                 end if
+                outpower = exp(PK_data%matpower(:, 1))
 
-                outpower(:, 1) = exp(PK_data%matpower(:, 1))
-                ! Sources
-                if (all21) then
-                    outpower(:, 3) = exp(PK_data%vvpower(:, 1))
-                    outpower(:, 2) = exp(PK_data%vdpower(:, 1))
-
-                    outpower(:, 1) = outpower(:, 1)/1d10*const_pi*const_twopi/MTrans%TransferData(Transfer_kh, :, 1)**3
-                    outpower(:, 2) = outpower(:, 2)/1d10*const_pi*const_twopi/MTrans%TransferData(Transfer_kh, :, 1)**3
-                    outpower(:, 3) = outpower(:, 3)/1d10*const_pi*const_twopi/MTrans%TransferData(Transfer_kh, :, 1)**3
-                end if
-
-                columns = ['P   ', 'P_vd', 'P_vv']
-                unit = open_file_header(FileNames(itf), 'k/h', columns(:ncol), 15)
+                unit = open_file_header(FileNames(itf), 'k/h', columns, 15)
                 do i = 1, points
-                    write(unit, '(*(E15.6))') MTrans%TransferData(Transfer_kh, i, 1), outpower(i, :)
+                    write(unit, '(*(E15.6))') MTrans%TransferData(Transfer_kh, i, 1), outpower(i)
                 end do
                 close(unit)
             else
-                if (all21) stop 'Transfer_SaveMatterPower: if output all assume not interpolated'
                 points = log(MTrans%TransferData(Transfer_kh, MTrans%num_q_trans, itf)/minkh)/dlnkh + 1
-                allocate(outpower(points, 1))
-                call Transfer_GetMatterPowerD(State, MTrans, outpower(:, 1), itf, minkh, dlnkh, points)
+                allocate(outpower(points))
+                call Transfer_GetMatterPowerD(State, MTrans, outpower, itf, minkh, dlnkh, points)
                 if (global_error_flag /= 0) return
 
-                columns(1) = 'P'
-                unit = open_file_header(FileNames(itf), 'k/h', columns(:1), 15)
-
+                unit = open_file_header(FileNames(itf), 'k/h', columns, 15)
                 do i = 1, points
-                    write(unit, '(*(E15.6))') minkh*exp((i - 1)*dlnkh), outpower(i, 1)
+                    write(unit, '(*(E15.6))') minkh*exp((i - 1)*dlnkh), outpower(i)
                 end do
                 close(unit)
             end if

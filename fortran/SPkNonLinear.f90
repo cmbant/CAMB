@@ -96,7 +96,6 @@
     procedure :: GetNonLinRatios => TSPkNonLinear_GetNonLinRatios
     procedure :: GetNonLinRatios_All => TSPkNonLinear_GetNonLinRatios_All
     procedure :: HasVelocities => TSPkNonLinear_HasVelocities
-    procedure, nopass :: PythonClass => TSPkNonLinear_PythonClass
     procedure, nopass :: SelfPointer => TSPkNonLinear_SelfPointer
     procedure, private :: ValidateConfig => TSPkNonLinear_ValidateConfig
     end type TSPkNonLinear
@@ -169,13 +168,6 @@
     sup = max(SPk_min_suppression, x0 - (x0 - x1)*exp(-x2*fb))
 
     end function SPk_Suppression
-
-    function TSPkNonLinear_PythonClass()
-    character(len=:), allocatable :: TSPkNonLinear_PythonClass
-
-    TSPkNonLinear_PythonClass = 'SPkNonLinear'
-
-    end function TSPkNonLinear_PythonClass
 
     subroutine TSPkNonLinear_SelfPointer(cptr, P)
     use iso_c_binding

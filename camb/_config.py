@@ -19,8 +19,8 @@ class _config:
     # if True, the Fortran code prints warnings (e.g. low-resolution, narrow window, parameter sanity checks)
     print_fortran_warnings = import_property(c_bool, "config", "print_fortran_warnings")
 
-    enable_olver_map_integration = import_property(c_bool, "config", "enable_olver_map_integration")
-
+    # if True, non-flat models calculate Bessel functions directly rather than using the table of flat ones, for testing
+    # (much slower)
     enable_olver_source_integration = import_property(c_bool, "config", "enable_olver_source_integration")
 
     # evolve groups of neighbouring scalar k modes together, vectorizing over modes (False to evolve one at a time)
@@ -83,12 +83,7 @@ class _config:
             self.global_error_flag = 0
             if reference:
                 reference = f"Error in Fortran called from {reference}:\n"
-            else:
-                reference = ""
-            if err := config.global_error_message():
-                raise CAMBError(reference + f"{err}")
-            else:
-                raise CAMBError(reference + f"Error code: {code}")
+            raise CAMBError(reference + (self.global_error_message() or f"Error code: {code}"))
 
     def __repr__(self):
         s = ""
