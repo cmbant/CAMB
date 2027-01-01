@@ -48,8 +48,8 @@
     ! higher multipoles on l = 3 being that of a few damped modes u_j (complex)
     !   F_4 = Re sum_j u_j,   u_j' = k*(p_j u_j + r_j F_3) - opacity*u_j   (k times velocity for massive neutrinos)
     ! Each row is Re p_j, Im p_j, Re r_j, Im r_j, fitted to exact free streaming in flat models by
-    ! scripts/fit_hierarchy_modes.py, with T for intensity and neutrinos and E for polarization, and the number of modes.
-    ! The usual truncated hierarchies can be used instead, see GetNumEqns.
+    ! scripts/fit_hierarchy_modes.py, with T for intensity and neutrinos and E for polarization, and the number
+    ! of modes. The usual truncated hierarchies can be used instead, see GetNumEqns.
     ! See docs/changelog/2026-12-23-hierarchy-closure.md
     real(dl), parameter :: tail_T3(4, 3) = reshape([ &
         -0.89885080_dl, 0.69178095_dl, 0.49426011_dl, -0.87260372_dl, &
@@ -128,7 +128,8 @@
         ! nvar  - number of scalar (tensor) equations for this k
         integer nvar, nvart, nvarv
 
-        ! Maximum multipoles for the various hierarchies; if using modes for l > 3 (tail_* > 0), 3 + twice the number of modes
+        ! Maximum multipoles for the various hierarchies; if using modes for l > 3 (tail_* > 0), 3 + twice
+        ! the number of modes
         integer lmaxg, lmaxnr, lmaxnu, lmaxgpol, MaxlNeeded
         integer tail_g, tail_pol, tail_nu ! number of damped modes for photons, polarization, neutrinos
         integer :: tail_nu_tau(max_nu) = 0 ! same for each massive neutrino eigenstate at time being integrated
@@ -466,7 +467,7 @@
 
     if (.not. EV%high_ktau_neutrino_approx .and. .not. EV%no_nu_multpoles) then
         nu_boost = max(CP%Accuracy%lAccuracyBoost, 0.5_dl)
-        ! (the error in the matter power at high k oscillates with this time, so do not change it while using the same modes)
+        ! (the error in the matter power at high k oscillates with this time, so keep it while using the same modes)
         if (nu_boost > 1) nu_boost = max(nu_boost, 2._dl)
         sw%ktau = nu_approx_ktau*nu_boost/EV%k_buf
     end if
@@ -981,9 +982,9 @@
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
-            ! When massless neutrinos are a fluid, truncated hierarchies stay short, as reflections from longer ones change
-            ! the matter power at high k. Otherwise use the modes, or all the multipoles (also if neutrinos are still
-            ! free streaming at early outputs).
+            ! When massless neutrinos are a fluid, truncated hierarchies stay short, as reflections from longer ones
+            ! change the matter power at high k. Otherwise use the modes, or all the multipoles (also if neutrinos are
+            ! still free streaming at early outputs).
             short_nu = EV%high_ktau_neutrino_approx .and. EV%tail_nu == 0 .and. .not. &
                 (full_hierarchy_lmax > 0 .or. EV%EarlyOutput .or. CP%MassiveNuMethod == Nu_int)
             if (EV%lmaxnu_tau(nu_i) > 4 .and. .not. short_nu) then

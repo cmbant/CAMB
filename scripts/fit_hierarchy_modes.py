@@ -10,8 +10,9 @@ In flat space without scattering, with x = k*tau, the hierarchy is
 with c_l = (l+1)/(2l+1) for the intensity and neutrinos, and c_l = (l+3)(l-1)/((l+1)(2l+1)) for polarization (l >= 2). It is kept
 for l <= 3, with F_4 = Re sum_j u_j and u_j' = p_j u_j + r_j F_3. The complex constants p_j and r_j are fitted to make the response
 of the l <= 3 multipoles to sources at l <= 2 the same as for an infinite hierarchy, for all x up to 500 (up to 100
-for up to 4 intensity modes, which are for neutrinos: these only use them for x up to about 41, or 82 with 4). Both the response to
-instantaneous sources and its integral (for slowly varying sources) are fitted, minimizing approximately the largest error.
+for up to 4 intensity modes, which are for neutrinos: these only use them for x up to about 41, or 82 with 4).
+Both the response to instantaneous sources and its integral (for slowly varying sources) are fitted, minimizing
+approximately the largest error.
 The starting point is a rational approximation (AAA) of the Laplace transform of the response of F_4 to F_3.
 
 Usage: python fit_hierarchy_modes.py T|E number_of_modes   (needs scipy 1.15 or later; takes up to a minute or so)

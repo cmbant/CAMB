@@ -153,8 +153,8 @@
     real(dl) :: curved_k_radial
     integer :: curved_n_skip
 
-    ! Largest step of q*tau0 to integrate the C_l of the CMB. The integrand has period at least pi/tau0, and the integral is
-    ! accurate for any smaller step (aliasing starts at the period), so this is 0.84 of it.
+    ! Largest step of q*tau0 to integrate the C_l of the CMB. The integrand has period at least pi/tau0, and the
+    ! integral is accurate for any smaller step (aliasing starts at the period), so this is 0.84 of it.
     ! (primordial power oscillating in k faster than cos(6000*k), for k in 1/Mpc, needs IntkAccuracyBoost > 1)
     real(dl), parameter :: max_dk_tau0 = 2.625_dl
     ! x for each multipole sample below which j_l(x) is negligible
@@ -1979,10 +1979,10 @@
     end subroutine SetkValuesForInt
 
     subroutine SetClosedGrid(R, dlnk, dk0, k_ramp, dk, q_max)
-    ! Replace the points R up to q_max for closed models, where C_l is a sum over integer nu = q*(curvature radius) >= 3. All
-    ! of these are used where other models have smaller steps than that. The larger steps then increase smoothly as in other
-    ! models, and need not be integers: transfer functions oscillate as cos(nu*chi) with chi < pi/2, so the sum is the same as
-    ! the integral over nu.
+    ! Replace the points R up to q_max for closed models, where C_l is a sum over integer nu = q*(curvature radius),
+    ! nu >= 3. All of these are used where other models have smaller steps than that. The larger steps then increase
+    ! smoothly as in other models, and need not be integers: transfer functions oscillate as cos(nu*chi) with
+    ! chi < pi/2, so the sum is the same as the integral over nu.
     type(TRanges), intent(inout) :: R
     real(dl), intent(in) :: dlnk, dk0, k_ramp, dk, q_max
     real(dl), parameter :: max_chi = 1.35_dl ! only use integers in more closed models, with sources near chi = pi/2
@@ -3108,7 +3108,7 @@
             n1 = LastStepAbove(x_max) + 1
         n2 = LastStepAbove(nonflat_x_start(j))
         n_resume = 0
-        ! Whether only integrating scalar T and E sources, as lensing uses all times unless with the Limber approximation
+        ! Whether only integrating scalar T and E sources, as lensing uses all times unless using Limber
         only_scalar_T_E = CP%WantScalars .and. (limber .or. .not. lensing)
         if (only_scalar_T_E .and. IV%q > curved_k_radial .and. n1 <= curved_n_skip .and. n2 > curved_n_skip) then
             sin_chi = (l + 0.5_dl)/(sqrt(IV%q**2 - curved_k_radial**2)*State%curvature_radius)

@@ -3126,9 +3126,9 @@
     ! Whether the only sources are for the CMB and lensing, and vary smoothly at late times except around reionization
     class(CAMBdata), intent(in) :: State
     real(dl), parameter :: min_dark_energy_step = 100._dl
-    ! Largest tau0/(curvature radius) for closed and open models. In very closed models the distance to last scattering is
-    ! small, so the CMB is from much higher k, where the late ISW effect can be important. Very open models do not use
-    ! OlverMap (which prevents aliasing with long steps).
+    ! Largest tau0/(curvature radius) for closed and open models. In very closed models the distance to last scattering
+    ! is small, so the CMB is from much higher k, where the late ISW effect can be important. Very open models do not
+    ! use OlverMap (which prevents aliasing with long steps).
     real(dl), parameter :: max_closed_chi = 1.2_dl, max_open_chi = 2.6_dl
 
     SmoothLateSources = State%CP%WantScalars .and. .not. State%CP%WantTensors .and. &

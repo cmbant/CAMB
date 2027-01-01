@@ -3,11 +3,11 @@
     ! that define the integer parameter W, the number of modes; y(m, i) is variable i of mode m.
 
     subroutine HigherMultipoles(nmode, modes, lmax, down, up, v, scatter, cot, spin, y, yprime)
-    ! Derivatives of the l >= 3 multipoles, where y starts at l = 2 and yprime at l = 3. If nmode > 0, l > 3 is replaced by
-    ! nmode damped modes u_j (see equations.f90), with y the real and imaginary parts of each u_j after l = 3, and constants
-    ! modes = EV%tail_modes for this species. Otherwise the hierarchy up to lmax, truncated using the free-streaming solution.
-    ! down and up are the coefficients of the l - 1 and l + 1 multipoles, v the velocity (1 if massless), scatter the
-    ! scattering rate, cot is 1/tau in flat models, and spin is 2 for polarization.
+    ! Derivatives of the l >= 3 multipoles, where y starts at l = 2 and yprime at l = 3. If nmode > 0, l > 3 is replaced
+    ! by nmode damped modes u_j (see equations.f90), with y the real and imaginary parts of each u_j after l = 3, and
+    ! constants modes = EV%tail_modes for this species. Otherwise the hierarchy up to lmax, truncated using the
+    ! free-streaming solution. down and up are the coefficients of the l - 1 and l + 1 multipoles, v the velocity (1 if
+    ! massless), scatter the scattering rate, cot is 1/tau in flat models, and spin is 2 for polarization.
     integer, intent(in) :: nmode, lmax, spin
     real(dl), intent(in) :: modes(W, 4, *), down(W, *), up(W, *), v, scatter, cot
     real(dl), intent(in) :: y(W, 2:lmax)

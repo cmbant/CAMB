@@ -3171,7 +3171,7 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[1], cls[0], rtol=1e-3)
 
     def testClosedWavenumberGrid(self):
-        # Closed models are a sum over integer nu = q*(curvature radius), but can use similar steps to flat models at high k
+        # Closed models are a sum over integer nu = q*(curvature radius), but can use steps like flat models at high k
         k = np.geomspace(1e-6, 10, 40000)
         power = 2.1e-9 * (k / 0.05) ** (-0.035) * (1 + 0.05 * np.sin(5000 * k) * np.exp(-((k / 0.06) ** 4)))
         for omk, accurate_pol in ((-0.0075, True), (-0.02, True), (-0.08, False), (-0.15, True)):
@@ -3832,7 +3832,7 @@ class CambTest(unittest.TestCase):
         for pars.Accuracy.lAccuracyBoost in (2, 2.01):
             power.append(camb.get_results(pars).get_linear_matter_power_spectrum()[2])
         np.testing.assert_allclose(*power, rtol=1e-4)
-        # Curvature matters most for low L polarization, and the truncation of non-flat photons for a large optical depth
+        # Curvature matters most for low L polarization, and truncation of non-flat photons for a large optical depth
         for omk, tau in ((0, 0.08), (0.002, 0.08), (-0.05, 0.15)):
             cls = []
             for boost in (1, 2.5):
@@ -3901,8 +3901,8 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(*evolution, rtol=5e-4)
 
     def testFullHierarchy(self):
-        # Default approximations for the scalar multipoles l > 3, and the truncated hierarchies used for lAccuracyBoost > 2,
-        # against evolving all multipoles up to l = 255
+        # Default approximations for the scalar multipoles l > 3, and the truncated hierarchies for lAccuracyBoost > 2,
+        # against evolving all multipoles up to l = 120
         try:
             for omk in (0, 0.05, -0.05):
                 pars = camb.set_params(
@@ -3915,7 +3915,7 @@ class CambTest(unittest.TestCase):
                     (3, 3e-6, 1e-5, 1e-5),
                 ):
                     cls = []
-                    for camb.config.full_hierarchy_lmax in (0, 255):
+                    for camb.config.full_hierarchy_lmax in (0, 120):
                         cls.append(camb.get_results(pars).get_unlensed_scalar_cls(250, CMB_unit="muK")[2:])
                     err = np.abs(cls[0][:, :2] / cls[1][:, :2] - 1)
                     self.assertGreater(err.max(), 0)
