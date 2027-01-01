@@ -15,7 +15,9 @@ Check the version using "gfortran --version".
 If you do not have a suitable Fortran compiler, you can get one as follows:
 
 :Mac:
-    Download the `binary installation <https://gcc.gnu.org/wiki/GFortranBinaries>`_
+    With `Homebrew <https://brew.sh>`_, use "brew install gcc" (which includes gfortran), or download a
+    `binary installation <https://gcc.gnu.org/wiki/GFortranBinaries>`_. You also need the Xcode command line tools
+    ("xcode-select --install").
 :Windows:
     Download gfortran as part of `MinGW-w64 <https://sourceforge.net/projects/mingw-w64/files>`_ (select x86_64 option in the installation program)
     or get latest from niXman on `GitHub <https://github.com/niXman/mingw-builds-binaries/releases>`_ (e.g. x86_64-13.2.0-release-win32-seh-msvcrt-rt_v11-rev1)
@@ -68,6 +70,9 @@ In the main CAMB source root directory, to re-build the Fortran binary including
 pulled or local changes use::
 
     python setup.py make
+
+This needs ``setuptools`` to be installed in the Python environment. Environments made by ``uv venv``, or by ``venv``
+with Python 3.12 or later, do not include it, so first use ``uv pip install setuptools`` or ``pip install setuptools``.
 
 This will also work on Windows as long as you have MinGW-w64 installed under Program Files as described above.
 
