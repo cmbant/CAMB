@@ -878,6 +878,7 @@
     integer neq, maxeq, nu_i
     real(dl) nu_l_accuracy_boost
     integer accurate_nu_factor ! more neutrino multipoles for accurate_massive_neutrinos
+    logical short_nu
 
     neq = basic_num_eqns
     maxeq = neq
@@ -970,14 +971,19 @@
                 *nu_l_accuracy_boost), EV%lmaxnu), 3)
             if (EV%high_ktau_neutrino_approx) then
                 EV%lmaxnu_tau(nu_i) = min(EV%lmaxnu_tau(nu_i), &
-                    int(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor)
+                    ceiling(lmaxnu_high_ktau*nu_l_accuracy_boost)*accurate_nu_factor)
             else if (EV%nu_nonrelativistic(nu_i)) then
                 EV%lmaxnu_tau(nu_i) = min(EV%lmaxnu_tau(nu_i), &
                     nint(4*nu_l_accuracy_boost)*accurate_nu_factor)
             end if
             if (State%nu_masses(nu_i) > 5000 .and. CP%Transfer%high_precision) &
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu_tau(nu_i)*2 ! megadamping
-            if (EV%lmaxnu_tau(nu_i) > 4) then
+            ! When massless neutrinos are a fluid, truncated hierarchies stay short, as reflections from longer ones change
+            ! the matter power at high k. Otherwise use the modes, or all the multipoles (also if neutrinos are still
+            ! free streaming at early outputs).
+            short_nu = EV%high_ktau_neutrino_approx .and. EV%tail_nu == 0 .and. .not. &
+                (full_hierarchy_lmax > 0 .or. EV%EarlyOutput .or. CP%MassiveNuMethod == Nu_int)
+            if (EV%lmaxnu_tau(nu_i) > 4 .and. .not. short_nu) then
                 EV%tail_nu_tau(nu_i) = EV%tail_nu
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu
             else
@@ -1225,7 +1231,9 @@
         EV%tail_g = 0
         EV%tail_pol = 0
         EV%tail_nu = 0
-        if (full_hierarchy_lmax <= 0 .and. l_accuracy_boost <= 2) then
+        ! (the truncation is inaccurate for a 21cm line, which is emitted long after last scattering)
+        if (full_hierarchy_lmax <= 0 .and. &
+            (l_accuracy_boost <= 2 .or. CP%Do21cm .and. CP%SourceTerms%line_reionization)) then
             ! Use the damped modes instead, which neglect curvature. This is important for the photon intensity, but
             ! for neutrinos only affects their own perturbations, if they are massless.
             extra_modes = merge(1, 0, l_accuracy_boost > 1)

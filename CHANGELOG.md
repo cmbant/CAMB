@@ -12,8 +12,8 @@ see the GitHub history, and the notes under `docs/changelog/` for tuning, valida
 - Non-flat models are 1.4-2 times faster on one thread (closed models most), from fewer time steps in the line of sight integrals, similar
   wavenumber sampling to flat models in closed models, and simpler multipole hierarchies. The TT and EE errors in closed models from
   the sampling in wavenumber are also smaller (they were up to 1e-3).
-- `lAccuracyBoost` above 1 uses one more damped mode for each of the scalar hierarchies, and above 2 truncated hierarchies with length
-  proportional to it, which gives an independent check of their accuracy. `camb.config.full_hierarchy_lmax` sets the length for testing.
+- `lAccuracyBoost` above 1 uses one more damped mode for the scalar hierarchies that use them, and above 2 truncated hierarchies with length
+  proportional to it, which gives an independent check of their accuracy (except with `line_reionization`). `camb.config.full_hierarchy_lmax` sets the length for testing.
 
 ## Changes in 2.1.0
 

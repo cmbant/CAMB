@@ -44,19 +44,15 @@ sourced.
 
 These are errors in the response to an instantaneous unit source. For polarization, 3 modes give 0.0001.
 
-By default there are 5 modes for photons and 3 for polarization and neutrinos (6 for neutrinos if transfer functions or time evolution are
-wanted before the end of recombination, when free-streaming neutrino perturbations are larger). There is one more
-of each if `lAccuracyBoost > 1`. This replaces the hierarchy lengths that depended on `k` and on the accuracy settings.
+By default there are 5 modes for photons and 3 for polarization and neutrinos, and one more of each if `1 < lAccuracyBoost <= 2`. There are
+always 6 for neutrinos if transfer functions or time evolution are wanted before the end of recombination, when free-streaming neutrino
+perturbations are larger. This replaces the hierarchy lengths that depended on `k` and on the accuracy settings.
 `AccuratePolarization` and `AccurateReionization` no longer change them.
 
 The modes neglect curvature, which changes the equations by terms of order `l^2/(k*R)^2`, where `R` is the curvature radius. This
-affects EE at `l < 30`, most for nearly flat models: using the modes for `k*R > 100` gives errors of 1e-3 for `omk = 0.002`. The
-previous truncation is therefore still used for `k*R < 400`. There the neutrino hierarchy is evolved to `l = 26`, so that reflections do not
-return before the neutrinos become a fluid. Massive neutrinos also use it when no more than 4 multipoles
-are needed, starting from `F_4` given by the modes.
-
-(Since changed: non-flat models use the modes for all `k`, except for the photon intensity, which has a truncated hierarchy with `l <= 30`.
-With `lAccuracyBoost > 2` all the hierarchies are truncated instead. See `perturbation_approximations.tex`.)
+mostly affects the photon intensity, and hence EE at `l < 30`, so in non-flat models that has the previous truncation with `l <= 30` instead.
+Massive neutrinos also use it when no more than 4 multipoles are needed, starting from `F_4` given by the modes. With `lAccuracyBoost > 2`
+all the hierarchies are truncated. See `perturbation_approximations.tex`.
 
 The massless neutrino fluid approximation is now used after `k*tau = 41` in all cases, rather than 20 without
 `high_precision`. It was the main remaining error in the lensing potential. Tensor modes are not changed.
