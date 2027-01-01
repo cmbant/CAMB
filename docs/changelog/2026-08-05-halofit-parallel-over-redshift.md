@@ -1,5 +1,8 @@
 # Parallelize halofit/HMcode over redshift
 
+**Later changes:** HMcode now takes about 0.3 ms per redshift, so the parallel regions inside each redshift (used for a single
+redshift) are removed, and `halomod_init` is replaced by `fill_halo_tables` and `set_HMcode_version`.
+
 ## Summary
 
 `GetNonLinRatios` receives all the matter power redshifts in one call, and the redshifts are
