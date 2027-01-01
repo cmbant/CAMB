@@ -106,7 +106,8 @@ The advantage of the new method is therefore smaller errors for the same time, b
   recombination. Now the floor of the norm is `min(1, max(1e-4, 0.3*(k*tau)**2))`, and the 2 Mpc limit is not needed. (It is
   kept for isocurvature initial conditions, where the perturbations of interest can be tiny compared to the initial ones, and
   for dark energy models without smooth evolution, where steps are also limited to 20 Mpc at all times as before. A
-  limit of 30 Mpc gives errors of 2.6e-4 in the matter power at some `k` with `EarlyQuintessence`.)
+  limit of 30 Mpc gives errors of 2.6e-4 in the matter power at some `k` with `EarlyQuintessence`. That now has steps limited relative
+  to the conformal time instead, using its largest oscillation rate, as for PPF below.)
 - **Tabulated `w(a)`.** The short steps for models without smooth evolution were also used for any table, so a table of the same
   `w0`, `wa` took twice as long. Now the longest step is calculated from the table, as the shortest step in `log(a)` with
   `abs(Omega_de(a)*d^2w/dlog(a)^2)*dlog(a)**2 = 0.02` (but not less than 20 Mpc), and similarly for `dw/dlog(a)` at the start of the
@@ -219,7 +220,7 @@ maximum error in the unlensed TT, TE and EE for `L < 2500` compared to the stiff
 ### Tensors
 
 Tensors also use `RungeKutta75`, with a tolerance 10 times smaller, interpolated outputs, and steps limited to 5% of the
-conformal time (the large-scale polarization is small compared to the tolerance). Maximum fractional errors from the time
+conformal time after tight coupling (the large-scale polarization is small compared to the tolerance). Maximum fractional errors from the time
 integration, and the total time for tensors only with one thread:
 
 | | Evaluations | Time (ms) | TT | EE | BB |

@@ -921,7 +921,6 @@
     real(dl) amin, q_switch_lowk, q_switch_lowk1, q_switch_osc, q_switch_highk
     real(dl), dimension(:), allocatable :: q_transfer
     type(MatterTransferData), pointer :: MT
-    real(dl) k_per_logint
 
     MT => State%MT
     if (CP%Transfer%kmax < 1e-4_dl) then
@@ -934,33 +933,25 @@
         ! Linear spacing for horizon scales and first few baryon oscillations
         ! Log spacing for last few oscillations
         ! large log spacing for small scales
-        ! All have at least k_per_logint steps per log k
 
         boost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TransferkBoost
-        k_per_logint = CP%Transfer%k_per_logint
         if (CP%Transfer%high_precision) boost = boost*1.5
 
         ! cap at kmax: InitVars starts the thermal history at GetTauStart(1.05*kmax) when no C_l are wanted
         q_switch_lowk1 = min(CP%Transfer%kmax, 0.7/State%taurst)
-        dlog_lowk1 = max(2*boost, k_per_logint)
+        dlog_lowk1 = 2*boost
 
         q_switch_lowk = min(CP%Transfer%kmax, 8/State%taurst)
-        dlog_lowk = max(8*boost*2.5, k_per_logint)
+        dlog_lowk = 8*boost*2.5
 
         q_switch_osc = min(CP%Transfer%kmax, 30/State%taurst)
         d_osc = 200*boost*1.8
 
-        if (CP%Transfer%k_per_logint > 0) then
-            ! only keep linear steps where smaller than needed for k_per_logint
-            q_switch_lowk = min(q_switch_osc, max(q_switch_lowk, &
-                1/d_osc/(exp(1./k_per_logint) - 1)))
-        end if
-
-        dlog_osc = max(17*boost, k_per_logint)
+        dlog_osc = 17*boost
         q_switch_highk = min(CP%Transfer%kmax, 90/State%taurst)
 
         ! Then up to kmax
-        dlog_highk = max(3*boost, k_per_logint)
+        dlog_highk = 3*boost
 
         amin = 5e-5_dl
 
@@ -983,7 +974,7 @@
         end if
 
         ! The segments below each add at most one point more than their share of the log range
-        nq = int(log(max(CP%Transfer%kmax, amin)/amin)*max(d_osc, k_per_logint)) + 6 + nlow
+        nq = int(log(max(CP%Transfer%kmax, amin)/amin)*d_osc) + 6 + nlow
         allocate(q_transfer(nq))
 
         do q_ix = 1, nlow

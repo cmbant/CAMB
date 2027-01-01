@@ -1632,6 +1632,12 @@ class CambTest(unittest.TestCase):
         np.testing.assert_allclose(cls[0], cls[1], rtol=1e-3)
         np.testing.assert_allclose(cls[0][[0, 78, 298], 2], [1.86194e-03, 5.81528e-06, 6.21518e-08], rtol=3e-3)
         np.testing.assert_allclose(cls[0][[0, 78, 298], 0], [5.23321e01, 1.51289e-02, 8.72526e-06], rtol=3e-3)
+        # lighter neutrinos use the massless multipoles, but have less stress once non-relativistic
+        pars_light = camb.set_params(
+            H0=67, mnu=1.2, num_massive_neutrinos=3, r=0.1, WantScalars=False, WantTensors=True, lmax=400
+        )
+        BB = camb.get_results(pars_light).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[[2, 80], 2]
+        np.testing.assert_allclose(BB, [1.98757e-03, 5.89109e-06], rtol=2e-3)
         # hierarchy ending at the quadrupole
         pars.set_accuracy(lAccuracyBoost=0.1)
         cls = camb.get_results(pars).get_tensor_cls(400, CMB_unit="muK", raw_cl=True)[2:, :3]
@@ -3862,6 +3868,26 @@ class CambTest(unittest.TestCase):
             value = camb.get_background(pars).get_time_evolution(q, [eta], [var], lAccuracyBoost=boost)[0, 0]
             np.testing.assert_allclose(value, expected, rtol=1e-3, err_msg=f"{var}, omk = {omk}, mnu = {mnu}")
 
+        # Photons long after recombination, without reflections from the end of the hierarchy
+        pars = camb.set_params(H0=67.5, ombh2=0.0223, omch2=0.12, mnu=0.06, tau=0.06, WantCls=False)
+        pars.DoLateRadTruncation = False
+        data = camb.get_background(pars)
+        args = 0.05, np.linspace(2500, 3000, 100), ["delta_photon", "pi_photon"]
+        photons = data.get_time_evolution(*args)
+        pars.set_matter_power(redshifts=[0], kmax=0.5, silent=True)
+        delta_nu = [camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu")]
+        try:
+            camb.config.full_hierarchy_lmax = 255
+            reference = data.get_time_evolution(*args)
+            # also replaces the short hierarchies of non-relativistic neutrinos
+            camb.config.full_hierarchy_lmax = 120
+            delta_nu.append(camb.get_results(pars).get_matter_transfer_data().transfer_z("delta_nu"))
+        finally:
+            camb.config.full_hierarchy_lmax = 0
+        self.assertLess(np.max(np.std(photons - reference, axis=0) / np.std(reference, axis=0)), 1e-5)
+        err = np.max(np.abs(delta_nu[0] / delta_nu[1] - 1))
+        self.assertTrue(2e-4 < err < 3e-3, err)
+
         # Massive neutrinos when changing to shorter hierarchies as they become non-relativistic, most sensitive for isocurvature
         transfers = []
         for boost in (1, 4):
@@ -3912,8 +3938,8 @@ class CambTest(unittest.TestCase):
                 pars.Accuracy.IntTolBoost = 3
                 for pars.Accuracy.lAccuracyBoost, tol_TT, tol_low_EE, tol_EE in (
                     (1, 1e-4, 3e-4, 1.5e-4),
-                    (2, 1e-5, 2e-4, 3e-5),
-                    (3, 3e-6, 1e-5, 1e-5),
+                    (2, 2e-5, 2e-4, 3e-5),
+                    (3, 1.5e-5, 3e-5, 1e-5),  # mostly from short hierarchies for non-relativistic neutrinos
                 ):
                     cls = []
                     for camb.config.full_hierarchy_lmax in (0, 120):

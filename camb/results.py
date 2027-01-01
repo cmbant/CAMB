@@ -662,7 +662,8 @@ class CAMBdata(F2003Class):
 
         The photon and massless neutrino perturbations are approximated well after recombination on scales inside the
         horizon (their anisotropic stress is then zero); set ``DoLateRadTruncation=False`` in the parameters if these are
-        needed accurately.
+        needed accurately. The photon hierarchy is then long enough for the times requested, up to a maximum that limits
+        the accuracy more than about 500/k after recombination (to around 1% for the density, when it is tiny).
 
         With ``Do21cm=True``, ``delta_photon``, ``delta_neutrino`` and ``delta_nu`` are instead the 21cm monopole,
         velocity and matter temperature sources (see :ref:`transfer-variables`).

@@ -118,7 +118,7 @@
         integer Ts_ix ! index of Delta_{T_s}
 
         integer r_ix ! Index of the massless neutrino hierarchy
-        integer g_ix ! Index of the photon neutrino hierarchy
+        integer g_ix ! Index of the photon hierarchy
 
         integer q_ix ! index into q_evolve array that gives the value q
         logical TransferOnly
@@ -146,7 +146,7 @@
         logical has_nu_relativistic
 
         ! True for eigenstates evolved as a fluid instead of a momentum hierarchy, and the times to switch to it
-        ! (see SwitchToNuFluid)
+        ! (see SetNuFluidVariables)
         logical nu_fluid(max_nu)
         real(dl) NuFluidTime(max_nu)
         ! Time when acoustic oscillations have been erased by diffusion, so the radiation is no longer evolved
@@ -173,7 +173,7 @@
         integer lmaxnu_tau(max_nu) ! lmax for massive neutinos at time being integrated
         logical nu_nonrelativistic(max_nu)
 
-        integer E_ix, B_ix ! tensor polarizatisdon indices
+        integer E_ix, B_ix ! tensor polarization indices
 
         logical :: saha ! still high x_e
         logical :: evolve_TM ! \delta T_g evolved separately
@@ -307,11 +307,10 @@
 
     end subroutine SetActiveState
 
-    subroutine SetScalarRKSettings(EV, tau, tauend, ind, rk, tau_limit)
+    subroutine SetScalarRKSettings(EV, tau, tauend, rk, tau_limit)
     ! Step size and error settings for evolving the scalar equations (also for batches of modes, equations_batch.f90)
     type(EvolutionVars) EV
     real(dl), intent(in) :: tau, tauend
-    integer, intent(in) :: ind
     type(TRungeKutta75), intent(inout) :: rk
     ! Time the integrator may step to beyond the output time tauend, which is then interpolated
     real(dl), intent(in), optional :: tau_limit
@@ -319,7 +318,6 @@
     real(dl), parameter :: min_dark_energy_step = 20._dl
     real(dl) relaxation_rate
 
-    if (ind == 1) call rk%Restart()
     rk%max_relative_step = 0
     ! Perturbations are of order (k*tau)**2 outside the horizon, and are needed accurately relative to that
     rk%error_floor_k = EV%k_buf
@@ -379,7 +377,7 @@
     ! Time the integrator may step to beyond tauend, the result at tauend then being interpolated
     real(dl), intent(in), optional :: tau_limit
 
-    call SetScalarRKSettings(EV, tau, tauend, ind, rk, tau_limit)
+    call SetScalarRKSettings(EV, tau, tauend, rk, tau_limit)
     call RungeKutta75(EV, EV%ScalEqsToPropagate, derivs, tau, y, tauend, tol1, ind, rk, EV%nvar, w)
     if (ind == -3) call ScalarEvolutionError
 
@@ -440,12 +438,27 @@
 
     end function GetDampedTime
 
+    real(dl) function GetLatePhotTime(EV, k) result(tau)
+    ! Time when undamped photons are dropped with DoLateRadTruncation (after today if they are not). Not before the end
+    ! of recombination (taurend) even if the boost is less than one, and if there is little matter they matter for longer
+    type(EvolutionVars), intent(in) :: EV
+    real(dl), intent(in) :: k
+    real(dl) boost
+
+    tau = State%tau0 + 1
+    boost = GetLatePhotSwitchBoost()
+    if (.not. CP%WantCls .or. k >= late_phot_min_k*boost) &
+        tau = max(15/k*boost, State%taurend*max(1._dl, CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost), &
+        1.5_dl*EV%ThermoData%matter_verydom_tau)
+
+    end function GetLatePhotTime
+
     subroutine GetScalarSwitchTimes(EV, sw)
     ! Times of the next changes of approximation or variables for the scalar equations (sw%next the first)
     type(EvolutionVars) EV
     type(TScalarSwitchTimes), intent(out) :: sw
     integer nu_i
-    real(dl) switchBoost, latePhotSwitchBoost, nu_boost
+    real(dl) switchBoost, nu_boost
 
     sw%noSwitch = State%tau0 + 1
     switchBoost = CP%Accuracy%AccuracyBoost*CP%Accuracy%TimeSwitchBoost
@@ -466,7 +479,7 @@
     if (EV%evolve_baryon_cs .and. .not. EV%evolve_TM) sw%evolve_TM = EV%ThermoData%recombination_Tgas_tau
 
     if (.not. EV%high_ktau_neutrino_approx .and. .not. EV%no_nu_multpoles) then
-        nu_boost = max(CP%Accuracy%lAccuracyBoost, 0.5_dl)
+        nu_boost = CP%Accuracy%lAccuracyBoost
         ! (the error in the matter power at high k oscillates with this time, so keep it while using the same modes)
         if (nu_boost > 1) nu_boost = max(nu_boost, 2._dl)
         sw%ktau = nu_approx_ktau*nu_boost/EV%k_buf
@@ -492,13 +505,9 @@
 
         ! The 21cm line multipole equations use the photon multipoles
         if (.not. EV%no_phot_multpoles .and. .not. (CP%Do21cm .and. CP%SourceTerms%line_reionization)) then
-            latePhotSwitchBoost = GetLatePhotSwitchBoost()
-            ! Not before the end of recombination (taurend) even if the boost is less than one, and unless damped only
-            ! once tight coupling has ended (batched modes can have the variables without tight coupling before their
-            ! own switch, see PromoteTight). If there is little matter the photons still matter for longer
-            if (.not. CP%WantCls .or. EV%k_buf >= late_phot_min_k*latePhotSwitchBoost) &
-                sw%no_phot_multpoles = max(15/EV%k_buf*latePhotSwitchBoost, &
-                State%taurend*max(1._dl, switchBoost), 1.5_dl*EV%ThermoData%matter_verydom_tau)
+            sw%no_phot_multpoles = GetLatePhotTime(EV, EV%k_buf)
+            ! Unless damped only once tight coupling has ended (batched modes can have the variables without tight
+            ! coupling before their own switch, see PromoteTight)
             if (EV%TightSwitchoffTime < sw%noSwitch) &
                 sw%no_phot_multpoles = max(sw%no_phot_multpoles, EV%TightSwitchoffTime)
             sw%no_phot_multpoles = min(sw%no_phot_multpoles, EV%DampedTime)
@@ -513,14 +522,13 @@
 
     end subroutine GetScalarSwitchTimes
 
-    subroutine ApplyScalarSwitch(EV, y, tau, sw, ind)
+    subroutine ApplyScalarSwitch(EV, y, tau, sw)
     ! Change the approximation or variables at tau = sw%next, as found by GetScalarSwitchTimes
     use Recombination, only: CB1
     type(EvolutionVars) EV
     real(dl) y(EV%nvar)
     real(dl), intent(in) :: tau
     type(TScalarSwitchTimes), intent(in) :: sw
-    integer, intent(inout) :: ind
     type(TEvolutionLayout) EVout
     real(dl) yout(EV%nvar)
     integer nu_i
@@ -534,39 +542,16 @@
         ! TightCoupling
         EVout%TightCoupling = .false.
         EVout%TightSwitchoffTime = sw%noSwitch
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        EV%TEvolutionLayout = EVout
-        y = yout
-        ind = 1
-        ! Set up variables with their tight coupling values
-        y(EV%g_ix + 2) = EV%pig
-        call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
-
-        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs
-        k_tau_c = EV%k_buf/opacity
-        taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
-        y(EV%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
-        y(EV%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
-        y(EV%polind + 3) = 3._dl/7*k_tau_c*(y(EV%polind + 2) - taupigdot/4)
     else if (next_switch == sw%ktau) then
         ! k tau >> 1, evolve massless neutrino effective fluid up to l=2
         EVout%high_ktau_neutrino_approx = .true.
         EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%nu_massless) then
         ! Mass starts to become important, start evolving next momentum mode
         do nu_i = 1, CP%Nu_mass_eigenstates
             if (EV%nq(nu_i) /= State%NuPerturbations%nqmax) then
                 if (next_switch == nu_tau_notmassless(next_nu_nq(EV%nq(nu_i)), nu_i)) then
                     EVout%nq(nu_i) = next_nu_nq(EV%nq(nu_i))
-                    call SetupScalarArrayIndices(EVout)
-                    call CopyScalarVariableArray(y, yout, EV, EVout)
-                    EV%TEvolutionLayout = EVout
-                    y = yout
                     exit
                 end if
             end if
@@ -577,59 +562,61 @@
             if (.not. EV%nu_nonrelativistic(nu_i) .and. .not. EV%nu_fluid(nu_i) .and. &
                 next_switch == nu_tau_nonrelativistic(nu_i)) then
                 EVout%nu_nonrelativistic(nu_i) = .true.
-                call SetupScalarArrayIndices(EVout)
-                call CopyScalarVariableArray(y, yout, EV, EVout)
-                EV%TEvolutionLayout = EVout
-                y = yout
                 exit
             end if
         end do
     else if (next_switch == sw%nu_fluid) then
         ! Replace the momentum hierarchy of one or more eigenstates by a fluid
-        call EV%ThermoData%Values(tau, a, cs2, opacity)
-        call SwitchToNuFluid(EV, a, y, EV%NuFluidTime(1:CP%Nu_mass_eigenstates) == next_switch &
-            .and. .not. EV%nu_fluid(1:CP%Nu_mass_eigenstates))
+        where (EV%NuFluidTime(1:CP%Nu_mass_eigenstates) == next_switch)
+            EVout%nu_fluid(1:CP%Nu_mass_eigenstates) = .true.
+            EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
+        end where
     else if (next_switch == sw%no_nu_multpoles) then
         ! Turn off neutrino hierarchies at late time where slow and not needed.
-        ind = 1
         EVout%no_nu_multpoles = .true.
         EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%no_phot_multpoles) then
         ! Turn off photon hierarchies at late time where slow and not needed.
-        ind = 1
         EVout%no_phot_multpoles = .true.
         EVout%TightCoupling = .false.
         EVout%TightSwitchoffTime = sw%noSwitch
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
     else if (next_switch == sw%saha) then
         ! Sources
-        ind = 1
         EVout%saha = .false.
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        call EV%ThermoData%Values(tau, a, cs2, opacity)
-        y = yout
-        EV%TEvolutionLayout = EVout
-        Delta_TM = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
-        xe = CP%Recomb%x_e(a)
-        y(EV%xe_ix) = (1 - xe)/(2 - xe)*(-y(ix_clxb) + (3./2 + CB1/(CP%TCMB/a))*Delta_TM)
     else if (next_switch == sw%evolve_TM) then
         ! Sources
-        ind = 1
         EVout%evolve_TM = .true.
-        call SetupScalarArrayIndices(EVout)
-        call CopyScalarVariableArray(y, yout, EV, EVout)
-        y = yout
-        EV%TEvolutionLayout = EVout
-        y(EV%Tg_ix) = y(EV%g_ix)/4 ! assume delta_TM = delta_T_gamma
     end if
+
+    call SetupScalarArrayIndices(EVout)
+    call CopyScalarVariableArray(y, yout, EV, EVout)
+
+    ! Set the new variables
+    if (next_switch == EV%TightSwitchoffTime) then
+        ! Set up variables with their tight coupling values
+        yout(EVout%g_ix + 2) = EV%pig
+        call EV%ThermoData%Values(tau, a, cs2, opacity, dopacity)
+
+        ! Tight coupling expansion in tau_c = 1/opacity (docs/TightCoupling.ipynb), with pig and pigdot from derivs
+        k_tau_c = EV%k_buf/opacity
+        taupigdot = (EV%pigdot - dopacity/opacity*EV%pig)/opacity ! derivative of tau_c*pig
+        yout(EVout%polind + 2) = EV%pig/4 - 5._dl/8*EV%pigdot/opacity
+        yout(EVout%g_ix + 3) = 3._dl/7*k_tau_c*(EV%pig - taupigdot)
+        yout(EVout%polind + 3) = 3._dl/7*k_tau_c*(yout(EVout%polind + 2) - taupigdot/4)
+    else if (any(EVout%nu_fluid .neqv. EV%nu_fluid)) then
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        call SetNuFluidVariables(EV, EVout, a, y, yout)
+    else if (EVout%saha .neqv. EV%saha) then
+        call EV%ThermoData%Values(tau, a, cs2, opacity)
+        Delta_TM = yout(EVout%g_ix)/4 ! assume delta_TM = delta_T_gamma
+        xe = CP%Recomb%x_e(a)
+        yout(EVout%xe_ix) = (1 - xe)/(2 - xe)*(-yout(ix_clxb) + (3./2 + CB1/(CP%TCMB/a))*Delta_TM)
+    else if (EVout%evolve_TM .neqv. EV%evolve_TM) then
+        yout(EVout%Tg_ix) = yout(EVout%g_ix)/4 ! assume delta_TM = delta_T_gamma
+    end if
+
+    EV%TEvolutionLayout = EVout
+    y = yout
 
     end subroutine ApplyScalarSwitch
 
@@ -653,7 +640,7 @@
             if (global_error_flag /= 0) return
         end if
 
-        call ApplyScalarSwitch(EV, y, tau, sw, ind)
+        call ApplyScalarSwitch(EV, y, tau, sw)
 
         ! Equations or variable layout changed, so any saved first-stage derivative is stale
         call rk%Restart()
@@ -677,9 +664,10 @@
     real(dl), intent(in) :: tau, tauend, tau_limit
     type(TRungeKutta75), intent(inout) :: rk
 
-    ! The large-scale polarization is small compared to the tolerance, so also limit the steps by the time
     rk%max_step_size = 100._dl/CP%Accuracy%IntTolBoost
-    rk%max_relative_step = 0.05_dl/CP%Accuracy%IntTolBoost
+    ! After tight coupling the large-scale polarization is small compared to the tolerance, so also limit the steps by
+    ! the time
+    rk%max_relative_step = merge(0._dl, 0.05_dl/CP%Accuracy%IntTolBoost, tau_limit < State%tau0)
     rk%dense_limit = tau_limit
     ! As for scalars, do not step over the start of reionization, and resolve it using the output times
     if (tau < State%reion_tau_start) then
@@ -691,10 +679,10 @@
     end subroutine SetTensorVectorRKSettings
 
     subroutine GaugeInterface_EvolveTens(EV, tau, y, tauend, tol1, ind, rk, w)
-    type(EvolutionVars) EV, EVOut
+    type(EvolutionVars) EV
     type(TRungeKutta75), intent(inout) :: rk
-    real(dl) w(EV%nvart, rk75_nwork), y(EV%nvart), yout(EV%nvart), tol1, tau, tauend
-    integer ind
+    real(dl) w(EV%nvart, rk75_nwork), y(EV%nvart), tol1, tau, tauend
+    integer ind, n
     real(dl) opacity, cs2, a
 
     if (EV%TensTightCoupling .and. tauend > EV%TightSwitchoffTime) then
@@ -707,12 +695,12 @@
                 return
             end if
         end if
-        EVOut = EV
-        EVOut%TensTightCoupling = .false.
-        call SetupTensorArrayIndices(EVOut)
-        call CopyTensorVariableArray(y, yout, EV, EVOut)
-        EV = EVOut
-        y = yout
+        ! Make space for the photon multipoles before those of the neutrinos
+        n = EV%TensEqsToPropagate
+        EV%TensTightCoupling = .false.
+        call SetupTensorArrayIndices(EV)
+        y(EV%r_ix + 2:EV%TensEqsToPropagate) = y(3:n)
+        y(3:EV%r_ix + 1) = 0
         call EV%ThermoData%Values(tau, a, cs2, opacity)
         y(EV%g_ix + 2) = 32._dl/45._dl*EV%k_buf/opacity*y(ixt_shear)
         y(EV%E_ix + 2) = y(EV%g_ix + 2)/4
@@ -986,8 +974,8 @@
             ! change the matter power at high k. Otherwise use the modes, or all the multipoles (also if neutrinos are
             ! still free streaming at early outputs).
             short_nu = EV%high_ktau_neutrino_approx .and. EV%tail_nu == 0 .and. .not. &
-                (full_hierarchy_lmax > 0 .or. EV%EarlyOutput .or. CP%MassiveNuMethod == Nu_int)
-            if (EV%lmaxnu_tau(nu_i) > 4 .and. .not. short_nu) then
+                (EV%EarlyOutput .or. CP%MassiveNuMethod == Nu_int)
+            if (full_hierarchy_lmax > 0 .or. EV%lmaxnu_tau(nu_i) > 4 .and. .not. short_nu) then
                 EV%tail_nu_tau(nu_i) = EV%tail_nu
                 EV%lmaxnu_tau(nu_i) = EV%lmaxnu
             else
@@ -1109,76 +1097,41 @@
 
     subroutine SetupTensorArrayIndices(EV, maxeq)
     type(EvolutionVars) EV
-    integer nu_i, neq
+    integer nu_i, neq, nphot
     integer, intent(out), optional :: maxeq
+
     neq = 2
     EV%g_ix = neq - 1 ! EV%g_ix+2 is quadrupole
+    nphot = (EV%lmaxt - 1) + (EV%lmaxpolt - 1)*2 ! not evolved in tight coupling
     if (.not. EV%TensTightCoupling) then
         EV%E_ix = EV%g_ix + (EV%lmaxt - 1)
         EV%B_ix = EV%E_ix + (EV%lmaxpolt - 1)
-        neq = neq + (EV%lmaxt - 1) + (EV%lmaxpolt - 1)*2
-    end if
-    if (present(maxeq)) then
-        maxeq = 2 + (EV%lmaxt - 1) + (EV%lmaxpolt - 1)*2
+        neq = neq + nphot
     end if
     EV%r_ix = neq - 1
     if (DoTensorNeutrinos) then
         neq = neq + EV%lmaxnrt - 1
-        if (present(maxeq)) maxeq = maxeq + EV%lmaxnrt - 1
-        if (CP%Num_Nu_massive /= 0) then
-            do nu_i = 1, CP%Nu_mass_eigenstates
-                EV%EvolveTensorMassiveNu(nu_i) = &
-                    nu_tau_nonrelativistic(nu_i) < 0.8*State%tau_maxvis*CP%Accuracy%AccuracyBoost
-                if (EV%EvolveTensorMassiveNu(nu_i)) then
-                    EV%nu_ix(nu_i) = neq - 1
-                    neq = neq + State%NuPerturbations%nqmax*(EV%lmaxnut - 1)
-                    if (present(maxeq)) maxeq = maxeq + State%NuPerturbations%nqmax*(EV%lmaxnut - 1)
-                end if
-            end do
-        end if
-    end if
-
-    EV%TensEqsToPropagate = neq
-
-    end subroutine SetupTensorArrayIndices
-
-    subroutine CopyTensorVariableArray(y, yout, EV, EVOut)
-    type(EvolutionVars) EV, EVOut
-    real(dl), intent(in) :: y(EV%nvart)
-    real(dl), intent(out) :: yout(EVOut%nvart)
-    integer lmaxpolt, lmaxt, nu_i, ind, ind2, i
-
-    yout = 0
-    yout(1:2) = y(1:2)
-    if (.not. EVOut%TensTightCoupling .and. .not. EV%TensTightCoupling) then
-        lmaxt = min(EVOut%lmaxt, EV%lmaxt)
-        yout(EVOut%g_ix + 2:EVOut%g_ix + lmaxt) = y(EV%g_ix + 2:EV%g_ix + lmaxt)
-        lmaxpolt = min(EV%lmaxpolt, EVOut%lmaxpolt)
-        yout(EVOut%E_ix + 2:EVOut%E_ix + lmaxpolt) = y(EV%E_ix + 2:EV%E_ix + lmaxpolt)
-        yout(EVOut%B_ix + 2:EVOut%B_ix + lmaxpolt) = y(EV%B_ix + 2:EV%B_ix + lmaxpolt)
-    end if
-    if (DoTensorNeutrinos) then
-        lmaxt = min(EV%lmaxnrt, EVOut%lmaxnrt)
-        yout(EVOut%r_ix + 2:EVOut%r_ix + lmaxt) = y(EV%r_ix + 2:EV%r_ix + lmaxt)
         do nu_i = 1, CP%Nu_mass_eigenstates
+            EV%EvolveTensorMassiveNu(nu_i) = &
+                nu_tau_nonrelativistic_physical(nu_i) < 0.8*State%tau_maxvis*CP%Accuracy%AccuracyBoost
             if (EV%EvolveTensorMassiveNu(nu_i)) then
-                lmaxt = min(EV%lmaxnut, EVOut%lmaxnut)
-                do i = 1, State%NuPerturbations%nqmax
-                    ind = EV%nu_ix(nu_i) + (i - 1)*(EV%lmaxnut - 1)
-                    ind2 = EVOut%nu_ix(nu_i) + (i - 1)*(EVOut%lmaxnut - 1)
-                    yout(ind2 + 2:ind2 + lmaxt) = y(ind + 2:ind + lmaxt)
-                end do
+                EV%nu_ix(nu_i) = neq - 1
+                neq = neq + State%NuPerturbations%nqmax*(EV%lmaxnut - 1)
             end if
         end do
     end if
 
-    end subroutine CopyTensorVariableArray
+    EV%TensEqsToPropagate = neq
+    if (present(maxeq)) maxeq = neq + merge(nphot, 0, EV%TensTightCoupling)
 
-    subroutine GetNumEqns(EV)
+    end subroutine SetupTensorArrayIndices
+
+    subroutine GetNumEqns(EV, last_output)
     use MassiveNu
     ! Set the numer of equations in each hierarchy, and get total number of equations for this k
     type(EvolutionVars) EV
-    real(dl) l_accuracy_boost
+    real(dl), intent(in), optional :: last_output ! last time the photon perturbations themselves are wanted
+    real(dl) l_accuracy_boost, tau
     integer nu_i, q_rel, j, extra_modes
 
     l_accuracy_boost = CP%Accuracy%lAccuracyBoost
@@ -1195,13 +1148,11 @@
                 q_rel = q_rel + 1
             end do
 
-            if (q_rel >= State%NuPerturbations%nqmax - 2 .or. CP%WantTensors) then
+            if (q_rel >= State%NuPerturbations%nqmax - 2) then
                 EV%nq(nu_i) = State%NuPerturbations%nqmax
             else
                 EV%nq(nu_i) = q_rel
             end if
-            ! q_rel = nint(nu_masses(nu_i)*adotrad/EV%q) !two dffierent q's here EV%q ~k
-            ! EV%nq(nu_i) = max(0,min(nqmax0,q_rel)) !number of momentum modes to evolve initially
             EV%nu_nonrelativistic(nu_i) = .false.
         end do
     end if
@@ -1224,6 +1175,12 @@
 
         ! Truncated hierarchies, longer for neutrinos as the time they become a fluid is proportional to lAccuracyBoost
         EV%lmaxg = max(30, nint(15*l_accuracy_boost))
+        if (present(last_output)) then
+            ! Long enough for reflections from the truncation not to return before then, or the photons being dropped
+            tau = last_output
+            if (CP%DoLateRadTruncation) tau = min(tau, GetLatePhotTime(EV, EV%q))
+            EV%lmaxg = max(EV%lmaxg, int(min(0.6_dl*EV%q*(tau - State%tau_maxvis), real(max_l_evolve, dl))))
+        end if
         EV%lmaxnr = nint(30*l_accuracy_boost)
         if (full_hierarchy_lmax > 0) then
             EV%lmaxg = max(full_hierarchy_lmax, 4)
@@ -1271,7 +1228,6 @@
         EV%TensTightCoupling = .true.
         EV%lmaxt = max(3, nint(9*CP%Accuracy%lAccuracyBoost))
         EV%lmaxpolt = max(3, nint(5*CP%Accuracy%lAccuracyBoost))
-        ! if (EV%q < 1e-3) EV%lmaxpolt=EV%lmaxpolt+1
         if (DoTensorNeutrinos) then
             EV%lmaxnrt = max(2, nint(10*CP%Accuracy%lAccuracyBoost))
             EV%lmaxnut = EV%lmaxnrt
@@ -1301,75 +1257,38 @@
         EV%lmaxnrv = min(max_l_evolve, max(3, nint(12*CP%Accuracy%lAccuracyBoost)))
 
         EV%nvarv = EV%nvarv + EV%lmaxnrv
-        if (CP%Num_Nu_massive /= 0) then
-            call MpiStop('massive neutrinos not supported for vector modes')
-        end if
     else
         EV%nvarv = 0
     end if
 
     end subroutine GetNumEqns
 
-    subroutine SwitchToNuFluid(EV, a, y, change)
-    ! Replace the momentum hierarchies of the eigenstates with change(nu_i) true by a fluid with four variables:
-    ! perturbations of the density, pressure, heat flux and anisotropic stress, all divided by the mean density
-    ! (equations in equations_scalar.f90, derivation in docs/changelog/perturbation_approximations.tex)
+    subroutine SetNuFluidVariables(EV, EVout, a, y, yout)
+    ! Set the variables yout of the eigenstates that are a fluid in EVout but have a momentum hierarchy in EV, from the
+    ! variables y of EV: perturbations of the density, pressure, heat flux and anisotropic stress, all divided by the mean
+    ! density (equations in equations_scalar.f90, derivation in docs/changelog/perturbation_approximations.tex)
     integer, parameter :: W = 1
-    type(EvolutionVars) EV
-    type(TEvolutionLayout) EVout
-    real(dl), intent(in) :: a
-    real(dl), intent(inout) :: y(EV%nvar)
-    logical, intent(in) :: change(CP%Nu_mass_eigenstates)
-    real(dl) yout(EV%nvar), rhonu
+    type(EvolutionVars), intent(in) :: EV
+    type(TEvolutionLayout), intent(in) :: EVout
+    real(dl), intent(in) :: a, y(EV%nvar)
+    real(dl), intent(inout) :: yout(EV%nvar)
+    real(dl) rhonu
     real(dl), dimension(W) :: clxnu, qnu, dpnu, pinu
     integer nu_i, ix
 
-    EVout = EV%TEvolutionLayout
-    where (change)
-        EVout%nu_fluid(1:CP%Nu_mass_eigenstates) = .true.
-        EVout%nq(1:CP%Nu_mass_eigenstates) = State%NuPerturbations%nqmax
-    end where
-    call SetupScalarArrayIndices(EVout)
-    call CopyScalarVariableArray(y, yout, EV, EVout)
-
     do nu_i = 1, CP%Nu_mass_eigenstates
-        if (.not. change(nu_i)) cycle
+        if (EV%nu_fluid(nu_i) .or. .not. EVout%nu_fluid(nu_i)) cycle
         call ThermalNuBackground%rho(a*State%nu_masses(nu_i), rhonu)
         call Nu_Integrate_L012(EV, y, a, nu_i, clxnu, qnu, dpnu, pinu)
         ix = EVout%nu_ix(nu_i)
         yout(ix:ix + nu_fluid_neq - 1) = [clxnu, dpnu, qnu, pinu]/rhonu
     end do
 
-    EV%TEvolutionLayout = EVout
-    y = yout
-
     contains
 
     include "equations_scalar_nu.f90"
 
-    end subroutine SwitchToNuFluid
-
-    function Nu_pi(EV, y, a, nu_i) result(pinu)
-    type(EvolutionVars) EV
-    integer, intent(in) :: nu_i
-    real(dl), intent(in) :: a, y(*)
-    real(dl) :: am
-    real(dl) pinu, q, aq, v
-    integer iq, ind
-
-    if (EV%nq(nu_i) /= State%NuPerturbations%nqmax) call MpiStop('Nu_pi: nq/=nqmax')
-    pinu = 0
-    ind = EV%nu_ix(nu_i) + 2
-    am = a*State%nu_masses(nu_i)
-    do iq = 1, EV%nq(nu_i)
-        q = State%NuPerturbations%nu_q(iq)
-        aq = am/q
-        v = 1._dl/sqrt(1._dl + aq*aq)
-        pinu = pinu + State%NuPerturbations%nu_int_kernel(iq)*y(ind)*v
-        ind = ind + EV%lmaxnut - 1 ! each momentum has l=2..lmaxnut, see SetupTensorArrayIndices
-    end do
-
-    end function Nu_pi
+    end subroutine SetNuFluidVariables
 
     function Get21cm_source2(a, Delta_source, Delta_TCMB, Delta_Tm, Delta_xe, Tmat, Trad, xe, vterm)
     ! Delta_Tspin - Delta_TCMB
@@ -1392,11 +1311,6 @@
     C10 = C10_HH + C10_eH ! only relevant when He ionization is negligible
     Rgamma = 1._dl/(C10 + A10*Trad/T_21cm)
     Rm = 1._dl/(C10 + A10*Tmat/T_21cm)
-
-    !          TSpin = TsRecfast(a)
-    !          write(*,'(9e15.5)') 1/a-1,Tmat,Tspin, Trad,C10_HH,C10_eH,A10*Trad/T_21cm,xe,&
-    !                  n_H*kappa_pH_21cm(Tmat, .false.)*xe
-    !          if (a>0.5) stop
 
     dC10 = (C10*Delta_source + (C10_HH*kappa_HH_21cm(Tmat, .true.) &
         + C10_eH*kappa_eH_21cm(Tmat, .true.))* &
@@ -1436,9 +1350,6 @@
     delta_C10 = C10*Delta_n + (C10_HH*kappa_HH_21cm(Tmat, .true.) &
         + C10_eH*kappa_eH_21cm(Tmat, .true.))*Delta_Tm
 
-    !          write(*,'(9e15.5)') 1/a-1,Tmat,Tspin, Trad,C10_HH,C10_eH,A10*Trad/T_21cm,xe,&
-    !                  n_H*kappa_pH_21cm(Tmat, .false.)*xe
-
     Get21cm_dTs = 4*a*(TSpin/Tmat*(Delta_Tm - Delta_Ts)*C10 + (1 - TSpin/Tmat)*delta_C10 + &
         (Trad*Delta_TCMB - TSpin*Delta_Ts)*A10/T_21cm)*MPC_in_sec
     ! Relaxation is very much faster than expansion, giving a stiff equation: limit the rate, which has the same equilibrium
@@ -1449,25 +1360,24 @@
 
     subroutine output_window_sources(EV, sources, y, yprime, &
         tau, a, adotoa, grho, gpres, &
-        k, etak, z, etakdot, phi, phidot, sigma, sigmadot, &
-        dgrho, clxg, clxb, clxc, clxnu, Delta_TM, Delta_xe, &
-        dgq, qg, vb, qgdot, vbdot, &
+        k, etak, z, phi, phidot, sigma, &
+        dgrho, clxg, clxb, clxc, Delta_TM, Delta_xe, &
+        dgq, qg, vb, vbdot, &
         dgpi, pig, pigdot, diff_rhopi, &
-        polter, polterdot, polterddot, octg, octgdot, E, Edot, &
-        opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau, Kf1, Kf2)
+        octg, octgdot, E, polter, &
+        opacity, dopacity, visibility, dvisibility, ddvisibility, exptau, Kf1, Kf2)
     ! Line of sight sources for number counts, lensing and 21cm redshift windows
     type(EvolutionVars) EV
     real(dl), intent(in) :: y(:), yprime(:)
     real(dl), intent(inout) :: sources(:)
     real(dl), intent(in) :: tau, a, adotoa, grho, gpres, &
-        k, etak, z, etakdot, phi, phidot, sigma, sigmadot, &
-        dgrho, clxg, clxb, clxc, clxnu, &
-        dgq, qg, vb, qgdot, vbdot, &
+        k, etak, z, phi, phidot, sigma, &
+        dgrho, clxg, clxb, clxc, &
+        dgq, qg, vb, vbdot, &
         dgpi, pig, pigdot, diff_rhopi, &
-        polter, polterdot, polterddot, octg, octgdot, E(2:3), Edot(2:3), &
-        opacity, dopacity, ddopacity, visibility, dvisibility, ddvisibility, exptau, Kf1, Kf2
+        octg, octgdot, E(2:3), polter, &
+        opacity, dopacity, visibility, dvisibility, ddvisibility, exptau, Kf1, Kf2
     real(dl), intent(in) :: Delta_TM, Delta_xe
-    real(dl) s(0:10), t(0:10)
     real(dl) counts_radial_source, counts_velocity_source, counts_density_source, counts_ISW_source, &
         counts_redshift_source, counts_timedelay_source, counts_potential_source
     integer w_ix, lineoff, lineoffpol, lix
@@ -1634,45 +1544,37 @@
 
                     if (.not. CP%SourceTerms%use_21cm_mK) sources(2) = sources(2)/w%Fq
 
-                    s(1) = visibility*y(lineoff + 2)/4.d0 + visibility*y(lineoff)
-                    s(2) = s(1)
-                    s(4) = (-1.d0/Kf1*visibility*w%winV(j)*etak/10.d0 - visibility*sigma*w%dwinV(j)/10.d0 - &
+                    sources(3 + w_ix) = sources(3 + w_ix) + (visibility*y(lineoff + 2)/4.d0 + visibility*y(lineoff) + &
+                        ((-1.d0/Kf1*visibility*w%winV(j)*etak/10.d0 - visibility*sigma*w%dwinV(j)/10.d0 - &
                         9.d0/20.d0*visibility*yprime(lineoff + 3) - 27.d0/100.d0*visibility*opacity*y(lineoff + 1) - &
                         9.d0/10.d0*dvisibility*y(lineoff + 3) - &
                         3.d0/20.d0*visibility*opacity*Kf2*y(lineoffpol + 3) - visibility*w%dwinV(j)*vb + &
                         81.d0/200.d0*visibility*opacity*y(lineoff + 3) + 3.d0/5.d0*dvisibility*y(lineoff + 1) + &
                         3.d0/10.d0*visibility*yprime(lineoff + 1) + &
                         (visibility*adotoa*sigma/5.d0 + (36.d0*visibility*opacity - 80.d0*dvisibility)*sigma/400.d0 - &
-                        dvisibility*vb - visibility*vbdot)*w%winV(j))/k
-                    s(5) = (visibility*w%winV(j)*dgpi/10.d0 + 9.d0/20.d0*visibility*dopacity*y(lineoffpol + 2) + &
+                        dvisibility*vb - visibility*vbdot)*w%winV(j))/k + &
+                        (visibility*w%winV(j)*dgpi/10.d0 + 9.d0/20.d0*visibility*dopacity*y(lineoffpol + 2) + &
                         261.d0/400.d0*visibility*opacity**2.d0*y(lineoff + 2) - &
                         117.d0/200.d0*visibility*opacity**2.d0*y(lineoffpol + 2) + &
                         3.d0/4.d0*ddvisibility*y(lineoff + 2) - 27.d0/20.d0*dvisibility*opacity*y(lineoff + 2) + &
                         9.d0/10.d0*dvisibility*opacity*y(lineoffpol + 2) - &
-                        27.d0/40.d0*visibility*dopacity*y(lineoff + 2))/k**2
-                    s(3) = s(4) + s(5)
-                    t(0) = s(2) + s(3)
-
-                    sources(3 + w_ix) = sources(3 + w_ix) + t(0)
+                        27.d0/40.d0*visibility*dopacity*y(lineoff + 2))/k**2))
                 end if
 
                 if (CP%SourceTerms%line_phot_quadrupole) then
-                    s(1) = (Kf1*w%wing2(j)*pig/2.d0 + (-clxg/4.d0 - 5.d0/8.d0*pig)*w%wing2(j))*exptau
-                    s(3) = ((-1.d0/Kf1*w%wing2(j)*etak + (-sigma + 9.d0/8.d0*Kf2*octg &
+                    sources(3 + w_ix) = sources(3 + w_ix) + ((Kf1*w%wing2(j)*pig/2.d0 &
+                        + (-clxg/4.d0 - 5.d0/8.d0*pig)*w%wing2(j))*exptau + &
+                        (((-1.d0/Kf1*w%wing2(j)*etak + (-sigma + 9.d0/8.d0*Kf2*octg &
                         - 3.d0/4.d0*qg)*w%dwing2(j) + (-opacity*vb + 2.d0*adotoa*sigma + 9.d0/8.d0*Kf2*octgdot &
                         + 3.d0/8.d0*opacity*Kf2*E(3) + 3.d0/4.d0*opacity*qg)*w%wing2(j))*exptau + &
-                        (-3.d0/4.d0*visibility*qg - visibility*sigma + 9.d0/8.d0*visibility*Kf2*octg)*w%wing2(j))/k
-                    s(4) = (((27.d0/16.d0*opacity*pig - 15.d0/8.d0*pigdot &
+                        (-3.d0/4.d0*visibility*qg - visibility*sigma + 9.d0/8.d0*visibility*Kf2*octg)*w%wing2(j))/k + &
+                        (((27.d0/16.d0*opacity*pig - 15.d0/8.d0*pigdot &
                         - 9.d0/8.d0*opacity*E(2))*w%dwing2(j) + (27.d0/16.d0*dopacity*pig &
                         + 9.d0/8.d0*opacity**2.d0*E(2) - 9.d0/8.d0*opacity**2.d0*polter &
                         + 27.d0/16.d0*opacity*pigdot + dgpi - 9.d0/8.d0*dopacity*E(2))*w%wing2(j) &
                         - 15.d0/8.d0*w%ddwing2(j)*pig)*exptau - 15.d0/4.d0*visibility*w%dwing2(j)*pig + (- &
                         (-27.d0*visibility*opacity + 30.d0*dvisibility)*pig/16.d0 - 9.d0/8.d0*visibility*opacity*E(2) &
-                        - 15.d0/8.d0*visibility*pigdot)*w%wing2(j))/k**2
-                    s(2) = s(3) + s(4)
-                    t(0) = s(1) + s(2)
-
-                    sources(3 + w_ix) = sources(3 + w_ix) + t(0)
+                        - 15.d0/8.d0*visibility*pigdot)*w%wing2(j))/k**2))
                 end if
 
                 if (CP%SourceTerms%line_phot_dipole) then
@@ -2062,7 +1964,7 @@
     type(EvolutionVars) eV
     real(dl) k, k2, a, omtau
     real(dl) yt(eV%nvart)
-    real(dl) tens0, tensfac
+    real(dl) tensfac
 
     if (State%flat) then
         eV%aux_buf = 1._dl
@@ -2101,13 +2003,11 @@
 
     x = k*tau
 
-    tens0 = 1
-
-    yt(ixt_H) = tens0
+    yt(ixt_H) = 1
     ! commented things are for the compensated mode with magnetic fields; can be neglected
     ! -15/28._dl*x**2*(bigR-1)/(15+4*bigR)*Magnetic*(1-5./2*omtau/(2*bigR+15))
 
-    elec = -tens0*(1 + 2*State%curv/k2)*(2*bigR + 10)/(4*bigR + 15) ! elec, with H=1
+    elec = -(1 + 2*State%curv/k2)*(2*bigR + 10)/(4*bigR + 15) ! elec, with H=1
 
     ! shear
     yt(ixt_shear) = -5._dl/2/(bigR + 5)*x*elec
@@ -2138,12 +2038,8 @@
     real(dl) k, k2, a, omtau
     real(dl) yv(EV%nvarv)
 
-    if (State%flat) then
-        EV%k2_buf = EV%q2
-        EV%k_buf = EV%q
-    else
-        call MpiStop('Vectors not supported in non-flat models')
-    end if
+    EV%k2_buf = EV%q2
+    EV%k_buf = EV%q
 
     k = EV%k_buf
     k2 = EV%k2_buf
@@ -2170,16 +2066,6 @@
     yv(3) = 3._dl/4*yv(4)
 
     yv(5:EV%nvarv) = 0
-
-    !        if (.false.) then
-    !         yv((EV%lmaxv-1 + 1) + (EV%lmaxpolv-1)*2 + 3 + 1) = vec_sig0/6/bigR*x**2*(1 + 2*bigR*omtau/(4*bigR + 15))
-    !         yv((EV%lmaxv-1 + 1) + (EV%lmaxpolv-1)*2 + 3 + 2) = -2/3._dl*vec_sig0/bigR*x*(1 + 3*omtau*bigR/(4*bigR + 15))
-    !         yv((EV%lmaxv-1 + 1) + (EV%lmaxpolv-1)*2 + 3 + 3) = 1/4._dl*vec_sig0/bigR*(5 + 4*BigR)
-    !         yv((EV%lmaxv-1 + 1) + (EV%lmaxpolv-1)*2 + 3 + 4) = 1/9.*x*vec_sig0*(5 + 4*bigR)/bigR
-    !         yv(4) = 0
-    !         yv(3) = 3._dl/4*yv(4)
-    !          return
-    !        end if
 
     !  Neutrinos
     ! q_r
@@ -2424,9 +2310,9 @@
     type(EvolutionVars) EV
     integer n, l, i, ind, nu_i
     real(dl), target :: ayt(n), aytprime(n)
-    real(dl) tau, rhopi, opacity, pirdt
-    real(dl), dimension(:), pointer :: neut, neutprime, E, B, Eprime, Bprime
-    real(dl) q, aq, v
+    real(dl) tau, rhopi, opacity
+    real(dl), dimension(:), pointer :: E, B, Eprime, Bprime
+    real(dl) am, aq, v
     real(dl) Hchi, pinu, pig, polter
     real(dl) k, k2, a, a2, grhog_t, grhor_t
     real(dl) pir, adot, adotoa, shear
@@ -2466,52 +2352,21 @@
         pig = ayt(ind)
         polter = 0.1_dl*pig + 9._dl/15._dl*E(2)
 
-        if (EV%lmaxt > 2) then
-            aytprime(ind) = -EV%denlkt(2, 2)*ayt(ind + 1) + k*8._dl/15._dl*shear &
-                - opacity*(pig - polter)
+        call Multipoles(EV%lmaxt, 1._dl, opacity, ayt(ind), aytprime(ind))
+        aytprime(ind) = aytprime(ind) + opacity*polter
 
-            do l = 3, EV%lmaxt - 1
-                ind = ind + 1
-                aytprime(ind) = EV%denlkt(1, l)*ayt(ind - 1) - EV%denlkt(2, l)*ayt(ind + 1) - opacity*ayt(ind)
-            end do
+        ! E and B-bar equations. Truncating: difficult, but setting l+1 to zero seems to work OK
 
-            ! Truncate the hierarchy
-            ind = ind + 1
-            if (State%closed .and. abs(EV%Kft(EV%lmaxt)) < 1e-6_dl) then
-                aytprime(ind) = EV%denlkt(1, EV%lmaxt)*ayt(ind - 1) - opacity*ayt(ind)
-            else
-                aytprime(ind) = k*EV%lmaxt/(EV%lmaxt - 2._dl)*ayt(ind - 1) - &
-                    (EV%lmaxt + 3._dl)*cothxor*ayt(ind) - opacity*ayt(ind)
-            end if
-
-            ! E and B-bar equations
-
-            Eprime(2) = -opacity*(E(2) - polter) + EV%denlkt(4, 2)*B(2) - &
-                EV%denlkt(3, 2)*E(3)
-
-            do l = 3, EV%lmaxpolt - 1
-                Eprime(l) = (EV%denlkt(1, l)*E(l - 1) - EV%denlkt(3, l)*E(l + 1) + EV%denlkt(4, l)*B(l)) &
-                    - opacity*E(l)
-            end do
-            l = EV%lmaxpolt
-            ! truncate: difficult, but setting l+1 to zero seems to work OK
-            Eprime(l) = (EV%denlkt(1, l)*E(l - 1) + EV%denlkt(4, l)*B(l)) - opacity*E(l)
-
-            Bprime(2) = -EV%denlkt(3, 2)*B(3) - EV%denlkt(4, 2)*E(2) - opacity*B(2)
-            do l = 3, EV%lmaxpolt - 1
-                Bprime(l) = (EV%denlkt(1, l)*B(l - 1) - EV%denlkt(3, l)*B(l + 1) - EV%denlkt(4, l)*E(l)) &
-                    - opacity*B(l)
-            end do
-            l = EV%lmaxpolt
-            ! truncate
-            Bprime(l) = (EV%denlkt(1, l)*B(l - 1) - EV%denlkt(4, l)*E(l)) - opacity*B(l)
-
-        else ! lmax = 2
-            aytprime(ind) = k*8._dl/15._dl*shear - opacity*(pig - polter)
-            Eprime(2) = -opacity*(E(2) - polter) + EV%denlkt(4, 2)*B(2)
-            Bprime(2) = -EV%denlkt(4, 2)*E(2) - opacity*B(2)
-        end if
-
+        Eprime(2) = EV%denlkt(4, 2)*B(2) - opacity*(E(2) - polter)
+        Bprime(2) = -EV%denlkt(4, 2)*E(2) - opacity*B(2)
+        do l = 3, EV%lmaxpolt
+            Eprime(l) = EV%denlkt(1, l)*E(l - 1) + EV%denlkt(4, l)*B(l) - opacity*E(l)
+            Bprime(l) = EV%denlkt(1, l)*B(l - 1) - EV%denlkt(4, l)*E(l) - opacity*B(l)
+        end do
+        do l = 2, EV%lmaxpolt - 1
+            Eprime(l) = Eprime(l) - EV%denlkt(3, l)*E(l + 1)
+            Bprime(l) = Bprime(l) - EV%denlkt(3, l)*B(l + 1)
+        end do
     else ! Tight coupling
         pig = 32._dl/45._dl*k/opacity*shear
     end if
@@ -2523,71 +2378,31 @@
     !  Neutrino equations:
     !  Anisotropic stress
     if (DoTensorNeutrinos) then
-        neutprime => aytprime(EV%r_ix + 1:)
-        neut => ayt(EV%r_ix + 1:)
-
-        ! Massless neutrino anisotropic stress
-        pir = neut(2)
-
+        ind = EV%r_ix + 2
+        pir = ayt(ind)
         rhopi = rhopi + grhor_t*pir
-
-        if (EV%lmaxnrt > 2) then
-            pirdt = -EV%denlkt(2, 2)*neut(3) + 8._dl/15._dl*k*shear
-            neutprime(2) = pirdt
-            ! And for the moments
-            do l = 3, EV%lmaxnrt - 1
-                neutprime(l) = EV%denlkt(1, l)*neut(l - 1) - EV%denlkt(2, l)*neut(l + 1)
-            end do
-
-            ! Truncate the hierarchy
-            if (State%closed .and. abs(EV%Kft(EV%lmaxnrt)) < 1e-6_dl) then
-                neutprime(EV%lmaxnrt) = EV%denlkt(1, EV%lmaxnrt)*neut(EV%lmaxnrt - 1)
-            else
-                neutprime(EV%lmaxnrt) = k*EV%lmaxnrt/(EV%lmaxnrt - 2._dl)*neut(EV%lmaxnrt - 1) - &
-                    (EV%lmaxnrt + 3._dl)*cothxor*neut(EV%lmaxnrt)
-            end if
-        else
-            pirdt = 8._dl/15._dl*k*shear
-            neutprime(2) = pirdt
-        end if
+        call Multipoles(EV%lmaxnrt, 1._dl, 0._dl, ayt(ind), aytprime(ind))
 
         ! Massive neutrino equations of motion and contributions to anisotropic stress.
-        if (State%CP%Num_Nu_massive > 0) then
-            do nu_i = 1, State%CP%Nu_mass_eigenstates
-                if (.not. EV%EvolveTensorMassiveNu(nu_i)) then
-                    rhopi = rhopi + State%grhormass(nu_i)/a2*pir ! - good approx, note no rhonu weighting
-                else
-                    ind = EV%nu_ix(nu_i) + 2
-
-                    pinu = Nu_pi(EV, ayt, a, nu_i)
-                    rhopi = rhopi + State%grhormass(nu_i)/a2*pinu
-
-                    do i = 1, State%NuPerturbations%nqmax
-                        q = State%NuPerturbations%nu_q(i)
-                        aq = a*State%nu_masses(nu_i)/q
-                        v = 1._dl/sqrt(1._dl + aq*aq)
-                        if (EV%lmaxnut > 2) then
-                            aytprime(ind) = -v*EV%denlkt(2, 2)*ayt(ind + 1) + 8._dl/15._dl*k*shear
-                            do l = 3, EV%lmaxnut - 1
-                                ind = ind + 1
-                                aytprime(ind) = v*(EV%denlkt(1, l)*ayt(ind - 1) - EV%denlkt(2, l)*ayt(ind + 1))
-                            end do
-                            ind = ind + 1
-                            ! Truncate moment expansion.
-                            if (State%closed .and. abs(EV%Kft(EV%lmaxnut)) < 1e-6_dl) then
-                                aytprime(ind) = v*EV%denlkt(1, EV%lmaxnut)*ayt(ind - 1)
-                            else
-                                aytprime(ind) = &
-                                    k*v*EV%lmaxnut/(EV%lmaxnut - 2._dl)*ayt(ind - 1) - (EV%lmaxnut + 3)*cothxor*ayt(ind)
-                            end if
-                        else
-                            aytprime(ind) = 8._dl/15._dl*k*shear
-                        end if
-                        ind = ind + 1
-                    end do
-                end if
-            end do
-        end if
+        do nu_i = 1, State%CP%Nu_mass_eigenstates
+            am = a*State%nu_masses(nu_i)
+            if (EV%EvolveTensorMassiveNu(nu_i)) then
+                pinu = 0
+                ind = EV%nu_ix(nu_i) + 2
+                do i = 1, State%NuPerturbations%nqmax
+                    aq = am/State%NuPerturbations%nu_q(i)
+                    v = 1._dl/sqrt(1._dl + aq*aq)
+                    pinu = pinu + State%NuPerturbations%nu_int_kernel(i)*v*ayt(ind)
+                    call Multipoles(EV%lmaxnut, v, 0._dl, ayt(ind), aytprime(ind))
+                    ind = ind + EV%lmaxnut - 1
+                end do
+            else
+                ! Relativistic until about recombination, so as for massless neutrinos but with the stress reduced by the
+                ! average velocity, which to 1% while this matters is that for momentum 4.3 (in units of the temperature)
+                pinu = pir/sqrt(1 + (am/4.3_dl)**2)
+            end if
+            rhopi = rhopi + State%grhormass(nu_i)/a2*pinu
+        end do
     end if
 
     ! Get the propagation equation for the shear
@@ -2599,6 +2414,30 @@
     end if
 
     aytprime(ixt_H) = -k*shear
+
+    contains
+
+    subroutine Multipoles(lmax, v, scatter, y, yprime)
+    ! Derivatives of the l >= 2 intensity multipoles for velocity v (1 if massless) and scattering rate scatter
+    integer, intent(in) :: lmax
+    real(dl), intent(in) :: v, scatter, y(2:lmax)
+    real(dl), intent(out) :: yprime(2:lmax)
+    integer l
+
+    yprime(2) = 8._dl/15._dl*k*shear - scatter*y(2)
+    if (lmax == 2) return
+    yprime(2) = yprime(2) - v*EV%denlkt(2, 2)*y(3)
+    do l = 3, lmax - 1
+        yprime(l) = v*(EV%denlkt(1, l)*y(l - 1) - EV%denlkt(2, l)*y(l + 1)) - scatter*y(l)
+    end do
+    ! Truncate the hierarchy
+    if (State%closed .and. abs(EV%Kft(lmax)) < 1e-6_dl) then
+        yprime(lmax) = v*EV%denlkt(1, lmax)*y(lmax - 1) - scatter*y(lmax)
+    else
+        yprime(lmax) = k*v*lmax/(lmax - 2._dl)*y(lmax - 1) - ((lmax + 3)*cothxor + scatter)*y(lmax)
+    end if
+
+    end subroutine Multipoles
 
     end subroutine derivst
 

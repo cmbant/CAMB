@@ -175,35 +175,25 @@
     class(TThermalNuBackground), intent(in) :: this
     real(dl), intent(in) :: am
     real(dl), intent(out) :: rhonu, pnu
-    real(dl) am2, am4, z, rfit, pfit
+    real(dl) am2, z, pfit
     !  Compute massive neutrino density and pressure in units of the mean
     !  density of one eigenstate of massless neutrinos. Use series solutions or
     !  direct smooth fits.
 
+    call ThermalNuBackground_rho(this, am, rhonu)
     if (am <= nu_rhop_am_min) then
         am2 = am**2
-        am4 = am2**2
-        rhonu = 1._dl + const2*am2 + am4*(nu_low_rho_c(0) + am2*nu_low_rho_c(1))
-        pnu = (1._dl - const2*am2)/3._dl + am4*(nu_low_p_c(0) + am2*nu_low_p_c(1))
-        return
+        pnu = (1._dl - const2*am2)/3._dl + am2**2*(nu_low_p_c(0) + am2*nu_low_p_c(1))
     else if (am >= nu_rhop_am_max) then
         ! Simple series solution (expanded in 1/(a*m))
-        rhonu = 3/(2*fermi_dirac_const)*(zeta3*am + ((15*zeta5)/2 - 945._dl/16*zeta7/am**2)/am)
         pnu = 900._dl/120._dl/fermi_dirac_const*(zeta5 - 63._dl/4*zeta7/am**2)/am
-        return
+    else
+        z = ((am - nu_rhop_fit_c)/(am + nu_rhop_fit_c))*nu_rhop_fit_inv_zmax
+        pfit = ((((((nu_fit_p_c(6)*z + nu_fit_p_c(5))*z + nu_fit_p_c(4))*z &
+            + nu_fit_p_c(3))*z + nu_fit_p_c(2))*z + nu_fit_p_c(1))*z &
+            + nu_fit_p_c(0))
+        pnu = pfit/(1._dl + nu_fit_p_denom_scale*am)
     end if
-
-    z = ((am - nu_rhop_fit_c)/(am + nu_rhop_fit_c))*nu_rhop_fit_inv_zmax
-
-    rfit = (((((nu_fit_rho_c(5)*z + nu_fit_rho_c(4))*z + nu_fit_rho_c(3))*z &
-        + nu_fit_rho_c(2))*z + nu_fit_rho_c(1))*z + nu_fit_rho_c(0))
-
-    pfit = ((((((nu_fit_p_c(6)*z + nu_fit_p_c(5))*z + nu_fit_p_c(4))*z &
-        + nu_fit_p_c(3))*z + nu_fit_p_c(2))*z + nu_fit_p_c(1))*z &
-        + nu_fit_p_c(0))
-
-    rhonu = (1._dl + nu_fit_rho_scale*am)*rfit
-    pnu = pfit/(1._dl + nu_fit_p_denom_scale*am)
 
     end subroutine ThermalNuBackground_rho_P
 

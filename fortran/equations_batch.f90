@@ -343,9 +343,9 @@
     ! tightly coupled), whether radiation is evolved (so using the mode with most equations), and k for the error floor
     m = maxloc(B%lane(:)%ScalEqsToPropagate, 1)
     if (any(B%tight)) then
-        call SetScalarRKSettings(B%lane(m), tau, tauend, ind, rk)
+        call SetScalarRKSettings(B%lane(m), tau, tauend, rk)
     else
-        call SetScalarRKSettings(B%lane(m), tau, tauend, ind, rk, tau_limit)
+        call SetScalarRKSettings(B%lane(m), tau, tauend, rk, tau_limit)
     end if
     rk%error_floor_k = minval(B%lane(:)%k_buf)
     call RungeKutta75(B, batch_width*maxval(B%lane(:)%ScalEqsToPropagate), derivs_batch, tau, y, tauend, tol1, &
@@ -362,7 +362,7 @@
     integer ind
     real(dl) next_switch, tau_lane(batch_width)
     real(dl), allocatable :: ylane(:)
-    integer m, ind_lane
+    integer m
 
     if (B%nmodes == 1) then
         call GaugeInterface_EvolveScal(B%lane(1), tau, y, tauend, tol1, ind, rk, w)
@@ -387,9 +387,7 @@
                 B%lane(m)%pig = B%pig(m)
                 B%lane(m)%pigdot = B%pigdot(m)
                 ylane = y(m, :)
-                ind_lane = ind
-                call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m), ind_lane)
-                if (ind_lane == 1) ind = 1
+                call ApplyScalarSwitch(B%lane(m), ylane, tau, B%sw(m))
                 y(m, :) = ylane
                 tau_lane(m) = tau
             end if

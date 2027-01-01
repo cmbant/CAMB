@@ -917,7 +917,7 @@
             EV%EarlyOutput = any(times < this%taurend)
             EV%q2 = EV%q**2
             EV%ThermoData => this%ThermoData
-            call GetNumEqns(EV)
+            call GetNumEqns(EV, times(ntimes))
             call GetOutputEvolutionFork(State, EV, times, outputs, 3, ncustomsources)
         end if
     end do
