@@ -52,6 +52,7 @@
 
     use precision
     use results
+    use, intrinsic :: iso_fortran_env, only: int64
     use Interpolation, only: cubic_spline_second_derivs
     use GaugeInterface
     use GaugeInterfaceBatch
@@ -131,6 +132,7 @@
     ! large, these are kept for the next calculation, so may be larger than needed (allocating new memory each time is
     ! slow, especially with many threads on Windows).
     real(dl), dimension(:, :, :), allocatable :: ScaledSrcT, ddScaledSrcT
+    integer(int64), parameter :: max_keep_source_size = 5000000
     ! Range of time steps where each source is non-zero
     integer, dimension(:), allocatable :: source_first, source_last
 
@@ -327,7 +329,6 @@
     end subroutine SetWavenumberLimits
 
     subroutine TimeSourcesToCl(ThisCT)
-    use, intrinsic :: iso_fortran_env, only: int64
     !$ use omp_lib, only: omp_get_max_threads
     type(ClTransferData) :: ThisCT
     integer q_ix, nq
@@ -426,7 +427,7 @@
     end if
     ! Do not keep very large arrays, as with many source windows
     if (allocated(ScaledSrcT)) then
-        if (size(ScaledSrcT, kind=int64) > 5000000) deallocate(ScaledSrcT, ddScaledSrcT)
+        if (size(ScaledSrcT, kind=int64) > max_keep_source_size) deallocate(ScaledSrcT, ddScaledSrcT)
     end if
 
     ! Final calculations for CMB output unless want the Cl transfer functions only.
@@ -1718,19 +1719,26 @@
     ! Closed models only use integer q*curvature_radius, for which the average is smaller by 1 - 1/h**4 in these units.
     use MathUtils, only: cubic_spline_second_derivs_rows
     integer, parameter :: time_block = 64
-    integer i, i1, i2, j, k, nq, nsrc, ntime
+    integer i, i1, i2, j, k, nq, nsrc, ntime, new_shape(3), grown_shape(3)
     real(dl) hm, hp, fac, wm, wp
 
     nq = ThisSources%Evolve_q%npoints
     nsrc = ThisSources%SourceNum
     ntime = State%TimeSteps%npoints
 
-    if (allocated(ScaledSrcT)) then
-        if (any(shape(ScaledSrcT) < [ntime, nsrc, nq])) deallocate(ScaledSrcT, ddScaledSrcT)
-    end if
     ! (some margin, as the sampling changes slightly with parameters)
-    if (.not. allocated(ScaledSrcT)) allocate(ScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8), &
-        ddScaledSrcT(ntime + ntime/8, nsrc, nq + nq/8))
+    new_shape = [ntime + ntime/8, nsrc, nq + nq/8]
+    if (allocated(ScaledSrcT)) then
+        if (any(shape(ScaledSrcT) < [ntime, nsrc, nq])) then
+            ! Scalars need more times and tensors more wavenumbers: if not too large, fit both to avoid reallocating
+            ! for each of them in every calculation
+            grown_shape = max(new_shape, shape(ScaledSrcT))
+            if (product(int(grown_shape, int64)) <= max_keep_source_size) new_shape = grown_shape
+            deallocate(ScaledSrcT, ddScaledSrcT)
+        end if
+    end if
+    if (.not. allocated(ScaledSrcT)) allocate(ScaledSrcT(new_shape(1), new_shape(2), new_shape(3)), &
+        ddScaledSrcT(new_shape(1), new_shape(2), new_shape(3)))
 
     !$OMP PARALLEL DO DEFAULT(SHARED), SCHEDULE(STATIC), COLLAPSE(2), PRIVATE(i, i1, i2, j, k, hm, hp, fac, wm, wp)
     do j = 1, nsrc

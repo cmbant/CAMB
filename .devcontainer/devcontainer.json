@@ -32,6 +32,7 @@
     "GIT_CONFIG_VALUE_0": "all",
     "GIT_CONFIG_KEY_1": "core.fileMode",
     "GIT_CONFIG_VALUE_1": "false",
+    "GOMP_SPINCOUNT": "0",
     "HYREC_PATH": "${containerWorkspaceFolder}/external/HYREC-2/",
     "OMP_NUM_THREADS": "8",
     "OPENBLAS_NUM_THREADS": "8",
