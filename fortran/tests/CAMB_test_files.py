@@ -520,9 +520,6 @@ def compare_k_table(filename, reference, new, ini):
     tolerances = check_accuracy.default_mpk_tolerance(params)
     if "P" in new:
         columns = ["P"]
-        if nonlinear and ini.int("halofit_version", 0) == 6:
-            # the one-halo term of halofit_version=halomodel was up to 2.4% too small at low k in versions up to 2.1.0
-            tolerances = [(None, 1e-3, 0.03), (1e-3, *tolerances[0][1:]), *tolerances[1:]]
     else:
         power_column = TRANSFER_POWER_VAR_COLUMNS.get(ini.int("transfer_power_var", 7))
         columns = TRANSFER_CHECKED_COLUMNS + ([power_column] if power_column else [])

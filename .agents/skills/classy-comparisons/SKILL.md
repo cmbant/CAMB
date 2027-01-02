@@ -89,6 +89,12 @@ class_params["reio_parametrization"] = "reio_none"  # and do not set tau_reio or
 `100*theta_s` and `rs_rec` of CLASS are different again, at the maximum of the visibility
 function. The drag epoch is comparable with reionization (`rs_d` and `rdrag` agree to 3e-5).
 
+Number counts: CAMB multiplies the CDM perturbation by the bias, and CLASS the total matter
+perturbation (0.2% in the counts at high l). The Newtonian gauge terms are in `counts_density` for
+CAMB, but in `gr` for CLASS, so compare with all terms on. Use `counts_evolve = False` unless CLASS
+has `dNdz_evolution`. They then agree to 3e-4 for l < 15. Galaxy lensing from CLASS is for the
+lensing potential: multiply by (l(l+1)/2)^2 to compare with the convergence from CAMB.
+
 ## CAMB Neutrino Mapping
 
 Map CAMB massive neutrinos after `pars.set_cosmology(...)` as one CLASS
@@ -191,8 +197,12 @@ codes agree to about the accuracy shown:
   "tight_coupling_trigger_tau_c_over_tau_k_ten": 0.003, "l_max_g_ten": 30,
   "l_max_pol_g_ten": 30` (1e-3), and for l > 200 also `"k_max_tau0_over_l_max": 15`.
 
-Non-linear P(k) agrees to 3e-4 for `mead2020` (`hmcode_version` of `2020`), 1e-3 for
-`mead2020_feedback` and 7e-4 for `takahashi` (`non_linear` of `halofit`).
+Non-linear P(k) agrees to 1e-3 for `mead2020` (`hmcode_version` of `2020`),
+`mead2020_feedback` and `takahashi` (`non_linear` of `halofit`). For HMcode this is only
+with one massive neutrino: CLASS has `Nnu = 1` fixed in the fitting formula for the ratio of
+the cold and total matter (`hmcode_cbnu_ratio`), where CAMB uses the calculated transfer
+functions. With three degenerate neutrinos CLASS is low by up to 1.3% for a mass sum of 0.3 eV
+(3.6% for 0.6 eV), which is not an error in CAMB.
 
 ## Lensed CMB Accuracy Checks
 
