@@ -44,8 +44,10 @@ OUTPUT_LIBRARY_DEPFILES = $(addprefix $(OUTPUT_DIR)/,$(CAMB_DEPFILES))
 OUTPUT_DRIVER_DEPFILES = $(addprefix $(OUTPUT_DIR)/,$(CAMB_DRIVER_DEPFILES))
 DLL_LIBRARY_DEPFILES = $(addprefix $(DLL_DIR)/,$(CAMB_DEPFILES))
 
+# Without dependency files (or if the submake will delete them because build_ver changed) files must be compiled in order
 define run_build_submake
-	+@if test -n "$(strip $(filter-out $(wildcard $(1)),$(1)))"; then \
+	+@if test -n "$(strip $(filter-out $(wildcard $(1)),$(1)))" || \
+		test "`cat $(2)/compiler.ver 2>/dev/null`" != "`echo $(build_ver)`"; then \
 		echo "Bootstrapping $(2) with -j1 until dependency files are generated."; \
 		$(MAKE) -j1 -C $(2) $(MAKEOPT) -r -f $(SOURCE_DIR)/Makefile_main SOURCE_DIR=$(SOURCE_DIR) $(3); \
 	else \
