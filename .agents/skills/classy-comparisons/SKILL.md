@@ -71,6 +71,24 @@ CLASS `lensed_cl` and `raw_cl` are dimensionless: compare with CAMB
 `get_cmb_power_spectra(CMB_unit=None, raw_cl=True)` and
 `get_lens_potential_cls(raw_cl=True)`.
 
+## Known Definition Differences
+
+The last scattering parameters are not defined in the same way: `z_star` is where the
+optical depth is one, which for CLASS includes reionization, but for CAMB does not. With
+tau = 0.054, `z_star` from CLASS is 0.4% lower than `zstar` from CAMB (1085.1, not 1089.9),
+`rs_star` is 0.3% larger and `100*theta_star` is 0.3% larger (1.0446, not 1.0415). This is not
+an error in either code, but `theta_star_100` of CLASS and `thetastar` of CAMB cannot be used
+to match models: match `H0`. To compare the values, turn reionization off in both codes, when
+they agree to 3e-6:
+
+```python
+pars.Reion.Reionization = False
+class_params["reio_parametrization"] = "reio_none"  # and do not set tau_reio or z_reio
+```
+
+`100*theta_s` and `rs_rec` of CLASS are different again, at the maximum of the visibility
+function. The drag epoch is comparable with reionization (`rs_d` and `rdrag` agree to 3e-5).
+
 ## CAMB Neutrino Mapping
 
 Map CAMB massive neutrinos after `pars.set_cosmology(...)` as one CLASS
@@ -148,10 +166,33 @@ class_params.update({
 
 With these and matched parameters, without non-linear corrections, expect
 differences for 100 < l < 2500 of about 2e-4 in lensed TT and EE and 1e-4 in the
-lensing potential, and 3e-4 in P(k) for k < 1/Mpc, for CAMB with
+lensing potential, and 7e-5 in P(k) for k < 0.1/Mpc, for CAMB with
 `set_accuracy(AccuracyBoost=2, lAccuracyBoost=2, lSampleBoost=2)` and
 `lens_potential_accuracy=8`. Default CAMB is within 5e-4. If differences are much
 larger, converge each code separately before deciding which one is wrong.
+
+These settings are not enough for some comparisons. With the changes here the
+codes agree to about the accuracy shown:
+
+- P(k) for k > 0.1/Mpc is low by 1e-3 at 4/Mpc from the radiation streaming
+  approximation. Use `"radiation_streaming_trigger_tau_over_tau_k": 240, "l_max_g": 60,
+  "l_max_pol_g": 50, "l_max_ur": 80` (1e-4).
+- The full-Limber lensing potential is wrong by up to 7e-4 for l < 100, and 2.4e-3 in
+  very closed models. Use `"want_lcmb_full_limber": "no", "l_switch_limber": 400,
+  "k_max_tau0_over_l_max": 25` with `l_max_scalars` of 400 (1e-4 for 5 < l < 100, or 3e-4
+  in non-flat models).
+- Low-l TT of non-flat models is wrong in the default synchronous gauge, by 0.7% at l = 2
+  for Omega_k of 0.03. Use `"gauge": "newtonian"` and `tol_ncdm_newtonian` in place of
+  `tol_ncdm_synchronous` (3e-4). For l > 1000 use `"hyper_flat_approximation_nu": 1e6,
+  "hyper_sampling_curved_low_nu": 14, "hyper_sampling_curved_high_nu": 6,
+  "hyper_sampling_flat": 16` (2e-4).
+- Tensor modes have their own tight coupling settings, and the defaults make polarization
+  wrong by 0.7% for l < 30. Use `"tight_coupling_trigger_tau_c_over_tau_h_ten": 0.003,
+  "tight_coupling_trigger_tau_c_over_tau_k_ten": 0.003, "l_max_g_ten": 30,
+  "l_max_pol_g_ten": 30` (1e-3), and for l > 200 also `"k_max_tau0_over_l_max": 15`.
+
+Non-linear P(k) agrees to 3e-4 for `mead2020` (`hmcode_version` of `2020`), 1e-3 for
+`mead2020_feedback` and 7e-4 for `takahashi` (`non_linear` of `halofit`).
 
 ## Lensed CMB Accuracy Checks
 
