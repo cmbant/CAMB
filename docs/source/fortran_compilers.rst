@@ -19,8 +19,14 @@ If you do not have a suitable Fortran compiler, you can get one as follows:
     `binary installation <https://gcc.gnu.org/wiki/GFortranBinaries>`_. You also need the Xcode command line tools
     ("xcode-select --install").
 :Windows:
-    Download gfortran as part of `MinGW-w64 <https://sourceforge.net/projects/mingw-w64/files>`_ (select x86_64 option in the installation program)
-    or get latest from niXman on `GitHub <https://github.com/niXman/mingw-builds-binaries/releases>`_ (e.g. x86_64-13.2.0-release-win32-seh-msvcrt-rt_v11-rev1)
+    Download the latest MinGW-w64 build from niXman on `GitHub <https://github.com/niXman/mingw-builds-binaries/releases>`_,
+    choosing an x86_64 "ucrt" version (e.g. x86_64-15.2.0-release-posix-seh-ucrt-rt_v13-rev1, as tested with CAMB).
+    Extract the .7z file so that gfortran is in "C:\\Program Files\\mingw64\\bin", where it is found automatically when
+    building CAMB (or put it elsewhere and add its bin directory to your PATH).
+
+    Avoid "msvcrt" versions: they use an old Windows runtime with slow maths functions, and can make CAMB take about 1.5 times
+    longer. Other `current MinGW-w64 toolchains <https://www.mingw-w64.org/downloads/>`_ that include Fortran can also be used,
+    but the installer on SourceForge only has old versions (up to gcc 8.1).
 :Linux:
     To install from the standard repository use:
 

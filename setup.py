@@ -159,7 +159,8 @@ def make_library(cluster=False):
                 )
         elif gfortran_ok:
             compiler = "gfortran"
-            compiler_version = gfortran_version
+            # (with how it was configured, so that changing between msvcrt and ucrt builds also recompiles everything)
+            compiler_version = " ".join([gfortran_version, *(_compile.call_command("gfortran -v") or "").split()])
             is_flang = False
         else:
             _compile.check_gfortran(msg=True)
@@ -363,6 +364,15 @@ def make_library(cluster=False):
                     print(
                         "WARNING: could not locate libomp.dll next to the flang executable; "
                         "the built cambdll.dll may fail to load unless libomp.dll is on PATH."
+                    )
+            else:
+                with open(lib_file, "rb") as f:
+                    uses_msvcrt = b"msvcrt.dll" in f.read().lower()
+                if uses_msvcrt:
+                    print(
+                        "WARNING: this gfortran uses the old msvcrt Windows runtime, which has slow maths functions "
+                        "(CAMB can take about 1.5 times longer). Use a ucrt build of MinGW-w64 instead, "
+                        "see https://camb.readthedocs.io/en/latest/fortran_compilers.html"
                     )
         else:
             print("DLL up to date.")
