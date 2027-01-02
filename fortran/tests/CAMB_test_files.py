@@ -621,9 +621,9 @@ def output_mismatch(filename, reference_dir, args):
     else:
         # (the maximum L of lensed spectra can change slightly with the L sampling, and sharp_cl_ files have sparse L)
         if "sharp_cl_" not in filename:
-            last = new["L"][-1]
-            expected = reference["L"][reference["L"] <= last]
-            if last < 0.95 * reference["L"][-1] or not np.array_equal(new["L"][: len(expected)], expected):
+            last, reference_last = new["L"][-1], reference["L"][-1]
+            common = [table["L"][table["L"] <= min(last, reference_last)] for table in (new, reference)]
+            if last < 0.95 * reference_last or not np.array_equal(*common):
                 printlog(f"Unexpected L grid in {filename}")
                 return True
         boosted_reference = is_boosted_reference(output_ini(reference_dir, filename), ini)

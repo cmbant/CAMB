@@ -25,7 +25,10 @@ This summary covers changes that affect calculations, performance and compatibil
   truncated hierarchies of length proportional to the boost, except with `line_reionization`. This independent
   accuracy check can double the run time in flat models. Set `camb.config.full_hierarchy_lmax` to choose the length
   directly for testing.
+- `lSampleBoost` between 1 and 5 no longer gives larger errors than the default (they were up to 0.08% in TT at `L ~ 75`).
 - `AccuracyTarget=0` now raises an error in Python and in `.ini` files.
+- The `--search-grid` and `--component-search-size` options of `check_accuracy` are removed, as the boost search is now
+  much faster.
 
 ### Results and performance
 
@@ -43,6 +46,8 @@ This summary covers changes that affect calculations, performance and compatibil
   by about 0.02–0.04%.
 - Correcting the anisotropic stress of light massive neutrinos changes tensor BB by up to 0.04% for one 0.06 eV
   neutrino and 1.5% for one 1 eV neutrino.
+- Tensor TT and EE at `L = 10` are corrected in very open models. They were 8% too large for `omk = 0.3`, and
+  more than twice the correct value for `omk = 0.5`.
 
 ### Python and Fortran interfaces
 
