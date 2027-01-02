@@ -24,6 +24,8 @@ see the GitHub history, and the notes under `docs/changelog/` for tuning, valida
   than 50 times faster.
 - `get_lensed_gradient_cls` and `get_lensed_gradient_gradient_cls` are for the full sky by default (`full_sky=True`), which
   is more accurate and faster.
+- With redshift windows and `AccuracyBoost` above 1, the number of time steps no longer grows as its cube: number counts
+  at boost 3 are about three times faster and use less memory, with the same results.
 - HMcode is more accurate, including at k/h < 1e-3 and > 100. The non-linear power at other k changes by 2e-4 to 4e-4.
 - Tensor modes with massive neutrinos use the correct anisotropic stress for light neutrinos (4e-4 in BB for 0.06 eV, 1.5% for 1 eV).
 - Custom sources can include `pi`, and `thetastar` works for models with errors at low or high `H0` in the range searched.
