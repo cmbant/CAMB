@@ -92,7 +92,7 @@ def build_parser():
         parser,
         "strict_reference",
         action="store_true",
-        help="raise the boosted reference preset to the strict check_accuracy settings",
+        help="raise the boosted reference preset to the strict check_accuracy settings (except 21cm models)",
     )
     add_common_options(parser)
     return parser
@@ -116,13 +116,15 @@ def set_ini_param(ini, key, value):
 def apply_boosted_reference_settings(ini, strict):
     settings = check_accuracy.DEFAULT_ACCURACY_SETTINGS
     get_transfer = ini.bool("get_transfer")
+    # 21cm models are already converged with the default boosts, and need several minutes and 12 GB with the strict ones
+    use_strict = (strict or get_transfer) and not ini.bool("Do21cm")
     for key, name in (
         ("accuracy_boost", "AccuracyBoost"),
         ("l_sample_boost", "lSampleBoost"),
         ("l_accuracy_boost", "lAccuracyBoost"),
     ):
         value = max(ini.float(key, 1.0), settings[name])
-        if strict or get_transfer:
+        if use_strict:
             value = max(value, check_accuracy.STRICT_REFERENCE_SETTINGS[name])
         set_ini_param(ini, key, value)
     set_ini_param(ini, "min_l_logl_sampling", max(ini.int("min_l_logl_sampling", 0), settings["min_l_logl_sampling"]))
@@ -164,7 +166,11 @@ def run_ini(filename, args):
         if args.runner == "module":
             import camb
 
-            camb.run_ini(filename, no_validate=args.no_validate)
+            try:
+                camb.run_ini(filename, no_validate=args.no_validate)
+            finally:
+                # Cached Bessel tables (several GB for boosted 21cm models) would otherwise be kept for later tests
+                camb.free_global_memory()
         else:
             subprocess.run([os.path.abspath(args.prog), filename], capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as error:

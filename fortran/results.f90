@@ -3066,7 +3066,10 @@
                 ! at k*delta_chi = 2*pi. Leave a margin as for LensingResolvedq. Counts and 21cm have sharp
                 ! features and need finer steps.
                 delta = merge(5.25_dl, 3._dl, win%kind == window_lensing)
-                nwindow = max(nwindow, nint(TimeSampleBoost*(win_end - win%tau_start)*keff/delta))
+                ! keff already increases with AccuracyBoost, so do not also scale the density with it (for boosts
+                ! above 1), which made the number of steps grow as its cube for windows using Limber
+                nwindow = max(nwindow, nint(min(TimeSampleBoost, State%CP%Accuracy%TimeStepBoost)* &
+                    (win_end - win%tau_start)*keff/delta))
                 if (win%kind /= window_lensing .and. win%sigma_tau < (win_end - win%tau_start)/nwindow*8) then
                     nwindow = nint(TimeSampleBoost*(win_end - win%tau_start)/win%sigma_tau*8)
                 end if
