@@ -620,10 +620,12 @@ def output_mismatch(filename, reference_dir, args):
         rows = compare_k_table(filename, reference, new, ini)
     else:
         # (the maximum L of lensed spectra can change slightly with the L sampling, and sharp_cl_ files have sparse L)
-        truncated = new["L"][0] > reference["L"][0] or new["L"][-1] < 0.95 * reference["L"][-1]
-        if truncated and "sharp_cl_" not in filename:
-            printlog(f"L values are missing in {filename}")
-            return True
+        if "sharp_cl_" not in filename:
+            last = new["L"][-1]
+            expected = reference["L"][reference["L"] <= last]
+            if last < 0.95 * reference["L"][-1] or not np.array_equal(new["L"][: len(expected)], expected):
+                printlog(f"Unexpected L grid in {filename}")
+                return True
         boosted_reference = is_boosted_reference(output_ini(reference_dir, filename), ini)
         rows = compare_l_table(filename, reference, new, ini, boosted_reference)
     # the default l sampling is for adiabatic acoustic peaks
@@ -648,8 +650,10 @@ def run_diff(args):
         printlog("Missing/Extra files:")
         for name in unmatched:
             printlog("  " + name)
-    _, different, _ = filecmp.cmpfiles(args.out_files_dir, reference_dir, sorted(files & reference_files))
-    mismatched = [name for name in different if output_mismatch(name, reference_dir, args)]
+    _, different, unreadable = filecmp.cmpfiles(
+        args.out_files_dir, reference_dir, sorted(files & reference_files), shallow=False
+    )
+    mismatched = unreadable + [name for name in different if output_mismatch(name, reference_dir, args)]
     if mismatched:
         printlog("Files do not match:")
         for name in mismatched:

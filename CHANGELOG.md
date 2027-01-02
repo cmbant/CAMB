@@ -1,32 +1,57 @@
 # CAMB v2 Change Summary
 
-This is a high-level summary of important user-facing and result-facing changes in CAMB v2. It is not a complete commit log;
-see the GitHub history, and the notes under `docs/changelog/` for tuning, validation and implementation details.
+This summary covers changes that affect calculations, performance and compatibility. See the
+[technical notes](docs/changelog/) for derivations and validation.
 
-- [Changes since 2.1.1](#changes-since-211)
+- [Changes in 2.1.1](#changes-in-211)
 - [Changes in 2.1.0](#changes-in-210)
 - [Changes from 1.x to 2.0.5](#changes-from-1x-to-205)
 
-## Changes since 2.1.1
+## Changes in 2.1.1
 
-- Non-flat models are 1.4-2 times faster on one thread (closed models most), from fewer time steps in the line of sight integrals, similar
-  wavenumber sampling to flat models in closed models, and simpler multipole hierarchies. The TT and EE errors in closed models from
-  the sampling in wavenumber are also smaller (they were up to 1e-3).
-- `lAccuracyBoost` above 1 uses one more damped mode for the scalar hierarchies that use them, and above 2 truncated hierarchies with length
-  proportional to it, which gives an independent check of their accuracy (except with `line_reionization`) but is up to twice as slow in
-  flat models. `camb.config.full_hierarchy_lmax` sets the length for testing.
-- A review removed much superseded code. Background-only calculations are about 1.6 times faster, and `EarlyQuintessence` models
-  1.5-2 times.
-- `EarlyQuintessence` no longer uses the input `f` and `m` as starting values if `use_zc` is set. Calculating perturbations
-  for `n < 1.8` is an error, as the results are unstable (e.g. lensing was wrong for `n=1.5`), and for `n` of 1.8 to 2.5 the oscillations are now resolved.
-- All lensed spectra use one calculation: `lensing_method` 1 and 4 are now the same as the default, and 3 (harmonic) is
-  removed and gives an error. `config.lensing_includes_tensors` is removed. Flat-sky lensed gradient spectra are more
-  than 50 times faster.
-- `get_lensed_gradient_cls` and `get_lensed_gradient_gradient_cls` are for the full sky by default (`full_sky=True`), which
-  is more accurate and faster.
-- HMcode is more accurate, including at k/h < 1e-3 and > 100. The non-linear power at other k changes by 2e-4 to 4e-4.
-- Tensor modes with massive neutrinos use the correct anisotropic stress for light neutrinos (4e-4 in BB for 0.06 eV, 1.5% for 1 eV).
-- Custom sources can include `pi`, and `thetastar` works for models with errors at low or high `H0` in the range searched.
+### Lensing and accuracy settings
+
+- `get_lensed_gradient_cls` and `get_lensed_gradient_gradient_cls` now use the faster, more accurate full-sky
+  calculation by default. Pass `full_sky=False` for the flat-sky approximation, which is over 50 times faster than before.
+- `lensing_method` values 1 and 4 now use the default curved-sky calculation. Method 2 still selects the flat sky.
+  Method 3 (harmonic) and `config.lensing_includes_tensors=True` now raise errors.
+- `camb.correlations` adds `lensed_gradient_cl_derivatives` and `lensed_gradient_cl_derivative_unlensed`.
+  The lensing derivative functions now support `lmax_phi`, `lmax_lensed` and `bin_weights`.
+- With automatic or positive `lens_potential_accuracy`, passing `nonlinear=0` or a false NumPy boolean now disables
+  non-linear lensing, just like `nonlinear=False`.
+- `check_accuracy --set-for-lmax` now uses the same automatic lensing cutoff as `CAMBparams.set_for_lmax`.
+  It preserves the input choice of linear or non-linear lensing. Use `--lens-potential-accuracy 0` for the old cutoff.
+- For `1 < lAccuracyBoost <= 2`, CAMB adds one damped mode to scalar hierarchies that use them. Above 2 it evolves
+  truncated hierarchies of length proportional to the boost, except with `line_reionization`. This independent
+  accuracy check can double the run time in flat models. Set `camb.config.full_hierarchy_lmax` to choose the length
+  directly for testing.
+- `AccuracyTarget=0` now raises an error in Python and in `.ini` files.
+
+### Results and performance
+
+- Non-flat models run about 1.4–2 times faster on one thread, with the largest gains in closed models.
+  Improved wavenumber sampling reduces closed-model TT and EE errors that reached 0.1%.
+- Redshift window calculations are 2–5 times faster. Fixes cover narrow and multi-peaked windows, spurious power
+  near the Limber transition for sharp cuts in number counts, and correlations of counts with magnification.
+- Background calculations are about 1.6 times faster. Derived parameters such as `thetastar` and `rdrag` vary more
+  smoothly. The solvers for `thetastar` and `cosmomc_theta` can now find solutions when a model fails at either
+  end of the `H0` search range.
+- Typical `EarlyQuintessence` runs are 1.5–2 times faster. With `use_zc=True`, the solver chooses its own starting
+  values for `f` and `m`. CAMB resolves rapid oscillations for `1.8 <= n < 2.5` and rejects perturbation calculations
+  for `n < 1.8`, where results were unstable.
+- HMcode improves accuracy at `k/h < 1e-3` and `k/h > 100`. At intermediate wavenumbers the non-linear power changes
+  by about 0.02–0.04%.
+- Correcting the anisotropic stress of light massive neutrinos changes tensor BB by up to 0.04% for one 0.06 eV
+  neutrino and 1.5% for one 1 eV neutrino.
+
+### Python and Fortran interfaces
+
+- Custom sources can include `pi`. Matter power interpolators support pickling, and `get_matter_power_interpolator`
+  preserves `Transfer.accurate_massive_neutrinos`.
+- Fortran callers should use the spectra in `CAMBdata%CLdata` in place of the removed `CAMB_GetCls`.
+- The Fortran function `CAMB_SetH0ForTheta(P, theta, cosmomc_approx, ErrMsg)` now requires `cosmomc_approx`
+  before `ErrMsg`. It no longer accepts a search range, initial guess or iteration threshold.
+- Incremental builds now recompile dependent modules after type changes and relink after changes to `forutils`.
 
 ## Changes in 2.1.0
 
@@ -137,8 +162,7 @@ Some models and options change by more:
 
 ### Accuracy defaults and diagnostics
 
-- Targeted accuracy improvements are on by default. (The internal setting `AccuracyTarget = 0` to turn them off has been
-  removed after 2.1.0.)
+- Targeted accuracy improvements are on by default.
 - `CAMBparams.set_for_lmax(..., lens_potential_accuracy=None)` is the new default, which sets `lens_potential_accuracy` to
   `max(4, (lmax - 1500) / 500)`. Explicit values keep their old meaning, so `lens_potential_accuracy=0` gives the previous
   default. `set_params_cosmomc` still has a default of 1.
