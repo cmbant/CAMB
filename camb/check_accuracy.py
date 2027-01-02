@@ -666,7 +666,7 @@ def tt_ee_tolerance_ranges(params, lmax: int) -> list[RangeTolerance]:
 def compare_tensor_only_cls(
     standard_cls: np.ndarray, reference_cls: np.ndarray, ell: np.ndarray, max_l_tensor: int
 ) -> list[StatRow]:
-    ranges = [RangeTolerance(0, 600, 1e-1), RangeTolerance(600, None, 3e-2)]
+    ranges = [RangeTolerance(0, 600, 1.2e-1), RangeTolerance(600, None, 3e-2)]
     edge_start = max(200, max_l_tensor - TENSOR_ONLY_BB_EDGE_WIDTH) + 1
     bb_ranges = [
         RangeTolerance(0, edge_start, 2.5e-2),

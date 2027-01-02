@@ -34,7 +34,7 @@ def build_parser():
     test_files.add_option(
         parser,
         "reference_branch",
-        default="v2.1.0",
+        default="v2.1.1",
         help="branch or tag to clone from the reference output repository",
     )
     test_files.add_common_options(parser)
