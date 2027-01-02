@@ -318,7 +318,7 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser.add_argument(
         "--lens-potential-accuracy",
         type=float,
-        help="lens_potential_accuracy to use for both runs; can be set with or without --set-for-lmax",
+        help="lens_potential_accuracy for both runs (automatic with --set-for-lmax, 0 for the old low cutoff)",
     )
     parser.add_argument(
         "--reference-lens-output-margin",
@@ -467,12 +467,11 @@ def apply_lensing_settings(
     if set_for_lmax is None and lens_output_margin is None and lens_potential_accuracy is None:
         return
 
-    lens_accuracy = 0.0 if lens_potential_accuracy is None else lens_potential_accuracy
     if set_for_lmax is not None:
         params.set_for_lmax(
             set_for_lmax,
             lens_output_margin=200 if lens_output_margin is None else lens_output_margin,
-            lens_potential_accuracy=lens_accuracy,
+            lens_potential_accuracy=lens_potential_accuracy,
             nonlinear=current_uses_nonlinear_lensing(params),
         )
         return
@@ -485,7 +484,7 @@ def apply_lensing_settings(
         max(1, target_lmax),
         max_eta_k=max_eta_k,
         lens_output_margin=margin,
-        lens_potential_accuracy=lens_accuracy,
+        lens_potential_accuracy=0.0 if lens_potential_accuracy is None else lens_potential_accuracy,
         nonlinear=current_uses_nonlinear_lensing(params),
     )
 

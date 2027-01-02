@@ -122,36 +122,19 @@ class CambTest(unittest.TestCase):
 
         from camb import check_accuracy
 
-        class FakeAccuracyParams:
-            DoLensing = True
-            max_l = 1000
-            lens_output_margin = 200
-            max_eta_k = 2500.0
-            NonLinear = model.NonLinear_none
+        for nonlinear in (False, np.bool_(False), 0):
+            self.assertEqual(def_set_params(lmax=4000, nonlinear=nonlinear).NonLinear, model.NonLinear_none)
 
-            def __init__(self):
-                self.set_for_lmax_calls = []
-
-            def set_for_lmax(self, lmax, **kwargs):
-                self.set_for_lmax_calls.append((lmax, kwargs))
-                self.lens_output_margin = kwargs.get("lens_output_margin", 200)
-                self.max_l = lmax + self.lens_output_margin
-                self.max_eta_k = kwargs.get("max_eta_k") or self.max_l * kwargs.get("k_eta_fac", 2.5)
-
-        fake = FakeAccuracyParams()
-        check_accuracy.apply_lensing_settings(fake, set_for_lmax=4000)
-        self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_potential_accuracy"], 0.0)
-        self.assertFalse(fake.set_for_lmax_calls[0][1]["nonlinear"])
-        fake = FakeAccuracyParams()
-        check_accuracy.apply_lensing_settings(fake, lens_output_margin=300)
-        self.assertEqual(fake.set_for_lmax_calls[0][0], 800)
-        self.assertEqual(fake.max_l - fake.lens_output_margin, 800)
-        self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_potential_accuracy"], 0.0)
-        self.assertEqual(fake.set_for_lmax_calls[0][1]["max_eta_k"], 2500.0)
-        fake = FakeAccuracyParams()
-        check_accuracy.apply_lensing_settings(fake, lens_potential_accuracy=8)
-        self.assertEqual(fake.set_for_lmax_calls[0][0], 800)
-        self.assertEqual(fake.set_for_lmax_calls[0][1]["lens_output_margin"], 200)
+        pars = new_def_params()
+        check_accuracy.apply_lensing_settings(pars, set_for_lmax=5000)
+        self.assertEqual(pars.max_eta_k, 126000)
+        self.assertEqual(pars.NonLinear, model.NonLinear_none)
+        check_accuracy.apply_lensing_settings(pars, set_for_lmax=4000, lens_potential_accuracy=0)
+        self.assertEqual(pars.max_eta_k, 10500)
+        check_accuracy.apply_lensing_settings(pars, lens_output_margin=300)
+        self.assertEqual((pars.max_l, pars.lens_output_margin, pars.max_eta_k), (4300, 300, 10500))
+        check_accuracy.apply_lensing_settings(pars, lens_potential_accuracy=8)
+        self.assertEqual((pars.max_l, pars.lens_output_margin, pars.max_eta_k), (4300, 300, 144000))
 
         # refining components includes the l boosts, which are not part of AccuracyBoost
         raw_settings = check_accuracy.component_accuracy_settings(camb.CAMBparams())
@@ -1150,7 +1133,8 @@ class CambTest(unittest.TestCase):
     def testNonFlatTensors(self):
         # EE at L=10 of the very open model was 1000 times too large in 2.0.5 (inaccurate Numerov seeds), and BB at L=3
         # of the closed model 13% too small in 2.0.5 (truncation of the hierarchies when they end at nu - 1).
-        # L=10 of the very open model was 8% too large in 2.1.1, compared to these results using exact Bessel functions.
+        # TT and EE at L=10 of the very open model were 8% too large in 2.1.0, compared to these results using exact
+        # Bessel functions.
         ells = [2, 3, 5, 10, 20, 80]
         for omk, reference in [
             (

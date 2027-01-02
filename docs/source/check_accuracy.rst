@@ -63,7 +63,14 @@ calculate that far first::
 
     camb check_accuracy inifiles/planck_2018.ini --set-for-lmax 4000
 
-Use higher lensing-potential accuracy, useful for high-accuracy lensed spectra::
+With ``--set-for-lmax`` the checker uses the automatic lensing cutoff from
+``CAMBparams.set_for_lmax`` and preserves the input choice of linear or nonlinear
+lensing. Set ``--lens-potential-accuracy 0`` to reproduce the previous low cutoff.
+To test convergence in the cutoff itself, increase it for the reference run::
+
+    camb check_accuracy inifiles/planck_2018.ini --set-for-lmax 4000 --reference-lens-potential-accuracy 10
+
+Set the same explicit lensing accuracy for both runs::
 
     camb check_accuracy inifiles/planck_2018.ini --set-for-lmax 4000 --lens-potential-accuracy 4
 

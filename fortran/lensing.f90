@@ -4,7 +4,7 @@
     !                  (100 < L < 3000). Only for comparison: it is slower.
     ! lensing_method = 5 (default), 1 or 4: accurate curved-sky correlation function method, integrating over angles by
     !                  Gauss-Legendre quadrature following the structure of camb.correlations.lensed_cls.
-    !                  Values 1 and 4 selected separate methods (1 less accurate) up to CAMB 2.1.1.
+    !                  Before CAMB 2.1.1, values 1 and 4 selected separate methods (1 less accurate).
     ! lensing_method = 3 (inaccurate perturbative harmonic method of astro-ph/0001303) was removed, and gives an error.
 
     ! Set accurate_BB=T if you want BB accurately by integrating the full angular range

@@ -1549,7 +1549,7 @@ class CAMBdata(F2003Class):
     def get_lensed_gradient_cls(self, lmax=None, CMB_unit=None, raw_cl=False, clpp=None, full_sky=True):
         r"""
         Get lensed gradient scalar CMB power spectra, on the full sky or in the flat sky approximation
-        (`arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_), which was the default up to CAMB 2.1.1.
+        (`arXiv:1101.2234 <https://arxiv.org/abs/1101.2234>`_), which was the default before CAMB 2.1.1.
         The full-sky calculation uses the same curved-sky correlation-function method and accuracy as the
         lensed power spectra (full angular range only if ``Accuracy.AccurateBB``). The flat-sky approximation is several
         times slower, and has errors of about 1% in the

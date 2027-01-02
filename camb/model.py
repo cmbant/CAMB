@@ -1159,7 +1159,7 @@ class CAMBparams(F2003Class):
         if lens_potential_accuracy is None:
             lens_potential_accuracy = max(4.0, (lmax - 1500.0) / 500.0) if self.DoLensing else 0
         if lens_potential_accuracy:
-            self.set_nonlinear_lensing(nonlinear is not False)
+            self.set_nonlinear_lensing(nonlinear is None or nonlinear)
             self.max_eta_k = max(self.max_eta_k, lens_k_eta_reference * lens_potential_accuracy)
         elif nonlinear is not None:
             self.set_nonlinear_lensing(nonlinear)
