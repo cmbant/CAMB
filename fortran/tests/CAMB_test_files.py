@@ -92,7 +92,7 @@ def build_parser():
         parser,
         "strict_reference",
         action="store_true",
-        help="raise the boosted reference preset to the strict check_accuracy settings (except with redshift windows)",
+        help="raise the boosted reference preset to the strict check_accuracy settings (except 21cm models)",
     )
     add_common_options(parser)
     return parser
@@ -116,9 +116,8 @@ def set_ini_param(ini, key, value):
 def apply_boosted_reference_settings(ini, strict):
     settings = check_accuracy.DEFAULT_ACCURACY_SETTINGS
     get_transfer = ini.bool("get_transfer")
-    # Models with redshift windows are already converged with the default boosts, and need far more time and
-    # memory with the strict ones
-    use_strict = (strict or get_transfer) and not ini.int("num_redshiftwindows", 0)
+    # 21cm models are already converged with the default boosts, and need several minutes and 12 GB with the strict ones
+    use_strict = (strict or get_transfer) and not ini.bool("Do21cm")
     for key, name in (
         ("accuracy_boost", "AccuracyBoost"),
         ("l_sample_boost", "lSampleBoost"),
